@@ -1,6 +1,7 @@
 add_library(accursed_rendering STATIC
     src/cameras.cpp
     src/direct3d11_backend.cpp
+    src/mesh.cpp
     src/rendering_module.cpp
 )
 target_include_directories(accursed_rendering PUBLIC include)

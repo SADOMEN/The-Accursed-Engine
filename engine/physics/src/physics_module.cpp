@@ -41,6 +41,7 @@ struct SceneBodies {
     PhysicsRules rules;
     std::map<ObjectId, Moving> bodies; // in order, so the result is the same every time
     std::set<Pair> touching;
+    std::shared_ptr<const Terrain> terrain;
     bool paused = false;
 };
 
@@ -68,7 +69,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-physics", {0, 1}, {{"physics", {1, 0}}}, {{"world", {1, 0}}}};
+        return {"accursed-physics", {0, 1}, {{"physics", {1, 1}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -133,6 +134,10 @@ public:
     void setGravity(const std::string& scene, Vec3 gravity) override {
         if (!isNumber(gravity)) throw PhysicsError("Gravity is not a number");
         bodiesOf(scene).rules.gravity = gravity;
+    }
+
+    void setTerrain(const std::string& scene, std::shared_ptr<const Terrain> terrain) override {
+        bodiesOf(scene).terrain = std::move(terrain);
     }
 
     void setPaused(const std::string& scene, bool paused) override { bodiesOf(scene).paused = paused; }
@@ -245,35 +250,46 @@ private:
             const double sign = wanted > 0 ? 1 : -1;
             double allowed = std::abs(wanted);
             Moving* hit = nullptr;
+            bool hitTerrain = false;
+            // Shortens the move when this box is in the way. True when it is the nearest so far.
+            const auto blocks = [&](const Vec3& position, const Vec3& size) {
+                for (std::size_t side = 0; side < 3; ++side) {
+                    if (side == direction || !rules.collides.at(side)) continue;
+                    if (overlap(placement.position, body.size, position, size, side) <= touchGap) return false;
+                }
+                const double ahead = (part(position, direction) - part(placement.position, direction)) * sign;
+                const double gap = ahead - (part(body.size, direction) + part(size, direction)) / 2;
+                // Things that already overlap are ignored, so a stuck body can always get out.
+                if (gap < -touchGap || gap > allowed) return false;
+                allowed = std::max(gap, 0.0);
+                return true;
+            };
             const double searched = reach(body.size) + widest + allowed + touchGap;
             for (const ObjectId other : scene.nearby(placement.position, searched)) {
                 const auto found = state.bodies.find(other);
                 if (other == id || found == state.bodies.end()) continue;
                 Moving& obstacle = found->second;
                 if (obstacle.body.kind == BodyKind::sensor) continue;
-                const Vec3& position = scene.placement(other).position;
-
-                bool inTheWay = true;
-                for (std::size_t side = 0; side < 3; ++side) {
-                    if (side == direction || !rules.collides.at(side)) continue;
-                    if (overlap(placement.position, body.size, position, obstacle.body.size, side) <= touchGap) {
-                        inTheWay = false;
-                    }
-                }
-                const double ahead = (part(position, direction) - part(placement.position, direction)) * sign;
-                const double gap = ahead - (part(body.size, direction) + part(obstacle.body.size, direction)) / 2;
-                // Things that already overlap are ignored, so a stuck body can always get out.
-                if (!inTheWay || gap < -touchGap || gap > allowed) continue;
-                allowed = std::max(gap, 0.0);
-                hit = &obstacle;
+                if (blocks(scene.placement(other).position, obstacle.body.size)) hit = &obstacle;
             }
-
+            if (state.terrain) {
+                Vec3 low = placement.position, high = placement.position;
+                for (std::size_t side = 0; side < 3; ++side) {
+                    const double wide = part(body.size, side) / 2 + touchGap + (side == direction ? allowed : 0);
+                    part(low, side) -= wide;
+                    part(high, side) += wide;
+                }
+                state.terrain->boxes(low, high, [&](const Vec3& middle, const Vec3& size) {
+                    if (blocks(middle, size)) hitTerrain = true;
+                });
+                if (hitTerrain) hit = nullptr; // it is at least as near as any body
+            }
             const double target = part(placement.position, direction) + sign * allowed;
             part(placement.position, direction) = target;
             scene.place(id, placement);
             // The environment itself can also stop a body, such as the ground at height 0.
             const bool stopped = part(scene.placement(id).position, direction) != target;
-            if (!hit && !stopped) continue;
+            if (!hit && !hitTerrain && !stopped) continue;
 
             if (pull * sign > 0) moving.onGround = true;
             collide(body, hit && hit->body.kind == BodyKind::moving ? &hit->body : nullptr, direction);

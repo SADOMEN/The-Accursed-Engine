@@ -1,0 +1,226 @@
+// Shows the chunks around the point of interest and lets physics feel the ground.
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+#include "accursed/blocks/blocks.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/physics/physics.hpp"
+#include "accursed/world/world_module.hpp"
+
+namespace accursed {
+
+namespace {
+
+// ---- Numbers worth changing ----
+constexpr int firstChunks = 150;         // drawn at once when a world opens
+constexpr double secondsPerUpdate = 0.003; // spent on new chunks after that, so walking stays smooth
+constexpr int leastPerUpdate = 2;        // even on a slow computer
+constexpr int layer = -1;                // in 2D, behind ordinary objects
+
+class SolidBlocks final : public Terrain {
+public:
+    explicit SolidBlocks(std::shared_ptr<const BlockGrid> grid) : grid_(std::move(grid)) {}
+
+    void boxes(const Vec3& low, const Vec3& high, const Visit& visit) const override {
+        BlockPlace first = blockAt(low), last = blockAt(high);
+        if (grid_->flat()) first.z = last.z = 0;
+        first.y = std::max(first.y, grid_->lowest());
+        last.y = std::min(last.y, grid_->highest() - 1);
+        for (int y = first.y; y <= last.y; ++y) {
+            for (int z = first.z; z <= last.z; ++z) {
+                for (int x = first.x; x <= last.x; ++x) {
+                    const BlockId id = grid_->at({x, y, z});
+                    if (id == air) continue;
+                    for (const auto& box : grid_->kinds().boxes(id)) {
+                        visit({box.middle.x + x, box.middle.y + y, box.middle.z + z}, box.size);
+                    }
+                }
+            }
+        }
+    }
+
+private:
+    std::shared_ptr<const BlockGrid> grid_;
+};
+
+struct BlockWorld {
+    std::shared_ptr<BlockGrid> grid;
+    int view = 4; // in chunks
+    BlockPlace middle;
+    int lowest = 0, highest = 0;       // when waiting was worked out
+    bool ready = false;
+    std::vector<BlockPlace> waiting;   // chunks still to draw, the nearest one last
+    std::set<BlockPlace> stale;        // chunks that changed
+    std::map<BlockPlace, ObjectId> shown; // 0 for a chunk with nothing to see
+};
+
+class BlocksModule final : public Module, public Blocks {
+public:
+    ModuleInfo info() const override {
+        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 2}}}};
+    }
+
+    void start(Kernel& kernel) override {
+        world_ = &kernel.get<World>();
+        physics_ = &kernel.get<Physics>();
+        rendering_ = &kernel.get<Rendering>();
+        sceneRemoved_ = kernel.messages().subscribe<SceneRemoved>([this](const SceneRemoved& m) { worlds_.erase(m.scene); });
+        kernel.provide<Blocks>(*this);
+    }
+
+    void update(double) override {
+        for (auto& [name, blocks] : worlds_) {
+            if (Scene* scene = world_->findScene(name)) refresh(*scene, blocks);
+        }
+    }
+
+    void stop() noexcept override {
+        sceneRemoved_.reset();
+        worlds_.clear();
+        world_ = nullptr;
+        physics_ = nullptr;
+        rendering_ = nullptr;
+    }
+
+    void addWorld(const std::string& name, std::shared_ptr<const BlockKinds> kinds, const LandscapeSettings& given, double view) override {
+        Scene* scene = world_->findScene(name);
+        if (!scene) throw BlocksError("There is no scene named '" + name + "'");
+        const Environment& environment = scene->environment();
+        if (environment.style) throw BlocksError("Landscapes work in 2D and 3D worlds, but not yet in 2.5D");
+        if (!kinds) throw BlocksError("A world of blocks needs some kinds of blocks");
+        for (const BlockId id : {given.surface, given.under, given.deep}) {
+            if (id > kinds->count()) throw BlocksError("A landscape uses a block that does not exist");
+        }
+        LandscapeSettings settings = given;
+        settings.flat = environment.space->limit(Vec3{0, 0, 1}).z == 0;
+        const auto maker = shapes_.find(settings.shape);
+        const auto landscape = maker != shapes_.end() ? maker->second(settings) : makeLandscape(settings);
+        if (!landscape) throw BlocksError("There is no landscape shape named '" + settings.shape + "'");
+
+        BlockWorld made;
+        made.grid = std::make_shared<BlockGrid>(std::move(kinds), landscape, settings.flat);
+        made.view = std::max(static_cast<int>(std::ceil(view / chunkSize)), 1);
+        physics_->setTerrain(name, std::make_shared<SolidBlocks>(made.grid));
+        worlds_[name] = std::move(made);
+    }
+
+    const BlockGrid* find(const std::string& scene) const override {
+        const auto found = worlds_.find(scene);
+        return found == worlds_.end() ? nullptr : found->second.grid.get();
+    }
+
+    void setBlock(const std::string& scene, const BlockPlace& place, BlockId block) override {
+        BlockWorld& blocks = get(scene);
+        if (block > blocks.grid->kinds().count()) throw BlocksError("There is no block number " + std::to_string(block));
+        blocks.grid->set(place, block);
+        // The chunks next to it may now show or hide a side.
+        for (const BlockPlace& step : {BlockPlace{}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
+            blocks.stale.insert(BlockGrid::chunkOf({place.x + step.x, place.y + step.y, place.z + step.z}));
+        }
+    }
+
+    void lookAt(const std::string& scene, Vec3 focus) override {
+        BlockWorld& blocks = get(scene);
+        const BlockPlace middle = BlockGrid::chunkOf(blockAt(focus));
+        if (middle != blocks.middle) blocks.waiting.clear();
+        if (middle != blocks.middle && blocks.ready) wanted(blocks, middle);
+        blocks.middle = middle;
+    }
+
+    void addShape(const std::string& name, ShapeMaker maker) override {
+        if (name.empty() || !maker) throw BlocksError("A landscape shape needs a name and a way to make it");
+        if (!shapes_.emplace(name, std::move(maker)).second) throw BlocksError("There is already a landscape shape named '" + name + "'");
+    }
+
+private:
+    BlockWorld& get(const std::string& scene) {
+        const auto found = worlds_.find(scene);
+        if (found == worlds_.end()) throw BlocksError("Scene '" + scene + "' has no blocks");
+        return found->second;
+    }
+
+    static bool tooFar(const BlockWorld& blocks, const BlockPlace& chunk, const BlockPlace& middle, int spare) {
+        const auto apart = [](int a, int b) { return std::abs(a - b); };
+        return std::max({apart(chunk.x, middle.x), apart(chunk.y, middle.y), apart(chunk.z, middle.z)}) > blocks.view + spare;
+    }
+
+    // Lists the chunks in view that are not drawn yet.
+    static void wanted(BlockWorld& blocks, const BlockPlace& middle) {
+        const BlockGrid& grid = *blocks.grid;
+        blocks.waiting.clear();
+        blocks.lowest = grid.lowest();
+        blocks.highest = grid.highest();
+        const int low = std::max(BlockGrid::chunkOf({0, grid.lowest(), 0}).y, middle.y - blocks.view);
+        const int high = std::min(BlockGrid::chunkOf({0, grid.highest() - 1, 0}).y, middle.y + blocks.view);
+        const int deep = grid.flat() ? 0 : blocks.view;
+        for (int y = low; y <= high; ++y) {
+            for (int z = (grid.flat() ? 0 : middle.z) - deep; z <= (grid.flat() ? 0 : middle.z) + deep; ++z) {
+                for (int x = middle.x - blocks.view; x <= middle.x + blocks.view; ++x) {
+                    if (!blocks.shown.contains({x, y, z})) blocks.waiting.push_back({x, y, z});
+                }
+            }
+        }
+        const auto distance = [&](const BlockPlace& p) {
+            const int x = p.x - middle.x, y = p.y - middle.y, z = p.z - middle.z;
+            return x * x + y * y + z * z;
+        };
+        std::sort(blocks.waiting.begin(), blocks.waiting.end(), [&](const auto& a, const auto& b) {
+            return std::pair(-distance(a), a) < std::pair(-distance(b), b);
+        });
+    }
+
+    void refresh(Scene& scene, BlockWorld& blocks) {
+        using Clock = std::chrono::steady_clock;
+        const auto began = Clock::now();
+        const int least = blocks.ready ? leastPerUpdate : firstChunks;
+        if (!blocks.ready || blocks.lowest != blocks.grid->lowest() || blocks.highest != blocks.grid->highest()) wanted(blocks, blocks.middle);
+        blocks.ready = true;
+        for (const auto& chunk : std::exchange(blocks.stale, {})) {
+            if (blocks.shown.contains(chunk)) draw(scene, blocks, chunk);
+        }
+        for (int done = 0; !blocks.waiting.empty(); ++done) {
+            if (done >= least && std::chrono::duration<double>(Clock::now() - began).count() > secondsPerUpdate) break;
+            draw(scene, blocks, blocks.waiting.back());
+            blocks.waiting.pop_back();
+        }
+        // A little further than the view, so walking back and forth does not redo the same chunks.
+        std::erase_if(blocks.shown, [&](const auto& entry) {
+            if (!tooFar(blocks, entry.first, blocks.middle, 1)) return false;
+            if (entry.second != 0 && scene.has(entry.second)) scene.remove(entry.second);
+            return true;
+        });
+        if (blocks.grid->chunksKept() > 4 * (blocks.shown.size() + 64)) blocks.grid->forget(blocks.middle, blocks.view + 2);
+    }
+
+    void draw(Scene& scene, BlockWorld& blocks, const BlockPlace& chunk) {
+        ObjectId& object = blocks.shown[chunk];
+        const auto mesh = blocks.grid->chunkMesh(chunk, blocks.grid->flat());
+        if (!mesh) {
+            if (object != 0 && scene.has(object)) scene.remove(object);
+            object = 0;
+            return;
+        }
+        if (object == 0) object = scene.add({blocks.grid->chunkMiddle(chunk), {}});
+        constexpr double wide = chunkSize;
+        rendering_->setLook(scene.name(), object, {.layer = layer, .parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh}}});
+    }
+
+    World* world_ = nullptr;
+    Physics* physics_ = nullptr;
+    Rendering* rendering_ = nullptr;
+    std::map<std::string, ShapeMaker> shapes_;
+    std::map<std::string, BlockWorld> worlds_;
+    Subscription sceneRemoved_;
+};
+
+} // namespace
+
+std::unique_ptr<Module> makeBlocks() { return std::make_unique<BlocksModule>(); }
+
+} // namespace accursed

@@ -1,0 +1,156 @@
+#pragma once
+
+// Worlds made of blocks or tiles. One block is 1 x 1 x 1 meters, and one tile
+// is 1 x 1 meters. A 2D world is a grid that is one block deep.
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "accursed/rendering/rendering.hpp"
+#include "accursed/world/environment.hpp"
+
+namespace accursed {
+
+using BlockId = std::uint16_t;
+constexpr BlockId air = 0;
+
+// The block at 0, 0, 0 reaches from -0.5 to 0.5 across and from 0 to 1 upwards,
+// just like a block model. So heights are always whole numbers.
+struct BlockPlace {
+    int x = 0, y = 0, z = 0;
+    auto operator<=>(const BlockPlace&) const = default;
+};
+[[nodiscard]] BlockPlace blockAt(const Vec3& position);
+
+struct SolidBox {
+    Vec3 middle, size;
+};
+
+// One kind of block, such as grass. Its parts are placed as in a block model.
+struct BlockKind {
+    std::string name;
+    std::vector<LookPart> parts;
+    bool solid = true;
+};
+[[nodiscard]] BlockKind plainBlock(const std::string& name, const Color& color);
+
+// Every kind of block in a world. Numbers start at 1, because 0 is air.
+class BlockKinds {
+public:
+    BlockId add(BlockKind kind);
+    [[nodiscard]] std::size_t count() const { return kinds_.size(); }
+    [[nodiscard]] const BlockKind& kind(BlockId id) const { return kinds_.at(id - 1u).kind; }
+    [[nodiscard]] std::optional<BlockId> find(const std::string& name) const;
+
+    // Worked out once when a kind is added.
+    struct Face {
+        std::vector<Vec3> points;
+        Color color;
+        int side = -1; // 0 to 5 when it lies against that side of the block, so a neighbour can hide it
+    };
+    [[nodiscard]] const std::vector<Face>& faces(BlockId id) const { return kinds_.at(id - 1u).faces; }
+    // Whether the block fills this whole side.
+    [[nodiscard]] bool covers(BlockId id, int side) const { return (kinds_.at(id - 1u).covered >> side & 1) != 0; }
+    [[nodiscard]] const std::vector<SolidBox>& boxes(BlockId id) const { return kinds_.at(id - 1u).boxes; }
+
+private:
+    struct Known {
+        BlockKind kind;
+        std::vector<Face> faces;
+        std::vector<SolidBox> boxes;
+        int covered = 0;
+    };
+    std::vector<Known> kinds_;
+};
+
+constexpr int chunkSize = 16; // worlds are made, drawn and forgotten in cubes this wide
+
+// Decides which block is where before anyone changes anything. The same place
+// must always give the same answer, because places are forgotten and made again.
+class Landscape {
+public:
+    virtual ~Landscape() = default;
+    // The height of the ground's top.
+    [[nodiscard]] virtual int surface(int x, int z) const = 0;
+    // Fills in blocks going up from lowY. They start as air.
+    virtual void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const = 0;
+    // Nothing is made below lowest or above highest.
+    [[nodiscard]] virtual int lowest() const = 0;
+    [[nodiscard]] virtual int highest() const = 0;
+};
+
+// Settings for the landscapes that come with the engine.
+struct LandscapeSettings {
+    std::string shape = "hills";
+    std::uint32_t seed = 1;
+    int ground = 0;     // the usual height
+    int hills = 6;      // how far the ground goes above and below that
+    double width = 48;  // from one hill to the next
+    int depth = 32;     // how far down the world goes
+    int topsoil = 3;    // how many blocks of under there are
+    bool caves = true;
+    bool flat = false;  // a 2D world
+    BlockId surface = 1, under = 1, deep = 1;
+};
+// "hills" or "level". Null for any other shape.
+[[nodiscard]] std::shared_ptr<const Landscape> makeLandscape(const LandscapeSettings& settings);
+
+// All the blocks of one world. It has no edges: each part is made when it is first needed.
+class BlockGrid {
+public:
+    BlockGrid(std::shared_ptr<const BlockKinds> kinds, std::shared_ptr<const Landscape> landscape, bool flat);
+
+    [[nodiscard]] BlockId at(const BlockPlace& place) const;
+    void set(const BlockPlace& place, BlockId block);
+
+    [[nodiscard]] const BlockKinds& kinds() const { return *kinds_; }
+    [[nodiscard]] const Landscape& landscape() const { return *landscape_; }
+    [[nodiscard]] bool flat() const { return flat_; }
+    // The heights that can have blocks in them, including changes.
+    [[nodiscard]] int lowest() const { return lowest_; }
+    [[nodiscard]] int highest() const { return highest_; }
+
+    // Chunks are counted in steps of chunkSize blocks.
+    [[nodiscard]] static BlockPlace chunkOf(const BlockPlace& place);
+    // The middle of a chunk, and its shape as one mesh around that middle, with
+    // points from -0.5 to 0.5. Null when there is nothing to see. Flat cameras
+    // only need the fronts.
+    [[nodiscard]] Vec3 chunkMiddle(const BlockPlace& chunk) const;
+    [[nodiscard]] std::shared_ptr<const Mesh> chunkMesh(const BlockPlace& chunk, bool onlyFronts) const;
+    // Frees chunks further than this many chunks away. Changed ones are kept.
+    void forget(const BlockPlace& chunk, int further);
+    [[nodiscard]] std::size_t chunksKept() const { return chunks_.size(); }
+
+private:
+    struct Chunk {
+        std::array<BlockId, chunkSize * chunkSize * chunkSize> blocks{};
+        bool empty = true, changed = false;
+    };
+    struct Hash {
+        std::size_t operator()(const BlockPlace& p) const {
+            return static_cast<std::size_t>(p.x) * 73856093u ^ static_cast<std::size_t>(p.y) * 19349663u ^
+                   static_cast<std::size_t>(p.z) * 83492791u;
+        }
+    };
+    [[nodiscard]] Chunk& chunk(const BlockPlace& chunk) const;
+
+    std::shared_ptr<const BlockKinds> kinds_;
+    std::shared_ptr<const Landscape> landscape_;
+    bool flat_;
+    int lowest_, highest_;
+    mutable std::unordered_map<BlockPlace, Chunk, Hash> chunks_;
+};
+
+// The first block along a line, and the empty place just before it.
+struct BlockHit {
+    BlockPlace block, before;
+};
+[[nodiscard]] std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direction, double furthest);
+
+} // namespace accursed

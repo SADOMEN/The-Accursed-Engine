@@ -33,6 +33,11 @@ struct Look {
     bool onTop = false; // can be seen through everything else, for marks and handles
 };
 
+// A straight line into the scene. direction has length 1.
+struct Sight {
+    Vec3 from, direction;
+};
+
 // The "rendering" contract. Objects stay invisible until they are given a look.
 class Rendering {
 public:
@@ -45,6 +50,8 @@ public:
     virtual void setLook(const std::string& scene, ObjectId object, const Look& look) = 0;
     virtual void lookAt(Vec3 focus) = 0;
     virtual void setBackground(Color color) = 0;
+    // What is behind a pixel of the picture, counted from the top left.
+    [[nodiscard]] virtual Sight sightAt(double x, double y) const = 0;
     // Draws the current picture and returns it.
     [[nodiscard]] virtual Image capture() = 0;
 

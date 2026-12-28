@@ -37,13 +37,6 @@ std::shared_ptr<const Mesh> facingOut(Mesh mesh) {
     return std::make_shared<const Mesh>(std::move(mesh));
 }
 
-std::shared_ptr<const Mesh> makeBox() {
-    Mesh mesh;
-    for (int i = 0; i < 8; ++i) mesh.points.push_back({(i & 1 ? 0.5 : -0.5), (i & 2 ? 0.5 : -0.5), (i & 4 ? 0.5 : -0.5)});
-    mesh.faces = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
-    return facingOut(std::move(mesh));
-}
-
 // Rings of points from bottom to top, joined by faces. A ring with no width is one point.
 std::shared_ptr<const Mesh> makeRound(const std::vector<std::pair<double, double>>& rings, PointId around) {
     Mesh mesh;
@@ -152,11 +145,6 @@ const std::vector<ShapeKind>& shapeKinds() {
         {"Wedge", facingOut({{{-0.5, -0.5, -0.5}, {0.5, -0.5, -0.5}, {-0.5, -0.5, 0.5}, {0.5, -0.5, 0.5}, {-0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}},
                              {{0, 1, 3, 2}, {2, 3, 5, 4}, {0, 1, 5, 4}, {0, 2, 4}, {1, 3, 5}}})}};
     return kinds;
-}
-
-const Mesh& boxMesh() {
-    static const auto mesh = makeBox();
-    return *mesh;
 }
 
 Mesh meshOf(const ModelPart& part) {

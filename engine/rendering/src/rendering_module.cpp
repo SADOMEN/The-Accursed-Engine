@@ -59,7 +59,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 2}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 3}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -105,6 +105,16 @@ public:
 
     void lookAt(Vec3 focus) override { focus_ = focus; }
     void setBackground(Color color) override { background_ = color; }
+    Sight sightAt(double x, double y) const override {
+        if (!camera_) return {{}, {0, 0, 1}};
+        const CameraView view = camera_->look(focus_);
+        const WindowSize size = platform_->windowSize();
+        const double tall = view.heightShown > 0 ? view.heightShown : 2 * std::tan(view.angleShown * std::numbers::pi / 360);
+        const double scale = tall / std::max(size.height, 1);
+        const Vec3 away = plus(times(view.right, (x - size.width / 2.0) * scale), times(view.up, (size.height / 2.0 - y) * scale));
+        if (view.heightShown > 0) return {plus(view.eye, away), view.forward};
+        return {view.eye, unit(plus(view.forward, away))};
+    }
     Image capture() override { return draw(true); }
     PartShelf<Camera>& cameras() override { return cameras_; }
 

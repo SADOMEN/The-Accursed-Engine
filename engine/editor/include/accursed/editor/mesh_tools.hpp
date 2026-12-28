@@ -25,7 +25,6 @@ struct ShapeKind {
     std::shared_ptr<const Mesh> mesh; // empty for a plain box
 };
 [[nodiscard]] const std::vector<ShapeKind>& shapeKinds();
-[[nodiscard]] const Mesh& boxMesh();
 
 // ---- Between a part and a mesh in the model's space ----
 [[nodiscard]] Mesh meshOf(const ModelPart& part);

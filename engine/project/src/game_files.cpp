@@ -141,6 +141,7 @@ ObjectData readObject(const Section& section, Models& models) {
         object.copies = {static_cast<int>(copies.x), static_cast<int>(copies.y), static_cast<int>(copies.z)};
     }
     object.spacing = fields.vector("spacing", size);
+    if (fields.find("on ground")) object.onGround = fields.yes("on ground", true);
     fields.finish();
     return object;
 }
@@ -158,8 +159,72 @@ void addTemplate(Templates& templates, const Section& section, Models& models) {
     }
 }
 
+bool isBlock(const Section& section) { return section.kind == "block" || section.kind == "tile"; }
+
+// A [block name] or [tile name]: one kind of block, one meter wide.
+void addKind(BlockKinds& kinds, const Section& section, Models& models) {
+    if (section.name.empty()) throw ProjectError(section.file, section.line, "A " + section.kind + " needs a name");
+    if (kinds.find(section.name)) {
+        throw ProjectError(section.file, section.line, "There is already a block or tile named '" + section.name + "'");
+    }
+    if (kinds.count() >= 60000) throw ProjectError(section.file, section.line, "That is too many kinds of blocks");
+    Fields fields(section);
+    BlockKind kind = plainBlock(section.name, fields.color("color", {0.55f, 0.57f, 0.62f}));
+    if (const auto* setting = fields.find("model")) {
+        const auto model = models.get(*setting);
+        const Bounds bounds = boundsOf(*model);
+        constexpr double spare = 0.001;
+        if (bounds.low.x < -0.5 - spare || bounds.low.y < -spare || bounds.low.z < -0.5 - spare || bounds.high.x > 0.5 + spare ||
+            bounds.high.y > 1 + spare || bounds.high.z > 0.5 + spare) {
+            throw ProjectError(setting->file, setting->line, "'" + setting->value + "' does not fit in one block, which is 1 x 1 x 1 meters");
+        }
+        kind.parts = lookOf(*model, {}).parts;
+    }
+    kind.solid = fields.yes("solid", true);
+    fields.finish();
+    kinds.add(std::move(kind));
+}
+
+LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockKinds> kinds) {
+    if (kinds->count() == 0) throw ProjectError(section.file, section.line, "A landscape needs a [block ...] or [tile ...] to be made of");
+    Fields fields(section);
+    LandscapeData data{.kinds = std::move(kinds), .file = section.file, .line = section.line};
+    LandscapeSettings& s = data.settings;
+    const auto whole = [&](const std::string& key, int usual, int least, int most) {
+        const double value = fields.number(key, usual);
+        if (value != std::floor(value) || value < least || value > most) {
+            const auto* setting = fields.find(key);
+            throw ProjectError(setting->file, setting->line, "'" + key + "' should be a whole number from " + std::to_string(least) +
+                                                                 " to " + std::to_string(most));
+        }
+        return static_cast<int>(value);
+    };
+    const auto block = [&](const std::string& key, BlockId usual) {
+        const auto* setting = fields.find(key);
+        if (!setting) return usual;
+        const auto id = data.kinds->find(setting->value);
+        if (!id) throw ProjectError(setting->file, setting->line, "There is no block or tile named '" + setting->value + "'");
+        return *id;
+    };
+    s.shape = lowercase(fields.text("shape", s.shape));
+    s.seed = static_cast<std::uint32_t>(whole("seed", 1, 0, 1000000000));
+    s.ground = whole("ground", s.ground, -1000, 1000);
+    s.hills = whole("hills", s.hills, 0, 100);
+    s.width = whole("hill width", static_cast<int>(s.width), 4, 10000);
+    s.depth = whole("depth", s.depth, 1, 256);
+    s.topsoil = whole("topsoil", s.topsoil, 0, 100);
+    s.caves = fields.yes("caves", s.caves);
+    s.surface = block("surface", 1);
+    s.under = block("under", s.surface);
+    s.deep = block("deep", s.under);
+    data.view = whole("view", static_cast<int>(data.view), 16, 256);
+    data.build = fields.yes("build", data.build);
+    fields.finish();
+    return data;
+}
+
 SceneData readScene(const std::vector<Section>& sections, const std::string& name, Templates templates,
-                    Models& models) {
+                    BlockKinds kinds, Models& models) {
     const Section& top = sections.front();
     Fields fields(top);
     SceneData scene{.name = name, .file = top.file};
@@ -180,18 +245,37 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     scene.background = fields.color("background", scene.background);
     if (fields.find("gravity")) scene.gravity = fields.vector("gravity", {});
     scene.lookAt = fields.vector("look at", {});
+    const bool hasFallLimit = fields.find("fall limit") != nullptr;
     scene.fallLimit = fields.number("fall limit", scene.fallLimit);
     fields.finish();
 
     for (const auto& section : sections) {
         if (section.kind == "template") addTemplate(templates, section, models);
+        if (isBlock(section)) addKind(kinds, section, models);
     }
+    const auto allKinds = std::make_shared<const BlockKinds>(std::move(kinds));
     for (const auto& section : sections) {
-        if (section.kind.empty() || section.kind == "template") continue;
+        if (section.kind.empty() || section.kind == "template" || isBlock(section)) continue;
+        if (section.kind == "landscape") {
+            if (scene.landscape) throw ProjectError(section.file, section.line, "A scene can only have one [landscape]");
+            scene.landscape = readLandscape(section, allKinds);
+            continue;
+        }
         if (section.kind != "object") {
-            throw ProjectError(section.file, section.line, "A scene can only have [object ...] and [template ...]");
+            throw ProjectError(section.file, section.line,
+                               "A scene can only have [object ...], [template ...], [block ...], [tile ...] and [landscape]");
         }
         scene.objects.push_back(readObject(withTemplate(section, templates), models));
+    }
+    for (auto& object : scene.objects) {
+        if (!scene.landscape && object.onGround.value_or(false)) {
+            throw ProjectError(object.file, object.line, "'on ground' needs a scene with a [landscape]");
+        }
+        object.onGround = scene.landscape && object.onGround.value_or(object.player);
+    }
+    // Nobody should start again while still walking around in a cave.
+    if (scene.landscape && !hasFallLimit) {
+        scene.fallLimit = scene.landscape->settings.ground - scene.landscape->settings.hills - scene.landscape->settings.depth - 30;
     }
     return scene;
 }
@@ -236,7 +320,7 @@ ObjectData fitted(ObjectData object, bool zIsHeight) {
     return object;
 }
 
-std::vector<Placement> placesOf(const ObjectData& object) {
+std::vector<Placement> placesOf(const ObjectData& object, const Landscape* landscape) {
     std::vector<Placement> places;
     for (int x = 0; x < object.copies.at(0); ++x) {
         for (int y = 0; y < object.copies.at(1); ++y) {
@@ -245,6 +329,17 @@ std::vector<Placement> placesOf(const ObjectData& object) {
                 place.position.x += x * object.spacing.x;
                 place.position.y += y * object.spacing.y;
                 place.position.z += z * object.spacing.z;
+                if (landscape && object.onGround.value_or(false)) {
+                    // On the highest ground anywhere under it.
+                    const Vec3 size = object.body ? object.body->size : object.look ? object.look->size : Vec3{};
+                    const Vec3 half{size.x / 2 - 0.001, 0, size.z / 2 - 0.001};
+                    const BlockPlace first = blockAt(geometry::minus(place.position, half)), last = blockAt(geometry::plus(place.position, half));
+                    int top = landscape->surface(first.x, first.z);
+                    for (int bz = first.z; bz <= last.z; ++bz) {
+                        for (int bx = first.x; bx <= last.x; ++bx) top = std::max(top, landscape->surface(bx, bz));
+                    }
+                    place.position.y += top + size.y / 2;
+                }
                 places.push_back(place);
             }
         }
@@ -272,21 +367,24 @@ GameData loadGame(const fs::path& folder) {
 
     Templates templates;
     Models models(folder);
+    BlockKinds kinds;
     for (const auto& section : sections) {
         if (section.kind.empty()) continue;
         if (section.kind == "template") {
             addTemplate(templates, section, models);
+        } else if (isBlock(section)) {
+            addKind(kinds, section, models);
         } else if (section.kind == "modules") {
             for (const auto& setting : section.settings) game.modules[setting.key] = setting.value;
         } else {
-            throw ProjectError(section.file, section.line, "game.txt can only have [modules] and [template ...]");
+            throw ProjectError(section.file, section.line, "game.txt can only have [modules], [template ...], [block ...] and [tile ...]");
         }
     }
 
     for (const auto& path : sceneFiles(folder)) {
         const std::string file = "scenes/" + toText(path.filename());
         const std::string name = toText(path.stem());
-        game.scenes.emplace(name, readScene(parseText(readFile(path, file), file), name, templates, models));
+        game.scenes.emplace(name, readScene(parseText(readFile(path, file), file), name, templates, kinds, models));
     }
     if (game.scenes.empty()) throw ProjectError("There are no scenes. Add a .txt file to the scenes folder");
 

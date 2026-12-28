@@ -96,9 +96,10 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `when touched` | What happens when a player touches it: `disappear`, `restart` or `go to <scene>` | Nothing |
 | `copies` | How many to make in each direction | `1, 1, 1` |
 | `spacing` | The distance between copies | Its size |
+| `on ground` | `yes` measures the height in `position` from the top of the landscape | `yes` for players in a scene with a landscape |
 | `template` | Starts from a template | |
 
-In the angled view, the second number runs along the ground and the third is height.
+One unit is one meter. In the angled view, the second number runs along the ground and the third is height.
 
 ## Templates
 
@@ -114,6 +115,57 @@ when touched = disappear
 template = coin
 position = 4, 0
 ```
+
+## Worlds of blocks and tiles
+
+A `[landscape]` gives a scene a world that goes on forever, made of blocks in 3D or tiles in 2D. Each block is 1 x 1 x 1 meters, each tile is 1 x 1 meters, and the base player models are 2 meters tall. The sample in [games/block-worlds](../games/block-worlds) has one of each.
+
+![A 3D world of blocks and a 2D world of tiles](images/block-worlds.png)
+
+First say what kinds of blocks there are, in `game.txt` or in the scene. `[block name]` and `[tile name]` mean the same thing.
+
+```
+[block grass]
+model = block/grass
+
+[block stone]
+color = #7D818C
+```
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `model` | A model from the `models` folder. It has to fit in one meter each way | A plain block |
+| `color` | The color of a plain block | Gray |
+| `solid` | `no` lets everything pass through it | `yes` |
+
+Then add the landscape to a scene:
+
+```
+environment = 3D
+
+[landscape]
+seed = 7
+surface = grass
+deep = stone
+```
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `shape` | `hills` or `level` | `hills` |
+| `seed` | Any whole number. Each one gives a different world | `1` |
+| `ground` | The usual height of the ground | `0` |
+| `hills` | How far it goes above and below that | `6` |
+| `hill width` | How far it is from one hill to the next | `48` |
+| `depth` | How far down the world goes | `32` |
+| `surface` | The block on top | The first kind |
+| `under` | The blocks just below it | The same as `surface` |
+| `topsoil` | How many blocks of `under` there are | `3` |
+| `deep` | Everything below that | The same as `under` |
+| `caves` | `yes` or `no` | `yes` |
+| `view` | How far away you can see, in meters | `64` |
+| `build` | Whether the player can dig and build | `yes` |
+
+While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
 
 ## For modders
 

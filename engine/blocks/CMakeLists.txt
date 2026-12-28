@@ -1,0 +1,8 @@
+add_library(accursed_blocks STATIC
+    src/block_grid.cpp
+    src/block_kinds.cpp
+    src/blocks_module.cpp
+    src/landscapes.cpp
+)
+target_include_directories(accursed_blocks PUBLIC include)
+target_link_libraries(accursed_blocks PUBLIC accursed_physics accursed_rendering accursed_world)

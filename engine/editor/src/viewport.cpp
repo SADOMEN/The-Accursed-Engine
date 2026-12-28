@@ -27,6 +27,7 @@ constexpr double scaleStep = 0.05;
 constexpr double pickReach = 12;          // pixels
 constexpr double handleLength = 80;       // pixels
 constexpr double handleStart = 0.28;      // of its length, so the middle is free for ordinary drags
+constexpr int landscapeShown = 2;         // chunks each way when comparing with a landscape
 constexpr int dragStart = 3;              // pixels before a click becomes a drag
 constexpr std::size_t mostLines = 400;    // shapes with more edges are outlined as a box
 constexpr Color selectionColor{1.0f, 0.85f, 0.2f}, otherColor{0.95f, 0.55f, 0.15f}, lineColor{0.08f, 0.08f, 0.10f};
@@ -1211,11 +1212,20 @@ void Viewport::showIn(const SceneData& data) {
     const bool flat = environment.space->limit(Vec3{0, 0, 1}).z == 0;
     world_.removeScene(trial);
 
+    std::optional<BlockGrid> grid;
+    if (data.landscape) {
+        LandscapeSettings settings = data.landscape->settings;
+        settings.flat = flat;
+        // Shapes from mods are not known here, so those show only the objects.
+        if (const auto landscape = makeLandscape(settings)) grid.emplace(data.landscape->kinds, landscape, flat);
+    }
+    const Landscape* landscape = grid ? &grid->landscape() : nullptr;
+
     Vec3 ground;
     for (const auto& object : data.objects) {
         if (!object.player) continue;
         const ObjectData player = fitted(object, zIsHeight);
-        ground = player.placement.position;
+        ground = placesOf(player, landscape).front().position;
         (zIsHeight ? ground.z : ground.y) -= (zIsHeight ? player.body->size.z : player.body->size.y) / 2;
         break;
     }
@@ -1229,7 +1239,7 @@ void Viewport::showIn(const SceneData& data) {
             look.size = swapUp(look.size);
             for (auto& piece : look.parts) piece = accursed::swapUp(piece);
         }
-        for (Placement place : placesOf(object)) {
+        for (Placement place : placesOf(object, landscape)) {
             place.position = minus(place.position, ground);
             if (flat) {
                 // Flat worlds have no depth, so scenery goes behind and later things go slightly in front.
@@ -1238,6 +1248,21 @@ void Viewport::showIn(const SceneData& data) {
             if (zIsHeight) place = {swapUp(place.position), swapUp(place.turn)};
             comparison_.push_back(scene().add(place));
             rendering_.setLook(previewScene, comparison_.back(), look);
+        }
+    }
+    if (grid) {
+        const BlockPlace middle = BlockGrid::chunkOf(blockAt(ground));
+        for (int x = -landscapeShown; x <= landscapeShown; ++x) {
+            for (int y = -1; y <= 1; ++y) {
+                for (int z = flat ? 0 : -landscapeShown; z <= (flat ? 0 : landscapeShown); ++z) {
+                    const BlockPlace chunk{middle.x + x, middle.y + y, flat ? 0 : middle.z + z};
+                    const auto mesh = grid->chunkMesh(chunk, false);
+                    if (!mesh) continue;
+                    constexpr double wide = chunkSize;
+                    comparison_.push_back(scene().add({minus(grid->chunkMiddle(chunk), ground), {}}));
+                    rendering_.setLook(previewScene, comparison_.back(), {.parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh}}});
+                }
+            }
         }
     }
     inTerrain_ = true;

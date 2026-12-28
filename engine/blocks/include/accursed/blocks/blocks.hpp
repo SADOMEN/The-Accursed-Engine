@@ -1,0 +1,41 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+#include "accursed/blocks/block_grid.hpp"
+#include "accursed/kernel/module.hpp"
+
+namespace accursed {
+
+class BlocksError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// The "blocks" contract. Gives a scene a world of blocks or tiles, which is
+// drawn near the point of interest and solid everywhere.
+class Blocks {
+public:
+    virtual ~Blocks() = default;
+
+    // view is how far away blocks are drawn, in meters.
+    virtual void addWorld(const std::string& scene, std::shared_ptr<const BlockKinds> kinds,
+                          const LandscapeSettings& settings, double view) = 0;
+    // Null when the scene has no blocks.
+    [[nodiscard]] virtual const BlockGrid* find(const std::string& scene) const = 0;
+    virtual void setBlock(const std::string& scene, const BlockPlace& place, BlockId block) = 0;
+    // What to draw around, usually the player.
+    virtual void lookAt(const std::string& scene, Vec3 focus) = 0;
+
+    // Mods add their own landscape shapes here.
+    using ShapeMaker = std::function<std::shared_ptr<const Landscape>(const LandscapeSettings&)>;
+    virtual void addShape(const std::string& name, ShapeMaker maker) = 0;
+};
+
+// The Blocks module that comes with the engine.
+[[nodiscard]] std::unique_ptr<Module> makeBlocks();
+
+} // namespace accursed

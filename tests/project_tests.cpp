@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "accursed/blocks/blocks.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
@@ -48,6 +49,7 @@ struct Running {
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makePhysics());
         kernel.add(makeRendering());
+        kernel.add(makeBlocks());
         kernel.add(makeProject(folder));
         kernel.start();
     }

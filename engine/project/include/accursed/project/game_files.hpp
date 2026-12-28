@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "accursed/blocks/blocks.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/project/model.hpp"
 #include "accursed/project/text_file.hpp"
@@ -33,6 +34,7 @@ struct ObjectData {
     bool ownSize = false, ownSpacing = false; // false when they come from the model
     std::array<int, 3> copies{1, 1, 1};
     Vec3 spacing{1, 1, 1};
+    std::optional<bool> onGround; // height is measured from the landscape. Players do this unless told otherwise
     TouchAction touched;
     bool player = false;
     double speed = 6, jump = 11; // for players
@@ -42,8 +44,19 @@ struct ObjectData {
 // not. Its model stands at the bottom of its body.
 [[nodiscard]] ObjectData fitted(ObjectData object, bool zIsHeight);
 
-// The place of every copy, starting with the first.
-[[nodiscard]] std::vector<Placement> placesOf(const ObjectData& object);
+// The place of every copy, starting with the first. With a landscape, objects
+// that belong on the ground stand on it.
+[[nodiscard]] std::vector<Placement> placesOf(const ObjectData& object, const Landscape* landscape = nullptr);
+
+// The [landscape] of a scene, made of blocks or tiles.
+struct LandscapeData {
+    LandscapeSettings settings;
+    std::shared_ptr<const BlockKinds> kinds;
+    double view = 64;  // meters
+    bool build = true; // whether the player can dig and place blocks
+    std::string file;
+    int line = 0;
+};
 
 // One file in the scenes folder.
 struct SceneData {
@@ -55,6 +68,7 @@ struct SceneData {
     std::optional<Vec3> gravity;
     Vec3 lookAt;            // only used when there is no player
     double fallLimit = -30; // players below this start again
+    std::optional<LandscapeData> landscape;
     std::vector<ObjectData> objects;
 };
 

@@ -49,6 +49,15 @@ struct PhysicsRules {
     Vec3 gravity{0, -25, 0};
 };
 
+// Solid ground that is not made of objects, such as a world of blocks.
+class Terrain {
+public:
+    using Visit = std::function<void(const Vec3& middle, const Vec3& size)>;
+    virtual ~Terrain() = default;
+    // Calls visit for every solid box that may reach into the space from low to high.
+    virtual void boxes(const Vec3& low, const Vec3& high, const Visit& visit) const = 0;
+};
+
 // The "physics" contract. Objects pass through each other until they are given a body.
 class Physics {
 public:
@@ -62,6 +71,8 @@ public:
     [[nodiscard]] virtual bool onGround(const std::string& scene, ObjectId object) const = 0;
 
     virtual void setGravity(const std::string& scene, Vec3 gravity) = 0;
+    // Moving bodies land on it and bump into it. Null takes it away.
+    virtual void setTerrain(const std::string& scene, std::shared_ptr<const Terrain> terrain) = 0;
     virtual void setPaused(const std::string& scene, bool paused) = 0;
 
     // Mods add rules for their own environments here. An environment names the rules it wants.

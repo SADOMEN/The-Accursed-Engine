@@ -1,0 +1,32 @@
+# Two worlds that go on forever: one made of blocks and one made of tiles.
+# Walk with the arrow keys or WASD, and jump with Space.
+# The left mouse button digs, the right one builds, and 1 to 4 choose the block.
+
+title = Block Worlds
+start = blocks
+
+# Every block is 1 x 1 x 1 meters, and every tile is 1 x 1 meters.
+# A block without a model is one plain color.
+
+[block grass]
+model = block/grass
+
+[block dirt]
+color = #7A5236
+
+[block stone]
+color = #7D818C
+
+[block planks]
+color = #C08A4E
+
+[template player]
+model = player/explorer
+controls = player
+speed = 6
+jump = 9.5
+
+[template door]
+color = purple
+size = 1, 2, 1
+on ground = yes

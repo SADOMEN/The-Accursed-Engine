@@ -12,7 +12,7 @@ Run `accursed_editor.exe` and choose a game's `game.txt`. Models are saved in th
 2. Under **Start from**, double-click a base model. The number at the end of its name is how many parts it has. `Block_Base_Model_6` has a head, a torso, two arms and two legs.
 3. Change it, type a name at the top right and press **Save**.
 
-One unit is as long as one block. The front of a model faces you in the **Front** view.
+One unit is one meter, which is one block or tile. The full block is 1 x 1 x 1 meters, the full tile is 1 x 1 meters, and every base player is 2 meters tall. The front of a model faces you in the **Front** view.
 
 ## Tools
 
@@ -94,5 +94,5 @@ The object's size comes from the model unless you set `size`. That changes only 
 
 - **Skins:** a separate layer for drawing on the sides of each part. For now, each part has one color.
 - **Structures:** buildings made from your blocks and tiles, placed into worlds as they are generated.
-- **Landscapes:** making 3D block worlds and 2D tile worlds.
+- **Landscapes:** a mode for shaping the [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles) here instead of in a text file.
 - **Animation:** parts do not move on their own.

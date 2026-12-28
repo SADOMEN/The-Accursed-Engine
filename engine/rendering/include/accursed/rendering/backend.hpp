@@ -15,11 +15,6 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// Each part is from 0 to 1.
-struct Color {
-    float red = 1, green = 1, blue = 1;
-};
-
 // Row by row. Multiplies a column of x, y, z, 1.
 using Matrix = std::array<float, 16>;
 

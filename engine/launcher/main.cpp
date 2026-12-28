@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "accursed/blocks/blocks.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/platform/platform.hpp"
@@ -39,6 +40,7 @@ void run(const std::filesystem::path& folder, bool onlyCheck) {
     kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
     kernel.add(makePhysics());
     kernel.add(makeRendering());
+    kernel.add(makeBlocks());
     kernel.add(makeProject(folder));
     for (const auto& [contract, module] : game.modules) kernel.choose(contract, module);
     kernel.start();

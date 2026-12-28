@@ -1,0 +1,21 @@
+# A 2D world of tiles. The purple door goes to the 3D world.
+
+environment = 2D
+background = #8FC1E8
+
+[landscape]
+seed = 3
+hills = 8
+hill width = 50
+depth = 60
+surface = grass
+under = dirt
+deep = stone
+
+[object door]
+template = door
+position = -5, 0
+when touched = go to blocks
+
+[object player]
+template = player

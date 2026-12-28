@@ -4,6 +4,7 @@
 #include "accursed/project/project.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 #include <utility>
@@ -18,6 +19,7 @@ namespace accursed {
 namespace {
 
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
+constexpr double buildReach = 6;             // meters from the player to a block they can change
 
 struct Player {
     ObjectId id = 0;
@@ -39,7 +41,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 1}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 3}}, {"blocks", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -47,7 +49,10 @@ public:
         world_ = &kernel.get<World>();
         physics_ = &kernel.get<Physics>();
         rendering_ = &kernel.get<Rendering>();
+        blocks_ = &kernel.get<Blocks>();
+        buttons_ = kernel.messages().subscribe<MouseButtonChanged>([this](const MouseButtonChanged& change) { build(change); });
         keys_ = kernel.messages().subscribe<KeyChanged>([this](const KeyChanged& change) {
+            if (change.down) chooseBlock(change.key);
             if (change.down) held_.insert(change.key);
             else held_.erase(change.key);
         });
@@ -74,6 +79,7 @@ public:
     void stop() noexcept override {
         keys_.reset();
         touches_.reset();
+        buttons_.reset();
         held_.clear();
         running_ = {};
         current_.clear();
@@ -122,12 +128,21 @@ private:
         }
 
         Scene& scene = *world_->findScene(name);
+        const Landscape* landscape = nullptr;
+        if (data.landscape) {
+            try {
+                blocks_->addWorld(name, data.landscape->kinds, data.landscape->settings, data.landscape->view);
+                landscape = &blocks_->find(name)->landscape();
+            } catch (const std::exception& error) {
+                throw ProjectError(data.landscape->file, data.landscape->line, error.what());
+            }
+        }
         Behaviours made;
         const auto& style = scene.environment().style;
         for (const auto& given : data.objects) {
             const ObjectData object = fitted(given, style && style->thirdDirection == "height");
             try {
-                for (const auto& place : placesOf(object)) add(scene, object, place, made);
+                for (const auto& place : placesOf(object, landscape)) add(scene, object, place, made);
             } catch (const std::exception& error) {
                 throw ProjectError(object.file, object.line, error.what());
             }
@@ -153,8 +168,63 @@ private:
         if (data.camera.empty()) rendering_->show(name);
         else rendering_->show(name, data.camera);
         rendering_->setBackground(data.background);
-        rendering_->lookAt(data.lookAt);
+        look(data.lookAt);
+        if (!running_.players.empty()) look(running_.players.front().start.position);
         showTitle();
+    }
+
+    void look(const Vec3& focus) {
+        rendering_->lookAt(focus);
+        if (blocks_->find(current_)) blocks_->lookAt(current_, focus);
+    }
+
+    // The number keys choose what to build with.
+    void chooseBlock(const std::string& key) {
+        if (current_.empty()) return;
+        const auto& landscape = game_.scenes.at(current_).landscape;
+        if (!landscape || !landscape->build || key.size() != 1 || key[0] < '1' || key[0] > '9') return;
+        const std::size_t number = static_cast<std::size_t>(key[0] - '0');
+        if (number > landscape->kinds->count()) return;
+        chosen_ = static_cast<BlockId>(number);
+        platform_->setTitle(game_.title + " - building with " + landscape->kinds->kind(chosen_).name);
+    }
+
+    // The left button digs, and the right button builds.
+    void build(const MouseButtonChanged& change) {
+        const bool digging = change.button == MouseButton::left;
+        if (!change.down || (!digging && change.button != MouseButton::right) || current_.empty()) return;
+        const BlockGrid* grid = blocks_->find(current_);
+        const Scene& scene = *world_->findScene(current_);
+        if (!grid || !game_.scenes.at(current_).landscape->build || running_.players.empty() || !scene.has(running_.players.front().id)) return;
+
+        const Sight sight = rendering_->sightAt(change.x + 0.5, change.y + 0.5);
+        BlockPlace place;
+        if (grid->flat()) {
+            place = blockAt({sight.from.x, sight.from.y, 0});
+            const auto filled = [&](int x, int y) { return grid->at({place.x + x, place.y + y, 0}) != air; };
+            if (filled(0, 0) != digging) return;
+            if (!digging && !filled(1, 0) && !filled(-1, 0) && !filled(0, 1) && !filled(0, -1)) return; // nothing to attach it to
+        } else {
+            const auto hit = firstBlock(*grid, sight.from, sight.direction, 100);
+            if (!hit || hit->block == hit->before) return;
+            place = digging ? hit->block : hit->before;
+        }
+        const Vec3 middle{static_cast<double>(place.x), place.y + 0.5, static_cast<double>(place.z)};
+        const Vec3 player = scene.placement(running_.players.front().id).position;
+        if (std::hypot(middle.x - player.x, middle.y - player.y, middle.z - player.z) > buildReach) return;
+        if (digging) {
+            // The very bottom stays, so nobody can fall out of the world.
+            if (place.y > grid->landscape().lowest()) blocks_->setBlock(current_, place, air);
+            return;
+        }
+        const BlockId block = chosen_ <= grid->kinds().count() ? chosen_ : BlockId{1};
+        for (const auto& other : running_.players) {
+            if (!scene.has(other.id) || !grid->kinds().kind(block).solid) continue;
+            const Vec3 at = scene.placement(other.id).position, size = physics_->body(current_, other.id).size;
+            if (std::abs(at.x - middle.x) < (size.x + 1) / 2 && std::abs(at.y - middle.y) < (size.y + 1) / 2 &&
+                (grid->flat() || std::abs(at.z - middle.z) < (size.z + 1) / 2)) return; // someone is standing there
+        }
+        blocks_->setBlock(current_, place, block);
     }
 
     void reloadIfSaved() {
@@ -229,7 +299,7 @@ private:
             physics_->setVelocity(current_, player.id, velocity);
         }
         if (!running_.players.empty() && scene.has(running_.players.front().id)) {
-            rendering_->lookAt(scene.placement(running_.players.front().id).position);
+            look(scene.placement(running_.players.front().id).position);
         }
     }
 
@@ -245,7 +315,9 @@ private:
     World* world_ = nullptr;
     Physics* physics_ = nullptr;
     Rendering* rendering_ = nullptr;
-    Subscription keys_, touches_;
+    Blocks* blocks_ = nullptr;
+    BlockId chosen_ = 1;
+    Subscription keys_, touches_, buttons_;
 };
 
 } // namespace

@@ -35,6 +35,7 @@ cbuffer BoxData : register(b0) {
 struct Corner {
     float4 position : SV_Position;
     float3 normal : NORMAL;
+    float3 tint : COLOR;
 };
 
 static const float3 sides[6] = {
@@ -51,21 +52,23 @@ Corner vertexMain(uint id : SV_VertexID) {
     Corner result;
     result.position = mul(toScreen, float4(position, 1));
     result.normal = mul((float3x3)turn, side);
+    result.tint = 1;
     return result;
 }
 
 // The same, for a shape that was loaded.
-Corner meshMain(float3 position : POSITION, float3 normal : NORMAL) {
+Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR) {
     Corner result;
     result.position = mul(toScreen, float4(position, 1));
     result.normal = mul((float3x3)turn, normal);
+    result.tint = tint;
     return result;
 }
 
 float4 pixelMain(Corner corner) : SV_Target {
     float size = length(corner.normal); // zero for something that wants no light
     float brightness = size > 0 ? 0.4 + 0.6 * saturate(dot(corner.normal / size, light.xyz)) : 1;
-    return float4(color.rgb * lerp(1, brightness, light.w), 1);
+    return float4(color.rgb * corner.tint * lerp(1, brightness, light.w), 1);
 }
 )";
 
@@ -129,8 +132,9 @@ public:
               "loading the shape shader");
         const D3D11_INPUT_ELEMENT_DESC inputs[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
-            {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}};
-        check(device_->CreateInputLayout(inputs, 2, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
+            {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+        check(device_->CreateInputLayout(inputs, 3, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
               "describing shapes");
 
         const CD3D11_BUFFER_DESC data(sizeof(BoxData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC,
@@ -199,7 +203,7 @@ public:
     }
 
 private:
-    using MeshCorner = std::array<float, 6>; // position and normal
+    using MeshCorner = std::array<float, 9>; // position, normal and color
     struct Loaded {
         std::weak_ptr<const Mesh> mesh;
         ComPtr<ID3D11Buffer> buffer;
@@ -211,12 +215,15 @@ private:
         const auto found = loaded_.find(mesh.get());
         if (found != loaded_.end()) return found->second;
         std::vector<MeshCorner> corners;
-        for (const auto& face : mesh->faces) {
+        for (std::size_t f = 0; f < mesh->faces.size(); ++f) {
+            const auto& face = mesh->faces[f];
+            const Color tint = mesh->faceColors.empty() ? Color{} : mesh->faceColors.at(f);
             const Vec3 normal = faceNormal(*mesh, face);
             const auto add = [&](std::size_t i) {
                 const Vec3& p = mesh->points.at(face[i]);
                 corners.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z),
-                                   static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z)});
+                                   static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z),
+                                   tint.red, tint.green, tint.blue});
             };
             for (std::size_t i = 2; i < face.size(); ++i) {
                 add(0);

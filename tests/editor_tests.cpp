@@ -110,6 +110,10 @@ int main(int count, char** arguments) {
         const Model six = base("player/Block_Base_Model_6");
         CHECK(six.parts.at(0).name == "head" && six.parts.at(1).name == "torso");
         CHECK(close(boundsOf(six).size(), {1, 2, 0.5}));
+        // One unit is one meter. Players are 2 meters tall, blocks are 1 x 1 x 1 and tiles are 1 x 1.
+        for (const auto& name : modelNames(root / "base-models/player")) CHECK(close(boundsOf(base("player/" + name)).size().y, 2));
+        CHECK(close(boundsOf(base("block/Block_Base_Cube_1")).size(), {1, 1, 1}));
+        CHECK(close(boundsOf(base("tile/Tile_Base_Full_1")).size(), {1, 1, 1}));
     });
 
     test("a model is the same after saving and opening", [] {
@@ -446,6 +450,10 @@ int main(int count, char** arguments) {
         for (const auto& [name, scene] : game.scenes) {
             e.view->showIn(scene);
             CHECK(e.drawn() > alone + 1000);
+        }
+        for (const auto& [name, scene] : loadGame(root / "games/block-worlds").scenes) {
+            e.view->showIn(scene);
+            CHECK(e.drawn() > 20000);
         }
         e.view->showAlone();
         CHECK(e.drawn() == alone);

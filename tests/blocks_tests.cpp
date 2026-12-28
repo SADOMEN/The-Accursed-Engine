@@ -1,0 +1,245 @@
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "accursed/blocks/blocks.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/physics/physics.hpp"
+#include "accursed/platform/platform.hpp"
+#include "accursed/project/project.hpp"
+#include "accursed/world/world_module.hpp"
+#include "check.hpp"
+
+using namespace accursed;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path root;
+
+std::shared_ptr<BlockKinds> threeKinds() {
+    auto kinds = std::make_shared<BlockKinds>();
+    kinds->add(plainBlock("grass", {0, 1, 0}));
+    kinds->add(plainBlock("dirt", {1, 0, 0}));
+    BlockKind slab = plainBlock("slab", {0, 0, 1});
+    slab.parts[0].position.y = 0.25;
+    slab.parts[0].size.y = 0.5;
+    kinds->add(slab);
+    return kinds;
+}
+
+LandscapeSettings shaped(const std::string& shape, int ground = 0) {
+    LandscapeSettings settings;
+    settings.shape = shape;
+    settings.ground = ground;
+    return settings;
+}
+
+struct Playing {
+    Kernel kernel;
+    explicit Playing(const std::string& scene) {
+        kernel.add(makeWindowsPlatform({.width = 480, .height = 360, .visible = false}));
+        kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
+        kernel.add(makePhysics());
+        kernel.add(makeRendering());
+        kernel.add(makeBlocks());
+        kernel.add(makeProject(root / "games/block-worlds"));
+        kernel.start();
+        kernel.get<Project>().goTo(scene);
+        run(0.5);
+    }
+    void run(double seconds) {
+        for (int i = 0; i < static_cast<int>(std::lround(seconds * 60)); ++i) kernel.update(1.0 / 60);
+    }
+    std::string sceneName() { return kernel.get<Project>().currentScene(); }
+    const BlockGrid& grid() { return *kernel.get<Blocks>().find(sceneName()); }
+    ObjectId player() { // the only moving body
+        Scene& scene = *kernel.get<World>().findScene(sceneName());
+        for (const auto id : scene.nearby({}, 1e6)) {
+            try {
+                if (kernel.get<Physics>().body(sceneName(), id).kind == BodyKind::moving) return id;
+            } catch (const PhysicsError&) {
+            }
+        }
+        throw std::runtime_error("no player");
+    }
+    Vec3 at() { return kernel.get<World>().findScene(sceneName())->placement(player()).position; }
+    // Clicks on a place in the world, by trying every tenth pixel for the block wanted.
+    bool click(MouseButton button, const BlockPlace& wanted, bool before) {
+        for (int y = 5; y < 360; y += 10) {
+            for (int x = 5; x < 480; x += 10) {
+                const Sight sight = kernel.get<Rendering>().sightAt(x + 0.5, y + 0.5);
+                BlockPlace place;
+                if (grid().flat()) {
+                    place = blockAt({sight.from.x, sight.from.y, 0});
+                } else {
+                    const auto hit = firstBlock(grid(), sight.from, sight.direction, 100);
+                    if (!hit) continue;
+                    place = before ? hit->before : hit->block;
+                }
+                if (place != wanted) continue;
+                kernel.messages().publish(MouseButtonChanged{button, true, x, y});
+                kernel.messages().publish(MouseButtonChanged{button, false, x, y});
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+int main(int count, char** arguments) {
+    if (count != 2) return 2;
+    root = arguments[1];
+
+    test("landscapes are the same every time, and stay in their limits", [] {
+        for (const bool flat : {false, true}) {
+            LandscapeSettings settings;
+            settings.seed = 5;
+            settings.hills = 7;
+            settings.width = 30;
+            settings.depth = 20;
+            settings.flat = flat;
+            settings.under = 2;
+            settings.deep = 3;
+            const auto land = makeLandscape(settings);
+            BlockGrid grid(threeKinds(), land, flat);
+            int low = 100, high = -100, caves = 0;
+            for (int x = -200; x < 200; ++x) {
+                const int top = land->surface(x, 0);
+                low = std::min(low, top);
+                high = std::max(high, top);
+                CHECK(std::abs(top - land->surface(x + 1, 0)) <= 2);
+                CHECK(grid.at({x, top - 1, 0}) == 1 && grid.at({x, top - 2, 0}) == 2 && grid.at({x, top, 0}) == air);
+                CHECK(grid.at({x, land->lowest(), 0}) == 3 && grid.at({x, land->lowest() - 1, 0}) == air);
+                for (int y = land->lowest(); y < top; ++y) caves += grid.at({x, y, 0}) == air;
+            }
+            CHECK(low >= -7 && high <= 7 && high - low >= 5);
+            CHECK(caves > 100 && caves < 400 * 20 / 2);
+            // Forgetting and making it again gives the same world, and changes stay.
+            const BlockId before = grid.at({3, -5, 0});
+            grid.set({40, 50, 0}, 2);
+            grid.forget({1000, 0, 0}, 1);
+            CHECK(grid.chunksKept() == 1 && grid.at({3, -5, 0}) == before && grid.at({40, 50, 0}) == 2 && grid.highest() == 51);
+        }
+        CHECK(makeLandscape(shaped("level", 4))->surface(123, -45) == 4);
+        CHECK(!makeLandscape(shaped("cheese")));
+    });
+
+    test("only sides that can be seen are drawn", [] {
+        LandscapeSettings settings = shaped("level");
+        settings.depth = 16;
+        settings.caves = false;
+        const auto level = makeLandscape(settings);
+        BlockGrid grid(threeKinds(), level, false);
+        CHECK(grid.chunkMesh({0, -1, 0}, false)->faces.size() == 2 * 16 * 16); // the top and the bottom
+        CHECK(!grid.chunkMesh({0, 0, 0}, false));
+        grid.set({5, 0, 5}, 1);
+        CHECK(grid.chunkMesh({0, 0, 0}, false)->faces.size() == 5);
+        CHECK(grid.chunkMesh({0, -1, 0}, false)->faces.size() == 2 * 16 * 16 - 1);
+        grid.set({5, 0, 5}, 3); // a slab hides what is under it, but nothing beside it
+        grid.set({6, 0, 5}, 1);
+        CHECK(grid.chunkMesh({0, 0, 0}, false)->faces.size() == 1 + 3 + 5 + 0);
+        // Across the edge between two chunks.
+        grid.set({15, 0, 0}, 1);
+        grid.set({16, 0, 0}, 1);
+        CHECK(grid.chunkMesh({1, 0, 0}, false)->faces.size() == 4);
+        BlockGrid tiles(threeKinds(), level, true);
+        CHECK(tiles.chunkMesh({-3, -1, 0}, true)->faces.size() == 16 * 16);
+        for (const auto& p : tiles.chunkMesh({-3, -1, 0}, true)->points) CHECK(std::abs(p.x) <= 0.5 && std::abs(p.y) <= 0.5);
+    });
+
+    test("a line finds the first block, from any direction", [] {
+        BlockGrid grid(threeKinds(), makeLandscape(shaped("level")), false);
+        const auto down = firstBlock(grid, {0.3, 9.5, -0.7}, {0, -1, 0}, 50);
+        CHECK(down && (down->block == BlockPlace{0, -1, -1}) && (down->before == BlockPlace{0, 0, -1}));
+        CHECK(!firstBlock(grid, {0, 5, 0}, {0, 1, 0}, 50) && !firstBlock(grid, {0, 5, 0}, {0, -1, 0}, 4));
+        grid.set({-4, 2, 0}, 1);
+        const auto side = firstBlock(grid, {0, 2.5, 0}, {-1, 0, 0}, 50);
+        CHECK(side && (side->block == BlockPlace{-4, 2, 0}) && (side->before == BlockPlace{-3, 2, 0}));
+    });
+
+    test("bodies stand on blocks, slabs and each other's ground", [] {
+        Kernel kernel;
+        kernel.add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+        kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
+        kernel.add(makePhysics());
+        kernel.add(makeRendering());
+        kernel.add(makeBlocks());
+        kernel.start();
+        auto& physics = kernel.get<Physics>();
+        for (const std::string environment : {"2D", "3D"}) {
+            Scene& scene = kernel.get<World>().createScene(environment, {.environment = environment});
+            auto& blocks = kernel.get<Blocks>();
+            blocks.addWorld(environment, threeKinds(), shaped("level", 3), 32);
+            blocks.setBlock(environment, {4, 3, 0}, 3);
+            blocks.setBlock(environment, {8, 3, 0}, 1);
+            blocks.setBlock(environment, {8, 4, 0}, 1);
+            const ObjectId a = scene.add({{0, 20, 0}, {}}), b = scene.add({{4, 9, 0}, {}});
+            for (const ObjectId id : {a, b}) physics.setBody(environment, id, {.kind = BodyKind::moving, .size = {0.8, 2, 0.8}});
+            for (int i = 0; i < 180; ++i) kernel.update(1.0 / 60);
+            CHECK(std::abs(scene.placement(a).position.y - 4) < 1e-3 && physics.onGround(environment, a));
+            CHECK(std::abs(scene.placement(b).position.y - 4.5) < 1e-3);
+            // A wall stops it, and walking over many blocks never gets stuck.
+            physics.removeBody(environment, b);
+            blocks.setBlock(environment, {4, 3, 0}, air);
+            for (int i = 0; i < 180; ++i) {
+                physics.setVelocity(environment, a, {6, physics.body(environment, a).velocity.y, 0});
+                kernel.update(1.0 / 60);
+            }
+            CHECK(std::abs(scene.placement(a).position.x - 7.1) < 1e-3);
+            blocks.setBlock(environment, {7, 2, 0}, air);
+            blocks.setBlock(environment, {7, 1, 0}, air);
+            scene.place(a, {{7, 4, 0}, {}});
+            for (int i = 0; i < 60; ++i) kernel.update(1.0 / 60);
+            CHECK(std::abs(scene.placement(a).position.y - 2) < 1e-3);
+        }
+        kernel.get<World>().createScene("side", {.environment = "2.5D"});
+        CHECK_FAILS(kernel.get<Blocks>().addWorld("side", threeKinds(), {}, 32), "not yet in 2.5D");
+        CHECK_FAILS(kernel.get<Blocks>().addWorld("3D", threeKinds(), shaped("cheese"), 32), "no landscape shape named 'cheese'");
+        CHECK_FAILS(kernel.get<Blocks>().setBlock("3D", {}, 9), "no block number 9");
+    });
+
+    test("the sample worlds can be walked, dug and built in", [] {
+        for (const std::string scene : {"blocks", "tiles"}) {
+            Playing game(scene);
+            CHECK(game.sceneName() == scene);
+            const Vec3 start = game.at();
+            // Players begin at 0, 0 and are 2 meters tall, so the middle is 1 meter above the ground.
+            CHECK(std::abs(start.y - 1 - game.grid().landscape().surface(0, 0)) < 1e-3);
+            // Most of the picture is not sky.
+            const Image image = game.kernel.get<Rendering>().capture();
+            int ground = 0;
+            for (std::size_t i = 0; i < image.pixels.size(); i += 4) ground += image.pixels[i + 2] < 180;
+            CHECK(ground > image.width * image.height / 4);
+
+            const BlockPlace under = blockAt({start.x, start.y - 1.5, 0});
+            const BlockPlace beside{under.x - 2, game.grid().landscape().surface(under.x - 2, 0) - 1, 0};
+            CHECK(game.click(MouseButton::left, beside, false));
+            CHECK(game.grid().at(beside) == air);
+            game.run(0.1);
+            game.kernel.messages().publish(KeyChanged{"4", true});
+            CHECK(game.click(MouseButton::right, beside, true));
+            CHECK(game.grid().at(beside) == 4);
+            // Not where the player stands, and not from far away.
+            const BlockPlace body = blockAt({start.x, start.y - 0.5, 0});
+            (void)game.click(MouseButton::right, body, true);
+            CHECK(game.grid().at(body) == air);
+
+            // Walking a long way makes new land and forgets the old.
+            const std::size_t objects = game.kernel.get<World>().findScene(scene)->objectCount();
+            game.kernel.messages().publish(KeyChanged{"right", true});
+            for (int i = 0; i < 40; ++i) {
+                game.kernel.messages().publish(KeyChanged{"space", i % 2 == 0});
+                game.run(0.5);
+            }
+            CHECK(game.at().x > start.x + 60);
+            CHECK(game.at().y > game.grid().landscape().lowest());
+            CHECK(game.kernel.get<World>().findScene(scene)->objectCount() < objects * 2 + 50);
+        }
+    });
+
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,13 @@
+# A model. Edit it with the model editor, or by hand.
+
+base = Block_Base_Grass_2
+
+[part dirt]
+position = 0, 0.40625, 0
+size = 1, 0.8125, 1
+color = #7A5236
+
+[part grass]
+position = 0, 0.90625, 0
+size = 1, 0.1875, 1
+color = #5DA548
