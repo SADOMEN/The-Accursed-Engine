@@ -39,6 +39,24 @@ One unit is one meter, which is one block or tile. The full block is 1 x 1 x 1 m
 - Drag the background, or use the middle or right mouse button, to turn the view. Hold Shift to slide it instead. The wheel zooms.
 - **Grid** shows the floor. One square is one block. Red is left and right, blue is front and back, and green is up and down.
 
+## The right-click menu
+
+Right-click the picture for a menu, as in Blender. It selects what you clicked, unless that was already selected, and shows what you can do with it. The key that does the same is next to each line.
+
+![The menu of a part](images/right-click-menu.png)
+
+- **On a part:** edit its shape, paint its skin, move, rotate, scale, duplicate, mirror, rename, delete and more.
+- **While editing a shape:** the tools for the selected points, edges or faces.
+- **In the skin layer:** pick the color or fill right where you clicked, or insert a grid on that face.
+- **With nothing selected:** add a shape or change the view.
+- **On the lists:** the names under **Parts** have the same menu. Those under **Saved models** can be opened, shown next to the open model, or found on your computer.
+
+Holding the right button and dragging still turns the view. The menu key on the keyboard opens the menu too.
+
+## Dark mode
+
+Press **Settings** above the picture and choose **Dark mode**. The editor remembers it for next time. If you chose a color for title bars in Windows, the title bar keeps that color.
+
 ## Keys, as in Blender
 
 Press a key, move the mouse, then click to finish. A right click or Esc puts everything back.
@@ -58,6 +76,7 @@ Press a key, move the mouse, then click to finish. A right click or Esc puts eve
 | . and Home | Look at what is selected, or at everything |
 | Ctrl+S, Ctrl+Z, Ctrl+Y | Save, undo, redo |
 | Ctrl+D, Ctrl+M | Copy next to it, mirror |
+| F2 | Rename the part |
 
 ## Editing a shape
 
@@ -153,6 +172,8 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grids = 0, 64, 8, 24` is 8 pixels wide and 24 high. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
+- **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.
+- **Colors of dark mode:** change `darkColors` in [theme.cpp](../engine/editor/app/theme.cpp).
 
 ## Not built yet
 

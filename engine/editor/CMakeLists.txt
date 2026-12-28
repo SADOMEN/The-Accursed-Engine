@@ -2,8 +2,8 @@ add_library(accursed_editor_parts STATIC src/grid_tools.cpp src/mesh_tools.cpp s
 target_include_directories(accursed_editor_parts PUBLIC include)
 target_link_libraries(accursed_editor_parts PUBLIC accursed_project)
 
-add_executable(accursed_editor WIN32 app/main.cpp)
-target_link_libraries(accursed_editor PRIVATE accursed_editor_parts comctl32 comdlg32)
+add_executable(accursed_editor WIN32 app/main.cpp app/theme.cpp)
+target_link_libraries(accursed_editor PRIVATE accursed_editor_parts comctl32 comdlg32 dwmapi uxtheme)
 target_compile_definitions(accursed_editor PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 
 # The editor looks for its base models, and the program that plays games, next to itself.

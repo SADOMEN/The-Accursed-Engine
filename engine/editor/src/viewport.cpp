@@ -992,6 +992,24 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
 
 // ---- The mouse ----
 
+bool Viewport::selectAt(int x, int y) {
+    bool found = false;
+    if (editing_) {
+        found = pickElement(x, y, false);
+    } else if (const auto hit = hitBy(rayAt(x + 0.5, y + 0.5))) {
+        found = true;
+        if (skinning_ || !editor_.isSelected(hit->part)) editor_.select(hit->part);
+        if (skinning_) {
+            const auto* use = gridOn(editor_.model().parts.at(hit->part), hit->face);
+            activeGridPart_ = hit->part;
+            activeGrid_ = use ? use->grid : -1;
+        }
+    }
+    refresh();
+    tell();
+    return found;
+}
+
 int Viewport::handleUnder(int x, int y) const {
     if (!anythingSelected() || (tool_ != Tool::move && tool_ != Tool::rotate)) return -1;
     const Vec3 middle = pivot();
@@ -1061,10 +1079,15 @@ void Viewport::press(const MouseButtonChanged& button) {
             tell();
         }
         if (button.button == lookButton_) looking_ = Looking::no;
+        if (button.button == MouseButton::right && std::exchange(rightClick_, std::nullopt)) {
+            selectAt(button.x, button.y);
+            if (onMenu) onMenu(button.x, button.y);
+        }
         return;
     }
     if (button.button != MouseButton::left) {
-        if (stretch_) return;
+        if (stretch_ || stroking_) return;
+        if (button.button == MouseButton::right) rightClick_ = {button.x, button.y};
         looking_ = button.shift ? Looking::sliding : Looking::turning;
         lookButton_ = button.button;
         return;
@@ -1166,6 +1189,10 @@ void Viewport::moved(int x, int y) {
         return;
     }
     if (looking_ == Looking::no) return;
+    if (rightClick_) {
+        if (std::hypot(x - rightClick_->first, y - rightClick_->second) < dragStart) return;
+        rightClick_.reset();
+    }
     if (looking_ == Looking::sliding) {
         const CameraView view = viewFrom(*orbit_);
         const double scale = unitsPerPixel(orbit_->focus);

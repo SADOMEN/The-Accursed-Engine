@@ -45,6 +45,9 @@ public:
     Color paint{0.86f, 0.25f, 0.25f};
     // Called after the mouse or a key selects or changes something.
     std::function<void()> onChange;
+    // Called after a right click that did not turn the view, for a menu there. What
+    // was under the mouse is selected by then, unless it already was.
+    std::function<void(int x, int y)> onMenu;
 
     [[nodiscard]] Tool tool() const { return tool_; }
     void setTool(Tool tool);
@@ -72,12 +75,16 @@ public:
     void selectNone();
     void subdivideSelected();
     void removeSelected();
+    // Selects what is at a place in the picture. False when nothing is there, and then the selection stays.
+    bool selectAt(int x, int y);
 
     // The skin layer, where the mouse paints instead of moving things. See skin_layer.cpp.
     void paintSkins(bool on);
     [[nodiscard]] bool paintingSkins() const { return skinning_; }
     SkinTool skinTool = SkinTool::brush;
     void chooseSkinTool(SkinTool tool);
+    // Uses fill, pick or grid once at a place in the picture, and keeps the chosen tool.
+    void useSkinTool(SkinTool tool, int x, int y, bool everyFace = false);
     Brush brush;
     bool bothSides = false; // paints the other side of the model as well, left to right
     bool tiles = false;     // new skins start with the pixels of a tile
@@ -244,6 +251,7 @@ private:
     std::optional<Stretch> stretch_;
     enum class Looking { no, turning, sliding } looking_ = Looking::no;
     MouseButton lookButton_ = MouseButton::left;
+    std::optional<std::pair<int, int>> rightClick_; // where it began, until it turns out to be a drag
     bool skinning_ = false, guides_ = true;
     bool stroking_ = false;
     std::map<std::pair<std::size_t, bool>, Stroke> strokes_; // by part, and whether on its grids

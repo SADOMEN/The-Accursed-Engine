@@ -415,6 +415,14 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
     return true;
 }
 
+void Viewport::useSkinTool(SkinTool tool, int x, int y, bool everyFace) {
+    if (!skinning_ || stroking_ || (tool != SkinTool::fill && tool != SkinTool::pick && tool != SkinTool::grid)) return;
+    if (!hitBy(rayAt(x + 0.5, y + 0.5))) return;
+    const SkinTool before = std::exchange(skinTool, tool);
+    pressSkin({MouseButton::left, true, x, y, everyFace});
+    chooseSkinTool(tool == SkinTool::pick ? SkinTool::brush : before); // a picked color is for painting
+}
+
 void Viewport::fillAt(const Spot& spot) {
     Model model = editor_.model();
     ModelPart& part = model.parts.at(spot.part);

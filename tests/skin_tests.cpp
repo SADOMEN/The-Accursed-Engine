@@ -576,6 +576,57 @@ int main(int count, char** arguments) {
         CHECK(e.editor.model().parts.empty() && !e.editor.changed());
     });
 
+    test("a right click opens a menu, and a right drag turns the view", [] {
+        ModelPart other = cube();
+        other.position.x = 2;
+        Editing e({"", {cube(), other}});
+        int menus = 0;
+        e.view->onMenu = [&](int, int) { ++menus; };
+        const auto right = [&](Vec3 from, Vec3 to) {
+            const auto x = [](Vec3 v) { return static_cast<int>(v.x); };
+            const auto y = [](Vec3 v) { return static_cast<int>(v.y); };
+            e.kernel.messages().publish(MouseButtonChanged{MouseButton::right, true, x(from), y(from)});
+            e.kernel.messages().publish(MouseMoved{x(to), y(to)});
+            e.kernel.messages().publish(MouseButtonChanged{MouseButton::right, false, x(to), y(to)});
+        };
+        const Vec3 one = e.view->onScreen({0, 0.5, -0.5}), two = e.view->onScreen({2, 0.5, -0.5}), nothing{3, 3, 0};
+        // It selects what is under it, keeps a selection that is under it, and keeps everything on empty space.
+        right(two, two);
+        CHECK(menus == 1 && e.editor.selected() == 1 && e.view->orbit().across == 0);
+        e.view->selectAll();
+        right(one, one);
+        CHECK(menus == 2 && e.editor.selection().size() == 2);
+        right(nothing, nothing);
+        CHECK(menus == 3 && e.editor.selection().size() == 2);
+        // Turning the view does not open it, and neither does cancelling a move.
+        right(one, {one.x + 40, one.y, 0});
+        CHECK(menus == 3 && e.view->orbit().across != 0);
+        e.view->turnTo(0, 0);
+        CHECK(e.view->key("g", false, false, false));
+        right(one, one);
+        CHECK(menus == 3 && !e.view->busy() && !e.editor.changed());
+        // On a shape it selects the face.
+        e.editor.select(0);
+        e.view->editShape(true);
+        e.view->selectNone();
+        right(one, one);
+        CHECK(menus == 4 && e.view->elementsSelected() == 1);
+        e.view->editShape(false);
+        // On a skin, the menu can fill and pick right there. The brush stays chosen.
+        e.view->paintSkins(true);
+        right(two, two);
+        CHECK(menus == 5 && e.editor.selected() == 1 && !e.editor.changed());
+        e.view->paint = red;
+        e.view->useSkinTool(SkinTool::fill, static_cast<int>(two.x), static_cast<int>(two.y));
+        CHECK(e.view->skinTool == SkinTool::brush && e.editor.changed());
+        CHECK(alike(colorSeen(e.editor.model().parts[1], {2, 0.5, -0.5}, {0, 0, -1}), red));
+        e.view->paint = blue;
+        e.view->useSkinTool(SkinTool::pick, static_cast<int>(two.x), static_cast<int>(two.y));
+        CHECK(alike(e.view->paint, red) && e.view->skinTool == SkinTool::brush);
+        e.view->useSkinTool(SkinTool::fill, 3, 3); // nothing there
+        CHECK(!e.view->painting());
+    });
+
     test("worlds of blocks share one picture for all skins", [] {
         BlockKinds kinds;
         const auto block = [](const std::string& name, int detail) { return BlockKind{name, lookOf({"", {marked(detail)}}, {}).parts}; };

@@ -33,6 +33,7 @@
 
 #include "accursed/editor/viewport.hpp"
 #include "accursed/physics/physics.hpp"
+#include "theme.hpp"
 
 // Modern-looking buttons and lists.
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -60,7 +61,11 @@ enum Id : int {
     idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridFaces, idGridWidth, idGridHeight,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
-    idMoreColors = 600
+    idMoreColors = 600,
+    // Only in menus, or on keys.
+    idMenuMove = 700, idMenuRotate, idMenuScale, idMenuDuplicate, idMenuAll, idMenuNone, idMenuBox, idMenuFrame, idMenuFrameAll, idPerspective,
+    idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark,
+    idMenuAdd = 750 // one for each shape
 };
 
 constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
@@ -124,27 +129,38 @@ fs::path programFolder() {
     return fs::path(file.data()).parent_path();
 }
 
-// Which game was open last, in a small file next to the program.
-fs::path settingsFile() { return programFolder() / "editor-settings.txt"; }
-
 bool isGame(const fs::path& folder) {
     std::error_code problem;
     return !folder.empty() && fs::exists(folder / "game.txt", problem);
 }
 
-fs::path lastGame() {
-    std::ifstream file(settingsFile());
-    const std::string start = "game = ";
-    for (std::string line; std::getline(file, line);) {
-        if (line.starts_with(start) && isGame(toPath(line.substr(start.size())))) return toPath(line.substr(start.size()));
-    }
-    return {};
-}
+// What the editor remembers, in a small file next to the program.
+struct Settings {
+    fs::path game; // the one that was open last
+    bool dark = false;
 
-void rememberGame(const fs::path& game) {
-    // Where the program's own folder cannot be written to, the first game found is used next time.
-    std::ofstream(settingsFile()) << "game = " << toText(game) << "\n";
-}
+    static fs::path file() { return programFolder() / "editor-settings.txt"; }
+
+    static Settings read() {
+        Settings settings;
+        std::ifstream from(file());
+        for (std::string line; std::getline(from, line);) {
+            const auto equals = line.find('=');
+            if (equals == std::string::npos) continue;
+            const std::string name = trimmed(line.substr(0, equals)), value = trimmed(line.substr(equals + 1));
+            if (name == "game" && isGame(toPath(value))) settings.game = toPath(value);
+            if (name == "dark") settings.dark = value == "yes";
+        }
+        return settings;
+    }
+
+    // Where the program's own folder cannot be written to, nothing is remembered.
+    void write() const {
+        std::ofstream to(file());
+        if (!game.empty()) to << "game = " << toText(game) << "\n";
+        to << "dark = " << (dark ? "yes" : "no") << "\n";
+    }
+};
 
 // Empty when the person cancels.
 fs::path askForGame(HWND window) {
@@ -163,8 +179,9 @@ fs::path askForGame(HWND window) {
 class EditorWindow {
 public:
     // The game may be empty. Then one is asked for when it is needed.
-    explicit EditorWindow(fs::path game) : game_(std::move(game)) {
+    explicit EditorWindow(fs::path game, Settings settings) : game_(std::move(game)), settings_(std::move(settings)) {
         open();
+        theme_.use(settings_.dark, window_);
         kernel_.add(makeWindowsPlatform({.width = 400, .height = 300, .inside = window_}));
         kernel_.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel_.add(makePhysics());
@@ -172,11 +189,12 @@ public:
         kernel_.start();
         view_ = std::make_unique<Viewport>(kernel_, editor_);
         view_->onChange = [this] { showModel(); };
+        view_->onMenu = [this](int x, int y) { menuAt_ = {x, y}; }; // opened once the picture is done with the click
         layOut();
         showGames();
         chooseKind(0);
         showLayer();
-        if (!game_.empty()) rememberGame(game_);
+        remember();
         ShowWindow(window_, SW_SHOW);
     }
     ~EditorWindow() {
@@ -188,7 +206,8 @@ public:
     EditorWindow& operator=(const EditorWindow&) = delete;
 
     void run() {
-        const std::array<ACCEL, 6> keys{{{FVIRTKEY | FCONTROL, 'S', idSave},
+        const std::array<ACCEL, 7> keys{{{FVIRTKEY, VK_F2, idRename},
+                                         {FVIRTKEY | FCONTROL, 'S', idSave},
                                          {FVIRTKEY | FCONTROL, 'Z', idUndo},
                                          {FVIRTKEY | FCONTROL, 'Y', idRedo},
                                          {FVIRTKEY | FCONTROL, 'D', idCopy},
@@ -200,6 +219,7 @@ public:
             while (!done_ && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 // While typing, Delete and Ctrl+Z belong to the text box.
                 const bool typing = typingIn(GetFocus());
+                if (!typing && menuKey(message)) continue;
                 if (!typing && pictureKey(message)) continue;
                 const bool saving = message.message == WM_KEYDOWN && message.wParam == 'S';
                 if ((!typing || saving) && TranslateAcceleratorW(window_, shortcuts, &message)) continue;
@@ -209,6 +229,11 @@ public:
             }
             if (IsIconic(window_)) Sleep(20);
             else kernel_.update(1.0 / 60);
+            if (const auto at = std::exchange(menuAt_, std::nullopt)) {
+                POINT point{at->first, at->second};
+                ClientToScreen(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), &point);
+                showMenu(point);
+            }
         }
         DestroyAcceleratorTable(shortcuts);
     }
@@ -225,6 +250,169 @@ private:
         if (held && name != "backspace") return busy;
         const auto down = [](int key) { return GetKeyState(key) < 0; };
         return view_->key(name, down(VK_SHIFT), down(VK_CONTROL), alt);
+    }
+
+    // ---- Menus ----
+
+    // The menu key, or Shift+F10, opens the menu of the picture where the mouse is.
+    bool menuKey(const MSG& message) {
+        const bool pressed = (message.message == WM_KEYDOWN && message.wParam == VK_APPS) ||
+                             (message.message == WM_SYSKEYDOWN && message.wParam == VK_F10 && GetKeyState(VK_SHIFT) < 0);
+        if (!pressed || view_->busy() || view_->painting()) return false;
+        const HWND picture = static_cast<HWND>(kernel_.get<Platform>().nativeWindow());
+        RECT area{};
+        GetClientRect(picture, &area);
+        POINT point{};
+        GetCursorPos(&point);
+        ScreenToClient(picture, &point);
+        if (PtInRect(&area, point)) view_->selectAt(point.x, point.y);
+        else point = {area.right / 2, area.bottom / 2};
+        menuAt_ = {point.x, point.y};
+        return true;
+    }
+
+    // Puts a menu together. What a line does is in command(), under its id.
+    class Menu {
+    public:
+        Menu() : menu_(CreatePopupMenu()) {}
+        ~Menu() {
+            if (menu_) DestroyMenu(menu_);
+        }
+        Menu(const Menu&) = delete;
+        Menu& operator=(const Menu&) = delete;
+
+        // The letter after & chooses the line. The key that does the same is shown at the right.
+        Menu& line(int id, const std::string& text, const std::string& key = "", bool on = true, bool checked = false) {
+            AppendMenuW(menu_, MF_STRING | (on ? 0u : MF_GRAYED) | (checked ? MF_CHECKED : 0u), static_cast<UINT_PTR>(id), wide(key.empty() ? text : text + "\t" + key).c_str());
+            return *this;
+        }
+        Menu& title(const std::string& text) {
+            std::string shown;
+            for (const char letter : text) shown += letter == '&' ? "&&" : std::string(1, letter);
+            AppendMenuW(menu_, MF_STRING | MF_DISABLED, 0, wide(shown).c_str());
+            return gap();
+        }
+        Menu& gap() {
+            AppendMenuW(menu_, MF_SEPARATOR, 0, nullptr);
+            return *this;
+        }
+        Menu& more(const std::string& text, Menu& inside) {
+            AppendMenuW(menu_, MF_POPUP, reinterpret_cast<UINT_PTR>(std::exchange(inside.menu_, nullptr)), wide(text).c_str());
+            return *this;
+        }
+        // The id of the chosen line, or 0.
+        [[nodiscard]] int ask(HWND window, POINT at) const {
+            return TrackPopupMenu(menu_, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        }
+
+    private:
+        HMENU menu_;
+    };
+
+    void choose(const Menu& menu, POINT at) {
+        if (const int id = menu.ask(window_, at)) SendMessageW(window_, WM_COMMAND, static_cast<WPARAM>(id), 0);
+    }
+
+    // The menu for whatever is selected, in the way of the current layer.
+    void showMenu(POINT at) {
+        POINT inPicture = at;
+        RECT picture{};
+        GetClientRect(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), &picture);
+        ScreenToClient(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), &inPicture);
+        const bool here = PtInRect(&picture, inPicture); // and not on a list
+        clicked_ = inPicture;
+        const auto* part = editor_.selectedPart();
+        const std::size_t count = editor_.selection().size(), all = editor_.model().parts.size();
+        Menu menu, add, look;
+        std::string used; // the letters that already choose a shape
+        for (std::size_t i = 0; i < shapeKinds().size(); ++i) {
+            std::string name = shapeKinds()[i].name;
+            for (std::size_t k = 0; k < name.size(); ++k) {
+                const char letter = name[k] >= 'A' && name[k] <= 'Z' ? static_cast<char>(name[k] + 32) : name[k];
+                if (letter == ' ' || used.find(letter) != std::string::npos) continue;
+                used += letter;
+                name.insert(k, "&");
+                break;
+            }
+            add.line(idMenuAdd + static_cast<int>(i), name);
+        }
+        look.line(idFront, "&Front", "Num 1").line(idSide, "&Side", "Num 3").line(idTop, "&Top", "Num 7").line(idCorner, "&Corner").gap();
+        look.line(idPerspective, "&Perspective", "Num 5", true, !view_->orbit().flat).line(idGrid, "Floor &grid", "", true, view_->gridShown());
+
+        if (view_->paintingSkins()) {
+            const bool box = part && isCuboid(*part), grid = view_->activeGrid().has_value();
+            menu.title(part ? "Skin of " + part->name : "Skin");
+            menu.line(idPickHere, "&Pick this color", "", part && here).line(idFillHere, "&Fill here", "", part && here).gap();
+            menu.line(idBrush, "&Brush", "B", true, view_->skinTool == SkinTool::brush).line(idErase, "&Erase", "E", true, view_->skinTool == SkinTool::erase).gap();
+            menu.line(idGridHere, "&Insert grid on this face", "", part && here && !box && !grid).line(idGridEvery, "Insert grid on e&very face", "", part && here && !box);
+            menu.line(idRemoveGrid, "&Remove this grid", "", grid).gap();
+            menu.line(idBothSides, "Paint both &sides", "", true, view_->bothSides).line(idGuides, "&Guides", "", true, view_->guidesShown());
+            menu.line(idClearSkin, "&Clear skin", "", part && (part->skin || part->gridSkin)).gap();
+            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().line(idShapeLayer, "Go to the S&hape layer");
+        } else if (view_->editingShape()) {
+            const Element element = view_->element();
+            const bool chosen = view_->elementsSelected() > 0, face = element == Element::face;
+            const std::array<const char*, 3> names{"point", "edge", "face"};
+            const std::string name = names[static_cast<std::size_t>(element)];
+            const std::size_t some = view_->elementsSelected();
+            menu.title(some == 0 ? "Nothing selected" : std::to_string(some) + " " + name + (some == 1 ? "" : "s"));
+            menu.line(idExtrude, "&Extrude", "E", chosen && element != Element::point);
+            menu.line(idInset, "&Inset", "I", chosen && face).line(idLoopCut, "&Loop cut", "Ctrl+R").line(idSubdivide, "Subdi&vide", "", chosen && face);
+            menu.line(idGridFaces, "Insert &grid", "", chosen && face).gap();
+            menu.line(idMenuMove, "&Move", "G", chosen).line(idMenuRotate, "&Rotate", "R", chosen).line(idMenuScale, "&Scale", "S", chosen).gap();
+            menu.line(idPoints, "&Points", "1", true, element == Element::point).line(idEdges, "E&dges", "2", true, element == Element::edge);
+            menu.line(idFaces, "&Faces", "3", true, face).gap();
+            menu.line(idMenuAll, "Select &all", "A").line(idMenuFrame, "Loo&k at it", ".", chosen).more("&View", look).gap();
+            menu.line(idEditShape, "&Done editing", "Tab").line(idDelete, "Delete", "X", chosen);
+        } else if (part) {
+            menu.title(count == 1 ? part->name : std::to_string(count) + " parts");
+            menu.line(idEditShape, "&Edit shape", "Tab").line(idSkinLayer, "&Paint its skin").line(idMenuColor, "Use the &color").gap();
+            menu.line(idMenuMove, "&Move", "G").line(idMenuRotate, "&Rotate", "R").line(idMenuScale, "&Scale", "S").gap();
+            menu.line(idMenuDuplicate, "&Duplicate", "Shift+D").line(idMirror, "M&irror", "Ctrl+M").line(idRename, "Re&name", "F2").more("&Add", add).gap();
+            menu.line(idMenuAll, "Select a&ll", "A").line(idMenuFrame, "Loo&k at it", ".").more("&View", look).gap();
+            menu.line(idDelete, "Delete", "X", count < all);
+        } else {
+            menu.title(all == 0 ? "Empty scene" : "Nothing selected");
+            menu.more("&Add", add).gap();
+            menu.line(idMenuAll, "Select a&ll", "A", all > 0).line(idMenuBox, "&Box select", "B", all > 0).gap();
+            menu.line(idMenuFrameAll, "Loo&k at everything", "Home").more("&View", look);
+        }
+        choose(menu, at);
+    }
+
+    // A right click on one of the lists. (-1, -1) means that a key asked for it.
+    bool listMenu(HWND list, POINT at) {
+        if (list == item(idParts) && !editor_.model().parts.empty()) {
+            POINT inside = at;
+            ScreenToClient(list, &inside);
+            if (at.x == -1 && at.y == -1) {
+                inside = {8, 8};
+                at = inside;
+                ClientToScreen(list, &at);
+            } else if (const auto line = SendMessageW(list, LB_ITEMFROMPOINT, 0, MAKELPARAM(inside.x, inside.y)); HIWORD(line) == 0) {
+                if (!editor_.isSelected(LOWORD(line))) editor_.select(static_cast<std::size_t>(LOWORD(line)));
+                view_->refresh();
+                showModel();
+            }
+            // Opened once the picture shows what is selected.
+            ScreenToClient(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), &at);
+            menuAt_ = {at.x, at.y};
+            return true;
+        }
+        if (list == item(idModels)) {
+            const auto line = SendMessageW(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED);
+            if (line < 0) return true;
+            if (at.x == -1 && at.y == -1) {
+                at = {8, 8};
+                ClientToScreen(list, &at);
+            }
+            Menu menu;
+            menu.title(saved_.at(static_cast<std::size_t>(line)).name).line(idOpen, "&Open", "Enter");
+            menu.line(idBesideThis, "Show &next to the open model").gap().line(idShowFile, "Show the &file");
+            choose(menu, at);
+            return true;
+        }
+        return false;
     }
 
     // ---- Building the window ----
@@ -326,6 +514,7 @@ private:
         label("Step");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idStep);
         control(L"BUTTON", "Grid", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idGrid);
+        button("Settings", idSettings);
         control(L"BUTTON", "Edit shape", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idEditShape);
         control(L"BUTTON", "Points", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idPoints);
         control(L"BUTTON", "Edges", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idEdges);
@@ -492,6 +681,7 @@ private:
         next(item(idStep), 100, gap, 300);
         at += 8;
         next(item(idGrid), 50, gap);
+        put(item(idSettings), width - right - 68, gap, 68, 26);
         at = left;
         next(labels_["View"], 34, gap + row + 6);
         for (const int id : {idCorner, idFront, idSide, idTop}) next(item(id), 54, gap + row + 6);
@@ -601,10 +791,11 @@ private:
         const HDC to = CreateCompatibleDC(screen);
         const HBITMAP canvas = CreateCompatibleBitmap(screen, area.right, area.bottom);
         const HGDIOBJ oldCanvas = SelectObject(to, canvas), oldFont = SelectObject(to, font_);
-        FillRect(to, &area, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(to, &area, theme_.back());
         SetBkMode(to, TRANSPARENT);
+        SetTextColor(to, theme_.colors().text);
         const auto write = [&](const std::string& text, int x, int y) { TextOutW(to, x, y, wide(text).c_str(), static_cast<int>(wide(text).size())); };
-        const auto edge = [&](const RECT& around) { FrameRect(to, &around, GetSysColorBrush(COLOR_BTNSHADOW)); };
+        const auto edge = [&](const RECT& around) { FrameRect(to, &around, theme_.border()); };
         const Sheet places = sheet();
         if (const auto* part = view_ ? editor_.selectedPart() : nullptr) {
             const int detail = view_->detail(*part);
@@ -958,13 +1149,13 @@ private:
     }
 
     // The picture with sharp pixels, on the color of the list.
-    [[nodiscard]] static HBITMAP scaled(const Image& image, int size) {
+    [[nodiscard]] HBITMAP scaled(const Image& image, int size) const {
         BITMAPINFO info{};
         info.bmiHeader = {sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
         void* bits = nullptr;
         const HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
         if (!bitmap) throw std::runtime_error("Windows could not make a picture for the list");
-        const COLORREF under = GetSysColor(COLOR_WINDOW);
+        const COLORREF under = theme_.colors().field;
         const std::array<int, 3> base{GetBValue(under), GetGValue(under), GetRValue(under)};
         auto* to = static_cast<std::uint8_t*>(bits);
         for (int y = 0; y < size; ++y) {
@@ -982,6 +1173,11 @@ private:
     }
 
     // ---- Games ----
+
+    void remember() {
+        if (!game_.empty()) settings_.game = game_;
+        settings_.write();
+    }
 
     // The games that can be chosen, and a last line to look for another.
     void showGames() {
@@ -1001,7 +1197,7 @@ private:
 
     void useGame(const fs::path& game) {
         game_ = game;
-        rememberGame(game_);
+        remember();
         showGames();
     }
 
@@ -1290,6 +1486,12 @@ private:
         }
         const auto edited = [&] { view_->refresh(); showModel(); };
         if (view_->paintingSkins() && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
+        if (id >= idMenuAdd && id < idMenuAdd + static_cast<int>(shapeKinds().size())) {
+            editor_.add(shapeKinds()[static_cast<std::size_t>(id - idMenuAdd)]);
+            edited();
+            showSelected();
+            return;
+        }
         switch (id) {
         case IDOK: // Enter was pressed
             if (GetFocus() == item(idName)) save();
@@ -1394,6 +1596,58 @@ private:
             if (notice == CBN_SELCHANGE) comparisons_.at(static_cast<std::size_t>(SendMessageW(item(idCompare), CB_GETCURSEL, 0, 0))).second();
             break;
         case idMoreColors: moreColors(); break;
+        case idMenuMove: view_->begin(Action::move, true); break;
+        case idMenuRotate: view_->begin(Action::rotate, true); break;
+        case idMenuScale: view_->begin(Action::scale, true); break;
+        case idMenuDuplicate: view_->begin(Action::duplicate, true); break;
+        case idMenuBox: view_->begin(Action::boxSelect, true); break;
+        case idMenuAll: view_->selectAll(); showModel(); break;
+        case idMenuFrame: view_->frameSelected(); break;
+        case idMenuFrameAll: view_->frame(); break;
+        case idPerspective: view_->key("num5", false, false, false); break;
+        case idMenuColor: useColor(toWindows(view_->paint)); break;
+        case idRename:
+            if (view_->paintingSkins() || !editor_.selectedPart()) break;
+            SetFocus(item(idPartName));
+            SendMessageW(item(idPartName), EM_SETSEL, 0, -1);
+            break;
+        case idPickHere: view_->useSkinTool(SkinTool::pick, clicked_.x, clicked_.y); break;
+        case idFillHere: view_->useSkinTool(SkinTool::fill, clicked_.x, clicked_.y); break;
+        case idGridHere: view_->useSkinTool(SkinTool::grid, clicked_.x, clicked_.y); break;
+        case idGridEvery: view_->useSkinTool(SkinTool::grid, clicked_.x, clicked_.y, true); break;
+        case idBesideThis:
+        case idShowFile: {
+            const auto line = SendMessageW(item(idModels), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED);
+            if (line < 0) break;
+            const SavedModel& saved = saved_.at(static_cast<std::size_t>(line));
+            if (id == idShowFile) {
+                ShellExecuteW(window_, nullptr, L"explorer.exe", (L"/select,\"" + saved.file.wstring() + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+                break;
+            }
+            // The same as choosing it under Next to.
+            const std::string wanted = modelKinds()[saved.kind].title + ": " + saved.name;
+            for (std::size_t i = 0; i < comparisons_.size(); ++i) {
+                if (comparisons_[i].first != wanted) continue;
+                SendMessageW(item(idCompare), CB_SETCURSEL, i, 0);
+                comparisons_[i].second();
+                break;
+            }
+            break;
+        }
+        case idSettings: {
+            RECT place{};
+            GetWindowRect(item(idSettings), &place);
+            Menu menu;
+            menu.line(idDark, "&Dark mode", "", true, theme_.dark());
+            choose(menu, {place.left, place.bottom});
+            break;
+        }
+        case idDark:
+            settings_.dark = !theme_.dark();
+            theme_.use(settings_.dark, window_);
+            showSaved(); // its pictures have the color of the list behind them
+            remember();
+            break;
         case idPlay: play(); break;
         default: break;
         }
@@ -1407,7 +1661,25 @@ private:
     LRESULT receive(UINT message, WPARAM first, LPARAM second) {
         switch (message) {
         case WM_COMMAND: command(LOWORD(first), HIWORD(first)); return 0;
+        case WM_ERASEBKGND: {
+            RECT area{};
+            GetClientRect(window_, &area);
+            FillRect(reinterpret_cast<HDC>(first), &area, theme_.back());
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+            if (const HBRUSH brush = theme_.paint(message, reinterpret_cast<HDC>(first))) return reinterpret_cast<LRESULT>(brush);
+            return DefWindowProcW(window_, message, first, second);
+        case WM_CONTEXTMENU:
+            if (view_ && !view_->busy() && listMenu(reinterpret_cast<HWND>(first), {static_cast<short>(LOWORD(second)), static_cast<short>(HIWORD(second))})) return 0;
+            return DefWindowProcW(window_, message, first, second);
         case WM_NOTIFY:
+            if (const auto* news = reinterpret_cast<const NMHDR*>(second); news->idFrom == idModels && news->code == NM_CUSTOMDRAW) {
+                return theme_.paintHeading(*reinterpret_cast<const NMLVCUSTOMDRAW*>(second)).value_or(CDRF_DODEFAULT);
+            }
             if (const auto* news = reinterpret_cast<const NMHDR*>(second); view_ && news->idFrom == idModels && news->code == NM_DBLCLK && reinterpret_cast<const NMITEMACTIVATE*>(second)->iItem >= 0) openChosen();
             return 0;
         case WM_CLOSE:
@@ -1435,7 +1707,7 @@ private:
             const HBRUSH brush = CreateSolidBrush(palette.at(draw->CtlID - idColors));
             FillRect(draw->hDC, &draw->rcItem, brush);
             DeleteObject(brush);
-            FrameRect(draw->hDC, &draw->rcItem, GetSysColorBrush(COLOR_BTNSHADOW));
+            FrameRect(draw->hDC, &draw->rcItem, theme_.border());
             return TRUE;
         }
         default: return DefWindowProcW(window_, message, first, second);
@@ -1462,6 +1734,10 @@ private:
     fs::path game_;
     HWND window_ = nullptr, status_ = nullptr;
     HFONT font_ = nullptr;
+    Theme theme_;
+    Settings settings_;
+    std::optional<std::pair<int, int>> menuAt_; // a right click in the picture that still needs its menu
+    POINT clicked_{};                           // where the open menu began, in the picture
     std::map<std::string, HWND> labels_;
     bool done_ = false;
 
@@ -1494,14 +1770,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     fs::path folder = count > 1 ? fs::path(arguments[1]) : fs::path();
     LocalFree(arguments);
     try {
-        if (folder.empty()) folder = lastGame();
+        const Settings settings = Settings::read();
+        if (folder.empty()) folder = settings.game;
         if (folder.empty()) {
             if (const auto games = gamesNear(programFolder()); !games.empty()) folder = games.front();
         }
         if (!folder.empty()) folder = fs::absolute(folder);
         if (folder.filename() == L"game.txt") folder = folder.parent_path();
         if (!folder.empty() && !isGame(folder)) throw std::runtime_error("There is no game.txt in " + toText(folder));
-        EditorWindow(folder).run();
+        EditorWindow(folder, settings).run();
         return 0;
     } catch (const std::exception& error) {
         MessageBoxW(nullptr, wide(error.what()).c_str(), L"The editor has to close", MB_OK | MB_ICONERROR);
