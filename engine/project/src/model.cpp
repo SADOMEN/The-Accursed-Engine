@@ -2,6 +2,7 @@
 #include "accursed/project/model.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -9,9 +10,11 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
+#include <utility>
 
 #include "accursed/project/face_grids.hpp"
 #include "accursed/project/joints.hpp"
+#include "accursed/project/paint_layers.hpp"
 #include "accursed/rendering/image_file.hpp"
 #include "accursed/world/geometry.hpp"
 
@@ -33,6 +36,7 @@ std::string number(double value) {
 
 std::string numbers(double x, double y, double z) { return number(x) + ", " + number(y) + ", " + number(z); }
 
+constexpr int mostPixels = 8192; // of a picture, each way
 constexpr std::size_t mostPoints = 50000;
 
 // "0, 1, 2; 3, 4, 5" becomes two groups of numbers.
@@ -95,29 +99,60 @@ void writeMesh(std::ostream& text, const Mesh& mesh) {
     text << "\n";
 }
 
-// "skin glow = 32" tells how many pixels below the colors their glow is.
-std::optional<int> readGlowBelow(Fields& fields, const std::string& key) {
+// "skin glow = 32" tells how many pixels below the colors their glow is, and "skin material = 64" the same for materials.
+std::optional<int> readBelow(Fields& fields, const std::string& key) {
     const auto* setting = fields.find(key);
     if (!setting) return std::nullopt;
     const double value = fields.number(key, 0);
-    if (value != std::floor(value) || value < 1 || value > 8192) throw ProjectError(setting->file, setting->line, "'" + key + "' should be a whole number from 1 to 8192");
+    if (value != std::floor(value) || value < 1 || value > mostPixels) throw ProjectError(setting->file, setting->line, "'" + key + "' should be a whole number from 1 to 8192");
     return static_cast<int>(value);
 }
 
+// Where the paint of a layer is, compared with the skin or the grids.
+struct Shift {
+    int x = 0, y = 0;
+};
+
+// Such as "layer 2 skin = 0, 128".
+std::optional<Shift> readShift(Fields& fields, const std::string& key) {
+    const auto* setting = fields.find(key);
+    if (!setting) return std::nullopt;
+    const Vec3 by = fields.vector(key, {});
+    for (const double value : {by.x, by.y}) {
+        if (value != std::floor(value) || std::abs(value) > mostPixels) throw ProjectError(setting->file, setting->line, "'" + key + "' needs two whole numbers, such as 0, 128");
+    }
+    return Shift{static_cast<int>(by.x), static_cast<int>(by.y)};
+}
+
+// Reads the glow and the materials of a picture whose colors are at left, top. what is how their settings start, such as "skin".
+void readBesides(Fields& fields, const std::string& what, Image& picture, const Image& skins, int left, int top) {
+    for (const bool glow : {true, false}) {
+        const std::string key = what + (glow ? " glow" : " material");
+        const auto below = readBelow(fields, key);
+        if (!below) continue;
+        if (top + *below + picture.height > skins.height) {
+            const auto* setting = fields.find(key);
+            throw ProjectError(setting->file, setting->line, "'" + key + "' does not fit in the picture");
+        }
+        if (glow) readGlow(picture, skins, left, top + *below);
+        else readMaterial(picture, skins, left, top + *below);
+    }
+}
+
 // "skin = 0, 32, 16" is where the skin starts in the picture, and its pixels for each side.
-std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, const Image* skins) {
+std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, const Image* skins, Shift by = {}, const std::string& what = "skin") {
     const auto* setting = fields.find("skin");
     if (!setting) return nullptr;
     const Vec3 where = fields.vector("skin", {});
     const auto wrong = [&](const std::string& what) { return ProjectError(setting->file, setting->line, what); };
     for (const double value : {where.x, where.y, where.z}) {
-        if (value != std::floor(value) || value < 0 || value > 8192) throw wrong("A skin needs three whole numbers, such as 0, 0, 16");
+        if (value != std::floor(value) || value < 0 || value > mostPixels) throw wrong("A skin needs three whole numbers, such as 0, 0, 16");
     }
-    const int left = static_cast<int>(where.x), top = static_cast<int>(where.y), detail = static_cast<int>(where.z);
+    const int left = static_cast<int>(where.x) + by.x, top = static_cast<int>(where.y) + by.y, detail = static_cast<int>(where.z);
     if (detail < 1 || detail > 2048) throw wrong("A skin can have 1 to 2048 pixels");
     if (!skins) throw wrong("The skin needs a picture with the same name as the model, ending in .png");
     Image skin = clearSkin(part, detail);
-    if (left + skin.width > skins->width || top + skin.height > skins->height) {
+    if (std::min(left, top) < 0 || left + skin.width > skins->width || top + skin.height > skins->height) {
         throw wrong("This skin does not fit in the picture, which is " + std::to_string(skins->width) + " x " + std::to_string(skins->height) + " pixels");
     }
     const std::size_t row = static_cast<std::size_t>(skin.width) * 4;
@@ -125,10 +160,7 @@ std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, con
         std::copy_n(&skins->pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(left)) * 4], row,
                     &skin.pixels[static_cast<std::size_t>(y) * row]);
     }
-    if (const auto below = readGlowBelow(fields, "skin glow")) {
-        if (top + *below + skin.height > skins->height) throw wrong("The glow of this skin does not fit in the picture");
-        readGlow(skin, *skins, left, top + *below);
-    }
+    readBesides(fields, what, skin, *skins, left, top);
     return std::make_shared<const Image>(std::move(skin));
 }
 
@@ -136,7 +168,7 @@ std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, con
 // number for a square, or the width and the height.
 // "grid faces = 4, 0, 0, 0, 1, 0, 1, 1, 0, 1" puts grid 0 on face 4. The rest is where each corner of
 // the face is in the grid, from 0 to 1.
-void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
+void readGrids(Fields& fields, ModelPart& part, const Image* skins, Shift by = {}, const std::string& what = "grid") {
     const auto* places = fields.find("grids");
     const auto* faces = fields.find("grid faces");
     if (!places && !faces) return;
@@ -144,16 +176,15 @@ void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
     if (!places || !faces) throw ProjectError(either.file, either.line, "Grids need both grids and grid faces");
     if (!part.mesh) throw ProjectError(either.file, either.line, "Only a part with points and faces can have grids");
     if (!skins) throw ProjectError(either.file, either.line, "Grids need a picture with the same name as the model, ending in .png");
-    const auto below = readGlowBelow(fields, "grid glow");
     LooseGrids loose;
     loose.faces.resize(part.mesh->faces.size());
     for (const auto& group : groups(*places)) {
-        const auto whole = [](double value) { return value >= 0 && value <= 8192 && value == std::floor(value); };
+        const auto whole = [](double value) { return value >= 0 && value <= mostPixels && value == std::floor(value); };
         if (group.size() < 3 || group.size() > 4 || !std::all_of(group.begin(), group.end(), whole) || std::min(group[2], group.back()) < 1 || std::max(group[2], group.back()) > GridSize::most) {
             throw ProjectError(places->file, places->line, "Each grid needs whole numbers, such as 0, 0, 16 or 0, 0, 8, 24, and at most 256 pixels each way");
         }
-        const int left = static_cast<int>(group[0]), top = static_cast<int>(group[1]), wide = static_cast<int>(group[2]), tall = static_cast<int>(group.back());
-        if (left + wide > skins->width || top + tall > skins->height) {
+        const int left = static_cast<int>(group[0]) + by.x, top = static_cast<int>(group[1]) + by.y, wide = static_cast<int>(group[2]), tall = static_cast<int>(group.back());
+        if (std::min(left, top) < 0 || left + wide > skins->width || top + tall > skins->height) {
             throw ProjectError(places->file, places->line, "A grid does not fit in the picture, which is " + std::to_string(skins->width) + " x " + std::to_string(skins->height) + " pixels");
         }
         Image picture{wide, tall};
@@ -161,10 +192,7 @@ void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
             const auto* from = &skins->pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(left)) * 4];
             picture.pixels.insert(picture.pixels.end(), from, from + static_cast<std::ptrdiff_t>(wide) * 4);
         }
-        if (below) {
-            if (top + *below + tall > skins->height) throw ProjectError(places->file, places->line, "The glow of a grid does not fit in the picture");
-            readGlow(picture, *skins, left, top + *below);
-        }
+        readBesides(fields, what, picture, *skins, left, top);
         loose.pictures.push_back(std::move(picture));
     }
     for (const auto& group : groups(*faces)) {
@@ -182,6 +210,119 @@ void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
         loose.faces[face] = std::move(use);
     }
     setGrids(part, std::move(loose));
+}
+
+// "layer 1 = Base" and what goes with it, for each layer from the bottom.
+void readLayers(Fields& fields, ModelPart& part, const Image* skins) {
+    std::vector<PaintLayer> layers;
+    for (std::size_t i = 1; i <= mostPaintLayers; ++i) {
+        const std::string key = "layer " + std::to_string(i);
+        const auto* setting = fields.find(key);
+        if (!setting) break;
+        PaintLayer layer{.name = fields.text(key, "")};
+        layer.shown = fields.yes(key + " shown", true);
+        layer.strength = fields.number(key + " strength", 1);
+        if (!(layer.strength >= 0 && layer.strength <= 1)) throw ProjectError(setting->file, setting->line, "The strength of a layer goes from 0 to 1");
+        if (const auto by = readShift(fields, key + " skin")) {
+            if (!part.skin) throw ProjectError(setting->file, setting->line, "A layer can only have a skin when the part has one");
+            layer.skin = readSkin(fields, part, skins, *by, key + " skin");
+        }
+        if (const auto by = readShift(fields, key + " grids")) {
+            if (!part.gridSkin) throw ProjectError(setting->file, setting->line, "A layer can only have grids when the part has them");
+            ModelPart own = part;
+            readGrids(fields, own, skins, *by, key + " grids");
+            layer.gridSkin = own.gridSkin;
+        }
+        layers.push_back(std::move(layer));
+    }
+    if (layers.empty()) return;
+    const auto skin = part.skin, gridSkin = part.gridSkin;
+    part.layers = std::move(layers);
+    flatten(part);
+    if (!part.skin) part.skin = skin; // no layer has any paint
+    if (!part.gridSkin) part.gridSkin = gridSkin;
+    keepPaint(part, skin, gridSkin);
+}
+
+// Where everything goes in the picture of a model: first the skins that are seen, one below the
+// other, and then those of the layers, next to each other. Under each are its glow and its materials, if it has any.
+struct Sheet {
+    struct Place {
+        std::shared_ptr<const Image> picture;
+        int left = 0, top = 0;
+        int glow = 0, material = 0; // how far below it, or 0
+        [[nodiscard]] int height() const { return picture ? picture->height * (1 + (glow > 0) + (material > 0)) : 0; }
+    };
+    struct Part {
+        Place skin, grids;
+        std::vector<std::array<Place, 2>> layers; // the same two
+    };
+    std::vector<Part> parts;
+    int width = 0, height = 0;
+
+    explicit Sheet(const Model& model) {
+        for (const auto& part : model.parts) {
+            Part& places = parts.emplace_back();
+            if (part.skin) places.skin = below(part.skin);
+            if (part.mesh && part.grids && part.gridSkin) places.grids = below(part.gridSkin);
+        }
+        int left = 0, tallest = 0;
+        const auto beside = [&](const std::shared_ptr<const Image>& picture) {
+            Place place = placeOf(picture);
+            if (left > 0 && left + picture->width > mostPixels) left = 0, height += std::exchange(tallest, 0);
+            place.left = left;
+            place.top = height;
+            left += picture->width;
+            width = std::max(width, left);
+            tallest = std::max(tallest, place.height());
+            return place;
+        };
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            for (const auto& layer : model.parts[i].layers) {
+                auto& places = parts[i].layers.emplace_back();
+                if (layer.skin && parts[i].skin.picture) places[0] = beside(layer.skin);
+                if (layer.gridSkin && parts[i].grids.picture) places[1] = beside(layer.gridSkin);
+            }
+        }
+        height += tallest;
+    }
+
+private:
+    [[nodiscard]] static Place placeOf(const std::shared_ptr<const Image>& picture) {
+        Place place{picture};
+        if (glows(picture)) place.glow = picture->height;
+        if (hasMaterial(picture)) place.material = picture->height + place.glow;
+        return place;
+    }
+    Place below(const std::shared_ptr<const Image>& picture) {
+        Place place = placeOf(picture);
+        place.top = height;
+        height += place.height();
+        width = std::max(width, picture->width);
+        return place;
+    }
+};
+
+// Such as "skin glow = 32".
+void writeBesides(std::ostream& text, const std::string& what, const Sheet::Place& place) {
+    if (place.glow > 0) text << what << " glow = " << place.glow << "\n";
+    if (place.material > 0) text << what << " material = " << place.material << "\n";
+}
+
+void writeLayers(std::ostream& text, const std::vector<PaintLayer>& layers, const Sheet::Part& places) {
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        const std::string key = "layer " + std::to_string(i + 1);
+        text << key << " = " << layers[i].name << "\n";
+        if (!layers[i].shown) text << key << " shown = no\n";
+        if (layers[i].strength != 1) text << key << " strength = " << number(layers[i].strength) << "\n";
+        const auto write = [&](const std::string& what, const Sheet::Place& own, const Sheet::Place& seen) {
+            if (!own.picture) return;
+            text << key << what << " = " << own.left - seen.left << ", " << own.top - seen.top << "\n";
+            writeBesides(text, key + what, own);
+        };
+        write(" skin", places.layers[i][0], places.skin);
+        write(" grids", places.layers[i][1], places.grids);
+    }
 }
 
 void writeGrids(std::ostream& text, const FaceGrids& grids, int top) {
@@ -284,6 +425,7 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         part.mesh = readMesh(fields);
         part.skin = readSkin(fields, part, skins);
         readGrids(fields, part, skins);
+        readLayers(fields, part, skins);
         const auto within = [&](const std::string& key, double usual, double least, double most) {
             const auto* setting = fields.find(key);
             const double value = fields.number(key, usual);
@@ -323,61 +465,55 @@ std::string writeModel(const Model& model) {
     std::ostringstream text;
     text << "# A model. Edit it with the model editor, or by hand.\n";
     if (!model.base.empty()) text << "\nbase = " << model.base << "\n";
-    int top = 0; // of the next skin, as in skinsOf
-    for (const auto& part : model.parts) {
+    const Sheet sheet(model);
+    for (std::size_t i = 0; i < model.parts.size(); ++i) {
+        const ModelPart& part = model.parts[i];
+        const Sheet::Part& places = sheet.parts[i];
         text << "\n[part " << part.name << "]\n"
              << "position = " << numbers(part.position.x, part.position.y, part.position.z) << "\n"
              << "size = " << numbers(part.size.x, part.size.y, part.size.z) << "\n";
         if (part.turn != Turn{}) text << "turn = " << numbers(part.turn.x, part.turn.y, part.turn.z) << "\n";
         text << "color = " << code(part.color) << "\n";
         if (part.skin) {
-            text << "skin = 0, " << top << ", " << detailOf(part) << "\n";
-            top += part.skin->height;
-            if (glows(part.skin)) {
-                text << "skin glow = " << part.skin->height << "\n";
-                top += part.skin->height;
-            }
+            text << "skin = 0, " << places.skin.top << ", " << detailOf(part) << "\n";
+            writeBesides(text, "skin", places.skin);
         }
         if (part.joint) text << "joint = " << numbers(part.joint->x, part.joint->y, part.joint->z) << "\n";
-        if (parentOf(model, static_cast<std::size_t>(&part - model.parts.data())) >= 0) text << "attached to = " << part.attachedTo << "\n";
+        if (parentOf(model, i) >= 0) text << "attached to = " << part.attachedTo << "\n";
         if (!part.bendsWith.empty()) text << "bends with = " << part.bendsWith << "\n" << "bend style = " << (part.wave ? "wave" : "together") << "\n";
         if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";
         if (part.glowReach != 8) text << "glow reach = " << number(part.glowReach) << "\n";
         if (part.mesh) writeMesh(text, *part.mesh);
-        if (part.grids && part.gridSkin) {
-            writeGrids(text, *part.grids, top);
-            top += part.gridSkin->height;
-            if (glows(part.gridSkin)) {
-                text << "grid glow = " << part.gridSkin->height << "\n";
-                top += part.gridSkin->height;
-            }
+        if (places.grids.picture) {
+            writeGrids(text, *part.grids, places.grids.top);
+            writeBesides(text, "grid", places.grids);
         }
+        writeLayers(text, part.layers, places);
     }
     return text.str();
 }
 
 Image skinsOf(const Model& model) {
-    Image all;
-    std::vector<std::shared_ptr<const Image>> pictures;
-    const auto add = [&](const std::shared_ptr<const Image>& picture) {
-        pictures.push_back(picture);
-        if (glows(picture)) pictures.push_back(std::make_shared<const Image>(glowPicture(*picture)));
-    };
-    for (const auto& part : model.parts) {
-        if (part.skin) add(part.skin);
-        if (part.grids && part.gridSkin) add(part.gridSkin);
-    }
-    for (const auto& picture : pictures) {
-        all.width = std::max(all.width, picture->width);
-        all.height += picture->height;
-    }
+    const Sheet sheet(model);
+    Image all{sheet.width, sheet.height, {}};
     all.pixels.resize(static_cast<std::size_t>(all.width) * static_cast<std::size_t>(all.height) * 4);
-    std::size_t line = 0;
-    for (const auto& picture : pictures) {
-        const std::size_t row = static_cast<std::size_t>(picture->width) * 4;
-        for (int y = 0; y < picture->height; ++y, ++line) {
-            std::copy_n(&picture->pixels[static_cast<std::size_t>(y) * row], row, &all.pixels[line * static_cast<std::size_t>(all.width) * 4]);
+    const auto copy = [&](const Image& from, int left, int top) {
+        const std::size_t row = static_cast<std::size_t>(from.width) * 4;
+        for (int y = 0; y < from.height; ++y) {
+            std::copy_n(&from.pixels[static_cast<std::size_t>(y) * row], row,
+                        &all.pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(all.width) + static_cast<std::size_t>(left)) * 4]);
         }
+    };
+    const auto add = [&](const Sheet::Place& place) {
+        if (!place.picture) return;
+        copy(*place.picture, place.left, place.top);
+        if (place.glow > 0) copy(glowPicture(*place.picture), place.left, place.top + place.glow);
+        if (place.material > 0) copy(materialPicture(*place.picture), place.left, place.top + place.material);
+    };
+    for (const auto& part : sheet.parts) {
+        add(part.skin);
+        add(part.grids);
+        for (const auto& layer : part.layers) add(layer[0]), add(layer[1]);
     }
     return all;
 }
@@ -398,7 +534,7 @@ void saveModel(const Model& model, const std::filesystem::path& path) {
     std::filesystem::create_directories(path.parent_path());
     // The picture first, because the text says where things are in it.
     const Image skins = skinsOf(model);
-    if (skins.height > 8192) throw ProjectError("The skins are too large to save. Choose fewer pixels for some parts");
+    if (skins.height > mostPixels) throw ProjectError("The skins are too large to save. Choose fewer pixels or fewer layers for some parts");
     if (skins.height > 0) writeImage(skins, pictureOf(path));
     auto unfinished = path;
     unfinished += ".saving";

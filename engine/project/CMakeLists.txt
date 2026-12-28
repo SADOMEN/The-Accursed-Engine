@@ -9,6 +9,7 @@ add_library(accursed_project STATIC
     src/glow.cpp
     src/joints.cpp
     src/model.cpp
+    src/paint_layers.cpp
     src/project_module.cpp
     src/skin.cpp
     src/text_file.cpp

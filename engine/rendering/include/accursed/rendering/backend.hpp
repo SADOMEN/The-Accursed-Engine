@@ -20,6 +20,14 @@ public:
 // How a pixel of a skin gives light: not, all around, straight out of its face, or in one direction of the model.
 enum class Glow : std::uint8_t { none, around, out, up, down, left, right, front, back };
 
+// How a pixel of a skin looks in the light.
+struct Surface {
+    std::uint8_t shine = 0; // from dull to like a mirror
+    std::uint8_t metal = 0; // the lights in it get its own color, and the rest is darker
+    std::int8_t raised = 0; // higher than the pixels around it, or lower when less than 0
+    friend bool operator==(const Surface&, const Surface&) = default;
+};
+
 struct Image {
     int width = 0, height = 0;
     std::vector<std::uint8_t> pixels; // red, green, blue, alpha, from the top left
@@ -29,16 +37,25 @@ struct Image {
     bool smooth = false; // blends from pixel to pixel instead of showing sharp squares
     std::vector<Glow> glow; // for skins: one for each pixel, or empty when none glows. Those are always fully bright
 
+    std::vector<Surface> surface; // for skins as well: one for each pixel, or empty when all of it is plain. People see these as materials
+
+    [[nodiscard]] Surface surfaceAt(std::size_t pixel) const { return surface.empty() ? Surface{} : surface.at(pixel); }
+    void setSurface(std::size_t pixel, const Surface& value) {
+        if (surface.empty() && value == Surface{}) return;
+        if (surface.empty()) surface.resize(pixels.size() / 4);
+        surface.at(pixel) = value;
+    }
     [[nodiscard]] Glow glowAt(std::size_t pixel) const { return glow.empty() ? Glow::none : glow.at(pixel); }
     void setGlow(std::size_t pixel, Glow value) {
         if (glow.empty() && value == Glow::none) return;
         if (glow.empty()) glow.resize(pixels.size() / 4);
         glow.at(pixel) = value;
     }
-    // Takes over the color and the glow of a pixel of another picture.
+    // Takes over everything about a pixel of another picture.
     void take(std::size_t pixel, const Image& from, std::size_t other) {
         for (std::size_t i = 0; i < 4; ++i) pixels[pixel * 4 + i] = from.pixels[other * 4 + i];
         setGlow(pixel, from.glowAt(other));
+        setSurface(pixel, from.surfaceAt(other));
     }
 };
 

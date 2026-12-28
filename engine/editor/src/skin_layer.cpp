@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "accursed/editor/viewport.hpp"
+#include "accursed/project/paint_layers.hpp"
 #include "accursed/world/geometry.hpp"
 
 namespace accursed {
@@ -78,6 +79,79 @@ private:
 };
 
 } // namespace
+
+// ---- Layers of paint ----
+
+std::size_t Viewport::layerIn(const ModelPart& part) const { return std::min(layer_, layerCount(part) - 1); }
+
+std::shared_ptr<const Image> Viewport::paintOf(const ModelPart& part, bool onGrid) const {
+    const PaintLayer layer = layerOf(part, layerIn(part));
+    return onGrid ? layer.gridSkin : layer.skin;
+}
+
+void Viewport::setPaint(ModelPart& part, bool onGrid, std::shared_ptr<const Image> picture) const {
+    PaintLayer layer = layerOf(part, layerIn(part));
+    if (onGrid) layer.gridSkin = withEdges(std::move(picture), *part.grids);
+    else layer.skin = std::move(picture);
+    setLayer(part, layerIn(part), std::move(layer));
+}
+
+std::size_t Viewport::layer() const {
+    const ModelPart* part = editor_.selectedPart();
+    return part ? layerIn(*part) : 0;
+}
+
+void Viewport::chooseLayer(std::size_t layer) {
+    if (stroking_) return;
+    layer_ = layer;
+    said_.clear();
+    refresh();
+    tell();
+}
+
+void Viewport::changeLayers(const std::function<void(ModelPart&)>& change, std::size_t next) {
+    if (stroking_ || !editor_.selectedPart()) return;
+    ModelPart part = *editor_.selectedPart();
+    change(part);
+    editor_.change(part);
+    chooseLayer(next);
+}
+
+void Viewport::newLayer() {
+    changeLayers([&](ModelPart& part) { addLayer(part, layer()); }, layer() + 1);
+}
+void Viewport::copyThisLayer() {
+    changeLayers([&](ModelPart& part) { copyLayer(part, layer()); }, layer() + 1);
+}
+void Viewport::removeThisLayer() {
+    changeLayers([&](ModelPart& part) { removeLayer(part, layer()); }, layer() == 0 ? 0 : layer() - 1);
+}
+void Viewport::mergeThisLayer() {
+    if (layer() > 0) changeLayers([&](ModelPart& part) { mergeDown(part, layer()); }, layer() - 1);
+}
+void Viewport::moveThisLayer(int by) {
+    const ModelPart* part = editor_.selectedPart();
+    const auto to = static_cast<std::ptrdiff_t>(layer()) + by;
+    if (!part || to < 0 || to >= static_cast<std::ptrdiff_t>(layerCount(*part))) return;
+    changeLayers([&](ModelPart& changed) { moveLayer(changed, layer(), static_cast<std::size_t>(to)); }, static_cast<std::size_t>(to));
+}
+void Viewport::setThisLayer(const std::string& name, bool shown, double strength) {
+    changeLayers([&](ModelPart& part) {
+        PaintLayer changed = layerOf(part, layer());
+        if (!name.empty()) changed.name = name;
+        changed.shown = shown;
+        changed.strength = strength;
+        setLayer(part, layer(), std::move(changed));
+    }, layer());
+}
+
+// Whether painting on a part can be seen. If not, it says so.
+bool Viewport::canPaint(std::size_t part) {
+    const PaintLayer on = layerOf(editor_.model().parts.at(part), layerIn(editor_.model().parts.at(part)));
+    if (on.shown && on.strength > 0) return true;
+    sayAboutFace("The layer " + on.name + " is hidden. Show it first to paint on it", false);
+    return false;
+}
 
 void Viewport::paintSkins(bool on) {
     cancel();
@@ -152,8 +226,10 @@ void Viewport::setSize(GridSize size) {
     } else if (skinTool == SkinTool::grid && !isCuboid(part)) {
         gridSize_ = size; // for the next one
     } else if (plain) {
-        part.skin = std::make_shared<const Image>(withDetail(part, size.width));
-        editor_.change(part);
+        editor_.change(eachLayer(part, [&](ModelPart one) {
+            one.skin = std::make_shared<const Image>(withDetail(one, size.width));
+            return one;
+        }));
     } else if (isCuboid(part)) {
         editor_.change(withSideGrids(std::move(part), size));
         gridSize_ = size;
@@ -169,13 +245,14 @@ void Viewport::setSize(GridSize size) {
 void Viewport::clearSelectedSkin() {
     if (!editor_.selectedPart()) return;
     ModelPart part = *editor_.selectedPart();
-    part.skin.reset();
     if (part.gridSkin) {
         Image blank = *part.gridSkin; // the grids stay
         std::fill(blank.pixels.begin(), blank.pixels.end(), std::uint8_t{0});
         blank.glow.clear();
-        part.gridSkin = std::make_shared<const Image>(std::move(blank));
+        blank.surface.clear();
+        setPaint(part, true, std::make_shared<const Image>(std::move(blank)));
     }
+    setPaint(part, false, nullptr);
     editor_.change(part);
     refresh();
     tell();
@@ -403,6 +480,7 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
     }
     editor_.select(hit->part);
     said_.clear();
+    pointed_ = {hit->part, hit->face};
     if (skinTool == SkinTool::grid) {
         putGrid(*hit, button.shift);
         refresh();
@@ -415,12 +493,17 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
     const auto* use = gridOn(part, hit->face);
     activeGridPart_ = hit->part;
     activeGrid_ = use ? use->grid : -1;
+    if (skinTool == SkinTool::stamp) {
+        stampAt(spot);
+        return true;
+    }
     if (skinTool == SkinTool::fill || skinTool == SkinTool::pick) {
         if (!spot.area) spot.pixel = nearestPixel(part, hit->point, hit->normal);
         if (skinTool == SkinTool::fill) fillAt(spot);
         else pickAt(spot);
         return true;
     }
+    if (!canPaint(hit->part)) return true;
     editor_.beginDrag();
     stroking_ = true;
     if (paintShape != PaintShape::free && spot.area) {
@@ -447,13 +530,37 @@ void Viewport::useSkinTool(SkinTool tool, int x, int y, bool everyFace) {
 }
 
 void Viewport::fillAt(const Spot& spot) {
+    if (!canPaint(spot.part)) return;
     Model model = editor_.model();
     for (const Spot& each : spotsLike(spot)) {
         ModelPart& part = model.parts.at(each.part);
-        auto& picture = each.onGrid ? part.gridSkin : part.skin;
+        const auto picture = paintOf(part, each.onGrid);
         const Image now = picture ? *picture : clearSkin(part, detail(part));
-        picture = each.area ? filled(now, *each.area, each.pixel, paint, glow) : filled(now, paint, glow);
-        if (each.onGrid) picture = withEdges(picture, *part.grids);
+        setPaint(part, each.onGrid, each.area ? filled(now, *each.area, each.pixel, paint, glow, surface, pattern) : filled(part, now, paint, glow, surface, pattern));
+    }
+    alike_.clear();
+    editor_.change(std::move(model));
+    refresh();
+    tell();
+}
+
+void Viewport::stampAt(const Spot& spot) {
+    if (stamp.width == 0) {
+        sayAboutFace("Choose a stamp first", false);
+        return;
+    }
+    if (!spot.area) {
+        sayAboutFace("A stamp needs a face with a grid. Insert grid puts one on it, with the paint that is there", false);
+        return;
+    }
+    if (!canPaint(spot.part)) return;
+    Model model = editor_.model();
+    for (const Spot& each : spotsLike(spot)) {
+        ModelPart& part = model.parts.at(each.part);
+        const auto now = paintOf(part, each.onGrid);
+        Image picture = now ? *now : clearSkin(part, detail(part));
+        stampOn(picture, *each.area, each.pixel, stamp);
+        setPaint(part, each.onGrid, std::make_shared<const Image>(std::move(picture)));
     }
     alike_.clear();
     editor_.change(std::move(model));
@@ -464,6 +571,7 @@ void Viewport::fillAt(const Spot& spot) {
 void Viewport::pickAt(const Spot& spot) {
     paint = colorAt(editor_.model().parts.at(spot.part), spot.pixel, spot.onGrid);
     glow = glowAt(editor_.model().parts.at(spot.part), spot.pixel, spot.onGrid);
+    surface = surfaceAt(editor_.model().parts.at(spot.part), spot.pixel, spot.onGrid);
     skinTool = SkinTool::brush; // to use it right away
     refresh();
     tell();
@@ -529,10 +637,15 @@ void Viewport::strokeOn(const Spot& spot, const std::function<void(Stroke&, cons
         const std::pair key{each.part, each.onGrid};
         auto found = strokes_.find(key);
         if (found == strokes_.end()) {
-            const ModelPart& part = editor_.model().parts.at(each.part);
+            ModelPart part = editor_.model().parts.at(each.part);
+            const PaintLayer layer = layerOf(part, layerIn(part));
+            part.skin = layer.skin;
+            part.gridSkin = layer.gridSkin;
             found = strokes_.emplace(key, Stroke(part, brush, paint, skinTool == SkinTool::erase, detail(part), each.onGrid)).first;
         }
         found->second.glow = glow;
+        found->second.surface = surface;
+        found->second.pattern = pattern;
         paintOn(found->second, each);
     }
 }
@@ -596,15 +709,13 @@ void Viewport::putPaint(Model& model, const std::vector<SharpFace>& faces, const
     std::map<std::pair<std::size_t, bool>, Image> pictures; // one for each part, however many of its faces change
     for (const auto& each : faces) {
         const ModelPart& part = model.parts.at(each.part);
-        const auto& now = each.onGrid ? part.gridSkin : part.skin;
+        const auto now = paintOf(part, each.onGrid);
         const auto found = pictures.try_emplace({each.part, each.onGrid}, now ? *now : clearSkin(part, detail(part))).first;
         putOver(found->second, each.area, paintOver);
     }
     for (auto& [key, picture] : pictures) {
         ModelPart& part = model.parts.at(key.first);
-        auto done = std::make_shared<const Image>(std::move(picture));
-        if (key.second) part.gridSkin = withEdges(std::move(done), *part.grids);
-        else part.skin = std::move(done);
+        setPaint(part, key.second, std::make_shared<const Image>(std::move(picture)));
     }
 }
 
@@ -620,7 +731,7 @@ bool Viewport::copyFace() {
     const ModelPart& part = editor_.model().parts[index];
     const auto area = areaOf(part, face, detail(part));
     if (!area) return sayAboutFace("Only a face with a grid can be copied. Insert grid puts one on it, with the paint that is there", false);
-    const auto& picture = isCuboid(part) ? part.skin : part.gridSkin;
+    const auto picture = paintOf(part, !isCuboid(part));
     copiedPaint_ = cutOut(picture ? *picture : clearSkin(part, detail(part)), *area);
     return sayAboutFace("Copied " + nameOfFace(index, face) + ", " + std::to_string(area->width) + " x " + std::to_string(area->height) + ". Point at another face and press Ctrl+V", true);
 }
@@ -658,7 +769,7 @@ bool Viewport::changeFace(const std::function<Image(const Image&)>& change, cons
     const ModelPart& part = model.parts[index];
     const auto faces = facesLike(model, index, face, together, tiles);
     if (faces.empty()) return sayAboutFace("This face has no grid yet. Insert grid puts one on it", false);
-    const auto& picture = isCuboid(part) ? part.skin : part.gridSkin;
+    const auto picture = paintOf(part, !isCuboid(part));
     if (!picture) return sayAboutFace("There is no paint on this face yet", false);
     putPaint(model, faces, change(cutOut(*picture, faces.front().area)));
     editor_.change(std::move(model));
@@ -682,7 +793,7 @@ bool Viewport::copyFaceToMatching() {
     const auto faces = facesLike(model, index, face, together == Together::model ? Together::model : Together::part, tiles);
     if (faces.empty()) return sayAboutFace("This face has no grid yet. Insert grid puts one on it", false);
     if (faces.size() == 1) return sayAboutFace("No other face has the same size and pixels as " + nameOfFace(index, face), false);
-    const auto& picture = isCuboid(part) ? part.skin : part.gridSkin;
+    const auto picture = paintOf(part, !isCuboid(part));
     const Image paintOver = cutOut(picture ? *picture : clearSkin(part, detail(part)), faces.front().area);
     putPaint(model, faces, paintOver);
     editor_.change(std::move(model));
@@ -693,8 +804,7 @@ void Viewport::showStrokes() {
     Model model = editor_.model();
     for (const auto& [key, stroke] : strokes_) {
         ModelPart& part = model.parts.at(key.first);
-        if (key.second) part.gridSkin = withEdges(stroke.skin(), *part.grids);
-        else part.skin = stroke.skin();
+        setPaint(part, key.second, stroke.skin());
     }
     editor_.drag(std::move(model));
     refresh();
@@ -739,6 +849,8 @@ void Viewport::paintFlat(Pixel pixel) {
     if (!stroking_) {
         if (skinTool == SkinTool::fill) return fillAt(spot);
         if (skinTool == SkinTool::pick) return pickAt(spot);
+        if (skinTool == SkinTool::stamp) return stampAt(spot);
+        if (!canPaint(spot.part)) return;
         editor_.beginDrag();
         stroking_ = true;
         lastFlat_ = pixel;

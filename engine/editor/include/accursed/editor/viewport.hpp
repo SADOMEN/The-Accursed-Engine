@@ -108,6 +108,10 @@ public:
     Brush brush;
     PaintShape paintShape = PaintShape::free;
     Glow glow = Glow::none; // what the brush and fill paint, besides the color
+    Surface surface; // its material and height
+    Pattern pattern = Pattern::plain;
+    Image stamp; // for the stamp tool, or empty until one is chosen
+    [[nodiscard]] const Image& copiedPaint() const { return copiedPaint_; } // to keep as a stamp
     // How bright the light from the active part's glowing pixels is, and how many meters it goes.
     void setGlowLight(double strength, double reach);
     void showDark(bool dark); // to see that light
@@ -136,6 +140,15 @@ public:
     // A cuboid whose sides cannot have this size becomes a shape with six grids.
     void setSize(GridSize size);
     void clearSelectedSkin();
+    // The layer of paint that is painted on, counted from the bottom. Each of these can be undone. See paint_layers.hpp.
+    [[nodiscard]] std::size_t layer() const;
+    void chooseLayer(std::size_t layer);
+    void newLayer(); // above this one
+    void copyThisLayer();
+    void removeThisLayer();
+    void mergeThisLayer(); // into the one below
+    void moveThisLayer(int by); // up, or down with less than 0
+    void setThisLayer(const std::string& name, bool shown, double strength);
     // The grid that was last painted on or put on a face, on a shape that is not a cuboid.
     [[nodiscard]] std::optional<int> activeGrid() const;
     // Shape layer: puts grids on the selected faces, one for each flat area, and
@@ -307,11 +320,17 @@ private:
     void beginShape(const Spot& spot, bool otherSide);
     void drawShapes();
     void putPaint(Model& model, const std::vector<SharpFace>& faces, const Image& paint) const;
+    [[nodiscard]] std::size_t layerIn(const ModelPart& part) const;
+    [[nodiscard]] std::shared_ptr<const Image> paintOf(const ModelPart& part, bool onGrid) const; // in the chosen layer, or null
+    void setPaint(ModelPart& part, bool onGrid, std::shared_ptr<const Image> picture) const;
+    void changeLayers(const std::function<void(ModelPart&)>& change, std::size_t next);
+    bool canPaint(std::size_t part);
     [[nodiscard]] std::string nameOfFace(std::size_t part, FaceId face) const;
     bool sayAboutFace(std::string words, bool done);
     void showStrokes();
     void fillAt(const Spot& spot);
     void pickAt(const Spot& spot);
+    void stampAt(const Spot& spot);
     [[nodiscard]] GridSize gridSize() const;
     void putGrid(const Hit& hit, bool everyFace);
     void hover(int x, int y);
@@ -375,6 +394,7 @@ private:
     Model beforeShape_;
     std::size_t activeGridPart_ = 0;
     int activeGrid_ = -1;
+    std::size_t layer_ = 0; // of paint
     GridSize gridSize_; // for new grids, or 0 until one is chosen
     std::optional<std::pair<std::size_t, FaceId>> hoverFace_; // while choosing where to put a grid
     std::optional<Pixel> lastFlat_;

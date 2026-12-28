@@ -5,7 +5,9 @@
 #include <fstream>
 #include <set>
 
+#include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/viewport.hpp"
+#include "accursed/project/paint_layers.hpp"
 #include "accursed/rendering/image_file.hpp"
 #include "accursed/world/geometry.hpp"
 #include "check.hpp"
@@ -351,7 +353,7 @@ int main(int count, char** arguments) {
         }
         // What was painted with the round brush is on the new grid too.
         ModelPart smooth = shape("Wedge");
-        smooth.skin = filled(clearSkin(smooth, 256), red);
+        smooth.skin = filled(smooth, clearSkin(smooth, 256), red);
         const ModelPart sharp = withGrid(smooth, {2}, {32, 32});
         CHECK(painted(*sharp.gridSkin) == 32 * 32 && at(*sharp.gridSkin, 5, 5) == (Rgba{255, 0, 0, 255}));
         CHECK(withGridSize(sharp, 0, {64, 64}).gridSkin->width == 64 && at(*withGridSize(sharp, 0, {64, 64}).gridSkin, 60, 60) == (Rgba{255, 0, 0, 255}));
@@ -371,7 +373,7 @@ int main(int count, char** arguments) {
         const PixelArea slope = part.grids->grids[0];
         put(pixels, slope.x + 3, slope.y + 5, {10, 20, 30, 255});
         part.gridSkin = std::make_shared<const Image>(pixels);
-        part.skin = filled(clearSkin(part, 256), blue);
+        part.skin = filled(part, clearSkin(part, 256), blue);
         const Model model{"", {marked(), part}};
         fs::remove_all(work);
         saveModel(model, work / "wedge.txt");
@@ -680,6 +682,168 @@ int main(int count, char** arguments) {
         e.view->setGlowLight(1, 8);
         e.view->clearSelectedSkin();
         CHECK(glowing() == 0 && e.seen({-0.3, 0.3, -0.5})[0] < 100);
+    });
+
+    test("layers of paint lie on each other and stay apart", [&] {
+        Editing e({"", {cube()}});
+        e.view->paintSkins(true);
+        const Vec3 middle = e.view->onScreen({0.03, 0.53, -0.5});
+        const auto seen = [&] { return colorAt(e.first(), pixelAt(e.first(), 0, {0.03, 0.53, -0.5}, 16)); };
+        e.view->paint = red;
+        e.view->chooseSkinTool(SkinTool::fill);
+        e.click(middle);
+        CHECK(e.first().layers.empty() && layerCount(e.first()) == 1);
+        e.view->newLayer();
+        CHECK(e.view->layer() == 1 && layerCount(e.first()) == 2 && alike(seen(), red));
+        e.view->paint = blue;
+        e.view->chooseSkinTool(SkinTool::brush);
+        e.click(middle);
+        CHECK(alike(seen(), blue) && painted(*e.first().layers[1].skin) == 1 && painted(*e.first().layers[0].skin) == 256);
+        // Thinner, hidden, and back again.
+        e.view->setThisLayer("mark", true, 0.5);
+        CHECK(alike(seen(), {0.5f, 0, 0.5f}) && e.first().layers[1].name == "mark");
+        e.view->setThisLayer("mark", false, 1);
+        CHECK(alike(seen(), red));
+        e.click(middle); // nothing to see there, so nothing is painted
+        CHECK(!e.view->busy() && !e.view->painting() && painted(*e.first().layers[1].skin) == 1 && e.view->status().find("hidden") != std::string::npos);
+        e.editor.undo();
+        CHECK(e.first().layers[1].shown);
+        e.view->setThisLayer("mark", true, 1);
+        // The eraser shows what is under it.
+        e.view->chooseSkinTool(SkinTool::erase);
+        e.click(middle);
+        CHECK(alike(seen(), red));
+        e.editor.undo();
+        CHECK(alike(seen(), blue));
+        e.view->moveThisLayer(-1);
+        CHECK(e.view->layer() == 0 && e.first().layers[0].name == "mark" && alike(seen(), red));
+        e.view->moveThisLayer(1);
+        CHECK(alike(seen(), blue));
+
+        // In files, along with changes from another program.
+        fs::remove_all(work);
+        ModelPart ball = shape("Ball");
+        ball.name = "ball";
+        ball = withGrid(ball, {0}, {8, 5});
+        addLayer(ball, 0, "spots");
+        PaintLayer spots = layerOf(ball, 1);
+        Image dots = *spots.gridSkin;
+        put(dots, 2, 3, {9, 8, 7, 100});
+        dots.setGlow(static_cast<std::size_t>(3 * dots.width + 2), Glow::out);
+        dots.setSurface(static_cast<std::size_t>(3 * dots.width + 2), {10, 20, -30});
+        spots.gridSkin = std::make_shared<const Image>(dots);
+        spots.strength = 0.25;
+        setLayer(ball, 1, spots);
+        Model model{"", {e.first(), ball}};
+        const fs::path path = work / "layers.txt";
+        saveModel(model, path);
+        Model back = loadModel(path, "layers.txt");
+        CHECK(writeModel(back) == writeModel(model) && back.parts[0].layers.size() == 2 && back.parts[1].layers.size() == 2);
+        CHECK(back.parts[0].skin->pixels == model.parts[0].skin->pixels && back.parts[0].layers[1].skin->pixels == model.parts[0].layers[1].skin->pixels);
+        const Image& kept = *back.parts[1].layers[1].gridSkin;
+        const auto spot = static_cast<std::size_t>(3 * kept.width + 2);
+        CHECK(kept.pixels == dots.pixels && kept.glowAt(spot) == Glow::out && kept.surfaceAt(spot) == (Surface{10, 20, -30}));
+        Image outside = readImage(pictureOf(path));
+        put(outside, 0, 0, {1, 2, 3, 255});
+        writeImage(outside, pictureOf(path));
+        back = loadModel(path, "layers.txt");
+        CHECK(back.parts[0].layers.size() == 3 && back.parts[0].layers[2].name == "Changed outside" && painted(*back.parts[0].layers[2].skin) == 1 && at(*back.parts[0].skin, 0, 0) == (Rgba{1, 2, 3, 255}));
+        fs::remove_all(work);
+
+        // Other sizes, shapes and sides keep every layer.
+        const auto looks = [&](const ModelPart& part) { return alike(colorSeen(part, {0.03, 0.53, -0.5}, {0, 0, -1}), blue) && alike(colorSeen(part, {0.3, 0.9, -0.5}, {0, 0, -1}), red); };
+        e.view->setSize({32, 32});
+        CHECK(looks(e.first()) && e.first().layers[1].skin->width == 96);
+        e.view->setSize({16, 24});
+        CHECK(!isCuboid(e.first()) && looks(e.first()) && layerCount(e.first()) == 2 && painted(*e.first().layers[1].gridSkin) > 0);
+        const ModelPart cut = withMesh(e.first(), subdivide(meshOf(e.first()), {0}).mesh);
+        CHECK(looks(cut) && cut.layers.size() == 2 && cut.layers[0].gridSkin->pixels != cut.layers[1].gridSkin->pixels);
+        e.editor.select(0);
+        e.editor.mirror();
+        CHECK(e.editor.model().parts[1].layers.size() == 2 && alike(colorSeen(e.editor.model().parts[1], {-0.03, 0.53, -0.5}, {0, 0, -1}), blue));
+
+        // Into one again.
+        e.editor.select(0);
+        e.view->chooseLayer(1);
+        e.view->copyThisLayer();
+        CHECK(layerCount(e.first()) == 3 && e.view->layer() == 2);
+        e.view->removeThisLayer();
+        e.view->mergeThisLayer();
+        CHECK(layerCount(e.first()) == 1 && looks(e.first()));
+        e.view->clearSelectedSkin();
+        CHECK(painted(*e.first().gridSkin) == 0);
+    });
+
+    test("paint has a material, a height and a pattern", [&] {
+        Editing e({"", {cube()}});
+        e.view->paintSkins(true);
+        const Vec3 middle = e.view->onScreen({0.03, 0.53, -0.5});
+        const Pixel spot = pixelAt(e.first(), 0, {0.03, 0.53, -0.5}, 16);
+        e.view->paint = {0.8f, 0.6f, 0.2f};
+        e.view->chooseSkinTool(SkinTool::fill);
+        e.click(middle);
+        e.view->paintSkins(false);
+        const Rgba plain = e.seen({0.2, 0.7, -0.5});
+        e.view->paintSkins(true);
+        e.view->surface = {230, 255, 110};
+        e.click(middle);
+        CHECK(surfaceAt(e.first(), spot) == (Surface{230, 255, 110}));
+        e.view->paintSkins(false);
+        CHECK(e.seen({0.2, 0.7, -0.5}) != plain);
+        e.view->paintSkins(true);
+        const Model back = parseModel(writeModel(e.editor.model()), "a.txt", std::make_unique<const Image>(skinsOf(e.editor.model())).get());
+        CHECK(back.parts[0].skin->surface == e.first().skin->surface);
+        e.view->surface = {};
+        e.view->chooseSkinTool(SkinTool::pick);
+        e.click(middle);
+        CHECK(e.view->surface == (Surface{230, 255, 110}));
+        e.view->surface = {};
+        e.click(middle);
+        CHECK(surfaceAt(e.first(), spot) == Surface{} && surfaceAt(e.first(), {spot.x + 2, spot.y}) == (Surface{230, 255, 110}));
+
+        // Every pattern has more than one shade, and is the same each time.
+        for (int i = 1; i < patternCount; ++i) {
+            std::set<std::array<float, 3>> shades;
+            for (int y = -8; y < 8; ++y) {
+                for (int x = -8; x < 8; ++x) {
+                    const Color one = patterned(static_cast<Pattern>(i), {0.8f, 0.6f, 0.2f}, x, y), again = patterned(static_cast<Pattern>(i), {0.8f, 0.6f, 0.2f}, x, y);
+                    CHECK(one.red == again.red);
+                    shades.insert({one.red, one.green, one.blue});
+                }
+            }
+            CHECK(shades.size() > 1);
+        }
+        e.view->pattern = Pattern::checks;
+        e.view->chooseSkinTool(SkinTool::fill);
+        e.view->clearSelectedSkin();
+        e.click(middle);
+        CHECK(at(*e.first().skin, 0, 0) != at(*e.first().skin, 4, 0) && at(*e.first().skin, 0, 0) == at(*e.first().skin, 4, 4) && painted(*e.first().skin) == 256);
+    });
+
+    test("a stamp is put on a face with a grid", [] {
+        Editing e({"", {cube(), shape("Ball")}});
+        ModelPart ball = e.editor.model().parts[1];
+        ball.position.x = 5;
+        e.editor.select(1);
+        e.editor.change(ball);
+        e.view->paintSkins(true);
+        e.view->chooseSkinTool(SkinTool::stamp);
+        const Vec3 middle = e.view->onScreen({0.03, 0.53, -0.5});
+        e.click(middle);
+        CHECK(!e.first().skin && e.view->status().find("Choose a stamp") != std::string::npos);
+        Image stamp{3, 2, std::vector<std::uint8_t>(24)};
+        put(stamp, 0, 0, {255, 0, 0, 255});
+        put(stamp, 2, 1, {0, 0, 255, 255});
+        e.view->stamp = stamp;
+        e.click(middle);
+        const Pixel spot = pixelAt(e.first(), 0, {0.03, 0.53, -0.5}, 16);
+        CHECK(painted(*e.first().skin) == 2 && at(*e.first().skin, spot.x - 1, spot.y - 1) == (Rgba{255, 0, 0, 255}) && at(*e.first().skin, spot.x + 1, spot.y) == (Rgba{0, 0, 255, 255}));
+        // At the edge the rest is left out.
+        Image picture = clearSkin(cube(), 16);
+        stampOn(picture, {0, 0, 16, 16}, {15, 0}, stamp);
+        CHECK(painted(picture) == 0);
+        stampOn(picture, {0, 0, 16, 16}, {15, 1}, stamp);
+        CHECK(painted(picture) == 1);
     });
 
     test("each glowing color gives its own light", [] {

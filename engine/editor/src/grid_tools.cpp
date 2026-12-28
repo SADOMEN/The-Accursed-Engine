@@ -6,6 +6,9 @@
 #include <limits>
 #include <map>
 
+#include "accursed/editor/skin_tools.hpp"
+#include "accursed/project/paint_layers.hpp"
+
 namespace accursed {
 
 using namespace geometry;
@@ -87,8 +90,10 @@ std::vector<std::set<FaceId>> flatAreas(const Mesh& mesh, const std::set<FaceId>
     return areas;
 }
 
-ModelPart withGrid(ModelPart part, const std::set<FaceId>& faces, GridSize size) {
-    if (isCuboid(part) || faces.empty()) return part;
+ModelPart withGrid(ModelPart given, const std::set<FaceId>& faces, GridSize size) {
+    if (isCuboid(given) || faces.empty()) return given;
+    if (!given.layers.empty()) return eachLayer(given, [&](ModelPart one) { return withGrid(std::move(one), faces, size); });
+    ModelPart part = std::move(given);
     // The shape as large as it is in the model, but not turned, so up is the part's own up.
     Mesh own = *part.mesh;
     for (auto& p : own.points) p = {p.x * part.size.x, p.y * part.size.y, p.z * part.size.z};
@@ -156,6 +161,7 @@ ModelPart withGrids(ModelPart part, const std::set<FaceId>& faces, GridSize size
 
 ModelPart withoutGrid(ModelPart part, int grid) {
     if (isCuboid(part)) return part;
+    if (!part.layers.empty()) return eachLayer(part, [&](ModelPart one) { return withoutGrid(std::move(one), grid); });
     LooseGrids loose = looseGrids(part);
     for (auto& use : loose.faces) {
         if (use.grid == grid) use = {};
@@ -166,6 +172,7 @@ ModelPart withoutGrid(ModelPart part, int grid) {
 
 ModelPart withGridSize(ModelPart part, int grid, GridSize size) {
     if (isCuboid(part)) return part;
+    if (!part.layers.empty()) return eachLayer(part, [&](ModelPart one) { return withGridSize(std::move(one), grid, size); });
     LooseGrids loose = looseGrids(part);
     if (grid < 0 || grid >= static_cast<int>(loose.pictures.size())) return part;
     Image& picture = loose.pictures[static_cast<std::size_t>(grid)];
@@ -183,6 +190,7 @@ ModelPart withGridSize(ModelPart part, int grid, GridSize size) {
 
 ModelPart withSideGrids(ModelPart part, GridSize size) {
     if (!isCuboid(part)) return part;
+    if (!part.layers.empty()) return eachLayer(part, [&](ModelPart one) { return withSideGrids(std::move(one), size); });
     if (!part.skin) part.skin = std::make_shared<const Image>(clearSkin(part, detailOf(part)));
     ModelPart result = part;
     result.mesh = std::make_shared<const Mesh>(boxMesh());
@@ -190,6 +198,17 @@ ModelPart withSideGrids(ModelPart part, GridSize size) {
     carryGrids(part, result);
     for (int i = 0; i < 6; ++i) result = withGridSize(std::move(result), i, size);
     return result;
+}
+
+void carryPaint(const ModelPart& from, ModelPart& to, bool mirror) {
+    to = eachLayer(from, [&](const ModelPart& one) {
+        ModelPart painted = to;
+        painted.layers.clear();
+        // The sides of a cuboid turn into grids, which keeps them sharp.
+        painted.skin = isCuboid(one) && !isCuboid(to) ? nullptr : carriedOver(one, to, mirror);
+        carryGrids(one, painted, mirror);
+        return painted;
+    });
 }
 
 void carryGrids(const ModelPart& from, ModelPart& to, bool mirror) {

@@ -115,6 +115,34 @@ Image withDetail(const ModelPart& part, int detail) {
     return result;
 }
 
+bool hasMaterial(const std::shared_ptr<const Image>& image) {
+    return image && std::any_of(image->surface.begin(), image->surface.end(), [](const Surface& each) { return each != Surface{}; });
+}
+
+Image materialPicture(const Image& skin) {
+    Image picture{skin.width, skin.height, std::vector<std::uint8_t>(skin.pixels.size())};
+    for (std::size_t i = 0; i < skin.surface.size(); ++i) {
+        const Surface& from = skin.surface[i];
+        if (from == Surface{}) continue;
+        picture.pixels[i * 4] = from.shine;
+        picture.pixels[i * 4 + 1] = from.metal;
+        picture.pixels[i * 4 + 2] = static_cast<std::uint8_t>(128 + from.raised);
+        picture.pixels[i * 4 + 3] = 255;
+    }
+    return picture;
+}
+
+void readMaterial(Image& skin, const Image& picture, int left, int top) {
+    for (int y = 0; y < skin.height; ++y) {
+        for (int x = 0; x < skin.width; ++x) {
+            const auto* from = &picture.pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(picture.width) + static_cast<std::size_t>(left + x)) * 4];
+            if (from[3] < 128) continue;
+            skin.setSurface(static_cast<std::size_t>(y) * static_cast<std::size_t>(skin.width) + static_cast<std::size_t>(x),
+                             {from[0], from[1], static_cast<std::int8_t>(from[2] - 128)});
+        }
+    }
+}
+
 std::shared_ptr<const Mesh> skinMesh(const std::shared_ptr<const Mesh>& mesh) {
     if (!mesh) return skinnedBox();
     // Made once for each shape, so the graphics card gets it only once as well.

@@ -38,6 +38,7 @@ This engine is made with AI. The models, blocks, items, animations and structure
 - `engine/launcher`: the program that plays a game
 - `engine/editor`: the engine's own window, which opens on a blank scene. It builds scenes and models, shows the code of everything in a game, tries it out, and exports it for players
 - `base-models`: the models the editor offers to start from
+- `base-stamps`: small pictures to stamp on models
 - `games`: three sample games with no code
 - `examples`: small demos
 - `tests`: automatic checks

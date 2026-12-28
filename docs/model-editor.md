@@ -259,6 +259,39 @@ This works on the sides of a box and on grids, with the glow as well.
 
 Faces match when they have as many pixels both ways, and are about as wide and as high, give or take 5%. Only new paint is shared, so what was already different stays different.
 
+### Layers of paint
+
+![A block with three layers of paint, a stamp and raised metal](images/AI_paint_layers.png)
+
+A part can have up to 16 layers of paint, like clear sheets on top of each other. The list is on the right, with the top one first. You paint on the layer that is chosen there, so a scratch or a sign can be changed later without touching what is under it.
+
+| Button | What it does |
+| --- | --- |
+| New | Puts an empty layer above this one |
+| Copy | Makes a second one with the same paint |
+| Merge | Joins it with the one below |
+| Delete | Takes it away, with its paint |
+| Up, Down | Changes which one lies on top |
+| Shown | Hides it, or shows it again. A hidden layer cannot be painted on |
+| The percentage | How strong its paint is. At 50% you see half of what is under it |
+
+Type in the box under the list to give a layer a name. **Erase** and **Clear skin** only change the chosen layer. **Pick** takes the color that you see. Games only use how all layers look together, so more layers do not make a game slower to draw.
+
+### Materials and height
+
+Choose what the paint is made of before you paint:
+
+- **Material** is plain, shiny, like glass, or metal. Shiny paint shows the lights as bright spots, and metal also shows a little of the sky and the ground in its own color.
+- The list next to it makes pixels **raised** or **sunken**, so their edges catch the light. The shape itself stays the same.
+
+Plain and Level paint them away again. Both are seen in 3D and 2.5D, and not in flat 2D pictures.
+
+### Patterns and stamps
+
+A **pattern** makes the color lighter and darker as you paint or fill: speckled, bricks, planks, checks, stripes or dots. It lines up across a face, so you can stop and go on later.
+
+A **stamp** is a small picture. Choose one in the list and click a face with a grid to put it there. To make your own, right-click a painted face and choose **Keep this face as a stamp**, or put any .png picture of at most 256 x 256 pixels in the folder `stamps` of your game. Clear pixels leave what is under them. **The copied face** in the list uses what you copied with Ctrl+C.
+
 ### Glowing paint
 
 Painted pixels can glow and light up what is around them. Choose how under **Glow** before you paint:
@@ -424,6 +457,9 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Skins in model files:** a model's skins are in one picture next to it, such as `hero.png` next to `hero.txt`. You can change it in any paint program that keeps transparency. In the model file, `skin = 0, 64, 32` means that a part's skin starts 0 pixels from the left and 64 from the top, with 32 x 32 pixels on each side. A box has its sides in two rows: front, back, top, then bottom, left, right.
 - **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grids = 0, 64, 8, 24` is 8 pixels wide and 24 high. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
 - **Glow in model files:** `skin glow = 32` means that the glow of the part's skin is in the same picture, 32 pixels below its colors. `grid glow` does the same for grids. Each kind of glow has its own color there: white is all around, yellow is straight out, green is up, magenta is down, red is left, cyan is right, blue is front and orange is back. `glow strength` and `glow reach` set the light. How it is made from the pixels is in [glow.cpp](../engine/project/src/glow.cpp).
+- **Materials in model files:** `skin material = 64` and `grid material` work the same way as the glow. In that part of the picture red is how shiny a pixel is, green is how much it is metal, and blue is its height, with 128 for level.
+- **Layers in model files:** `layer 1 = Base` names the bottom layer. `layer 1 skin = 0, 128` says that its pixels are 0 to the right and 128 below those of the skin, and `layer 1 grids` does that for grids. `shown = no` and `strength = 0.5` go with it in the same way, such as `layer 1 shown = no`. When you change the skin itself in a paint program, those pixels get a layer of their own called Changed outside. This is in [paint_layers.cpp](../engine/project/src/paint_layers.cpp).
+- **More materials, patterns and stamps:** add a line to `materialKinds()` or a case to `patterned()` in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp). Pictures in `base-stamps` are stamps for every game.
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. `bends with = tail` makes it copy the bending of another part, and `bend style` is `together` or `wave`. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
@@ -437,5 +473,4 @@ The object's size comes from the model unless you set `size`. That changes only 
 ## Not built yet
 
 - **More of Blender:** bevel, knife, merging points, joining parts, modifiers, smooth shading and sculpting.
-- **More for skins:** layers of paint, materials that shine or have bumps, and patterns.
 - **Landscapes:** a window for the settings of [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles), such as how high the hills are.

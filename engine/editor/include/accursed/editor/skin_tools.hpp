@@ -13,7 +13,21 @@ namespace accursed {
 // Such as "Directional light, up".
 [[nodiscard]] const char* glowName(Glow glow);
 
-enum class SkinTool { brush, erase, fill, pick, grid };
+enum class SkinTool { brush, erase, fill, pick, grid, stamp };
+
+// Materials to paint with, and how high the paint is.
+struct NamedSurface {
+    const char* name;
+    Surface surface;
+};
+[[nodiscard]] const std::vector<NamedSurface>& materialKinds(); // the height is not used
+[[nodiscard]] const std::vector<NamedSurface>& heightKinds();   // only the height is used
+
+// Patterns make the color lighter and darker from place to place.
+enum class Pattern { plain, speckled, bricks, planks, checks, stripes, dots };
+constexpr int patternCount = 7;
+[[nodiscard]] const char* patternName(Pattern pattern);
+[[nodiscard]] Color patterned(Pattern pattern, const Color& color, int x, int y); // counted in pixels
 
 // What the brush and the eraser draw while the mouse is dragged, on faces with sharp pixels.
 enum class PaintShape { free, line, box, filledBox };
@@ -32,13 +46,16 @@ public:
     // Starts a skin for the part when it has none.
     Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail, bool onGrids = false);
 
-    Glow glow = Glow::none; // for what is painted from now on
+    // For what is painted from now on.
+    Glow glow = Glow::none;
+    Surface surface;
+    Pattern pattern = Pattern::plain;
     void at(Pixel pixel, const PixelArea& within);        // on a cuboid or a grid, staying inside within
     void at(const Vec3& point, const Vec3& normal);    // on any other shape, at a point of the model
     [[nodiscard]] std::shared_ptr<const Image> skin() const { return std::make_shared<const Image>(now_); }
 
 private:
-    void cover(std::size_t pixel, double amount);
+    void cover(std::size_t pixel, double amount, int x, int y); // x and y are its place in a pattern
 
     Brush brush_;
     Color color_;
@@ -54,9 +71,9 @@ private:
     std::vector<Area> areas_;
 };
 
-// Colors the whole patch of one color and glow around a pixel, inside within, or all of a picture.
-[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const PixelArea& within, Pixel pixel, const Color& color, Glow glow = Glow::none);
-[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Color& color, Glow glow = Glow::none);
+// Colors the whole patch of one color, glow and material around a pixel, inside within, or all of the skin of a shape.
+[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const PixelArea& within, Pixel pixel, const Color& color, Glow glow = Glow::none, const Surface& surface = {}, Pattern pattern = Pattern::plain);
+[[nodiscard]] std::shared_ptr<const Image> filled(const ModelPart& part, Image picture, const Color& color, Glow glow = Glow::none, const Surface& surface = {}, Pattern pattern = Pattern::plain);
 
 // A face with sharp pixels: a side of a cuboid, or a grid.
 struct SharpFace {
@@ -73,12 +90,15 @@ enum class Together { no, part, model };
 [[nodiscard]] Image cutOut(const Image& picture, const PixelArea& area);
 // Stretched to fit, when it is not the same size. Each pixel stays sharp.
 void putOver(Image& picture, const PixelArea& area, const Image& paint);
+// Lays a small picture on it with its middle at a pixel. Clear pixels change nothing, and what sticks out of the area is left out.
+void stampOn(Image& picture, const PixelArea& area, Pixel middle, const Image& stamp);
 [[nodiscard]] Image quarterTurned(const Image& picture); // clockwise
 [[nodiscard]] Image flipped(const Image& picture, bool upsideDown); // or left to right
 
 // The color that is seen at a pixel of the skin, or of the grids.
 [[nodiscard]] Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids = false);
 [[nodiscard]] Glow glowAt(const ModelPart& part, Pixel pixel, bool onGrids = false);
+[[nodiscard]] Surface surfaceAt(const ModelPart& part, Pixel pixel, bool onGrids = false);
 [[nodiscard]] Pixel nearestPixel(const ModelPart& part, const Vec3& point, const Vec3& normal);
 
 // Moves a skin to a shape with other faces, so it looks the same where the two

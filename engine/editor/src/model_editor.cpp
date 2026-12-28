@@ -42,17 +42,23 @@ std::string otherSide(const std::string& name) {
 }
 
 bool same(const std::shared_ptr<const Image>& a, const std::shared_ptr<const Image>& b) {
-    return a == b || (a && b && a->width == b->width && a->pixels == b->pixels && a->glow == b->glow);
+    return a == b || (a && b && a->width == b->width && a->pixels == b->pixels && a->glow == b->glow && a->surface == b->surface);
 }
 bool same(const std::shared_ptr<const Mesh>& a, const std::shared_ptr<const Mesh>& b) {
     return a == b || (a && b && a->points == b->points && a->faces == b->faces);
+}
+
+bool same(const std::vector<PaintLayer>& a, const std::vector<PaintLayer>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const PaintLayer& p, const PaintLayer& q) {
+        return p.name == q.name && p.shown == q.shown && p.strength == q.strength && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin);
+    });
 }
 
 bool same(const Model& a, const Model& b) {
     return a.base == b.base && std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(), [](const ModelPart& p, const ModelPart& q) {
         return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
                p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
-               same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && p.grids == q.grids &&
+               same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && same(p.layers, q.layers) && p.grids == q.grids &&
                p.glowStrength == q.glowStrength && p.glowReach == q.glowReach && p.joint == q.joint && p.attachedTo == q.attachedTo && p.bendsWith == q.bendsWith && p.wave == q.wave;
     });
 }
@@ -267,9 +273,12 @@ void ModelEditor::remember(State state) {
         std::size_t bytes = 0;
         for (const auto& old : history_) {
             for (const auto& part : old.model.parts) {
-                for (const Image* picture : {part.skin.get(), part.gridSkin.get()}) {
-                    if (picture && counted.insert(picture).second) bytes += picture->pixels.size() + picture->glow.size();
-                }
+                const auto count = [&](const std::shared_ptr<const Image>& picture) {
+                    if (picture && counted.insert(picture.get()).second) bytes += picture->pixels.size() + picture->glow.size() + picture->surface.size() * sizeof(Surface);
+                };
+                count(part.skin);
+                count(part.gridSkin);
+                for (const auto& layer : part.layers) count(layer.skin), count(layer.gridSkin);
             }
         }
         return bytes;
@@ -358,8 +367,7 @@ void ModelEditor::mirror() {
             for (auto& face : mesh.faces) std::reverse(face.begin(), face.end()); // or it would be inside out
             part.mesh = std::make_shared<const Mesh>(std::move(mesh));
         }
-        part.skin = carriedOver(model().parts.at(i), part, true);
-        carryGrids(model().parts.at(i), part, true);
+        carryPaint(model().parts.at(i), part, true);
         if (part.joint) part.joint->x = -part.joint->x;
         state.model.parts.push_back(part);
         state.selection.push_back(state.model.parts.size() - 1);

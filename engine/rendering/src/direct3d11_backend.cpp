@@ -33,7 +33,7 @@ cbuffer BoxData : register(b0) {
     row_major float4x4 turn;
     row_major float4x4 place; // measured from the camera's eye
     float4 color;
-    uint4 use;          // x is 1 when there is a skin and 2 when it has holes, y is how many lights reach it, z is 1 when some of the skin glows, w is 1 to be always bright
+    uint4 use;          // x is 1 when there is a skin and 2 when it has holes, y is how many lights reach it, z is 1 when some of the skin glows plus 2 when it has materials plus 4 when it is smooth, w is 1 to be always bright
     uint4 which[16];    // those lights, by number
     float4 finish;      // mixed with everything. w is how shiny it is
 };
@@ -56,6 +56,7 @@ TextureCubeArray<float> lampSees : register(t2);
 SamplerComparisonState nearer : register(s1);
 Texture2D skin : register(t0);
 Texture2D<float> glow : register(t3); // which pixels of the skin are always bright
+Texture2D<float4> surfaces : register(t4); // shine, metal and height of each pixel of the skin
 SamplerState reading : register(s0);
 
 struct Corner {
@@ -124,15 +125,15 @@ float lampReaches(uint which, Lamp lamp, float3 place, float3 normal) {
 }
 
 // How much light falls on a place, in each color.
-float3 lightAt(float3 place, float3 normal, float open, inout float3 mirrored) {
+float3 lightAt(float3 place, float3 normal, float open, float shine, inout float3 mirrored) {
     bool flat = towardsLight.w > 0;
     float direct = flat ? 1 : saturate(dot(normal, towardsLight.xyz));
     if (shading.y > 0 && direct > 0) direct *= daylightReaches(place, normal);
     float3 light = daylight.rgb * lerp(shading.x, 1, direct * open);
     // Shiny things show a small bright spot where a light would be in a mirror.
-    bool shiny = finish.w > 0 && !flat;
+    bool shiny = shine > 0 && !flat;
     float3 toEye = normalize(-place);
-    float sharp = lerp(8, 160, finish.w);
+    float sharp = lerp(8, 160, shine);
     if (shiny) mirrored += daylight.rgb * direct * open * pow(saturate(dot(normal, normalize(towardsLight.xyz + toEye))), sharp);
     for (uint i = 0; i < use.y; ++i) {
         Lamp lamp = lamps[which[i / 4][i % 4]];
@@ -151,19 +152,52 @@ float3 lightAt(float3 place, float3 normal, float open, inout float3 mirrored) {
     return light;
 }
 
+float heightAt(float2 at) { return (surfaces.Sample(reading, at).b * 255 - 128) / 127; }
+
+// Raised and sunken pixels of a skin catch the light at their edges.
+float3 withHeight(float3 normal, float3 place, float2 at) {
+    float2 size;
+    surfaces.GetDimensions(size.x, size.y);
+    float3 placeX = ddx(place), placeY = ddy(place);
+    float2 pixelX = ddx(at * size), pixelY = ddy(at * size);
+    float turned = pixelX.x * pixelY.y - pixelX.y * pixelY.x;
+    if (abs(turned) < 1e-9) return normal;
+    float3 across = normalize((placeX * pixelY.y - placeY * pixelX.y) / turned), down = normalize((placeY * pixelX.x - placeX * pixelY.x) / turned);
+    float2 reach = ((use.z & 4) ? 1 : 0.15) / size;
+    float overX = heightAt(at + float2(reach.x, 0)) - heightAt(at - float2(reach.x, 0));
+    float overY = heightAt(at + float2(0, reach.y)) - heightAt(at - float2(0, reach.y));
+    float near = saturate(2 - 2 * max(length(pixelX), length(pixelY))); // too small to see from far away
+    return normalize(normal - (across * overX + down * overY) * near * 1.5);
+}
+
 float4 pixelMain(Corner corner) : SV_Target {
     float size = length(corner.normal);
     // Flat pictures have no depth, so a side that faces away would cover the one in front of it.
     if (towardsLight.w > 0 && size > 0 && dot(corner.normal, forward.xyz) > -0.001 * size) discard;
     bool bright = size == 0 || use.w > 0 || corner.open > 1.5;
     float3 mirrored = 0;
-    float3 light = bright ? 1 : lightAt(corner.place, corner.normal / size, corner.open, mirrored);
+    float shine = finish.w, metal = 0;
+    float3 normal = size > 0 ? corner.normal / size : 0;
+    if ((use.z & 2) && corner.inSkin.x >= 0) {
+        float4 surface = surfaces.Sample(reading, corner.inSkin);
+        shine = max(shine, surface.r);
+        metal = surface.g;
+        if (!bright && towardsLight.w == 0) normal = withHeight(normal, corner.place, corner.inSkin);
+    }
+    float3 light = bright ? 1 : lightAt(corner.place, normal, corner.open, shine, mirrored);
     float4 painted = skin.Sample(reading, corner.inSkin);
     if (use.x > 1 && painted.a < 0.5) discard;
     float amount = use.x > 0 && corner.inSkin.x >= 0 ? painted.a : 0;
     float glowing = glow.Sample(reading, corner.inSkin);
-    if (use.z > 0 && corner.inSkin.x >= 0) light = max(light, glowing);
-    return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * finish.rgb * light + mirrored * finish.w, 1);
+    if ((use.z & 1) && corner.inSkin.x >= 0) light = max(light, glowing);
+    float3 own = lerp(color.rgb * corner.tint, painted.rgb, amount) * finish.rgb;
+    if (metal > 0 && !bright && towardsLight.w == 0) {
+        // Metal shows the sky and the ground around it, in its own color.
+        float up = reflect(normalize(corner.place), normal).y;
+        float around = lerp(0.65, 1.7, smoothstep(-0.4, 0.8, up));
+        return float4(own * light * lerp(1, lerp(0.7, around, shine), metal) + mirrored * shine * lerp(1, own * 2, metal), 1);
+    }
+    return float4(own * light + mirrored * shine, 1);
 }
 )";
 
@@ -403,7 +437,7 @@ public:
             }
             const std::size_t lights = std::min(box.lights.size(), Frame::mostLightsOnBox);
             BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1},
-                         {box.skin ? (box.cutout ? 2u : 1u) : 0u, static_cast<std::uint32_t>(lights), box.skin && !box.skin->glow.empty() ? 1u : 0u, box.bright ? 1u : 0u}, {},
+                         {box.skin ? (box.cutout ? 2u : 1u) : 0u, static_cast<std::uint32_t>(lights), box.skin ? (box.skin->glow.empty() ? 0u : 1u) + (box.skin->surface.empty() ? 0u : 2u) + (box.skin->smooth ? 4u : 0u) : 0u, box.bright ? 1u : 0u}, {},
                          {box.tint.red, box.tint.green, box.tint.blue, box.shine}};
             std::copy_n(box.lights.begin(), lights, data.which);
             if (box.skin && box.skin.get() != skinNow) {
@@ -411,6 +445,7 @@ public:
                 const LoadedSkin& skin = loadSkin(box.skin);
                 context_->PSSetShaderResources(0, 1, skin.view.GetAddressOf());
                 if (skin.glow) context_->PSSetShaderResources(3, 1, skin.glow.GetAddressOf());
+                if (skin.surface) context_->PSSetShaderResources(4, 1, skin.surface.GetAddressOf());
                 context_->PSSetSamplers(0, 1, (skinNow->smooth ? smooth_ : sharp_).GetAddressOf());
             }
             D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -442,7 +477,7 @@ private:
     };
     struct LoadedSkin {
         std::weak_ptr<const Image> image;
-        ComPtr<ID3D11ShaderResourceView> view, glow; // glow is empty when nothing glows
+        ComPtr<ID3D11ShaderResourceView> view, glow, surface; // the last two are empty when the skin has none
     };
 
     // Made the first time there is a picture.
@@ -688,7 +723,7 @@ private:
                                                 static_cast<UINT>(image->height), 1, static_cast<UINT>(contents.size()),
                                                 D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
         ComPtr<ID3D11Texture2D> texture;
-        LoadedSkin made{image, nullptr, nullptr};
+        LoadedSkin made{image, nullptr, nullptr, nullptr};
         check(device_->CreateTexture2D(&description, contents.data(), &texture), "loading a skin");
         check(device_->CreateShaderResourceView(texture.Get(), nullptr, &made.view), "loading a skin");
         if (!image->glow.empty()) {
@@ -700,6 +735,17 @@ private:
             ComPtr<ID3D11Texture2D> glowing;
             check(device_->CreateTexture2D(&one, &glows, &glowing), "loading a glowing skin");
             check(device_->CreateShaderResourceView(glowing.Get(), nullptr, &made.glow), "loading a glowing skin");
+        }
+        if (!image->surface.empty()) {
+            std::vector<std::uint8_t> each;
+            each.reserve(image->surface.size() * 4);
+            for (const Surface& one : image->surface) each.insert(each.end(), {one.shine, one.metal, static_cast<std::uint8_t>(128 + one.raised), 255});
+            const CD3D11_TEXTURE2D_DESC four(DXGI_FORMAT_R8G8B8A8_UNORM, static_cast<UINT>(image->width), static_cast<UINT>(image->height), 1, 1,
+                                             D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
+            const D3D11_SUBRESOURCE_DATA surfaces{each.data(), static_cast<UINT>(image->width) * 4, 0};
+            ComPtr<ID3D11Texture2D> loaded;
+            check(device_->CreateTexture2D(&four, &surfaces, &loaded), "loading the materials of a skin");
+            check(device_->CreateShaderResourceView(loaded.Get(), nullptr, &made.surface), "loading the materials of a skin");
         }
         return skins_[image.get()] = std::move(made);
     }

@@ -40,6 +40,8 @@
 #include "accursed/editor/viewport.hpp"
 #include "accursed/game/packing.hpp"
 #include "accursed/physics/physics.hpp"
+#include "accursed/project/paint_layers.hpp"
+#include "accursed/rendering/image_file.hpp"
 #include "ask_dialog.hpp"
 #include "code_window.hpp"
 #include "keys.hpp"
@@ -95,6 +97,8 @@ enum Id : int {
     idMenuMoveTo = 790, // one for each mode
     idMainMenu = 796, idExport,
     idPaintShape = 601, idFaceTurn, idFaceFlip, idFaceFlipDown,
+    idLayers = 610, idLayerNew, idLayerCopy, idLayerMerge, idLayerDelete, idLayerUp, idLayerDown, idLayerName, idLayerShown, idLayerStrength,
+    idMaterial, idHeight, idPattern, idStamp, idStampSave,
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
@@ -102,6 +106,7 @@ constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
     {{L"1/16 block", 1.0 / 16}, {L"1/8 block", 1.0 / 8}, {L"1/4 block", 1.0 / 4}, {L"1/2 block", 1.0 / 2}, {L"Free", 0}}};
 
 // The slider for the volume of a sound, which is how many meters away it can be heard.
+constexpr std::array<int, 10> layerStrengths{100, 90, 80, 70, 60, 50, 40, 30, 20, 10}; // percent
 constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
 
 constexpr std::array<const char*, 3> bendings{"Each joint on its own", "Together, like a fist", "In a wave, like a fish tail"}; // as in Bending
@@ -418,6 +423,13 @@ private:
             menu.line(idBrush, "&Brush", "B", true, view_->skinTool == SkinTool::brush).line(idErase, "&Erase", "E", true, view_->skinTool == SkinTool::erase).gap();
             Menu glow;
             for (int i = 0; i < glowKinds; ++i) glow.line(idMenuGlow + i, glowName(static_cast<Glow>(i)), "", true, static_cast<int>(view_->glow) == i);
+            const std::size_t sheetCount = part ? layerCount(*part) : 0;
+            Menu sheets;
+            sheets.line(idLayerNew, "&New layer", "", part && sheetCount < mostPaintLayers).line(idLayerCopy, "&Copy this layer", "", part && sheetCount < mostPaintLayers);
+            sheets.line(idLayerUp, "Move it &up", "", view_->layer() + 1 < sheetCount).line(idLayerDown, "Move it &down", "", view_->layer() > 0);
+            sheets.line(idLayerMerge, "&Merge with the one below", "", view_->layer() > 0).line(idLayerDelete, "De&lete this layer", "", sheetCount > 1);
+            menu.more("L&ayers of paint", sheets);
+            menu.line(idStampSave, "Keep this face as a sta&mp...", "", part && here && !game_.empty());
             menu.more("G&low of the paint", glow).line(idDarkness, "See it in the &dark", "", true, view_->darkShown()).gap();
             menu.line(idGridHere, "&Insert grid on this face", "", part && here && !box && !grid).line(idGridEvery, "Insert grid on e&very face", "", part && here && !box);
             menu.line(idRemoveGrid, "&Remove this grid", "", grid).gap();
@@ -598,6 +610,13 @@ private:
         sheet.lpszClassName = L"AccursedSkinSheet";
         RegisterClassExW(&sheet);
         SetWindowLongPtrW(control(sheet.lpszClassName, "", 0, idSheet), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        for (const auto& [text, id] : {std::pair{"New", idLayerNew}, {"Copy", idLayerCopy}, {"Merge", idLayerMerge}, {"Delete", idLayerDelete}, {"Up", idLayerUp}, {"Down", idLayerDown}}) button(text, id);
+        list(idLayers);
+        edit(idLayerName);
+        SendMessageW(item(idLayerName), EM_SETLIMITTEXT, 40, 0);
+        control(L"BUTTON", "Shown", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idLayerShown);
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idLayerStrength);
+        for (const int strength : layerStrengths) SendMessageW(item(idLayerStrength), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>((std::to_wstring(strength) + L"%").c_str()));
         label("Goes along with");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idParent);
         label("Joint: left / right, up / down, front / back");
@@ -675,6 +694,15 @@ private:
         label("Reach");
         edit(idGlowReach);
         control(L"BUTTON", "See it in the dark", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idDarkness);
+        label("Material");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idMaterial);
+        for (const auto& kind : materialKinds()) SendMessageW(item(idMaterial), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(kind.name).c_str()));
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idHeight);
+        for (const auto& kind : heightKinds()) SendMessageW(item(idHeight), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(kind.name).c_str()));
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idPattern);
+        for (int i = 0; i < patternCount; ++i) SendMessageW(item(idPattern), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(patternName(static_cast<Pattern>(i))).c_str()));
+        label("Stamp");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idStamp);
         button("Undo", idUndo);
         button("Redo", idRedo);
         label("Step");
@@ -838,10 +866,12 @@ private:
         const int below = 22 + 3 * (row + 4) + 4 + 22 + row + 8 + 3 * (22 + row + 2) + 20 + 22 + 3 * 28 + row + 12;
         const int partsHeight = std::max(height - y - below, 60);
         put(labels_["Parts"], x, y, across, 20);
-        put(item(idParts), x, y + 22, across, partsHeight);
+        // While painting it is less high, so there is room for the layers of paint and the sheet.
+        const int shownParts = view_ && view_->paintingSkins() ? std::min(partsHeight, 76) : partsHeight;
+        put(item(idParts), x, y + 22, across, shownParts);
         y += 22 + partsHeight + 4;
         const int half = (across - 4) / 2;
-        const int skinTop = y;
+        const int skinTop = y - partsHeight + shownParts;
         put(item(idShape), x, y, half, 300);
         put(item(idAdd), x + half + 4, y, half, row);
         put(item(idCopy), x, y + row + 4, half, row);
@@ -870,7 +900,20 @@ private:
         put(item(idGridWidth), x + 48, sizeTop, 50, row);
         put(labels_["Height"], x + 112, sizeTop, 44, row);
         put(item(idGridHeight), x + 160, sizeTop, 50, row);
-        put(item(idSheet), x, sizeTop + row + 8, across, y - sizeTop - row - 14);
+        // The layers of paint, with the top one first, as they lie on each other.
+        int layersTop = sizeTop + row + 6;
+        int along = x;
+        for (const auto& [id, size] : {std::pair{idLayerNew, 34}, {idLayerCopy, 38}, {idLayerMerge, 44}, {idLayerDelete, 44}, {idLayerUp, 26}, {idLayerDown, 40}}) {
+            put(item(id), along, layersTop, size, 22);
+            along += size + 1;
+        }
+        put(item(idLayers), x, layersTop + 24, across, 58);
+        layersTop += 24 + 58 + 2;
+        put(item(idLayerName), x, layersTop, across - 54 - 62 - 8, row - 2);
+        put(item(idLayerShown), x + across - 54 - 62 - 4, layersTop, 54, row - 2);
+        put(item(idLayerStrength), x + across - 62, layersTop, 62, 300);
+        layersTop += row + 4;
+        put(item(idSheet), x, layersTop, across, y - layersTop - 6);
         // The rig and animate layers begin with what to do.
         const int helpHeight = 82;
         put(item(idPoseHelp), x, skinTop, across, helpHeight);
@@ -980,7 +1023,7 @@ private:
         next(item(idTimeline), width - left - right - 60 - 2 * 28 - 100 - 8 - 5 * 4, third_);
         next(item(idKeyAfter), 28, third_);
         next(item(idTime), 100, third_);
-        // Painting has a fourth row, for glowing paint.
+        // Painting has a fourth row, for glowing paint
         const int fourth = third_ + row + 6;
         at = left;
         next(labels_["Glow"], 34, fourth);
@@ -993,7 +1036,17 @@ private:
         next(item(idGlowReach), 44, fourth);
         at += 8;
         next(item(idDarkness), 116, fourth);
-        const int top = (view_ && view_->paintingSkins() ? fourth : third_) + row + 8;
+        // And a fifth, for what the paint is made of.
+        const int fifth = fourth + row + 6;
+        at = left;
+        next(labels_["Material"], 48, fifth);
+        next(item(idMaterial), 110, fifth, 300);
+        next(item(idHeight), 112, fifth, 300);
+        next(item(idPattern), 90, fifth, 300);
+        at += 8;
+        next(labels_["Stamp"], 40, fifth);
+        next(item(idStamp), 140, fifth, 400);
+        const int top = (view_ && view_->paintingSkins() ? fifth : third_) + row + 8;
         if (picture) put(picture, left, top, width - left - right, height - top - 30);
         put(status_, left, height - 24, width - left - right, 20);
     }
@@ -1027,8 +1080,9 @@ private:
         show(item(idMoreColors), shape || skin);
         show(labels_["Color"], shape || skin);
         for (const int id : {idBrush, idErase, idFill, idPick, idPaintShape, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idTogether, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
-                             idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
-        for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
+                             idGlow, idGlowStrength, idGlowReach, idDarkness, idMaterial, idHeight, idPattern, idStamp, idLayers, idLayerNew, idLayerCopy, idLayerMerge, idLayerDelete,
+                             idLayerUp, idLayerDown, idLayerName, idLayerShown, idLayerStrength}) show(item(id), skin);
+        for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach", "Material", "Stamp"}) show(labels_[text], skin);
         for (const int id : {idBend, idMoveJoints, idAttach, idStraight, idChain, idBending}) show(item(id), rig);
         for (const int id : {idPlayClip, idKeyBefore, idTimeline, idKeyAfter, idTime}) show(item(id), animate);
         layOut(); // the picture is less high while painting
@@ -1090,6 +1144,7 @@ private:
         if (place_ != Place::models) go(Place::models);
         const bool skin = id == idSkinLayer;
         applyBoxes();
+        if (skin) showStamps();
         if (id == idAnimateLayer) view_->animate(true);
         else view_->editRig(id == idRigLayer);
         view_->paintSkins(skin);
@@ -1101,6 +1156,117 @@ private:
         showLayer();
         showModel();
         sayHelp();
+    }
+
+    // ---- Layers of paint, materials and stamps ----
+
+    void showLayers() {
+        const auto* part = editor_.selectedPart();
+        const std::size_t count = part ? layerCount(*part) : 0, now = view_->layer();
+        std::vector<std::string> names;
+        for (std::size_t i = count; i-- > 0;) {
+            const PaintLayer layer = layerOf(*part, i);
+            names.push_back(layer.name + (layer.shown ? "" : "  (hidden)") + (layer.strength < 1 ? "  " + std::to_string(std::lround(layer.strength * 100)) + "%" : ""));
+        }
+        if (names != shownLayers_) {
+            fill(idLayers, names);
+            shownLayers_ = names;
+        }
+        const LRESULT line = part ? static_cast<LRESULT>(count - 1 - now) : LB_ERR;
+        if (SendMessageW(item(idLayers), LB_GETCURSEL, 0, 0) != line) SendMessageW(item(idLayers), LB_SETCURSEL, static_cast<WPARAM>(line), 0);
+        const PaintLayer layer = part ? layerOf(*part, now) : PaintLayer{};
+        if (!typedIn(idLayerName)) setText(idLayerName, layer.name);
+        check(idLayerShown, part && layer.shown);
+        const auto strength = std::find(layerStrengths.begin(), layerStrengths.end(), static_cast<int>(std::lround(layer.strength * 100)));
+        const LRESULT chosen = part && strength != layerStrengths.end() ? strength - layerStrengths.begin() : CB_ERR;
+        if (SendMessageW(item(idLayerStrength), CB_GETCURSEL, 0, 0) != chosen) SendMessageW(item(idLayerStrength), CB_SETCURSEL, static_cast<WPARAM>(chosen), 0);
+        for (const int id : {idLayers, idLayerName, idLayerShown, idLayerStrength}) enable(id, part);
+        for (const int id : {idLayerNew, idLayerCopy}) enable(id, part && count < mostPaintLayers);
+        enable(idLayerDelete, count > 1);
+        enable(idLayerUp, now + 1 < count);
+        for (const int id : {idLayerDown, idLayerMerge}) enable(id, part && now > 0);
+
+        // What the paint is made of. Picking from the model can also give something that is not in the lists.
+        const auto same = [&](int id, const std::vector<NamedSurface>& kinds, const auto& fits) {
+            const auto found = std::find_if(kinds.begin(), kinds.end(), [&](const NamedSurface& kind) { return fits(kind.surface); });
+            const LRESULT wanted = found == kinds.end() ? CB_ERR : found - kinds.begin();
+            if (SendMessageW(item(id), CB_GETCURSEL, 0, 0) != wanted) SendMessageW(item(id), CB_SETCURSEL, static_cast<WPARAM>(wanted), 0);
+        };
+        same(idMaterial, materialKinds(), [&](const Surface& each) { return each.shine == view_->surface.shine && each.metal == view_->surface.metal; });
+        same(idHeight, heightKinds(), [&](const Surface& each) { return each.raised == view_->surface.raised; });
+        if (SendMessageW(item(idPattern), CB_GETCURSEL, 0, 0) != static_cast<LRESULT>(view_->pattern)) SendMessageW(item(idPattern), CB_SETCURSEL, static_cast<WPARAM>(view_->pattern), 0);
+        if (view_->skinTool != SkinTool::stamp && SendMessageW(item(idStamp), CB_GETCURSEL, 0, 0) != 0) SendMessageW(item(idStamp), CB_SETCURSEL, 0, 0);
+    }
+
+    void applyLayerName() {
+        if (!typedIn(idLayerName)) return;
+        const std::string name = textOf(item(idLayerName));
+        SendMessageW(item(idLayerName), EM_SETMODIFY, FALSE, 0);
+        const auto* part = editor_.selectedPart();
+        if (part && !name.empty() && !view_->busy()) {
+            const PaintLayer now = layerOf(*part, view_->layer());
+            if (now.name != name) view_->setThisLayer(name, now.shown, now.strength);
+        }
+        showModel();
+    }
+
+    // Stamps are small pictures: those that come with the editor, and then those in the folder stamps of the game.
+    void showStamps() {
+        stamps_.clear();
+        for (const fs::path& folder : {programFolder() / "base-stamps", game_.empty() ? fs::path() : game_ / "stamps"}) {
+            std::error_code problem;
+            std::vector<fs::path> found;
+            for (fs::directory_iterator entry(folder, problem), end; !problem && entry != end; entry.increment(problem)) {
+                if (lowercase(toText(entry->path().extension())) == ".png") found.push_back(entry->path());
+            }
+            std::sort(found.begin(), found.end());
+            stamps_.insert(stamps_.end(), found.begin(), found.end());
+        }
+        SendMessageW(item(idStamp), CB_RESETCONTENT, 0, 0);
+        SendMessageW(item(idStamp), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"No stamp"));
+        SendMessageW(item(idStamp), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"The copied face"));
+        for (const auto& stamp : stamps_) SendMessageW(item(idStamp), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(stamp.stem().c_str()));
+        SendMessageW(item(idStamp), CB_SETCURSEL, 0, 0);
+    }
+
+    void chooseStamp(std::size_t line) {
+        view_->stamp = {};
+        if (line == 0) {
+            view_->chooseSkinTool(SkinTool::brush);
+            return;
+        }
+        std::string problem;
+        if (line == 1) {
+            view_->stamp = view_->copiedPaint();
+            if (view_->stamp.width == 0) problem = "Nothing is copied yet. Point at a painted face and press Ctrl+C first.";
+        } else try {
+            view_->stamp = readImage(stamps_.at(line - 2));
+            if (std::max(view_->stamp.width, view_->stamp.height) > GridSize::most) problem = "That picture is too large for a stamp. The most is 256 x 256 pixels.";
+        } catch (const std::exception& error) {
+            problem = error.what();
+        }
+        if (!problem.empty()) view_->stamp = {};
+        view_->chooseSkinTool(problem.empty() ? SkinTool::stamp : SkinTool::brush);
+        showModel();
+        say(problem.empty() ? "Click a face with a grid to put the stamp there. It goes on the chosen layer." : problem);
+    }
+
+    void keepStamp() {
+        view_->pointAt(clicked_.x, clicked_.y);
+        if (game_.empty() || !view_->copyFace()) return;
+        std::vector<AskField> fields{{.label = "Name", .value = "stamp"}, {.kind = AskField::Kind::note, .label = "It becomes a picture in the folder stamps of the game, and a choice in the list of stamps."}};
+        const bool yes = ask(window_, theme_.dark(), "Keep as a stamp", fields, "Save", [&](const std::vector<AskField>& all) -> std::string {
+            const std::string& name = all[0].value;
+            if (const std::string wrong = nameProblem(name); !wrong.empty()) return wrong;
+            const fs::path file = game_ / "stamps" / toPath(name + ".png");
+            if (fs::exists(file)) return "There is already a stamp named " + name;
+            fs::create_directories(file.parent_path());
+            writeImage(view_->copiedPaint(), file);
+            return "";
+        });
+        if (!yes) return;
+        showStamps();
+        say("Saved the stamp " + fields[0].value + ". Choose it in the list of stamps to use it.");
     }
 
     // ---- Joints and animations ----
@@ -1678,6 +1844,7 @@ private:
             for (std::size_t i = 0; i < tools.size(); ++i) check(tools[i], static_cast<std::size_t>(view_->skinTool) == i);
             if (SendMessageW(item(idPaintShape), CB_GETCURSEL, 0, 0) != static_cast<LRESULT>(view_->paintShape)) SendMessageW(item(idPaintShape), CB_SETCURSEL, static_cast<WPARAM>(view_->paintShape), 0);
             showDetail();
+            showLayers();
             enable(idClearSkin, part && (part->skin || part->gridSkin));
             enable(idRemoveGrid, view_->activeGrid().has_value());
             enable(idSoft, part && !isCuboid(*part));
@@ -2305,6 +2472,7 @@ private:
     // Takes in anything typed into the boxes about the chosen part.
     void applyBoxes() {
         applySize();
+        applyLayerName();
         applyRig();
         applyLength();
         const auto* chosen = editor_.selectedPart();
@@ -2674,6 +2842,10 @@ private:
             if (notice == EN_KILLFOCUS) applyBoxes();
             return;
         }
+        if (id == idLayerName) {
+            if (notice == EN_KILLFOCUS) applyLayerName();
+            return;
+        }
         if (id == idLength) {
             if (notice == EN_KILLFOCUS) applyLength();
             return;
@@ -2923,6 +3095,39 @@ private:
         case idGlow:
             if (notice == CBN_SELCHANGE) chooseGlow(static_cast<Glow>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
             break;
+        case idLayers:
+            if (notice == LBN_SELCHANGE && chosenIn(id) >= 0 && editor_.selectedPart()) view_->chooseLayer(layerCount(*editor_.selectedPart()) - 1 - static_cast<std::size_t>(chosenIn(id)));
+            break;
+        case idLayerNew: view_->newLayer(); break;
+        case idLayerCopy: view_->copyThisLayer(); break;
+        case idLayerMerge: view_->mergeThisLayer(); break;
+        case idLayerDelete: view_->removeThisLayer(); break;
+        case idLayerUp: view_->moveThisLayer(1); break;
+        case idLayerDown: view_->moveThisLayer(-1); break;
+        case idLayerShown:
+        case idLayerStrength: {
+            const auto* part = editor_.selectedPart();
+            if (!part || (id == idLayerStrength && notice != CBN_SELCHANGE)) break;
+            const PaintLayer now = layerOf(*part, view_->layer());
+            if (id == idLayerShown) view_->setThisLayer(now.name, !now.shown, now.strength);
+            else view_->setThisLayer(now.name, now.shown, layerStrengths.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0))) / 100.0);
+            break;
+        }
+        case idMaterial:
+        case idHeight:
+        case idPattern: {
+            if (notice != CBN_SELCHANGE) break;
+            const auto line = static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+            if (id == idPattern) view_->pattern = static_cast<Pattern>(line);
+            else if (id == idHeight) view_->surface.raised = heightKinds().at(line).surface.raised;
+            else view_->surface.shine = materialKinds().at(line).surface.shine, view_->surface.metal = materialKinds().at(line).surface.metal;
+            if (view_->skinTool != SkinTool::brush && view_->skinTool != SkinTool::fill) view_->chooseSkinTool(SkinTool::brush);
+            break;
+        }
+        case idStamp:
+            if (notice == CBN_SELCHANGE) chooseStamp(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
+            break;
+        case idStampSave: keepStamp(); break;
         case idDarkness: view_->showDark(!view_->darkShown()); break;
         case idSoft: view_->brush.soft = !view_->brush.soft; break;
         case idBothSides: view_->bothSides = !view_->bothSides; break;
@@ -3181,6 +3386,8 @@ private:
     std::map<fs::path, Thumbnail> thumbnails_;
     HIMAGELIST pictures_ = nullptr;
     std::vector<fs::path> games_; // to choose from
+    std::vector<fs::path> stamps_;
+    std::vector<std::string> shownLayers_;
     std::vector<std::string> shownParts_;
     std::string shownTitle_, shownDoing_;
     bool shownShaping_ = false, shownEmpty_ = false;

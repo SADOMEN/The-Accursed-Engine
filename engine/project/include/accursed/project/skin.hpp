@@ -69,6 +69,11 @@ struct PixelSpot {
 [[nodiscard]] Image glowPicture(const Image& skin);
 void readGlow(Image& skin, const Image& picture, int left, int top);
 
+// The same for its materials: red is the shine, green is the metal, and blue is how high it is, with 128 for level.
+[[nodiscard]] bool hasMaterial(const std::shared_ptr<const Image>& image);
+[[nodiscard]] Image materialPicture(const Image& skin);
+void readMaterial(Image& skin, const Image& picture, int left, int top);
+
 // The picture of a model for an inventory: its front, seen straight on. For a
 // block or anything else that is one cuboid, that is exactly its front side.
 [[nodiscard]] Image inventoryPicture(const Model& model);

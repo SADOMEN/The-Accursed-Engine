@@ -7,8 +7,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/mesh_tools.hpp"
-#include "accursed/editor/skin_tools.hpp"
 #include "accursed/project/joints.hpp"
 #include "accursed/world/geometry.hpp"
 
@@ -108,7 +108,7 @@ ModelPart slice(const ModelPart& part, int along, double low, double high) {
     geometry::part(middle, along) = (low + high) / 2 * geometry::part(part.size, along);
     piece.position = plus(part.position, apply(rotation(part.turn), middle));
     geometry::part(piece.size, along) *= high - low;
-    piece.skin = carriedOver(part, piece);
+    carryPaint(part, piece);
     return piece;
 }
 

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
+#include <utility>
 
 #include "accursed/editor/mesh_tools.hpp"
 #include "accursed/world/geometry.hpp"
@@ -217,7 +219,66 @@ Stroke::Stroke(const ModelPart& part, const Brush& brush, const Color& color, bo
     }
 }
 
-void Stroke::cover(std::size_t pixel, double amount) {
+const std::vector<NamedSurface>& materialKinds() {
+    static const std::vector<NamedSurface> kinds{{"Plain", {}}, {"A little shiny", {90, 0, 0}}, {"Shiny", {180, 0, 0}}, {"Like glass", {255, 0, 0}}, {"Dull metal", {100, 200, 0}}, {"Polished metal", {230, 255, 0}}};
+    return kinds;
+}
+
+const std::vector<NamedSurface>& heightKinds() {
+    static const std::vector<NamedSurface> kinds{{"Level", {}}, {"Raised a little", {0, 0, 40}}, {"Raised", {0, 0, 110}}, {"Sunken a little", {0, 0, -40}}, {"Sunken", {0, 0, -110}}};
+    return kinds;
+}
+
+const char* patternName(Pattern pattern) {
+    constexpr std::array<const char*, patternCount> names{"No pattern", "Speckled", "Bricks", "Planks", "Checks", "Stripes", "Dots"};
+    return names.at(static_cast<std::size_t>(pattern));
+}
+
+Color patterned(Pattern pattern, const Color& color, int x, int y) {
+    // Rounded down, also below 0.
+    const auto over = [](int value, int by) { return value >= 0 ? value / by : -((by - 1 - value) / by); };
+    const auto rest = [&](int value, int by) { return value - over(value, by) * by; };
+    // Always the same number from 0 to 1 for the same place.
+    const auto chance = [](int a, int b) {
+        std::uint32_t mixed = static_cast<std::uint32_t>(a) * 374761393u + static_cast<std::uint32_t>(b) * 668265263u;
+        mixed = (mixed ^ (mixed >> 13)) * 1274126177u;
+        return static_cast<float>((mixed ^ (mixed >> 16)) & 0xFFFF) / 65535.0f;
+    };
+    float light = 1;
+    switch (pattern) {
+    case Pattern::plain: return color;
+    case Pattern::speckled: light = 0.78f + 0.36f * chance(x, y); break;
+    case Pattern::bricks: {
+        const int row = over(y, 4), along = x + (rest(row, 2) == 0 ? 0 : 4);
+        light = rest(y, 4) == 3 || rest(along, 8) == 7 ? 0.55f : 0.88f + 0.2f * chance(over(along, 8), row);
+        break;
+    }
+    case Pattern::planks: {
+        const int row = over(y, 4), along = x + static_cast<int>(chance(row, 7) * 16);
+        light = rest(y, 4) == 3 || rest(along, 16) == 15 ? 0.6f : 0.86f + 0.12f * chance(over(along, 16), row) + 0.1f * chance(over(x, 3), y);
+        break;
+    }
+    case Pattern::checks: light = rest(over(x, 4) + over(y, 4), 2) == 0 ? 1.0f : 0.65f; break;
+    case Pattern::stripes: light = rest(over(x, 2), 2) == 0 ? 1.0f : 0.65f; break;
+    case Pattern::dots: light = rest(x, 4) / 2 == 0 && rest(y, 4) / 2 == 0 ? 0.6f : 1.0f; break;
+    }
+    const auto part = [&](float value) { return std::clamp(value * light, 0.0f, 1.0f); };
+    return {part(color.red), part(color.green), part(color.blue)};
+}
+
+namespace {
+
+// Where a point of a shape is in a pattern, seen from the side its face looks towards. 16 pixels are 1 meter.
+Pixel inPattern(const Vec3& point, const Vec3& normal) {
+    const double x = std::abs(normal.x), y = std::abs(normal.y), z = std::abs(normal.z);
+    const auto pixel = [](double meters) { return static_cast<int>(std::floor(meters * 16 + 1e-6)); };
+    if (y >= x && y >= z) return {pixel(point.x), pixel(-point.z)};
+    return {pixel(x > z ? point.z : point.x), pixel(-point.y)};
+}
+
+} // namespace
+
+void Stroke::cover(std::size_t pixel, double amount, int x, int y) {
     if (amount <= covered_[pixel]) return;
     covered_[pixel] = static_cast<float>(amount);
     const double share = amount * brush_.strength;
@@ -225,7 +286,8 @@ void Stroke::cover(std::size_t pixel, double amount) {
     auto* to = &now_.pixels[pixel * 4];
     const double alpha = from[3] / 255.0, left = alpha * (1 - share), after = erase_ ? left : share + left;
     if (!erase_ && after > 0) {
-        const std::array<float, 3> color{color_.red, color_.green, color_.blue};
+        const Color now = patterned(pattern, color_, x, y);
+        const std::array<float, 3> color{now.red, now.green, now.blue};
         for (std::size_t d = 0; d < 3; ++d) {
             to[d] = static_cast<std::uint8_t>(std::lround(std::clamp((color[d] * 255 * share + from[d] * left) / after, 0.0, 255.0)));
         }
@@ -233,14 +295,16 @@ void Stroke::cover(std::size_t pixel, double amount) {
     to[3] = static_cast<std::uint8_t>(std::lround(after * 255));
     if (to[3] == 0) to[0] = to[1] = to[2] = 0;
     // A pixel glows or it does not, so the faint edge of a soft brush leaves that alone.
-    if (amount >= 0.5) now_.setGlow(pixel, erase_ ? (to[3] == 0 ? Glow::none : before_.glowAt(pixel)) : glow);
+    if (amount < 0.5) return;
+    now_.setGlow(pixel, erase_ ? (to[3] == 0 ? Glow::none : before_.glowAt(pixel)) : glow);
+    now_.setSurface(pixel, erase_ ? (to[3] == 0 ? Surface{} : before_.surfaceAt(pixel)) : surface);
 }
 
 void Stroke::at(Pixel pixel, const PixelArea& within) {
     // A square brush.
     const int wide = std::max(static_cast<int>(std::lround(brush_.size)), 1), before = (wide - 1) / 2;
     for (int y = std::max(pixel.y - before, within.y); y < std::min(pixel.y - before + wide, within.y + within.height); ++y) {
-        for (int x = std::max(pixel.x - before, within.x); x < std::min(pixel.x - before + wide, within.x + within.width); ++x) cover(indexOf(now_, {x, y}), 1);
+        for (int x = std::max(pixel.x - before, within.x); x < std::min(pixel.x - before + wide, within.x + within.width); ++x) cover(indexOf(now_, {x, y}), 1, x - within.x, y - within.y);
     }
 }
 
@@ -254,8 +318,9 @@ void Stroke::at(const Vec3& point, const Vec3& normal) {
         // Not through to the other side of something thin.
         if (distance2 >= reach2 || dot(spot.normal, normal) < -0.2) return;
         const double far_ = std::sqrt(distance2) / reach;
-        if (brush_.soft) cover(i, (1 - far_) * (1 - far_) * (1 + 2 * far_));
-        else cover(i, std::min((1 - far_) * 8, 1.0)); // only the very edge is blended
+        const Pixel at = pattern == Pattern::plain ? Pixel{} : inPattern(spot.point, spot.normal);
+        if (brush_.soft) cover(i, (1 - far_) * (1 - far_) * (1 + 2 * far_), at.x, at.y);
+        else cover(i, std::min((1 - far_) * 8, 1.0), at.x, at.y); // only the very edge is blended
     };
     for (const Area& area : areas_) {
         if (point.x + reach < area.low.x || point.y + reach < area.low.y || point.z + reach < area.low.z) continue;
@@ -266,28 +331,36 @@ void Stroke::at(const Vec3& point, const Vec3& normal) {
     }
 }
 
-std::shared_ptr<const Image> filled(Image image, const Color& color, Glow glow) {
-    const auto wanted = bytes(color);
-    image.glow.assign(glow == Glow::none ? 0 : image.pixels.size() / 4, glow);
-    for (std::size_t i = 0; i < image.pixels.size(); i += 4) std::copy(wanted.begin(), wanted.end(), &image.pixels[i]);
+std::shared_ptr<const Image> filled(const ModelPart& part, Image image, const Color& color, Glow glow, const Surface& surface, Pattern pattern) {
+    const std::size_t count = image.pixels.size() / 4;
+    image.glow.assign(glow == Glow::none ? 0 : count, glow);
+    image.surface.assign(surface == Surface{} ? 0 : count, surface);
+    std::vector<PixelSpot> spots;
+    if (pattern != Pattern::plain) spots = spotsOf(part, image.width);
+    for (std::size_t i = 0; i < count; ++i) {
+        const Pixel at = i < spots.size() && spots[i].used ? inPattern(spots[i].point, spots[i].normal) : Pixel{};
+        const auto wanted = bytes(patterned(pattern, color, at.x, at.y));
+        std::copy(wanted.begin(), wanted.end(), &image.pixels[i * 4]);
+    }
     return std::make_shared<const Image>(std::move(image));
 }
 
-std::shared_ptr<const Image> filled(Image image, const PixelArea& within, Pixel pixel, const Color& color, Glow glow) {
-    const std::pair wanted{bytes(color), glow};
+std::shared_ptr<const Image> filled(Image image, const PixelArea& within, Pixel pixel, const Color& color, Glow glow, const Surface& surface, Pattern pattern) {
     const auto at = [&](Pixel p) {
         const auto* from = &image.pixels[indexOf(image, p) * 4];
-        return std::pair{std::array<std::uint8_t, 4>{from[0], from[1], from[2], from[3]}, image.glowAt(indexOf(image, p))};
+        return std::tuple{std::array<std::uint8_t, 4>{from[0], from[1], from[2], from[3]}, image.glowAt(indexOf(image, p)), image.surfaceAt(indexOf(image, p))};
     };
     const auto old = at(pixel);
-    std::vector<Pixel> waiting;
-    if (old != wanted) waiting.push_back(pixel);
+    std::vector<Pixel> waiting{pixel};
+    std::vector<char> done(image.pixels.size() / 4);
     while (!waiting.empty()) {
         const Pixel p = waiting.back();
         waiting.pop_back();
-        if (!within.contains(p) || at(p) != old) continue;
-        std::copy(wanted.first.begin(), wanted.first.end(), &image.pixels[indexOf(image, p) * 4]);
+        if (!within.contains(p) || std::exchange(done[indexOf(image, p)], char{1}) || at(p) != old) continue;
+        const auto wanted = bytes(patterned(pattern, color, p.x - within.x, p.y - within.y));
+        std::copy(wanted.begin(), wanted.end(), &image.pixels[indexOf(image, p) * 4]);
         image.setGlow(indexOf(image, p), glow);
+        image.setSurface(indexOf(image, p), surface);
         for (const Pixel next : {Pixel{p.x - 1, p.y}, {p.x + 1, p.y}, {p.x, p.y - 1}, {p.x, p.y + 1}}) waiting.push_back(next);
     }
     return std::make_shared<const Image>(std::move(image));
@@ -305,6 +378,31 @@ Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids) {
 Glow glowAt(const ModelPart& part, Pixel pixel, bool onGrids) {
     const auto& picture = onGrids ? part.gridSkin : part.skin;
     return picture ? picture->glowAt(indexOf(*picture, pixel)) : Glow::none;
+}
+
+Surface surfaceAt(const ModelPart& part, Pixel pixel, bool onGrids) {
+    const auto& picture = onGrids ? part.gridSkin : part.skin;
+    return picture ? picture->surfaceAt(indexOf(*picture, pixel)) : Surface{};
+}
+
+void stampOn(Image& picture, const PixelArea& area, Pixel middle, const Image& stamp) {
+    for (int y = 0; y < stamp.height; ++y) {
+        for (int x = 0; x < stamp.width; ++x) {
+            const Pixel to{middle.x - stamp.width / 2 + x, middle.y - stamp.height / 2 + y};
+            const std::size_t from = indexOf(stamp, {x, y});
+            const double share = stamp.pixels[from * 4 + 3] / 255.0;
+            if (share == 0 || !area.contains(to)) continue;
+            const std::size_t at = indexOf(picture, to);
+            if (share == 1) {
+                picture.take(at, stamp, from);
+                continue;
+            }
+            auto* pixel = &picture.pixels[at * 4];
+            const double left = pixel[3] / 255.0 * (1 - share), after = share + left;
+            for (std::size_t d = 0; d < 3; ++d) pixel[d] = static_cast<std::uint8_t>(std::lround((stamp.pixels[from * 4 + d] * share + pixel[d] * left) / after));
+            pixel[3] = static_cast<std::uint8_t>(std::lround(after * 255));
+        }
+    }
 }
 
 Pixel nearestPixel(const ModelPart& part, const Vec3& point, const Vec3& normal) {

@@ -15,6 +15,15 @@ namespace accursed {
 
 struct FaceGrids;
 
+// One of the layers that a part is painted in. See paint_layers.hpp.
+struct PaintLayer {
+    std::string name;
+    bool shown = true;
+    double strength = 1; // from 0 to 1
+    // Its own pixels, laid out as those of the part. Empty when there is no paint on it yet.
+    std::shared_ptr<const Image> skin = {}, gridSkin = {};
+};
+
 // One piece of a model, such as an arm.
 struct ModelPart {
     std::string name;
@@ -29,6 +38,8 @@ struct ModelPart {
     // Grids of pixels on some faces of a shape, and their pixels. Both or neither. See face_grids.hpp.
     std::shared_ptr<const FaceGrids> grids;
     std::shared_ptr<const Image> gridSkin;
+    // Layers of paint, from the bottom to the top, or none. The skin and the grids are what they look like together.
+    std::vector<PaintLayer> layers = {};
     // For pixels that glow: how bright their light is, and how many meters it goes. See glow.cpp.
     double glowStrength = 1, glowReach = 8;
     // The point it turns around when it is animated, compared with its middle and turned along with
@@ -63,7 +74,8 @@ struct Bounds {
 [[nodiscard]] Model parseModel(const std::string& text, const std::string& file, const Image* skins = nullptr);
 [[nodiscard]] std::string writeModel(const Model& model);
 
-// The picture with the skins of every part, one below the other. Empty when there are none.
+// The picture with the skins of every part, one below the other, and their layers of paint under
+// those. Empty when there are none.
 [[nodiscard]] Image skinsOf(const Model& model);
 
 [[nodiscard]] Model loadModel(const std::filesystem::path& path, const std::string& file);

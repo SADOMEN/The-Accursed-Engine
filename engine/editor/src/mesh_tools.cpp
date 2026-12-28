@@ -186,16 +186,14 @@ ModelPart withMesh(ModelPart part, const Mesh& mesh, bool finished) {
     if ((before.skin || before.grids) && !(before.mesh && before.mesh->faces == mesh.faces)) {
         static ModelPart lastFrom, lastResult;
         static std::vector<Mesh::Face> lastFaces;
-        if (finished || lastFrom.skin != before.skin || lastFrom.gridSkin != before.gridSkin || lastFrom.grids != before.grids || lastFaces != mesh.faces) {
+        if (finished || lastFrom.skin != before.skin || lastFrom.gridSkin != before.gridSkin || lastFrom.grids != before.grids || lastFrom.layers.size() != before.layers.size() || lastFaces != mesh.faces) {
             ModelPart target = part;
             if (!before.mesh && mesh.faces == boxMesh().faces) {
                 // Only points moved, so what was painted on them moves with them.
                 target = before;
                 target.mesh = std::make_shared<const Mesh>(boxMesh());
             }
-            // The sides of a cuboid turn into grids, which keeps them sharp.
-            target.skin = before.mesh ? carriedOver(before, target) : nullptr;
-            carryGrids(before, target);
+            carryPaint(before, target);
             lastResult = target;
             lastFrom = before;
             lastFaces = mesh.faces;
@@ -203,6 +201,7 @@ ModelPart withMesh(ModelPart part, const Mesh& mesh, bool finished) {
         part.skin = lastResult.skin;
         part.grids = lastResult.grids;
         part.gridSkin = lastResult.gridSkin;
+        part.layers = lastResult.layers;
     }
     return part;
 }

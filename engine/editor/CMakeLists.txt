@@ -13,5 +13,6 @@ set_target_properties(accursed_editor PROPERTIES OUTPUT_NAME accursed_engine)
 add_dependencies(accursed_editor accursed)
 add_custom_command(TARGET accursed_editor POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/base-models $<TARGET_FILE_DIR:accursed_editor>/base-models
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/base-stamps $<TARGET_FILE_DIR:accursed_editor>/base-stamps
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:accursed> $<TARGET_FILE_DIR:accursed_editor>
 )

@@ -25,6 +25,10 @@ namespace accursed {
 // painted there. The sides of a cuboid itself are always square.
 [[nodiscard]] ModelPart withSideGrids(ModelPart part, GridSize size);
 
+// Gives a changed shape all the paint of the one it was, in every layer. mirrored takes it from the
+// other side of the model, left to right.
+void carryPaint(const ModelPart& from, ModelPart& to, bool mirrored = false);
+
 // Gives a changed shape the grids of the faces its own faces came from. A
 // cuboid's painted sides become grids. mirrored takes them from the other side
 // of the model, left to right.
