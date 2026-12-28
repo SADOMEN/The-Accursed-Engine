@@ -2,6 +2,7 @@ add_library(accursed_project STATIC
     src/game_files.cpp
     src/model.cpp
     src/project_module.cpp
+    src/skin.cpp
     src/text_file.cpp
 )
 target_include_directories(accursed_project PUBLIC include)

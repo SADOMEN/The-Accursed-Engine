@@ -8,6 +8,8 @@
 #include <iterator>
 #include <sstream>
 
+#include "accursed/project/skin.hpp"
+#include "accursed/rendering/image_file.hpp"
 #include "accursed/world/geometry.hpp"
 
 namespace accursed {
@@ -90,6 +92,32 @@ void writeMesh(std::ostream& text, const Mesh& mesh) {
     text << "\n";
 }
 
+std::filesystem::path pictureOf(const std::filesystem::path& model) { return std::filesystem::path(model).replace_extension(".png"); }
+
+// "skin = 0, 32, 16" is where the skin starts in the picture, and its pixels for each side.
+std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, const Image* skins) {
+    const auto* setting = fields.find("skin");
+    if (!setting) return nullptr;
+    const Vec3 where = fields.vector("skin", {});
+    const auto wrong = [&](const std::string& what) { return ProjectError(setting->file, setting->line, what); };
+    for (const double value : {where.x, where.y, where.z}) {
+        if (value != std::floor(value) || value < 0 || value > 8192) throw wrong("A skin needs three whole numbers, such as 0, 0, 16");
+    }
+    const int left = static_cast<int>(where.x), top = static_cast<int>(where.y), detail = static_cast<int>(where.z);
+    if (detail < 1 || detail > 2048) throw wrong("A skin can have 1 to 2048 pixels");
+    if (!skins) throw wrong("The skin needs a picture with the same name as the model, ending in .png");
+    Image skin = clearSkin(part, detail);
+    if (left + skin.width > skins->width || top + skin.height > skins->height) {
+        throw wrong("This skin does not fit in the picture, which is " + std::to_string(skins->width) + " x " + std::to_string(skins->height) + " pixels");
+    }
+    const std::size_t row = static_cast<std::size_t>(skin.width) * 4;
+    for (int y = 0; y < skin.height; ++y) {
+        std::copy_n(&skins->pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(left)) * 4], row,
+                    &skin.pixels[static_cast<std::size_t>(y) * row]);
+    }
+    return std::make_shared<const Image>(std::move(skin));
+}
+
 std::string code(const Color& color) {
     const auto part = [](float value) {
         return static_cast<unsigned>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255));
@@ -139,7 +167,7 @@ Bounds boundsOf(const Model& model) {
     return bounds;
 }
 
-Model parseModel(const std::string& text, const std::string& file) {
+Model parseModel(const std::string& text, const std::string& file, const Image* skins) {
     Model model;
     for (const auto& section : parseText(text, file)) {
         Fields fields(section);
@@ -159,6 +187,7 @@ Model parseModel(const std::string& text, const std::string& file) {
         part.turn = {turn.x, turn.y, turn.z};
         part.color = fields.color("color", part.color);
         part.mesh = readMesh(fields);
+        part.skin = readSkin(fields, part, skins);
         fields.finish();
         model.parts.push_back(std::move(part));
     }
@@ -170,25 +199,57 @@ std::string writeModel(const Model& model) {
     std::ostringstream text;
     text << "# A model. Edit it with the model editor, or by hand.\n";
     if (!model.base.empty()) text << "\nbase = " << model.base << "\n";
+    int top = 0; // of the next skin, as in skinsOf
     for (const auto& part : model.parts) {
         text << "\n[part " << part.name << "]\n"
              << "position = " << numbers(part.position.x, part.position.y, part.position.z) << "\n"
              << "size = " << numbers(part.size.x, part.size.y, part.size.z) << "\n";
         if (part.turn != Turn{}) text << "turn = " << numbers(part.turn.x, part.turn.y, part.turn.z) << "\n";
         text << "color = " << code(part.color) << "\n";
+        if (part.skin) {
+            text << "skin = 0, " << top << ", " << detailOf(part) << "\n";
+            top += part.skin->height;
+        }
         if (part.mesh) writeMesh(text, *part.mesh);
     }
     return text.str();
 }
 
+Image skinsOf(const Model& model) {
+    Image all;
+    for (const auto& part : model.parts) {
+        if (!part.skin) continue;
+        all.width = std::max(all.width, part.skin->width);
+        all.height += part.skin->height;
+    }
+    all.pixels.resize(static_cast<std::size_t>(all.width) * static_cast<std::size_t>(all.height) * 4);
+    std::size_t line = 0;
+    for (const auto& part : model.parts) {
+        if (!part.skin) continue;
+        const std::size_t row = static_cast<std::size_t>(part.skin->width) * 4;
+        for (int y = 0; y < part.skin->height; ++y, ++line) {
+            std::copy_n(&part.skin->pixels[static_cast<std::size_t>(y) * row], row, &all.pixels[line * static_cast<std::size_t>(all.width) * 4]);
+        }
+    }
+    return all;
+}
+
 Model loadModel(const std::filesystem::path& path, const std::string& file) {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) throw ProjectError("Could not open " + file);
-    return parseModel({std::istreambuf_iterator<char>(stream), {}}, file);
+    const std::string text{std::istreambuf_iterator<char>(stream), {}};
+    const auto picture = pictureOf(path);
+    if (!std::filesystem::exists(picture)) return parseModel(text, file);
+    const Image skins = readImage(picture);
+    return parseModel(text, file, &skins);
 }
 
 void saveModel(const Model& model, const std::filesystem::path& path) {
     std::filesystem::create_directories(path.parent_path());
+    // The picture first, because the text says where things are in it.
+    const Image skins = skinsOf(model);
+    if (skins.height > 8192) throw ProjectError("The skins are too large to save. Choose fewer pixels for some parts");
+    if (skins.height > 0) writeImage(skins, pictureOf(path));
     auto unfinished = path;
     unfinished += ".saving";
     {
@@ -210,6 +271,7 @@ LookPart swapUp(const LookPart& part) {
         for (auto& point : mesh.points) point = geometry::swapUp(point);
         // Swapping two directions is a mirror, which turns every face inside out.
         for (auto& face : mesh.faces) std::reverse(face.begin(), face.end());
+        for (auto& corners : mesh.facePicture) std::reverse(corners.begin(), corners.end());
         result.mesh = std::make_shared<const Mesh>(std::move(mesh));
     }
     return result;
@@ -218,7 +280,8 @@ LookPart swapUp(const LookPart& part) {
 Look lookOf(const Model& model, Vec3 offset) {
     Look look;
     for (const auto& part : model.parts) {
-        look.parts.push_back({minus(part.position, offset), part.turn, part.size, part.color, part.mesh});
+        look.parts.push_back({minus(part.position, offset), part.turn, part.size, part.color,
+                              part.skin ? skinMesh(part.mesh) : part.mesh, true, part.skin});
     }
     // Flat pictures draw the parts in order, so the ones at the back come first.
     std::stable_sort(look.parts.begin(), look.parts.end(),

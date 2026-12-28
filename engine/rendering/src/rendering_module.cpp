@@ -59,7 +59,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 3}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 4}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -157,7 +157,7 @@ private:
             if (look->parts.empty()) drawBox(frame, view, toScreen, from, turn, look->size, look->color);
             for (const auto& part : look->parts) {
                 drawBox(frame, view, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
-                        part.size, part.color, part.mesh, part.light);
+                        part.size, part.color, part.mesh, part.light, part.skin);
             }
             for (std::size_t i = first; i < frame.boxes.size(); ++i) frame.boxes[i].onTop = look->onTop;
         }
@@ -166,7 +166,8 @@ private:
 
     static void drawBox(Frame& frame, const CameraView& view, const Wide& toScreen, const Vec3& from,
                         const Rotation& turn, const Vec3& size, const Color& color,
-                        const std::shared_ptr<const Mesh>& mesh = nullptr, bool light = true) {
+                        const std::shared_ptr<const Mesh>& mesh = nullptr, bool light = true,
+                        const std::shared_ptr<const Image>& skin = nullptr) {
         const double reach = std::sqrt(dot(size, size)) / 2;
         const double ahead = dot(from, view.forward);
         if (ahead + reach < view.nearest || ahead - reach > view.furthest) return;
@@ -177,7 +178,7 @@ private:
         };
         // Stretching a shape tilts its slopes the opposite way. No turn at all means no light.
         const Vec3 facing = !light ? Vec3{} : mesh ? Vec3{1 / size.x, 1 / size.y, 1 / size.z} : Vec3{1, 1, 1};
-        frame.boxes.push_back({narrow(multiply(toScreen, placed(size, from))), narrow(placed(facing, {})), color, mesh});
+        frame.boxes.push_back({narrow(multiply(toScreen, placed(size, from))), narrow(placed(facing, {})), color, mesh, skin});
     }
     PartShelf<GraphicsBackend>::Factory makeBackend_;
     PartShelf<Camera> cameras_{"camera"};

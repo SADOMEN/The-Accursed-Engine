@@ -13,6 +13,11 @@ struct Color {
     float red = 1, green = 1, blue = 1;
 };
 
+// A place in a picture, from 0, 0 at the top left to 1, 1 at the bottom right.
+struct PicturePoint {
+    float x = -1, y = -1; // less than 0 is no picture at all
+};
+
 // A shape made of flat faces. Each face lists its corners in order around its
 // edge, so that faceNormal points out of the shape.
 struct Mesh {
@@ -21,6 +26,8 @@ struct Mesh {
     std::vector<Face> faces;
     // Empty, or a color for each face, which is mixed with the color of the whole shape.
     std::vector<Color> faceColors;
+    // Empty, or where each corner of each face is in the shape's skin.
+    std::vector<std::vector<PicturePoint>> facePicture;
 };
 
 // A box from -0.5 to 0.5.

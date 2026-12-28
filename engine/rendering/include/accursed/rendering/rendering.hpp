@@ -20,6 +20,7 @@ struct LookPart {
     Color color;
     std::shared_ptr<const Mesh> mesh; // empty for a box. Its points go from -0.5 to 0.5, and size stretches it
     bool light = true;                // false for one even colour, however it is turned
+    std::shared_ptr<const Image> skin; // painted over the color. The mesh has to say where each corner is in it
 };
 
 // How an object is drawn: as one coloured box, or as several.

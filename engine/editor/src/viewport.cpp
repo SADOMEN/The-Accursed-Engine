@@ -171,7 +171,9 @@ void Viewport::drawMarks() {
     marks.onTop = true;
     const auto thick = [&](const Vec3& at, double pixels) { return unitsPerPixel(at) * pixels; };
 
-    if (editing_ && editor_.selectedPart()) {
+    if (skinning_) {
+        if (guides_) drawGuides(lines);
+    } else if (editing_ && editor_.selectedPart()) {
         const Mesh mesh = activeMesh();
         const auto points = selectedPoints(mesh);
         const auto edges = edgesOf(mesh);
@@ -214,7 +216,7 @@ void Viewport::drawMarks() {
     }
 
     // Handles to pull or turn by.
-    if (!operation_ && !stretch_ && anythingSelected() && (tool_ == Tool::move || tool_ == Tool::rotate)) {
+    if (!skinning_ && !operation_ && !stretch_ && anythingSelected() && (tool_ == Tool::move || tool_ == Tool::rotate)) {
         const Vec3 middle = pivot();
         const double reach = thick(middle, handleLength);
         for (int d = 0; d < 3; ++d) {
@@ -427,7 +429,7 @@ Vec3 Viewport::pivot() const {
 void Viewport::editShape(bool on) {
     cancel();
     if (on && !editor_.selected() && editor_.model().parts.size() == 1) editor_.select(0);
-    editing_ = on && editor_.selectedPart();
+    editing_ = on && !skinning_ && editor_.selectedPart();
     if (editing_) editor_.select(editedPart_ = *editor_.selected()); // one part at a time
     chosen_ = {};
     refresh();
@@ -819,6 +821,13 @@ void Viewport::confirm() {
             return;
         }
     } else {
+        if (editing_ && operation_->action == Action::inset) {
+            // The skin was fitted while the size was still changing.
+            const std::size_t i = operation_->selection.back();
+            Model model = editor_.model();
+            model.parts.at(i) = withMesh(operation_->start.parts.at(i), activeMesh(), true);
+            editor_.drag(std::move(model));
+        }
         operation_.reset();
         editor_.endDrag();
     }
@@ -827,6 +836,11 @@ void Viewport::confirm() {
 }
 
 void Viewport::cancel() {
+    if (stroking_) {
+        stroking_ = false;
+        strokes_.clear();
+        editor_.cancelDrag();
+    }
     if (stretch_) {
         stretch_.reset();
         editor_.cancelDrag();
@@ -840,7 +854,7 @@ void Viewport::cancel() {
     tell();
 }
 
-std::string Viewport::status() const { return operation_ ? operation_->status : ""; }
+std::string Viewport::status() const { return operation_ ? operation_->status : skinning_ ? hover_ : ""; }
 
 // What to select after a tool, in the way of every mode.
 Viewport::Elements Viewport::elementsOf(const Changed& changed) {
@@ -931,6 +945,19 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         flatForNow_ = !wasFlat;
         drawMarks();
     };
+    if (skinning_) {
+        const auto choose = [&](SkinTool tool) { skinTool = tool; };
+        if (held == "escape") cancel();
+        else if (held == "b") choose(SkinTool::brush);
+        else if (held == "e") choose(SkinTool::erase);
+        else if (held == "g") choose(SkinTool::fill);
+        else if (held == "i") choose(SkinTool::pick);
+        else if (held != "home" && held != "period" && held.find("num") == std::string::npos) return false; // the rest is about shapes
+        if (held == "escape" || held.size() == 1) {
+            tell();
+            return true;
+        }
+    }
     if (held == "g") begin(Action::move);
     else if (held == "r") begin(Action::rotate);
     else if (held == "s") begin(Action::scale);
@@ -994,7 +1021,7 @@ int Viewport::handleUnder(int x, int y) const {
 }
 
 void Viewport::press(const MouseButtonChanged& button) {
-    if (!button.down && (stretch_ || (operation_ && operation_->releaseEnds))) moved(button.x, button.y); // end exactly where it was let go
+    if (!button.down && (stretch_ || (stroking_ && !lastFlat_) || (operation_ && operation_->releaseEnds))) moved(button.x, button.y); // end exactly where it was let go
     lastX_ = button.x;
     lastY_ = button.y;
 
@@ -1022,6 +1049,7 @@ void Viewport::press(const MouseButtonChanged& button) {
         }
         return;
     }
+    if (skinning_ && pressSkin(button)) return;
     if (!button.down) {
         if (stretch_ && button.button == MouseButton::left) {
             stretch_.reset();
@@ -1110,7 +1138,12 @@ void Viewport::press(const MouseButtonChanged& button) {
 }
 
 void Viewport::moved(int x, int y) {
+    if (stroking_ && !lastFlat_) {
+        strokeTo(x, y);
+        return;
+    }
     const int dx = x - std::exchange(lastX_, x), dy = y - std::exchange(lastY_, y);
+    if (skinning_ && looking_ == Looking::no) hover(x, y);
     if (operation_) {
         Operation& op = *operation_;
         if (op.waiting) {
@@ -1260,7 +1293,7 @@ void Viewport::showIn(const SceneData& data) {
                     if (!mesh) continue;
                     constexpr double wide = chunkSize;
                     comparison_.push_back(scene().add({minus(grid->chunkMiddle(chunk), ground), {}}));
-                    rendering_.setLook(previewScene, comparison_.back(), {.parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh}}});
+                    rendering_.setLook(previewScene, comparison_.back(), {.parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = grid->kinds().picture()}}});
                 }
             }
         }

@@ -53,6 +53,8 @@ enum Id : int {
     idMove = 300, idResize, idPaint, idUndo, idRedo, idStep,
     idCorner, idFront, idSide, idTop, idCompare, idPlay,
     idRotate, idGrid, idShape, idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide,
+    idShapeLayer = 350, idSkinLayer, idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides,
+    idDetail, idClearSkin, idSheet,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600
@@ -60,6 +62,9 @@ enum Id : int {
 
 constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
     {{L"1/16 block", 1.0 / 16}, {L"1/8 block", 1.0 / 8}, {L"1/4 block", 1.0 / 4}, {L"1/2 block", 1.0 / 2}, {L"Free", 0}}};
+
+constexpr std::array<int, 7> brushSizes{1, 2, 3, 4, 8, 16, 32};
+constexpr std::array<int, 5> strengths{100, 75, 50, 25, 10}; // percent
 
 // Keys by the names that Viewport::key knows. Empty for any other.
 std::string keyName(WPARAM code) {
@@ -129,6 +134,7 @@ public:
         view_->onChange = [this] { showModel(); };
         layOut();
         chooseKind(0);
+        showLayer();
         ShowWindow(window_, SW_SHOW);
     }
     ~EditorWindow() {
@@ -207,6 +213,9 @@ private:
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
             control(L"BUTTON", modelKinds()[static_cast<std::size_t>(i)].title, BS_AUTORADIOBUTTON | BS_PUSHLIKE | (i == 0 ? group : 0), idKind + i);
         }
+        label("Layer");
+        control(L"BUTTON", "Shape", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idShapeLayer);
+        control(L"BUTTON", "Skin", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idSkinLayer);
         label("Start from");
         list(idBases);
         button("New from this", idNew);
@@ -229,6 +238,17 @@ private:
         for (const char* text : {"Position", "Size", "Turn"}) label(text);
         for (int i = 0; i < 9; ++i) edit(idNumbers + i);
         for (const char* text : {"left / right", "up / down", "front / back"}) label(text);
+        label("Pixels");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idDetail);
+        button("Clear skin", idClearSkin);
+        WNDCLASSEXW sheet{};
+        sheet.cbSize = sizeof(sheet);
+        sheet.lpfnWndProc = &EditorWindow::handleSheet;
+        sheet.hInstance = program;
+        sheet.hCursor = LoadCursorW(nullptr, IDC_CROSS);
+        sheet.lpszClassName = L"AccursedSkinSheet";
+        RegisterClassExW(&sheet);
+        SetWindowLongPtrW(control(sheet.lpszClassName, "", 0, idSheet), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         label("Color");
         for (int i = 0; i < static_cast<int>(palette.size()); ++i) control(L"BUTTON", "", BS_OWNERDRAW, idColors + i);
         button("More colors...", idMoreColors);
@@ -237,6 +257,17 @@ private:
         control(L"BUTTON", "Rotate", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idRotate);
         control(L"BUTTON", "Resize", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idResize);
         control(L"BUTTON", "Paint", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPaint);
+        control(L"BUTTON", "Brush", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idBrush);
+        control(L"BUTTON", "Erase", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idErase);
+        control(L"BUTTON", "Fill", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idFill);
+        control(L"BUTTON", "Pick", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPick);
+        label("Brush size");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idBrushSize);
+        label("Strength");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idStrength);
+        control(L"BUTTON", "Soft", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idSoft);
+        control(L"BUTTON", "Both sides", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idBothSides);
+        control(L"BUTTON", "Guides", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idGuides);
         button("Undo", idUndo);
         button("Redo", idRedo);
         label("Step");
@@ -263,6 +294,10 @@ private:
 
         for (const auto& [text, step] : steps) SendMessageW(item(idStep), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
         SendMessageW(item(idStep), CB_SETCURSEL, 0, 0);
+        for (const int size : brushSizes) SendMessageW(item(idBrushSize), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(std::to_wstring(size).c_str()));
+        for (const int strength : strengths) SendMessageW(item(idStrength), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>((std::to_wstring(strength) + L"%").c_str()));
+        for (const int id : {idBrushSize, idStrength}) SendMessageW(item(id), CB_SETCURSEL, 0, 0);
+        for (const int id : {idShapeLayer, idBrush, idGuides}) SendMessageW(item(id), BM_SETCHECK, BST_CHECKED, 0);
         for (const auto& shape : shapeKinds()) SendMessageW(item(idShape), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(shape.name).c_str()));
         SendMessageW(item(idShape), CB_SETCURSEL, 0, 0);
         SendMessageW(item(idMove), BM_SETCHECK, BST_CHECKED, 0);
@@ -316,6 +351,10 @@ private:
             put(item(idKind + i), gap + (i % 3) * (third + 4), y + (i / 3) * (row + 4), third, row);
         }
         y += (static_cast<int>(modelKinds().size() + 2) / 3) * (row + 4) + 6;
+        put(labels_["Layer"], gap, y, 200, 20);
+        put(item(idShapeLayer), gap, y + 22, (left - 2 * gap - 4) / 2, row);
+        put(item(idSkinLayer), gap + (left - 2 * gap - 4) / 2 + 4, y + 22, (left - 2 * gap - 4) / 2, row);
+        y += 22 + row + 10;
         const int lists = (height - y - 2 * (22 + row + 14)) / 2;
         for (const auto& [name, listId, buttonId] : {std::tuple{"Start from", idBases, idNew}, {"Your models", idModels, idOpen}}) {
             put(labels_[name], gap, y, 200, 20);
@@ -337,6 +376,7 @@ private:
         put(item(idParts), x, y + 22, across, partsHeight);
         y += 22 + partsHeight + 4;
         const int half = (across - 4) / 2;
+        const int skinTop = y;
         put(item(idShape), x, y, half, 300);
         put(item(idAdd), x + half + 4, y, half, row);
         put(item(idCopy), x, y + row + 4, half, row);
@@ -357,6 +397,10 @@ private:
             y += 22 + row + 2;
         }
         y += 4;
+        put(labels_["Pixels"], x, skinTop, 44, row);
+        put(item(idDetail), x + 48, skinTop, 90, 300);
+        put(item(idClearSkin), x + 142, skinTop, across - 142, row);
+        put(item(idSheet), x, skinTop + row + 8, across, y - skinTop - row - 14);
         put(labels_["Color"], x, y, across, 20);
         y += 22;
         const int swatch = (across - 7 * 4) / 8;
@@ -371,6 +415,8 @@ private:
             put(child, at, top, size, tall);
             at += size + 4;
         };
+        for (const int id : {idBrush, idErase, idFill, idPick}) next(item(id), 56, gap);
+        at = left;
         for (const int id : {idMove, idRotate, idResize, idPaint}) next(item(id), 56, gap);
         at += 12;
         for (const int id : {idUndo, idRedo}) next(item(id), 50, gap);
@@ -389,6 +435,14 @@ private:
         next(item(idPlay), 84, gap + row + 6);
         const int third_ = gap + 2 * (row + 6);
         at = left;
+        next(labels_["Brush size"], 62, third_);
+        next(item(idBrushSize), 60, third_, 300);
+        at += 8;
+        next(labels_["Strength"], 54, third_);
+        next(item(idStrength), 68, third_, 300);
+        at += 8;
+        for (const auto& [id, size] : {std::pair{idSoft, 50}, {idBothSides, 76}, {idGuides, 58}}) next(item(id), size, third_);
+        at = left;
         next(item(idEditShape), 84, third_);
         at += 12;
         for (const int id : {idPoints, idEdges, idFaces}) next(item(id), 54, third_);
@@ -401,11 +455,183 @@ private:
         InvalidateRect(window_, nullptr, TRUE);
     }
 
+    // Each layer has its own tools, in the same places.
+    void showLayer() {
+        const bool skin = view_->paintingSkins();
+        const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
+        for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idStep, idEditShape,
+                             idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide}) show(item(id), !skin);
+        for (int i = 0; i < 9; ++i) show(item(idNumbers + i), !skin);
+        for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn", "Step"}) show(labels_[text], !skin);
+        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet}) show(item(id), skin);
+        for (const char* text : {"Pixels", "Brush size", "Strength"}) show(labels_[text], skin);
+        check(idShapeLayer, !skin);
+        check(idSkinLayer, skin);
+        SetFocus(window_);
+        InvalidateRect(window_, nullptr, TRUE);
+    }
+
+    void chooseLayer(bool skin) {
+        applyBoxes();
+        view_->paintSkins(skin);
+        if (skin && view_->tiles) {
+            view_->turnTo(0, 0);
+            view_->frame();
+        }
+        showLayer();
+        showModel();
+        sayHelp();
+    }
+
+    // ---- The flat picture of a skin ----
+
+    // Where each side of the chosen cuboid is on the sheet, and the inventory picture below them.
+    struct Sheet {
+        int side = 0, gap = 0, words = 0;
+        [[nodiscard]] RECT of(int number) const {
+            const int x = number % 3 * (side + gap), y = number / 3 * (side + gap + words) + words;
+            return {x, y, x + side, y + side};
+        }
+        [[nodiscard]] int below() const { return 2 * (side + gap + words); }
+    };
+    [[nodiscard]] Sheet sheet() const {
+        RECT area{};
+        GetClientRect(item(idSheet), &area);
+        const int dpi = static_cast<int>(GetDpiForWindow(window_)), gap = MulDiv(6, dpi, 96), words = MulDiv(17, dpi, 96);
+        const int inventory = MulDiv(50, dpi, 96);
+        return {std::max(static_cast<int>(std::min((area.right - 2 * gap) / 3, (area.bottom - inventory - 2 * gap - 3 * words) / 2)), 8), gap, words};
+    }
+
+    static void drawImage(HDC to, const RECT& area, const Image& image, const RECT& from, const Color& under) {
+        const int width = from.right - from.left, height = from.bottom - from.top;
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+        const std::array<float, 3> base{under.blue, under.green, under.red};
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const auto* source = &image.pixels[(static_cast<std::size_t>(from.top + y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(from.left + x)) * 4];
+                auto* target = &pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4];
+                const float share = source[3] / 255.0f;
+                for (std::size_t d = 0; d < 3; ++d) target[d] = static_cast<std::uint8_t>(std::lround(base[d] * 255 * (1 - share) + source[2 - d] * share));
+            }
+        }
+        BITMAPINFO info{};
+        info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        SetStretchBltMode(to, width > area.right - area.left ? HALFTONE : COLORONCOLOR);
+        StretchDIBits(to, area.left, area.top, area.right - area.left, area.bottom - area.top, 0, 0, width, height, pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+    }
+
+    void drawSheet(HDC screen, const RECT& area) {
+        // Drawn out of sight first, so it does not flicker.
+        const HDC to = CreateCompatibleDC(screen);
+        const HBITMAP canvas = CreateCompatibleBitmap(screen, area.right, area.bottom);
+        const HGDIOBJ oldCanvas = SelectObject(to, canvas), oldFont = SelectObject(to, font_);
+        FillRect(to, &area, GetSysColorBrush(COLOR_BTNFACE));
+        SetBkMode(to, TRANSPARENT);
+        const auto write = [&](const std::string& text, int x, int y) { TextOutW(to, x, y, wide(text).c_str(), static_cast<int>(wide(text).size())); };
+        const auto edge = [&](const RECT& around) { FrameRect(to, &around, GetSysColorBrush(COLOR_BTNSHADOW)); };
+        const Sheet places = sheet();
+        if (const auto* part = view_ ? editor_.selectedPart() : nullptr) {
+            const int detail = view_->detail(*part);
+            const Image skin = part->skin ? *part->skin : clearSkin(*part, isCuboid(*part) ? detail : 8);
+            if (isCuboid(*part)) {
+                for (int i = 0; i < 6; ++i) {
+                    const RECT place = places.of(i);
+                    std::string name = sideName(static_cast<Side>(i));
+                    name[0] = static_cast<char>(name[0] - 'a' + 'A');
+                    write(name, place.left, place.top - places.words);
+                    const int x = i % 3 * detail, y = i / 3 * detail;
+                    drawImage(to, place, skin, {x, y, x + detail, y + detail}, part->color);
+                    edge(place);
+                }
+            } else {
+                write("Painted shape. Use the brush on it.", 0, 0);
+                const int size = places.below() - places.words;
+                const RECT place{0, places.words, size, places.words + size};
+                drawImage(to, place, skin, {0, 0, skin.width, skin.height}, part->color);
+                edge(place);
+            }
+            const int size = static_cast<int>(area.bottom) - places.below() - 2;
+            const RECT inventory{0, places.below(), size, places.below() + size};
+            if (size > 8) {
+                const Image picture = inventoryPicture(editor_.model());
+                drawImage(to, inventory, picture, {0, 0, picture.width, picture.height}, {0.75f, 0.75f, 0.77f});
+                edge(inventory);
+                write("Inventory", size + 6, places.below());
+                const RECT color{area.right - size, places.below(), area.right, places.below() + size};
+                const HBRUSH brush = CreateSolidBrush(toWindows(view_->paint));
+                FillRect(to, &color, brush);
+                DeleteObject(brush);
+                edge(color);
+                write("Paint", color.left - MulDiv(36, static_cast<int>(GetDpiForWindow(window_)), 96), places.below() + size - places.words);
+            }
+        }
+        BitBlt(screen, 0, 0, area.right, area.bottom, to, 0, 0, SRCCOPY);
+        SelectObject(to, oldFont);
+        SelectObject(to, oldCanvas);
+        DeleteObject(canvas);
+        DeleteDC(to);
+    }
+
+    // The mouse on the sheet paints on the side it is over.
+    void paintOnSheet(int x, int y) {
+        const auto* part = editor_.selectedPart();
+        if (!part || !isCuboid(*part)) return;
+        const Sheet places = sheet();
+        const int detail = view_->detail(*part);
+        for (int i = 0; i < 6; ++i) {
+            const RECT place = places.of(i);
+            if (x < place.left || y < place.top || x >= place.right || y >= place.bottom) continue;
+            view_->paintFlat({i % 3 * detail + (x - place.left) * detail / places.side, i / 3 * detail + (y - place.top) * detail / places.side});
+        }
+    }
+
+    LRESULT receiveSheet(HWND window, UINT message, WPARAM first, LPARAM second) {
+        const auto x = static_cast<short>(LOWORD(second)), y = static_cast<short>(HIWORD(second));
+        switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            const HDC to = BeginPaint(window, &paint);
+            RECT area{};
+            GetClientRect(window, &area);
+            if (area.right > 0 && area.bottom > 0) drawSheet(to, area);
+            EndPaint(window, &paint);
+            return 0;
+        }
+        case WM_ERASEBKGND: return 1;
+        case WM_LBUTTONDOWN:
+            SetFocus(window_);
+            SetCapture(window);
+            paintOnSheet(x, y);
+            return 0;
+        case WM_MOUSEMOVE:
+            if (GetCapture() == window && (first & MK_LBUTTON) && (view_->skinTool == SkinTool::brush || view_->skinTool == SkinTool::erase) && view_->painting()) paintOnSheet(x, y);
+            return 0;
+        case WM_LBUTTONUP: ReleaseCapture(); return 0;
+        case WM_CAPTURECHANGED: view_->endStroke(); return 0;
+        default: return DefWindowProcW(window, message, first, second);
+        }
+    }
+
+    static LRESULT CALLBACK handleSheet(HWND window, UINT message, WPARAM first, LPARAM second) {
+        auto* self = reinterpret_cast<EditorWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (!self || !self->view_) return DefWindowProcW(window, message, first, second);
+        try {
+            return self->receiveSheet(window, message, first, second);
+        } catch (const std::exception& error) {
+            self->say(error.what());
+            return 0;
+        }
+    }
+
     // ---- Showing what is being worked on ----
 
     void say(const std::string& text) { SetWindowTextW(status_, wide(text).c_str()); }
 
     void sayHelp() {
+        if (view_->paintingSkins()) {
+            say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color. Drag the background to turn the view.");
+            return;
+        }
         if (view_->editingShape()) {
             say("Click points, edges or faces, with Shift for more. G moves, R rotates, S scales, E extrudes, I insets, Ctrl+R cuts. Tab goes back.");
             return;
@@ -469,6 +695,21 @@ private:
         const int element = idPoints + static_cast<int>(view_->element());
         for (const int id : {idPoints, idEdges, idFaces}) check(id, shaping && id == element);
 
+        if (view_->paintingSkins()) {
+            const std::array<int, 4> tools{idBrush, idErase, idFill, idPick};
+            for (std::size_t i = 0; i < tools.size(); ++i) check(tools[i], static_cast<std::size_t>(view_->skinTool) == i);
+            showDetail();
+            enable(idClearSkin, part && part->skin);
+            enable(idSoft, part && !isCuboid(*part));
+            // The sheet only needs drawing again when something on it changed.
+            std::vector<const void*> now{part ? part->skin.get() : nullptr, part ? part->mesh.get() : nullptr};
+            for (const auto& each : parts) now.push_back(each.skin.get());
+            now.push_back(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(toWindows(view_->paint))));
+            now.push_back(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(editor_.selected().value_or(999))));
+            if (now != shownSheet_) InvalidateRect(item(idSheet), nullptr, FALSE);
+            shownSheet_ = std::move(now);
+        }
+
         // While something follows the mouse, the line below tells what it is doing.
         const std::string doing = view_->status();
         if (!doing.empty()) say(doing);
@@ -480,6 +721,23 @@ private:
 
         const std::string title = (name_.empty() ? "New model" : name_) + (editor_.changed() ? " (not saved)" : "") + " - Model Editor";
         if (title != shownTitle_) SetWindowTextW(window_, wide(shownTitle_ = title).c_str());
+    }
+
+    // The choices for how many pixels the chosen part has.
+    void showDetail() {
+        const auto* part = editor_.selectedPart();
+        std::vector<int> choices = part ? detailChoices(*part) : std::vector<int>{};
+        const int now = part ? view_->detail(*part) : 0;
+        if (part && std::find(choices.begin(), choices.end(), now) == choices.end()) choices.insert(choices.begin(), now);
+        if (choices == details_ && now == shownDetail_) return;
+        details_ = choices;
+        shownDetail_ = now;
+        SendMessageW(item(idDetail), CB_RESETCONTENT, 0, 0);
+        for (std::size_t i = 0; i < choices.size(); ++i) {
+            const std::wstring text = std::to_wstring(choices[i]) + L" x " + std::to_wstring(choices[i]);
+            SendMessageW(item(idDetail), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+            if (choices[i] == now) SendMessageW(item(idDetail), CB_SETCURSEL, i, 0);
+        }
     }
 
     void check(int id, bool on) {
@@ -573,6 +831,7 @@ private:
 
     void chooseKind(int kind) {
         kind_ = kind;
+        view_->tiles = this->kind().folder == "tile";
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
             SendMessageW(item(idKind + i), BM_SETCHECK, i == kind_ ? BST_CHECKED : BST_UNCHECKED, 0);
         }
@@ -608,6 +867,9 @@ private:
 
     void showNewModel() {
         setText(idName, name_);
+        shownSheet_.clear();
+        if (view_->paintingSkins()) view_->paintSkins(true); // chooses a part
+        if (view_->paintingSkins() && view_->tiles) view_->turnTo(0, 0); // only the front of a tile is seen in a 2D world
         view_->refresh();
         view_->frame();
         showModel();
@@ -684,6 +946,11 @@ private:
 
     void useColor(COLORREF color) {
         view_->paint = fromWindows(color);
+        if (view_->paintingSkins()) { // chooses the paint, and leaves the parts alone
+            if (view_->skinTool == SkinTool::erase || view_->skinTool == SkinTool::pick) view_->skinTool = SkinTool::brush;
+            showModel();
+            return;
+        }
         Model model = editor_.model();
         for (const auto i : editor_.selection()) model.parts.at(i).color = view_->paint;
         editor_.change(std::move(model));
@@ -695,7 +962,7 @@ private:
         CHOOSECOLORW question{};
         question.lStructSize = sizeof(question);
         question.hwndOwner = window_;
-        question.rgbResult = toWindows(editor_.selectedPart() ? editor_.selectedPart()->color : view_->paint);
+        question.rgbResult = toWindows(editor_.selectedPart() && !view_->paintingSkins() ? editor_.selectedPart()->color : view_->paint);
         question.lpCustColors = customColors_.data();
         question.Flags = CC_FULLOPEN | CC_RGBINIT;
         if (ChooseColorW(&question)) useColor(question.rgbResult);
@@ -731,6 +998,7 @@ private:
             return;
         }
         const auto edited = [&] { view_->refresh(); showModel(); };
+        if (view_->paintingSkins() && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
         switch (id) {
         case IDOK: // Enter was pressed
             if (GetFocus() == item(idName)) save();
@@ -767,6 +1035,7 @@ private:
                 for (const int line : lines) {
                     if (std::find(selection.begin(), selection.end(), static_cast<std::size_t>(line)) == selection.end()) selection.push_back(static_cast<std::size_t>(line));
                 }
+                if (view_->paintingSkins() && !lines.empty()) selection = {selection.back()};
                 editor_.select(std::move(selection));
                 edited();
             }
@@ -784,6 +1053,27 @@ private:
         case idStep:
             if (notice == CBN_SELCHANGE) editor_.step = steps.at(static_cast<std::size_t>(SendMessageW(item(idStep), CB_GETCURSEL, 0, 0))).second;
             break;
+        case idShapeLayer:
+        case idSkinLayer:
+            if (view_->paintingSkins() != (id == idSkinLayer)) chooseLayer(id == idSkinLayer);
+            break;
+        case idBrush:
+        case idErase:
+        case idFill:
+        case idPick: view_->skinTool = static_cast<SkinTool>(id - idBrush); break;
+        case idBrushSize:
+            if (notice == CBN_SELCHANGE) view_->brush.size = brushSizes.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
+            break;
+        case idStrength:
+            if (notice == CBN_SELCHANGE) view_->brush.strength = strengths.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0))) / 100.0;
+            break;
+        case idSoft: view_->brush.soft = !view_->brush.soft; break;
+        case idBothSides: view_->bothSides = !view_->bothSides; break;
+        case idGuides: view_->showGuides(!view_->guidesShown()); break;
+        case idDetail:
+            if (notice == CBN_SELCHANGE) view_->setDetail(details_.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0))));
+            break;
+        case idClearSkin: view_->clearSelectedSkin(); break;
         case idGrid: view_->showGrid(!view_->gridShown()); break;
         case idEditShape: view_->editShape(!view_->editingShape()); break;
         case idPoints: view_->setElement(Element::point); break;
@@ -879,6 +1169,9 @@ private:
     std::vector<std::string> models_, shownParts_;
     std::string shownTitle_, shownDoing_;
     bool shownShaping_ = false;
+    std::vector<const void*> shownSheet_;
+    std::vector<int> details_;
+    int shownDetail_ = 0;
     std::vector<std::pair<std::string, std::function<void()>>> comparisons_;
     std::array<COLORREF, 16> customColors_{};
 };

@@ -290,7 +290,8 @@ std::vector<fs::path> sceneFiles(const fs::path& folder) {
     std::vector<fs::path> files;
     std::error_code problem;
     for (fs::directory_iterator entry(folder / "scenes", problem), end; !problem && entry != end; entry.increment(problem)) {
-        if (lowercase(toText(entry->path().extension())) == ".txt") files.push_back(entry->path());
+        const std::string ending = lowercase(toText(entry->path().extension()));
+        if (ending == ".txt" || ending == ".png") files.push_back(entry->path());
     }
     std::sort(files.begin(), files.end());
     return files;

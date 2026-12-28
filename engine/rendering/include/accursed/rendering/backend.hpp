@@ -15,6 +15,15 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+struct Image {
+    int width = 0, height = 0;
+    std::vector<std::uint8_t> pixels; // red, green, blue, alpha, from the top left
+    // For skins. Pixels only mix with others in the same square of this many,
+    // which keeps faces apart when they are far away. 1 never mixes any.
+    int square = 1;
+    bool smooth = false; // blends from pixel to pixel instead of showing sharp squares
+};
+
 // Row by row. Multiplies a column of x, y, z, 1.
 using Matrix = std::array<float, 16>;
 
@@ -25,6 +34,8 @@ struct Box {
     // Another shape to draw in place of the box. It never changes, so a
     // backend can keep it on the graphics card.
     std::shared_ptr<const Mesh> mesh;
+    // Painted over the color, where the mesh says. Never changes either.
+    std::shared_ptr<const Image> skin;
     bool onTop = false; // drawn over everything before it, however near that is
 };
 
@@ -37,11 +48,6 @@ struct Frame {
     bool flat = false;
     std::array<float, 3> towardsLight{0, 1, 0};
     std::vector<Box> boxes;
-};
-
-struct Image {
-    int width = 0, height = 0;
-    std::vector<std::uint8_t> pixels; // red, green, blue, alpha, from the top left
 };
 
 // Talks to the graphics card. Swap this to support another graphics system.

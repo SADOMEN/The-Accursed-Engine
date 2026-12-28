@@ -1,8 +1,11 @@
 #include "accursed/editor/model_editor.hpp"
 
+#include "accursed/editor/skin_tools.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <system_error>
 #include <utility>
 
@@ -11,6 +14,7 @@ namespace accursed {
 namespace {
 
 constexpr std::size_t mostRemembered = 500; // changes that can be undone
+constexpr std::size_t mostSkinBytes = 400u << 20; // fewer are kept when their skins take up more than this
 
 std::string freeName(const Model& model, const std::string& wanted) {
     const auto taken = [&](const std::string& name) {
@@ -40,7 +44,7 @@ bool same(const Model& a, const Model& b) {
     return a.base == b.base && std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(), [](const ModelPart& p, const ModelPart& q) {
         return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
                p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
-               same(p.mesh, q.mesh);
+               same(p.mesh, q.mesh) && (p.skin == q.skin || (p.skin && q.skin && p.skin->width == q.skin->width && p.skin->pixels == q.skin->pixels));
     });
 }
 
@@ -131,7 +135,17 @@ void ModelEditor::remember(State state) {
     history_.resize(at_ + 1);
     history_.push_back(std::move(state));
     ++at_;
-    if (history_.size() > mostRemembered) {
+    const auto skinBytes = [&] {
+        std::set<const Image*> counted;
+        std::size_t bytes = 0;
+        for (const auto& old : history_) {
+            for (const auto& part : old.model.parts) {
+                if (part.skin && counted.insert(part.skin.get()).second) bytes += part.skin->pixels.size();
+            }
+        }
+        return bytes;
+    };
+    while (history_.size() > mostRemembered || (history_.size() > 2 && skinBytes() > mostSkinBytes)) {
         history_.erase(history_.begin());
         --at_;
         saved_ = saved_ == 0 || saved_ == never ? never : saved_ - 1;
@@ -198,6 +212,7 @@ void ModelEditor::mirror() {
             for (auto& face : mesh.faces) std::reverse(face.begin(), face.end()); // or it would be inside out
             part.mesh = std::make_shared<const Mesh>(std::move(mesh));
         }
+        part.skin = carriedOver(model().parts.at(i), part, true);
         state.model.parts.push_back(part);
         state.selection.push_back(state.model.parts.size() - 1);
     }

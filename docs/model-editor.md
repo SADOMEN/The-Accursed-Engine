@@ -64,6 +64,42 @@ Select a part and press **Edit shape** or Tab. Then choose **Points**, **Edges**
 
 For example, to put a spike on a box: select its top face, press I and click, press E and click, then press S and make it small.
 
+## Painting skins
+
+Choose **Skin** under **Layer** on the left. The tools for shapes make way for a brush, and dragging on the model now paints.
+
+![Painting a skin](images/skins.png)
+
+Every part has its own skin, made of pixels:
+
+| Part | Pixels at first | Can be changed to |
+| --- | --- | --- |
+| A cube, such as a full block | 16 x 16 on each side | 8, 16, 32 or 64 |
+| Any other box, such as an arm | 32 x 32 on each side | 8, 16, 32 or 64 |
+| A box in a tile | 8 x 8 on each side | 8, 16, 32 or 64 |
+| Any other shape | 256 x 256 or more for the whole part | 128 to 2048 |
+
+The sides of a box are called **front, back, top, bottom, left and right**. Left is the side of the left arm. The names and the lines between pixels are drawn on the part until you turn off **Guides**. The panel on the right shows all six sides flat, and you can paint there as well.
+
+Balls, cylinders and shapes you edited have no such sides. There you paint straight onto the surface with a round brush. It crosses from face to face, and does not reach through to the back of something thin.
+
+| Tool | Key | What it does |
+| --- | --- | --- |
+| Brush | B | Paints with the chosen color |
+| Erase | E | Brings back the part's own color |
+| Fill | G | Fills a patch of one color. On shapes that are not boxes, the whole part |
+| Pick | I | Takes a color from the model, then goes back to the brush |
+
+- **Brush size** counts pixels on a box. On other shapes, 32 is one meter wide.
+- **Strength** mixes the paint with what is there. **Soft** fades the brush out at its edge, on shapes that are not boxes.
+- **Both sides** paints the other half of the model at the same time.
+- **Pixels** changes how detailed the part is. Fewer pixels lose detail that more pixels do not bring back, except with Undo.
+- Drag the background, or use the right mouse button, to turn the view.
+
+A skin stays in place when you change the shape later. A box whose shape is edited becomes one painted surface without named sides, so it is best to finish its shape first.
+
+**Inventory** shows the picture for an inventory: the front side of a block or item. For a model with several parts, it is the whole model seen from the front. Games do not have an inventory yet, so for now this is only shown here.
+
 ## Comparing sizes
 
 A model is shown alone at first. **Next to** puts it beside a plain block, a plain tile or any model you have saved, or stands it in one of your scenes where the player starts.
@@ -86,13 +122,14 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **More modes:** add a line to `modelKinds()` in [model_editor.cpp](../engine/editor/src/model_editor.cpp) and a folder of base models with the same name.
 - **More shapes to add:** add a line to `shapeKinds()` in [mesh_tools.cpp](../engine/editor/src/mesh_tools.cpp). The tools that change shapes are in the same file.
 - **Shapes in model files:** a part can have `points` and `faces`. Points go from -0.5 to 0.5 and are stretched to the part's size. Each face lists its points by number, starting at 0.
+- **Skins in model files:** a model's skins are in one picture next to it, such as `hero.png` next to `hero.txt`. You can change it in any paint program that keeps transparency. In the model file, `skin = 0, 64, 32` means that a part's skin starts 0 pixels from the left and 64 from the top, with 32 x 32 pixels on each side. A box has its sides in two rows: front, back, top, then bottom, left, right.
+- **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 
 ## Not built yet
 
 - **More of Blender:** bevel, knife, merging points, joining parts, parts that follow another part, choosing the point a part turns around, modifiers, smooth shading and sculpting.
-
-- **Skins:** a separate layer for drawing on the sides of each part. For now, each part has one color.
+- **More for skins:** layers of paint, materials that shine or have bumps, and patterns.
 - **Structures:** buildings made from your blocks and tiles, placed into worlds as they are generated.
 - **Landscapes:** a mode for shaping the [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles) here instead of in a text file.
 - **Animation:** parts do not move on their own.

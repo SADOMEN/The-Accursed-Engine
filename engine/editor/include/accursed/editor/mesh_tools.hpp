@@ -28,8 +28,10 @@ struct ShapeKind {
 
 // ---- Between a part and a mesh in the model's space ----
 [[nodiscard]] Mesh meshOf(const ModelPart& part);
-// The same part with a new shape. Its size and position are measured again to fit.
-[[nodiscard]] ModelPart withMesh(ModelPart part, const Mesh& mesh);
+// The same part with a new shape. Its size and position are measured again to
+// fit, and its skin moves along. During a drag, the skin is only worked out again
+// when the faces change. finished works it out once more, for the final shape.
+[[nodiscard]] ModelPart withMesh(ModelPart part, const Mesh& mesh, bool finished = false);
 
 [[nodiscard]] std::set<Edge> edgesOf(const Mesh& mesh);
 

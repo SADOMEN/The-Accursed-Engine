@@ -93,7 +93,6 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                     if (other != air && kinds_->covers(other, side ^ 1)) hidden |= 1 << side;
                 }
                 if (hidden == 63) continue;
-                const float shade = shadeOf(place);
                 for (const auto& face : kinds_->faces(id)) {
                     if (face.side >= 0 && (hidden >> face.side & 1) != 0) continue;
                     if (onlyFronts && !(cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0])).z < 0)) continue;
@@ -104,6 +103,14 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                         mesh.points.push_back(times(minus(inWorld, middle), 1.0 / chunkSize));
                     }
                     mesh.faces.push_back(std::move(corners));
+                    const float shade = face.skin.empty() ? shadeOf(place) : 1; // a skin has its own shades
+                    if (const auto& picture = kinds_->picture()) {
+                        std::vector<PicturePoint> inSkin(face.points.size());
+                        for (std::size_t i = 0; i < face.skin.size(); ++i) {
+                            inSkin[i] = {face.skin[i].x / static_cast<float>(picture->width), face.skin[i].y / static_cast<float>(picture->height)};
+                        }
+                        mesh.facePicture.push_back(std::move(inSkin));
+                    }
                     mesh.faceColors.push_back({face.color.red * shade, face.color.green * shade, face.color.blue * shade});
                 }
             }

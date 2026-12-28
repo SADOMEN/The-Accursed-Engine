@@ -15,6 +15,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | How fast the demo's player walks and jumps | `DemoGame::update` in `examples/window_demo.cpp` |
 | Which settings a game's text files can use | `engine/project/src/game_files.cpp` |
 | What a player can do, and what happens when things are touched | `engine/project/src/project_module.cpp` |
+| How skins are laid out, and how many pixels they start with | `engine/project/src/skin.cpp` |
+| What inventory pictures look like | `inventoryPicture` in the same file |
 | How hills and caves are shaped | `engine/blocks/src/landscapes.cpp` |
 | How much of a world is drawn at once, and how fast new land appears | the numbers at the top of `engine/blocks/src/blocks_module.cpp` |
 | How far the player can dig and build | `buildReach` in `engine/project/src/project_module.cpp` |
@@ -59,7 +61,7 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 
 ## What is basic on purpose
 
-- Everything is drawn as boxes and other shapes with flat sides, each in one color. There are no pictures or shadows yet.
+- Everything is drawn as boxes and other shapes with flat sides, each in one color or with a skin. There are no shadows yet.
 - Each box or shape is drawn on its own, which is simple but will be slow with many thousands of them. Worlds of blocks avoid this by drawing 16 x 16 x 16 blocks as one shape.
 - The 3D camera does not turn or move out of the way, so hills and tunnels can hide the player.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.

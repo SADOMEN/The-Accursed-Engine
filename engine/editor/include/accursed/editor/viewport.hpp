@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -9,6 +10,7 @@
 
 #include "accursed/editor/mesh_tools.hpp"
 #include "accursed/editor/model_editor.hpp"
+#include "accursed/editor/skin_tools.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/game_files.hpp"
@@ -69,6 +71,23 @@ public:
     void selectNone();
     void subdivideSelected();
     void removeSelected();
+
+    // The skin layer, where the mouse paints instead of moving things. See skin_layer.cpp.
+    void paintSkins(bool on);
+    [[nodiscard]] bool paintingSkins() const { return skinning_; }
+    SkinTool skinTool = SkinTool::brush;
+    Brush brush;
+    bool bothSides = false; // paints the other side of the model as well, left to right
+    bool tiles = false;     // new skins start with the pixels of a tile
+    void showGuides(bool show);
+    [[nodiscard]] bool guidesShown() const { return guides_; }
+    [[nodiscard]] int detail(const ModelPart& part) const { return detailOf(part, tiles); }
+    void setDetail(int detail); // of the active part
+    void clearSelectedSkin();
+    // Paints on a flat picture of the active part's skin instead of on the model.
+    void paintFlat(Pixel pixel);
+    void endStroke();
+    [[nodiscard]] bool painting() const { return stroking_; }
 
     // Call after changing the model in any other way.
     void refresh();
@@ -163,6 +182,17 @@ private:
     void stretch(int x, int y);
     void tell();
 
+    // The skin layer.
+    bool pressSkin(const MouseButtonChanged& button);
+    void strokeTo(double x, double y);
+    void paintAlong(const Ray& ray);
+    void strokeOn(std::size_t part, const std::function<void(Stroke&)>& paint);
+    void showStrokes();
+    void fillAt(std::size_t part, Pixel pixel);
+    void pickAt(std::size_t part, Pixel pixel);
+    void hover(int x, int y);
+    void drawGuides(Look& lines) const;
+
     void placeBeside();
     void clearComparison();
     void drawMarks();
@@ -189,6 +219,11 @@ private:
     std::optional<Stretch> stretch_;
     enum class Looking { no, turning, sliding } looking_ = Looking::no;
     MouseButton lookButton_ = MouseButton::left;
+    bool skinning_ = false, guides_ = true;
+    bool stroking_ = false;
+    std::map<std::size_t, Stroke> strokes_; // by part
+    std::optional<Pixel> lastFlat_;
+    std::string hover_; // what is under the mouse
     int lastX_ = 0, lastY_ = 0;
     Subscription buttons_, moves_, wheel_;
 };

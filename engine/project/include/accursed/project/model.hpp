@@ -19,10 +19,12 @@ struct ModelPart {
     Color color{0.8f, 0.8f, 0.8f};
     // Empty for a plain box. Its points go from -0.5 to 0.5, and size stretches them.
     std::shared_ptr<const Mesh> mesh;
+    // Pixels painted over the color, or empty. See skin.hpp for how they are laid out.
+    std::shared_ptr<const Image> skin;
 };
 
 // Something built from parts: a player, an enemy, an item, a block or a tile.
-// 1 unit is as long as one block. y is up, and the front faces towards -z.
+// 1 unit is 1 meter, as long as one block. y is up, and the front faces towards -z.
 struct Model {
     std::string base; // the base model it started from, if any
     std::vector<ModelPart> parts;
@@ -39,9 +41,13 @@ struct Bounds {
 // The same look or shape for a world where z is height, and back again.
 [[nodiscard]] LookPart swapUp(const LookPart& part);
 
-// Models are text files, with one [part name] for each piece.
-[[nodiscard]] Model parseModel(const std::string& text, const std::string& file);
+// Models are text files, with one [part name] for each piece. Their skins are
+// together in one picture with the same name, ending in .png.
+[[nodiscard]] Model parseModel(const std::string& text, const std::string& file, const Image* skins = nullptr);
 [[nodiscard]] std::string writeModel(const Model& model);
+
+// The picture with the skins of every part, one below the other. Empty when there are none.
+[[nodiscard]] Image skinsOf(const Model& model);
 
 [[nodiscard]] Model loadModel(const std::filesystem::path& path, const std::string& file);
 // Replaces the file in one go, so a running game never reads half of it.

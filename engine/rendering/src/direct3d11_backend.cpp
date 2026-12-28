@@ -30,12 +30,16 @@ cbuffer BoxData : register(b0) {
     row_major float4x4 turn;
     float4 color;
     float4 light; // xyz points towards the light, w is 0 for no light
+    float4 skinned; // x is 1 when there is a skin
 };
+Texture2D skin : register(t0);
+SamplerState reading : register(s0);
 
 struct Corner {
     float4 position : SV_Position;
     float3 normal : NORMAL;
     float3 tint : COLOR;
+    float2 inSkin : TEXCOORD; // less than 0 is no skin here
 };
 
 static const float3 sides[6] = {
@@ -53,22 +57,26 @@ Corner vertexMain(uint id : SV_VertexID) {
     result.position = mul(toScreen, float4(position, 1));
     result.normal = mul((float3x3)turn, side);
     result.tint = 1;
+    result.inSkin = -1;
     return result;
 }
 
 // The same, for a shape that was loaded.
-Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR) {
+Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR, float2 inSkin : TEXCOORD) {
     Corner result;
     result.position = mul(toScreen, float4(position, 1));
     result.normal = mul((float3x3)turn, normal);
     result.tint = tint;
+    result.inSkin = inSkin;
     return result;
 }
 
 float4 pixelMain(Corner corner) : SV_Target {
     float size = length(corner.normal); // zero for something that wants no light
     float brightness = size > 0 ? 0.4 + 0.6 * saturate(dot(corner.normal / size, light.xyz)) : 1;
-    return float4(color.rgb * corner.tint * lerp(1, brightness, light.w), 1);
+    float4 painted = skin.Sample(reading, corner.inSkin);
+    float amount = skinned.x > 0 && corner.inSkin.x >= 0 ? painted.a : 0;
+    return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * lerp(1, brightness, light.w), 1);
 }
 )";
 
@@ -77,6 +85,7 @@ struct BoxData {
     Matrix turn;
     float color[4];
     float light[4];
+    float skinned[4];
 };
 
 void check(HRESULT result, const char* doing) {
@@ -133,13 +142,20 @@ public:
         const D3D11_INPUT_ELEMENT_DESC inputs[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
             {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
-            {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0}};
-        check(device_->CreateInputLayout(inputs, 3, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
+            {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+        check(device_->CreateInputLayout(inputs, 4, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
               "describing shapes");
 
         const CD3D11_BUFFER_DESC data(sizeof(BoxData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC,
                                       D3D11_CPU_ACCESS_WRITE);
         check(device_->CreateBuffer(&data, nullptr, &boxData_), "making the box buffer");
+
+        CD3D11_SAMPLER_DESC reading{CD3D11_DEFAULT{}};
+        reading.Filter = D3D11_FILTER_MIN_MAG_POINT_MIP_LINEAR; // sharp squares up close
+        check(device_->CreateSamplerState(&reading, &sharp_), "setting up skins");
+        reading.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        check(device_->CreateSamplerState(&reading, &smooth_), "setting up skins");
 
         CD3D11_RASTERIZER_DESC sides{CD3D11_DEFAULT{}};
         sides.CullMode = D3D11_CULL_NONE; // cameras may mirror the world, which would hide the wrong sides
@@ -169,6 +185,8 @@ public:
         context_->PSSetConstantBuffers(0, 1, boxData_.GetAddressOf());
 
         std::erase_if(loaded_, [](const auto& entry) { return entry.second.mesh.expired(); });
+        std::erase_if(skins_, [](const auto& entry) { return entry.second.image.expired(); });
+        const Image* skinNow = nullptr;
         bool onTop = false, first = true, wasMesh = false;
         for (const auto& box : frame.boxes) {
             if (box.onTop && !onTop) {
@@ -184,7 +202,13 @@ public:
             }
             const BoxData data{box.toScreen, box.turn, {box.color.red, box.color.green, box.color.blue, 1},
                                {frame.towardsLight[0], frame.towardsLight[1], frame.towardsLight[2],
-                                frame.flat ? 0.0f : 1.0f}};
+                                frame.flat ? 0.0f : 1.0f},
+                               {box.skin ? 1.0f : 0.0f}};
+            if (box.skin && box.skin.get() != skinNow) {
+                skinNow = box.skin.get();
+                context_->PSSetShaderResources(0, 1, loadSkin(box.skin).GetAddressOf());
+                context_->PSSetSamplers(0, 1, (skinNow->smooth ? smooth_ : sharp_).GetAddressOf());
+            }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             check(context_->Map(boxData_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "sending a box");
             std::memcpy(mapped.pData, &data, sizeof(data));
@@ -203,12 +227,55 @@ public:
     }
 
 private:
-    using MeshCorner = std::array<float, 9>; // position, normal and color
+    using MeshCorner = std::array<float, 11>; // position, normal, color and place in the skin
     struct Loaded {
         std::weak_ptr<const Mesh> mesh;
         ComPtr<ID3D11Buffer> buffer;
         UINT corners = 0;
     };
+    struct LoadedSkin {
+        std::weak_ptr<const Image> image;
+        ComPtr<ID3D11ShaderResourceView> view;
+    };
+
+    // Half as wide and high. Clear pixels do not darken the ones next to them.
+    static Image smaller(const Image& image) {
+        Image half{image.width / 2, image.height / 2, {}};
+        half.pixels.resize(static_cast<std::size_t>(half.width) * static_cast<std::size_t>(half.height) * 4);
+        for (int y = 0; y < half.height; ++y) {
+            for (int x = 0; x < half.width; ++x) {
+                unsigned sum[3]{}, alpha = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const auto* from = &image.pixels[(static_cast<std::size_t>(y * 2 + i / 2) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x * 2 + i % 2)) * 4];
+                    for (int c = 0; c < 3; ++c) sum[c] += from[c] * from[3];
+                    alpha += from[3];
+                }
+                auto* to = &half.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(half.width) + static_cast<std::size_t>(x)) * 4];
+                for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>(alpha ? sum[c] / alpha : 0);
+                to[3] = static_cast<std::uint8_t>(alpha / 4);
+            }
+        }
+        return half;
+    }
+
+    const ComPtr<ID3D11ShaderResourceView>& loadSkin(const std::shared_ptr<const Image>& image) {
+        const auto found = skins_.find(image.get());
+        if (found != skins_.end()) return found->second.view;
+        std::vector<Image> sizes; // each half as large as the one before
+        for (int square = image->square; square >= 2 && square % 2 == 0; square /= 2) {
+            sizes.push_back(smaller(sizes.empty() ? *image : sizes.back()));
+        }
+        std::vector<D3D11_SUBRESOURCE_DATA> contents{{image->pixels.data(), static_cast<UINT>(image->width) * 4, 0}};
+        for (const auto& size : sizes) contents.push_back({size.pixels.data(), static_cast<UINT>(size.width) * 4, 0});
+        const CD3D11_TEXTURE2D_DESC description(DXGI_FORMAT_R8G8B8A8_UNORM, static_cast<UINT>(image->width),
+                                                static_cast<UINT>(image->height), 1, static_cast<UINT>(contents.size()),
+                                                D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
+        ComPtr<ID3D11Texture2D> texture;
+        LoadedSkin made{image, nullptr};
+        check(device_->CreateTexture2D(&description, contents.data(), &texture), "loading a skin");
+        check(device_->CreateShaderResourceView(texture.Get(), nullptr, &made.view), "loading a skin");
+        return (skins_[image.get()] = std::move(made)).view;
+    }
 
     // Sends a shape to the graphics card the first time it is drawn.
     const Loaded& load(const std::shared_ptr<const Mesh>& mesh) {
@@ -220,10 +287,11 @@ private:
             const Color tint = mesh->faceColors.empty() ? Color{} : mesh->faceColors.at(f);
             const Vec3 normal = faceNormal(*mesh, face);
             const auto add = [&](std::size_t i) {
+                const PicturePoint at = mesh->facePicture.empty() ? PicturePoint{} : mesh->facePicture.at(f).at(i);
                 const Vec3& p = mesh->points.at(face[i]);
                 corners.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z),
                                    static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z),
-                                   tint.red, tint.green, tint.blue});
+                                   tint.red, tint.green, tint.blue, at.x, at.y});
             };
             for (std::size_t i = 2; i < face.size(); ++i) {
                 add(0);
@@ -287,6 +355,8 @@ private:
     ComPtr<ID3D11VertexShader> vertexShader_, meshShader_;
     ComPtr<ID3D11InputLayout> meshLayout_;
     std::map<const Mesh*, Loaded> loaded_;
+    std::map<const Image*, LoadedSkin> skins_;
+    ComPtr<ID3D11SamplerState> sharp_, smooth_;
     ComPtr<ID3D11PixelShader> pixelShader_;
     ComPtr<ID3D11Buffer> boxData_;
     ComPtr<ID3D11RasterizerState> rasterizer_;

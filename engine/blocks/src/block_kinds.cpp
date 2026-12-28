@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include "accursed/blocks/block_grid.hpp"
 #include "accursed/world/geometry.hpp"
@@ -37,6 +38,40 @@ BlockPlace blockAt(const Vec3& position) {
 
 BlockKind plainBlock(const std::string& name, const Color& color) { return {name, {{.position = {0, 0.5, 0}, .color = color}}}; }
 
+PicturePoint BlockKinds::place(const Image& skin) {
+    constexpr int usualWidth = 768, largest = 8192;
+    const auto up = [](int value, int step) { return (value + step - 1) / step * step; };
+    // Starts on a whole square, so its squares line up with the others.
+    int x = up(rowX_, skin.square);
+    if (x > 0 && x + skin.width > usualWidth) {
+        x = 0;
+        rowY_ += rowHeight_;
+        rowHeight_ = 0;
+    }
+    const int y = up(rowY_, skin.square);
+    rowX_ = x + skin.width;
+    rowHeight_ = std::max(rowHeight_, y - rowY_ + skin.height);
+
+    Image larger;
+    larger.square = picture_ ? std::min(picture_->square, skin.square) : skin.square;
+    const int step = std::max(picture_ ? picture_->square : 1, skin.square);
+    larger.width = up(std::max({picture_ ? picture_->width : 0, x + skin.width}), step);
+    larger.height = up(std::max({picture_ ? picture_->height : 0, y + skin.height}), step);
+    if (larger.width > largest || larger.height > largest) throw std::runtime_error("The skins of all blocks together are too large");
+    larger.pixels.resize(static_cast<std::size_t>(larger.width) * static_cast<std::size_t>(larger.height) * 4);
+    const auto copy = [&](const Image& from, int toX, int toY) {
+        const std::size_t row = static_cast<std::size_t>(from.width) * 4;
+        for (int line = 0; line < from.height; ++line) {
+            std::copy_n(from.pixels.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(line) * row), row,
+                        larger.pixels.begin() + (static_cast<std::ptrdiff_t>(toY + line) * larger.width + toX) * 4);
+        }
+    };
+    if (picture_) copy(*picture_, 0, 0);
+    copy(skin, x, y);
+    picture_ = std::make_shared<const Image>(std::move(larger));
+    return {static_cast<float>(x), static_cast<float>(y)};
+}
+
 BlockId BlockKinds::add(BlockKind kind) {
     Known known;
     std::array<double, 6> filled{};
@@ -52,8 +87,21 @@ BlockId BlockKinds::add(BlockKind kind) {
                 part(high, d) = std::max(part(high, d), part(points.back(), d));
             }
         }
-        for (const auto& corners : mesh.faces) {
-            Face face{{}, piece.color, -1};
+        const bool skinned = piece.skin && !mesh.facePicture.empty();
+        PicturePoint start;
+        if (skinned) {
+            const auto known_ = std::find_if(placed_.begin(), placed_.end(), [&](const auto& entry) { return entry.first.lock() == piece.skin; });
+            if (known_ != placed_.end()) start = known_->second;
+            else placed_.emplace_back(piece.skin, start = place(*piece.skin));
+        }
+        for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
+            const auto& corners = mesh.faces[f];
+            Face face{{}, piece.color, {}, -1};
+            if (skinned) {
+                for (const auto& at : mesh.facePicture.at(f)) {
+                    face.skin.push_back({start.x + at.x * static_cast<float>(piece.skin->width), start.y + at.y * static_cast<float>(piece.skin->height)});
+                }
+            }
             for (const auto id : corners) face.points.push_back(points.at(id));
             face.side = sideOf(face.points);
             if (face.side >= 0) filled.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);

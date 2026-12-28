@@ -63,7 +63,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 2}}}};
+        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 4}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -208,7 +208,7 @@ private:
         }
         if (object == 0) object = scene.add({blocks.grid->chunkMiddle(chunk), {}});
         constexpr double wide = chunkSize;
-        rendering_->setLook(scene.name(), object, {.layer = layer, .parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh}}});
+        rendering_->setLook(scene.name(), object, {.layer = layer, .parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = blocks.grid->kinds().picture()}}});
     }
 
     World* world_ = nullptr;

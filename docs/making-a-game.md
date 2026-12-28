@@ -11,6 +11,7 @@ my-game/
     models/
         player/
             hero.txt  made with the model editor
+            hero.png  its skins
 ```
 
 ## Playing it
@@ -137,6 +138,8 @@ color = #7D818C
 | `model` | A model from the `models` folder. It has to fit in one meter each way | A plain block |
 | `color` | The color of a plain block | Gray |
 | `solid` | `no` lets everything pass through it | `yes` |
+
+In a 2D world, each tile shows the front side of its skin. In a 3D world, every side of a block shows its own. The four blocks of the sample have skins of 16 x 16 pixels, which you can open in the model editor.
 
 Then add the landscape to a scene:
 

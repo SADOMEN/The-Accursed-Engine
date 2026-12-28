@@ -1,4 +1,4 @@
-add_library(accursed_editor_parts STATIC src/mesh_tools.cpp src/model_editor.cpp src/viewport.cpp)
+add_library(accursed_editor_parts STATIC src/mesh_tools.cpp src/model_editor.cpp src/skin_layer.cpp src/skin_tools.cpp src/viewport.cpp)
 target_include_directories(accursed_editor_parts PUBLIC include)
 target_link_libraries(accursed_editor_parts PUBLIC accursed_project)
 

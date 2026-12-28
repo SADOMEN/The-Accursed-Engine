@@ -52,6 +52,7 @@ public:
     struct Face {
         std::vector<Vec3> points;
         Color color;
+        std::vector<PicturePoint> skin; // in pixels of picture(), or empty for a plain color
         int side = -1; // 0 to 5 when it lies against that side of the block, so a neighbour can hide it
     };
     [[nodiscard]] const std::vector<Face>& faces(BlockId id) const { return kinds_.at(id - 1u).faces; }
@@ -59,7 +60,13 @@ public:
     [[nodiscard]] bool covers(BlockId id, int side) const { return (kinds_.at(id - 1u).covered >> side & 1) != 0; }
     [[nodiscard]] const std::vector<SolidBox>& boxes(BlockId id) const { return kinds_.at(id - 1u).boxes; }
 
+    // The skins of every kind together, or null when none has one.
+    [[nodiscard]] const std::shared_ptr<const Image>& picture() const { return picture_; }
+
 private:
+    // Adds a skin to the picture, and tells where it went.
+    [[nodiscard]] PicturePoint place(const Image& skin);
+
     struct Known {
         BlockKind kind;
         std::vector<Face> faces;
@@ -67,6 +74,9 @@ private:
         int covered = 0;
     };
     std::vector<Known> kinds_;
+    std::shared_ptr<const Image> picture_;
+    std::vector<std::pair<std::weak_ptr<const Image>, PicturePoint>> placed_;
+    int rowX_ = 0, rowY_ = 0, rowHeight_ = 0; // where the next skin goes
 };
 
 constexpr int chunkSize = 16; // worlds are made, drawn and forgotten in cubes this wide
