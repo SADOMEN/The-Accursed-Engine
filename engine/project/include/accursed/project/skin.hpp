@@ -10,7 +10,8 @@
 //     bottom  left  right
 //
 // Any other shape has one square picture, with a small square in it for each
-// face. Those are painted with a brush on the shape itself.
+// face. Those are painted with a brush on the shape itself. Chosen faces can
+// have a sharp grid of pixels instead, see face_grids.hpp.
 
 #include <array>
 #include <cstdint>
@@ -56,6 +57,7 @@ struct Pixel {
 struct PixelSpot {
     Vec3 point, normal;
     bool used = false; // some pixels belong to no face
+    int face = -1;
 };
 [[nodiscard]] std::vector<PixelSpot> spotsOf(const ModelPart& part, int detail);
 

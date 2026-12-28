@@ -25,30 +25,6 @@ std::array<std::uint8_t, 4> bytes(const Color& color) {
     return {part(color.red), part(color.green), part(color.blue), 255};
 }
 
-// The point of a triangle that is nearest to p, as shares of its second and third corner.
-std::pair<double, double> nearestOn(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
-    const Vec3 ab = minus(b, a), ac = minus(c, a), ap = minus(p, a);
-    const double d1 = dot(ab, ap), d2 = dot(ac, ap);
-    if (d1 <= 0 && d2 <= 0) return {0, 0};
-    const Vec3 bp = minus(p, b);
-    const double d3 = dot(ab, bp), d4 = dot(ac, bp);
-    if (d3 >= 0 && d4 <= d3) return {1, 0};
-    const double vc = d1 * d4 - d3 * d2;
-    if (vc <= 0 && d1 >= 0 && d3 <= 0) return {d1 - d3 > 0 ? d1 / (d1 - d3) : 0, 0};
-    const Vec3 cp = minus(p, c);
-    const double d5 = dot(ab, cp), d6 = dot(ac, cp);
-    if (d6 >= 0 && d5 <= d6) return {0, 1};
-    const double vb = d5 * d2 - d1 * d6;
-    if (vb <= 0 && d2 >= 0 && d6 <= 0) return {0, d2 - d6 > 0 ? d2 / (d2 - d6) : 0};
-    const double va = d3 * d6 - d5 * d4;
-    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-        const double t = (d4 - d3) / std::max(d4 - d3 + d5 - d6, 1e-30);
-        return {1 - t, t};
-    }
-    const double whole = va + vb + vc;
-    return whole > 0 ? std::pair{vb / whole, vc / whole} : std::pair{0.0, 0.0};
-}
-
 // Finds the place in a skin that is nearest to a point of the model.
 class Finder {
 public:
@@ -68,7 +44,7 @@ public:
         double best = std::numeric_limits<double>::max();
         Pixel result;
         for (const auto& t : triangles_) {
-            const auto [one, two] = nearestOn(point, t.a, t.b, t.c);
+            const auto [one, two] = nearestOnTriangle(point, t.a, t.b, t.c);
             const Vec3 away = minus(point, plus(t.a, plus(times(minus(t.b, t.a), one), times(minus(t.c, t.a), two))));
             // At an edge, the face that looks the same way wins.
             const double cost = dot(away, away) + 1e-7 * (1 - dot(normal, t.normal));
@@ -90,11 +66,14 @@ private:
 
 } // namespace
 
-Stroke::Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail)
-    : brush_(brush), color_(color), erase_(erase), detail_(detail),
-      before_(part.skin ? *part.skin : clearSkin(part, detail)), now_(before_), covered_(before_.pixels.size() / 4) {
-    if (isCuboid(part)) return;
+Stroke::Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail, bool onGrids)
+    : brush_(brush), color_(color), erase_(erase),
+      before_(onGrids ? *part.gridSkin : part.skin ? *part.skin : clearSkin(part, detail)), now_(before_), covered_(before_.pixels.size() / 4) {
+    if (onGrids || isCuboid(part)) return;
     spots_ = spotsOf(part, detail);
+    for (auto& spot : spots_) {
+        if (spot.used && gridOn(part, static_cast<std::size_t>(spot.face))) spot.used = false; // hidden by its grid
+    }
     for (int top = 0; top < now_.height; top += areaSize) {
         for (int left = 0; left < now_.width; left += areaSize) {
             Area area{left, top, {1e9, 1e9, 1e9}, {-1e9, -1e9, -1e9}};
@@ -128,12 +107,11 @@ void Stroke::cover(std::size_t pixel, double amount) {
     if (to[3] == 0) to[0] = to[1] = to[2] = 0;
 }
 
-void Stroke::at(Pixel pixel) {
-    // A square brush that stays on the side it started on.
+void Stroke::at(Pixel pixel, const Square& within) {
+    // A square brush.
     const int wide = std::max(static_cast<int>(std::lround(brush_.size)), 1), before = (wide - 1) / 2;
-    const int left = pixel.x / detail_ * detail_, top = pixel.y / detail_ * detail_;
-    for (int y = std::max(pixel.y - before, top); y < std::min(pixel.y - before + wide, top + detail_); ++y) {
-        for (int x = std::max(pixel.x - before, left); x < std::min(pixel.x - before + wide, left + detail_); ++x) cover(indexOf(now_, {x, y}), 1);
+    for (int y = std::max(pixel.y - before, within.y); y < std::min(pixel.y - before + wide, within.y + within.size); ++y) {
+        for (int x = std::max(pixel.x - before, within.x); x < std::min(pixel.x - before + wide, within.x + within.size); ++x) cover(indexOf(now_, {x, y}), 1);
     }
 }
 
@@ -159,35 +137,35 @@ void Stroke::at(const Vec3& point, const Vec3& normal) {
     }
 }
 
-std::shared_ptr<const Image> filled(const ModelPart& part, Pixel pixel, const Color& color, int detail) {
-    Image image = part.skin ? *part.skin : clearSkin(part, detail);
+std::shared_ptr<const Image> filled(Image image, const Color& color) {
     const auto wanted = bytes(color);
-    const auto put = [&](std::size_t at) { std::copy(wanted.begin(), wanted.end(), &image.pixels[at * 4]); };
-    if (!isCuboid(part)) {
-        for (std::size_t i = 0; i < image.pixels.size() / 4; ++i) put(i);
-        return std::make_shared<const Image>(std::move(image));
-    }
+    for (std::size_t i = 0; i < image.pixels.size(); i += 4) std::copy(wanted.begin(), wanted.end(), &image.pixels[i]);
+    return std::make_shared<const Image>(std::move(image));
+}
+
+std::shared_ptr<const Image> filled(Image image, const Square& within, Pixel pixel, const Color& color) {
+    const auto wanted = bytes(color);
     const auto at = [&](Pixel p) {
         const auto* from = &image.pixels[indexOf(image, p) * 4];
         return std::array<std::uint8_t, 4>{from[0], from[1], from[2], from[3]};
     };
     const auto old = at(pixel);
-    if (old == wanted) return part.skin ? part.skin : std::make_shared<const Image>(std::move(image));
-    const int left = pixel.x / detail * detail, top = pixel.y / detail * detail;
-    std::vector<Pixel> waiting{pixel};
+    std::vector<Pixel> waiting;
+    if (old != wanted) waiting.push_back(pixel);
     while (!waiting.empty()) {
         const Pixel p = waiting.back();
         waiting.pop_back();
-        if (p.x < left || p.y < top || p.x >= left + detail || p.y >= top + detail || at(p) != old) continue;
-        put(indexOf(image, p));
+        if (!within.contains(p) || at(p) != old) continue;
+        std::copy(wanted.begin(), wanted.end(), &image.pixels[indexOf(image, p) * 4]);
         for (const Pixel next : {Pixel{p.x - 1, p.y}, {p.x + 1, p.y}, {p.x, p.y - 1}, {p.x, p.y + 1}}) waiting.push_back(next);
     }
     return std::make_shared<const Image>(std::move(image));
 }
 
-Color colorAt(const ModelPart& part, Pixel pixel) {
-    if (!part.skin) return part.color;
-    const auto* painted = &part.skin->pixels[indexOf(*part.skin, pixel) * 4];
+Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids) {
+    const auto& picture = onGrids ? part.gridSkin : part.skin;
+    if (!picture) return part.color;
+    const auto* painted = &picture->pixels[indexOf(*picture, pixel) * 4];
     const float share = painted[3] / 255.0f;
     const auto mix = [&](float under, std::uint8_t over) { return under + (over / 255.0f - under) * share; };
     return {mix(part.color.red, painted[0]), mix(part.color.green, painted[1]), mix(part.color.blue, painted[2])};

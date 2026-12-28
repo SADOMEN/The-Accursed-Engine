@@ -1,4 +1,4 @@
-#include "accursed/project/skin.hpp"
+#include "accursed/project/face_grids.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -67,10 +67,9 @@ std::optional<Along> along(double x, double y, double ax, double ay, double bx, 
     return Along{((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / area, ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / area};
 }
 
-ModelPart placed(const ModelPart& part, Mesh& mesh) {
+void placed(const ModelPart& part, Mesh& mesh) {
     const Rotation turned = rotation(part.turn);
     for (auto& p : mesh.points) p = plus(part.position, apply(turned, {p.x * part.size.x, p.y * part.size.y, p.z * part.size.z}));
-    return part;
 }
 
 } // namespace
@@ -199,7 +198,7 @@ std::vector<PixelSpot> spotsOf(const ModelPart& part, int detail) {
                 if (!share || share->inside() <= best) continue;
                 best = share->inside();
                 const Vec3& a = mesh.points[face[0]];
-                spot = {plus(a, plus(times(minus(mesh.points[face[i - 1]], a), share->one), times(minus(mesh.points[face[i]], a), share->two))), normals[f], true};
+                spot = {plus(a, plus(times(minus(mesh.points[face[i - 1]], a), share->one), times(minus(mesh.points[face[i]], a), share->two))), normals[f], true, static_cast<int>(f)};
             }
         }
     }
@@ -225,7 +224,8 @@ Image inventoryPicture(const Model& model) {
     std::vector<double> nearest(static_cast<std::size_t>(size) * static_cast<std::size_t>(size), 1e18);
     const double pixel = wide / size, left = bounds.middle().x - wide / 2, top = bounds.middle().y + wide / 2;
     for (const auto& part : model.parts) {
-        Mesh mesh = *skinMesh(part.mesh);
+        for (const LookPart& look : looksOf(part)) {
+        Mesh mesh = look.mesh ? *look.mesh : boxMesh();
         placed(part, mesh);
         for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
             const auto& face = mesh.faces[f];
@@ -242,13 +242,13 @@ Image inventoryPicture(const Model& model) {
                         if (z >= nearest[at]) continue;
                         nearest[at] = z;
                         std::array<float, 3> color{part.color.red * 255, part.color.green * 255, part.color.blue * 255};
-                        if (part.skin) {
+                        if (look.skin) {
                             const auto& in = mesh.facePicture[f];
                             const double u = in[0].x + (in[i - 1].x - in[0].x) * share->one + (in[i].x - in[0].x) * share->two;
                             const double v = in[0].y + (in[i - 1].y - in[0].y) * share->one + (in[i].y - in[0].y) * share->two;
                             const auto along_ = [](double value, int count) { return std::clamp(static_cast<int>(value * count), 0, count - 1); };
-                            const auto* painted = &part.skin->pixels[(static_cast<std::size_t>(along_(v, part.skin->height)) * static_cast<std::size_t>(part.skin->width) +
-                                                                      static_cast<std::size_t>(along_(u, part.skin->width))) * 4];
+                            const auto* painted = &look.skin->pixels[(static_cast<std::size_t>(along_(v, look.skin->height)) * static_cast<std::size_t>(look.skin->width) +
+                                                                      static_cast<std::size_t>(along_(u, look.skin->width))) * 4];
                             for (std::size_t d = 0; d < 3; ++d) color[d] += (static_cast<float>(painted[d]) - color[d]) * static_cast<float>(painted[3]) / 255;
                         }
                         for (std::size_t d = 0; d < 3; ++d) image.pixels[at * 4 + d] = static_cast<std::uint8_t>(std::lround(std::clamp(color[d], 0.0f, 255.0f)));
@@ -256,6 +256,7 @@ Image inventoryPicture(const Model& model) {
                     }
                 }
             }
+        }
         }
     }
     return image;

@@ -53,6 +53,29 @@ private:
     Mesh mesh_;
 };
 
+// Lines on the surface of a shape, all in one shape.
+class Lines {
+public:
+    // width is in meters, and side is the way across the line.
+    void add(const Vec3& a, const Vec3& b, const Vec3& side, const Vec3& normal, double width) {
+        const Vec3 half = times(side, width / 2), out = times(normal, lineLift);
+        Mesh::Face face;
+        for (const Vec3& p : {minus(a, half), minus(b, half), plus(b, half), plus(a, half)}) {
+            face.push_back(static_cast<std::uint32_t>(mesh_.points.size()));
+            mesh_.points.push_back(plus(p, out));
+        }
+        // Both ways around, so it does not matter from which side it is seen.
+        mesh_.faces.emplace_back(face.rbegin(), face.rend());
+        mesh_.faces.push_back(std::move(face));
+    }
+    void drawOn(Look& look, const Color& color) {
+        if (!mesh_.faces.empty()) look.parts.push_back({.color = color, .mesh = std::make_shared<const Mesh>(std::move(mesh_)), .light = false});
+    }
+
+private:
+    Mesh mesh_;
+};
+
 } // namespace
 
 void Viewport::paintSkins(bool on) {
@@ -63,8 +86,17 @@ void Viewport::paintSkins(bool on) {
         editor_.select(editor_.selected().value_or(0));
     }
     skinning_ = on;
+    hoverFace_.reset();
     hover_.clear();
     refresh();
+    tell();
+}
+
+void Viewport::chooseSkinTool(SkinTool tool) {
+    skinTool = tool;
+    hoverFace_.reset(); // worked out again when the mouse moves
+    hover_.clear();
+    drawMarks();
     tell();
 }
 
@@ -73,11 +105,40 @@ void Viewport::showGuides(bool show) {
     drawMarks();
 }
 
+std::optional<int> Viewport::activeGrid() const {
+    const ModelPart* part = editor_.selectedPart();
+    if (!part || !part->grids || activeGridPart_ != *editor_.selected()) return std::nullopt;
+    return activeGrid_ >= 0 && activeGrid_ < static_cast<int>(part->grids->grids.size()) ? std::optional(activeGrid_) : std::nullopt;
+}
+
+int Viewport::gridSize() const { return gridSize_ > 0 ? gridSize_ : tiles ? 8 : 16; }
+
+int Viewport::shownDetail() const {
+    const ModelPart* part = editor_.selectedPart();
+    if (!part) return 0;
+    if (const auto grid = activeGrid()) return part->grids->grids.at(static_cast<std::size_t>(*grid)).size;
+    return skinTool == SkinTool::grid && !isCuboid(*part) ? gridSize() : detail(*part);
+}
+
+std::vector<int> Viewport::shownChoices() const {
+    const ModelPart* part = editor_.selectedPart();
+    if (!part) return {};
+    if (activeGrid() || (skinTool == SkinTool::grid && !isCuboid(*part))) return {8, 16, 32, 64};
+    return detailChoices(*part);
+}
+
 void Viewport::setDetail(int detail) {
     if (!editor_.selectedPart()) return;
     ModelPart part = *editor_.selectedPart();
-    part.skin = std::make_shared<const Image>(withDetail(part, detail));
-    editor_.change(part);
+    if (const auto grid = activeGrid()) {
+        gridSize_ = detail;
+        editor_.change(withGridSize(std::move(part), *grid, detail));
+    } else if (skinTool == SkinTool::grid && !isCuboid(part)) {
+        gridSize_ = detail; // for the next one
+    } else {
+        part.skin = std::make_shared<const Image>(withDetail(part, detail));
+        editor_.change(part);
+    }
     refresh();
     tell();
 }
@@ -86,15 +147,84 @@ void Viewport::clearSelectedSkin() {
     if (!editor_.selectedPart()) return;
     ModelPart part = *editor_.selectedPart();
     part.skin.reset();
+    if (part.gridSkin) {
+        Image blank = *part.gridSkin; // the grids stay
+        std::fill(blank.pixels.begin(), blank.pixels.end(), std::uint8_t{0});
+        part.gridSkin = std::make_shared<const Image>(std::move(blank));
+    }
     editor_.change(part);
     refresh();
     tell();
 }
 
+bool Viewport::insertGrids() {
+    if (!editing_ || busy() || !editor_.selectedPart()) return false;
+    const auto faces = selectedFaces(activeMesh());
+    if (faces.empty()) return false;
+    const ModelPart& part = *editor_.selectedPart();
+    const std::size_t index = *editor_.selected();
+    if (!isCuboid(part)) { // the sides of a cuboid are grids already
+        editor_.change(withGrids(part, faces, gridSize()));
+        activeGridPart_ = index;
+        activeGrid_ = editor_.selectedPart()->grids ? static_cast<int>(editor_.selectedPart()->grids->grids.size()) - 1 : -1;
+    }
+    skinTool = SkinTool::brush;
+    paintSkins(true);
+    return true;
+}
+
+void Viewport::removeGrid() {
+    const auto grid = activeGrid();
+    if (!grid) return;
+    cancel();
+    editor_.change(withoutGrid(*editor_.selectedPart(), *grid));
+    activeGrid_ = -1;
+    refresh();
+    tell();
+}
+
+// With the grid tool: a click puts a grid on one face, or chooses the one it has.
+void Viewport::putGrid(const Hit& hit, bool everyFace) {
+    const ModelPart& part = editor_.model().parts.at(hit.part);
+    if (isCuboid(part)) return;
+    activeGridPart_ = hit.part;
+    std::set<FaceId> faces{hit.face};
+    if (everyFace) {
+        for (FaceId f = 0; f < part.mesh->faces.size(); ++f) faces.insert(f);
+    } else if (const auto* use = gridOn(part, hit.face)) {
+        const auto sharing = std::count_if(part.grids->faces.begin(), part.grids->faces.end(), [&](const auto& other) { return other.grid == use->grid; });
+        if (sharing == 1) {
+            activeGrid_ = use->grid;
+            return;
+        }
+    }
+    editor_.change(withGrids(part, faces, gridSize()));
+    const auto* use = gridOn(editor_.model().parts.at(hit.part), hit.face);
+    activeGrid_ = use ? use->grid : -1;
+}
+
 // The lines between pixels, and the name of each side.
-void Viewport::drawGuides(Look& look) const {
+void Viewport::drawGuides(Look& look, Look& marks) const {
+    if (hoverFace_ && hoverFace_->first < editor_.model().parts.size()) {
+        // Where a click would put a grid.
+        const Mesh mesh = meshOf(editor_.model().parts[hoverFace_->first]);
+        if (hoverFace_->second < mesh.faces.size()) {
+            const auto& face = mesh.faces[hoverFace_->second];
+            const Vec3 normal = faceNormal(mesh, face);
+            Lines outline;
+            for (std::size_t i = 0; i < face.size(); ++i) {
+                const Vec3 &a = mesh.points[face[i]], &b = mesh.points[face[(i + 1) % face.size()]];
+                outline.add(a, b, unit(cross(normal, minus(b, a))), normal, unitsPerPixel(a) * 3);
+            }
+            outline.drawOn(marks, nameColor);
+        }
+    }
     const ModelPart* part = editor_.selectedPart();
-    if (!part || !isCuboid(*part)) return;
+    if (!part || !guides_) return;
+    if (!isCuboid(*part)) {
+        drawGridGuides(*part, look);
+        return;
+    }
     const int count = detail(*part);
     Marks lines(*part, lineLift), names(*part, nameLift);
     const Rotation turned = rotation(part->turn);
@@ -141,6 +271,87 @@ void Viewport::drawGuides(Look& look) const {
     if (!stroking_ && hover_.empty()) look.parts.push_back(names.look(nameColor));
 }
 
+// The pixel lines of grids. Each triangle of a face has its own, because a face that was bent has no single direction.
+void Viewport::drawGridGuides(const ModelPart& part, Look& look) const {
+    if (!part.grids) return;
+    const Mesh mesh = meshOf(part);
+    const auto active = activeGrid();
+    Lines inside, border;
+    // How many pixels of the screen one meter across a line takes up.
+    const auto pixelsAcross = [&](const Vec3& at, const Vec3& way, const Vec3& side) {
+        constexpr double little = 1e-3;
+        const Vec3 middle = onScreen(at), along = minus(onScreen(plus(at, times(way, little))), middle), over = minus(onScreen(plus(at, times(side, little))), middle);
+        const double length = std::hypot(along.x, along.y);
+        return length > 1e-9 ? std::abs(along.x * over.y - along.y * over.x) / length / little : 0;
+    };
+    for (FaceId f = 0; f < mesh.faces.size(); ++f) {
+        const auto* use = gridOn(part, f);
+        if (!use) continue;
+        const auto& face = mesh.faces[f];
+        double area = 0;
+        for (std::size_t i = 0; i < face.size(); ++i) {
+            const Vec3 a = onScreen(mesh.points[face[i]]), b = onScreen(mesh.points[face[(i + 1) % face.size()]]);
+            area += a.x * b.y - b.x * a.y;
+        }
+        if (area <= 0) continue; // seen from behind
+        const Vec3 normal = faceNormal(mesh, face);
+        const int size = part.grids->grids.at(static_cast<std::size_t>(use->grid)).size;
+
+        for (std::size_t i = 2; i < face.size(); ++i) {
+            const std::array<Vec3, 3> at{mesh.points[face[0]], mesh.points[face[i - 1]], mesh.points[face[i]]};
+            const std::array<PicturePoint, 3> in{use->corners[0], use->corners[i - 1], use->corners[i]};
+            const Vec3 middle = times(plus(at[0], plus(at[1], at[2])), 1.0 / 3);
+            for (const bool down : {false, true}) {
+                const auto value = [&](std::size_t corner) { return static_cast<double>(down ? in[corner].y : in[corner].x) * size; };
+                double thick = 0;
+                Vec3 side;
+                for (int line = static_cast<int>(std::ceil(std::min({value(0), value(1), value(2)}) - 1e-6)); line <= std::max({value(0), value(1), value(2)}) + 1e-6; ++line) {
+                    // Where the line crosses the sides of the triangle.
+                    std::vector<Vec3> ends;
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        const std::size_t next = (c + 1) % 3;
+                        const double from = value(c), to = value(next);
+                        if (std::abs(to - from) < 1e-9 || line < std::min(from, to) - 1e-6 || line > std::max(from, to) + 1e-6) continue;
+                        const Vec3 point = plus(at[c], times(minus(at[next], at[c]), (line - from) / (to - from)));
+                        if (ends.empty() || dot(minus(point, ends[0]), minus(point, ends[0])) > 1e-12) ends.push_back(point);
+                    }
+                    if (ends.size() < 2) continue;
+                    if (thick == 0) {
+                        const Vec3 way = unit(minus(ends[1], ends[0]));
+                        side = cross(normal, way);
+                        const double across = pixelsAcross(middle, way, side);
+                        // How far apart two lines are, from how quickly the value changes across them.
+                        const auto along = [&](std::size_t c) { return dot(minus(at[c], ends[0]), side); };
+                        double gap = 0;
+                        for (std::size_t c = 0; c < 3; ++c) {
+                            if (std::abs(value(c) - line) > 1e-6) gap = std::max(gap, std::abs(along(c) / (value(c) - line)));
+                        }
+                        if (gap * across < leastPixel) break; // too small to tell apart
+                        thick = lineWidth / across;
+                    }
+                    inside.add(ends[0], ends[1], side, normal, thick);
+                }
+            }
+        }
+        for (std::size_t i = 0; i < face.size(); ++i) {
+            const Vec3 &a = mesh.points[face[i]], &b = mesh.points[face[(i + 1) % face.size()]];
+            const Vec3 way = unit(minus(b, a)), side = cross(normal, way);
+            const double across = pixelsAcross(a, way, side);
+            if (across > 0) (use->grid == active ? border : inside).add(a, b, side, normal, std::min(lineWidth * (use->grid == active ? 2 : 1) / across, 0.05));
+        }
+    }
+    inside.drawOn(look, lineColor);
+    border.drawOn(look, nameColor);
+}
+
+Viewport::Spot Viewport::spotAt(const Hit& hit) const {
+    const ModelPart& part = editor_.model().parts.at(hit.part);
+    Spot spot{hit.part, !isCuboid(part), squareOf(part, hit.face, detail(part)), {}};
+    if (!spot.square) spot.onGrid = false;
+    else spot.pixel = spot.onGrid ? gridPixelAt(part, hit.face, hit.point) : pixelAt(part, hit.face, hit.point, detail(part));
+    return spot;
+}
+
 // True when the button was used for painting.
 bool Viewport::pressSkin(const MouseButtonChanged& button) {
     if (button.button != MouseButton::left) return false;
@@ -156,12 +367,23 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
         lookButton_ = MouseButton::left;
         return true;
     }
-    const ModelPart& part = editor_.model().parts.at(hit->part);
     editor_.select(hit->part);
+    if (skinTool == SkinTool::grid) {
+        putGrid(*hit, button.shift);
+        refresh();
+        hover(button.x, button.y);
+        tell();
+        return true;
+    }
+    const ModelPart& part = editor_.model().parts.at(hit->part);
+    Spot spot = spotAt(*hit);
+    const auto* use = gridOn(part, hit->face);
+    activeGridPart_ = hit->part;
+    activeGrid_ = use ? use->grid : -1;
     if (skinTool == SkinTool::fill || skinTool == SkinTool::pick) {
-        const Pixel pixel = isCuboid(part) ? pixelAt(part, hit->face, hit->point, detail(part)) : nearestPixel(part, hit->point, hit->normal);
-        if (skinTool == SkinTool::fill) fillAt(hit->part, pixel);
-        else pickAt(hit->part, pixel);
+        if (!spot.square) spot.pixel = nearestPixel(part, hit->point, hit->normal);
+        if (skinTool == SkinTool::fill) fillAt(spot);
+        else pickAt(spot);
         return true;
     }
     editor_.beginDrag();
@@ -173,17 +395,19 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
     return true;
 }
 
-void Viewport::fillAt(std::size_t part, Pixel pixel) {
+void Viewport::fillAt(const Spot& spot) {
     Model model = editor_.model();
-    ModelPart& piece = model.parts.at(part);
-    piece.skin = filled(piece, pixel, paint, detail(piece));
+    ModelPart& part = model.parts.at(spot.part);
+    auto& picture = spot.onGrid ? part.gridSkin : part.skin;
+    const Image now = picture ? *picture : clearSkin(part, detail(part));
+    picture = spot.square ? filled(now, *spot.square, spot.pixel, paint) : filled(now, paint);
     editor_.change(std::move(model));
     refresh();
     tell();
 }
 
-void Viewport::pickAt(std::size_t part, Pixel pixel) {
-    paint = colorAt(editor_.model().parts.at(part), pixel);
+void Viewport::pickAt(const Spot& spot) {
+    paint = colorAt(editor_.model().parts.at(spot.part), spot.pixel, spot.onGrid);
     skinTool = SkinTool::brush; // to use it right away
     refresh();
     tell();
@@ -206,25 +430,29 @@ void Viewport::strokeTo(double x, double y) {
 void Viewport::paintAlong(const Ray& ray) {
     const auto hit = hitBy(ray);
     if (!hit) return;
-    strokeOn(hit->part, [&](Stroke& stroke) {
-        const ModelPart& part = editor_.model().parts.at(hit->part);
-        if (isCuboid(part)) stroke.at(pixelAt(part, hit->face, hit->point, stroke.detail()));
+    const Spot spot = spotAt(*hit);
+    strokeOn(spot, [&](Stroke& stroke) {
+        if (spot.square) stroke.at(spot.pixel, *spot.square);
         else stroke.at(hit->point, hit->normal);
     });
 }
 
-void Viewport::strokeOn(std::size_t index, const std::function<void(Stroke&)>& paintOn) {
-    const ModelPart& part = editor_.model().parts.at(index);
-    auto found = strokes_.find(index);
+void Viewport::strokeOn(const Spot& spot, const std::function<void(Stroke&)>& paintOn) {
+    const std::pair key{spot.part, spot.onGrid};
+    auto found = strokes_.find(key);
     if (found == strokes_.end()) {
-        found = strokes_.emplace(index, Stroke(part, brush, paint, skinTool == SkinTool::erase, detail(part))).first;
+        const ModelPart& part = editor_.model().parts.at(spot.part);
+        found = strokes_.emplace(key, Stroke(part, brush, paint, skinTool == SkinTool::erase, detail(part), spot.onGrid)).first;
     }
     paintOn(found->second);
 }
 
 void Viewport::showStrokes() {
     Model model = editor_.model();
-    for (const auto& [part, stroke] : strokes_) model.parts.at(part).skin = stroke.skin();
+    for (const auto& [key, stroke] : strokes_) {
+        ModelPart& part = model.parts.at(key.first);
+        (key.second ? part.gridSkin : part.skin) = stroke.skin();
+    }
     editor_.drag(std::move(model));
     refresh();
     tell();
@@ -242,22 +470,32 @@ void Viewport::endStroke() {
 
 void Viewport::paintFlat(Pixel pixel) {
     const auto selected = editor_.selected();
-    if (!skinning_ || !selected || !isCuboid(*editor_.selectedPart())) return;
+    if (!skinning_ || !selected || skinTool == SkinTool::grid) return;
+    const ModelPart& part = *editor_.selectedPart();
+    Spot spot{*selected, !isCuboid(part), {}, pixel};
+    if (spot.onGrid) {
+        const auto grid = activeGrid();
+        if (!grid) return;
+        spot.square = part.grids->grids.at(static_cast<std::size_t>(*grid));
+    } else {
+        const int wide = detail(part);
+        spot.square = Square{pixel.x / wide * wide, pixel.y / wide * wide, wide};
+    }
+    if (!spot.square->contains(pixel)) return;
     if (!stroking_) {
-        if (skinTool == SkinTool::fill) return fillAt(*selected, pixel);
-        if (skinTool == SkinTool::pick) return pickAt(*selected, pixel);
+        if (skinTool == SkinTool::fill) return fillAt(spot);
+        if (skinTool == SkinTool::pick) return pickAt(spot);
         editor_.beginDrag();
         stroking_ = true;
         lastFlat_ = pixel;
     }
-    strokeOn(*selected, [&](Stroke& stroke) {
-        const int wide = stroke.detail();
+    strokeOn(spot, [&](Stroke& stroke) {
         // Joined to the last pixel, unless that was on another side.
-        const Pixel from = lastFlat_ && lastFlat_->x / wide == pixel.x / wide && lastFlat_->y / wide == pixel.y / wide ? *lastFlat_ : pixel;
+        const Pixel from = lastFlat_ && spot.square->contains(*lastFlat_) ? *lastFlat_ : pixel;
         const int steps = std::max({std::abs(pixel.x - from.x), std::abs(pixel.y - from.y), 1});
         for (int i = 0; i <= steps; ++i) {
             stroke.at({from.x + static_cast<int>(std::lround(static_cast<double>(pixel.x - from.x) * i / steps)),
-                       from.y + static_cast<int>(std::lround(static_cast<double>(pixel.y - from.y) * i / steps))});
+                       from.y + static_cast<int>(std::lround(static_cast<double>(pixel.y - from.y) * i / steps))}, *spot.square);
         }
     });
     lastFlat_ = pixel;
@@ -267,22 +505,31 @@ void Viewport::paintFlat(Pixel pixel) {
 // Tells which side and pixel is under the mouse.
 void Viewport::hover(int x, int y) {
     std::string words;
+    std::optional<std::pair<std::size_t, FaceId>> face;
     if (const auto hit = hitBy(rayAt(x + 0.5, y + 0.5))) {
         const ModelPart& part = editor_.model().parts.at(hit->part);
         words = part.name;
-        if (isCuboid(part)) {
-            const int count = detail(part);
-            const Pixel pixel = pixelAt(part, hit->face, hit->point, count);
-            words += std::string("  ") + sideName(sideOfFace(hit->face)) + "  pixel " + std::to_string(pixel.x % count + 1) + ", " +
-                     std::to_string(pixel.y % count + 1) + " of " + std::to_string(count) + " x " + std::to_string(count);
+        const Spot spot = spotAt(*hit);
+        const std::string size = std::to_string(gridSize()) + " x " + std::to_string(gridSize());
+        if (skinTool == SkinTool::grid) {
+            const auto* use = gridOn(part, hit->face);
+            words += isCuboid(part) ? "  Every side of a box already has its own grid. Use the brush on it"
+                     : use          ? "  This face has a grid. Pixels changes its size, and Remove takes it off"
+                                    : "  Click to put a grid of " + size + " on this face. Shift and click does every face";
+            if (!isCuboid(part)) face = {hit->part, hit->face};
+        } else if (spot.square) {
+            words += spot.onGrid ? "  grid " + std::to_string(gridOn(part, hit->face)->grid + 1) : std::string("  ") + sideName(sideOfFace(hit->face));
+            words += "  pixel " + std::to_string(spot.pixel.x - spot.square->x + 1) + ", " + std::to_string(spot.pixel.y - spot.square->y + 1) + " of " +
+                     std::to_string(spot.square->size) + " x " + std::to_string(spot.square->size);
         } else {
-            words += "  painted shape, " + std::to_string(detail(part)) + " x " + std::to_string(detail(part));
+            words += "  painted shape, " + std::to_string(detail(part)) + " x " + std::to_string(detail(part)) + ". Insert grid puts pixels on a face";
         }
     }
-    if (words == hover_) return;
-    const bool wasOver = !hover_.empty();
+    if (words == hover_ && face == hoverFace_) return;
+    const bool redraw = hover_.empty() != words.empty() || face != hoverFace_;
     hover_ = words;
-    if (wasOver != !words.empty()) drawMarks();
+    hoverFace_ = face;
+    if (redraw) drawMarks();
     tell();
 }
 

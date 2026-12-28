@@ -8,7 +8,7 @@
 #include <iterator>
 #include <sstream>
 
-#include "accursed/project/skin.hpp"
+#include "accursed/project/face_grids.hpp"
 #include "accursed/rendering/image_file.hpp"
 #include "accursed/world/geometry.hpp"
 
@@ -118,6 +118,70 @@ std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, con
     return std::make_shared<const Image>(std::move(skin));
 }
 
+// "grids = 0, 256, 16; 16, 256, 16" is where each grid starts in the picture, and its pixels.
+// "grid faces = 4, 0, 0, 0, 1, 0, 1, 1, 0, 1" puts grid 0 on face 4. The rest is where each corner of
+// the face is in the grid, from 0 to 1.
+void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
+    const auto* places = fields.find("grids");
+    const auto* faces = fields.find("grid faces");
+    if (!places && !faces) return;
+    const Setting& either = places ? *places : *faces;
+    if (!places || !faces) throw ProjectError(either.file, either.line, "Grids need both grids and grid faces");
+    if (!part.mesh) throw ProjectError(either.file, either.line, "Only a part with points and faces can have grids");
+    if (!skins) throw ProjectError(either.file, either.line, "Grids need a picture with the same name as the model, ending in .png");
+    LooseGrids loose;
+    loose.faces.resize(part.mesh->faces.size());
+    for (const auto& group : groups(*places)) {
+        const auto whole = [](double value) { return value >= 0 && value <= 8192 && value == std::floor(value); };
+        if (group.size() != 3 || !std::all_of(group.begin(), group.end(), whole) || group[2] < 1 || group[2] > 256) {
+            throw ProjectError(places->file, places->line, "Each grid needs three whole numbers, such as 0, 0, 16, and at most 256 pixels");
+        }
+        const int left = static_cast<int>(group[0]), top = static_cast<int>(group[1]), size = static_cast<int>(group[2]);
+        if (left + size > skins->width || top + size > skins->height) {
+            throw ProjectError(places->file, places->line, "A grid does not fit in the picture, which is " + std::to_string(skins->width) + " x " + std::to_string(skins->height) + " pixels");
+        }
+        Image picture{size, size, {}, size, false};
+        for (int y = 0; y < size; ++y) {
+            const auto* from = &skins->pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(left)) * 4];
+            picture.pixels.insert(picture.pixels.end(), from, from + static_cast<std::ptrdiff_t>(size) * 4);
+        }
+        loose.pictures.push_back(std::move(picture));
+    }
+    for (const auto& group : groups(*faces)) {
+        const auto wrong = [&](const std::string& what) { return ProjectError(faces->file, faces->line, what); };
+        const auto index = [&](std::size_t at, std::size_t count) { return at < group.size() && group[at] >= 0 && group[at] == std::floor(group[at]) && group[at] < static_cast<double>(count); };
+        if (!index(0, loose.faces.size())) throw wrong("Grid faces starts each group with the number of a face. The first face is 0");
+        if (!index(1, loose.pictures.size())) throw wrong("Grid faces uses a grid that does not exist. The first grid is 0");
+        const std::size_t face = static_cast<std::size_t>(group[0]), corners = part.mesh->faces[face].size();
+        if (group.size() != 2 + corners * 2) throw wrong("Face " + number(group[0]) + " needs two numbers for each of its " + std::to_string(corners) + " corners");
+        FaceGrids::Use use{static_cast<int>(group[1]), {}};
+        for (std::size_t i = 2; i < group.size(); i += 2) {
+            if (std::min(group[i], group[i + 1]) < 0 || std::max(group[i], group[i + 1]) > 1) throw wrong("The corners of grid faces are from 0 to 1");
+            use.corners.push_back({static_cast<float>(group[i]), static_cast<float>(group[i + 1])});
+        }
+        loose.faces[face] = std::move(use);
+    }
+    setGrids(part, std::move(loose));
+}
+
+void writeGrids(std::ostream& text, const FaceGrids& grids, int top) {
+    text << "grids = ";
+    for (std::size_t i = 0; i < grids.grids.size(); ++i) {
+        text << (i ? "; " : "") << grids.grids[i].x << ", " << top + grids.grids[i].y << ", " << grids.grids[i].size;
+    }
+    text << "\ngrid faces = ";
+    bool first = true;
+    for (std::size_t f = 0; f < grids.faces.size(); ++f) {
+        if (grids.faces[f].grid < 0) continue;
+        text << (first ? "" : "; ") << f << ", " << grids.faces[f].grid;
+        for (const auto& corner : grids.faces[f].corners) {
+            text << ", " << number(std::clamp(corner.x, 0.0f, 1.0f)) << ", " << number(std::clamp(corner.y, 0.0f, 1.0f));
+        }
+        first = false;
+    }
+    text << "\n";
+}
+
 std::string code(const Color& color) {
     const auto part = [](float value) {
         return static_cast<unsigned>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255));
@@ -188,6 +252,7 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         part.color = fields.color("color", part.color);
         part.mesh = readMesh(fields);
         part.skin = readSkin(fields, part, skins);
+        readGrids(fields, part, skins);
         fields.finish();
         model.parts.push_back(std::move(part));
     }
@@ -211,24 +276,31 @@ std::string writeModel(const Model& model) {
             top += part.skin->height;
         }
         if (part.mesh) writeMesh(text, *part.mesh);
+        if (part.grids && part.gridSkin) {
+            writeGrids(text, *part.grids, top);
+            top += part.gridSkin->height;
+        }
     }
     return text.str();
 }
 
 Image skinsOf(const Model& model) {
     Image all;
+    std::vector<const Image*> pictures;
     for (const auto& part : model.parts) {
-        if (!part.skin) continue;
-        all.width = std::max(all.width, part.skin->width);
-        all.height += part.skin->height;
+        if (part.skin) pictures.push_back(part.skin.get());
+        if (part.grids && part.gridSkin) pictures.push_back(part.gridSkin.get());
+    }
+    for (const auto* picture : pictures) {
+        all.width = std::max(all.width, picture->width);
+        all.height += picture->height;
     }
     all.pixels.resize(static_cast<std::size_t>(all.width) * static_cast<std::size_t>(all.height) * 4);
     std::size_t line = 0;
-    for (const auto& part : model.parts) {
-        if (!part.skin) continue;
-        const std::size_t row = static_cast<std::size_t>(part.skin->width) * 4;
-        for (int y = 0; y < part.skin->height; ++y, ++line) {
-            std::copy_n(&part.skin->pixels[static_cast<std::size_t>(y) * row], row, &all.pixels[line * static_cast<std::size_t>(all.width) * 4]);
+    for (const auto* picture : pictures) {
+        const std::size_t row = static_cast<std::size_t>(picture->width) * 4;
+        for (int y = 0; y < picture->height; ++y, ++line) {
+            std::copy_n(&picture->pixels[static_cast<std::size_t>(y) * row], row, &all.pixels[line * static_cast<std::size_t>(all.width) * 4]);
         }
     }
     return all;
@@ -280,8 +352,7 @@ LookPart swapUp(const LookPart& part) {
 Look lookOf(const Model& model, Vec3 offset) {
     Look look;
     for (const auto& part : model.parts) {
-        look.parts.push_back({minus(part.position, offset), part.turn, part.size, part.color,
-                              part.skin ? skinMesh(part.mesh) : part.mesh, true, part.skin});
+        for (auto& piece : looksOf(part, offset)) look.parts.push_back(std::move(piece));
     }
     // Flat pictures draw the parts in order, so the ones at the back come first.
     std::stable_sort(look.parts.begin(), look.parts.end(),

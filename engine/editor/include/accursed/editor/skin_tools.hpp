@@ -5,28 +5,27 @@
 #include <memory>
 #include <vector>
 
-#include "accursed/project/skin.hpp"
+#include "accursed/project/face_grids.hpp"
 
 namespace accursed {
 
-enum class SkinTool { brush, erase, fill, pick };
+enum class SkinTool { brush, erase, fill, pick, grid };
 
 struct Brush {
-    double size = 1;     // pixels on a cuboid. On other shapes, 1 is 1/32 of a meter
+    double size = 1;     // pixels on a cuboid or a grid. On other shapes, 1 is 1/32 of a meter
     double strength = 1; // 0 to 1
     bool soft = false;   // fades out towards the edge. Only on other shapes
 };
 
-// One stroke of the brush on one part. Going over the same place twice in a
+// One stroke of the brush on one part, either on its grids or on the rest. Going over the same place twice in a
 // stroke does not make it any stronger.
 class Stroke {
 public:
     // Starts a skin for the part when it has none.
-    Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail);
+    Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail, bool onGrids = false);
 
-    void at(Pixel pixel);                              // on a cuboid
+    void at(Pixel pixel, const Square& within);        // on a cuboid or a grid, staying inside a square
     void at(const Vec3& point, const Vec3& normal);    // on any other shape, at a point of the model
-    [[nodiscard]] int detail() const { return detail_; }
     [[nodiscard]] std::shared_ptr<const Image> skin() const { return std::make_shared<const Image>(now_); }
 
 private:
@@ -35,7 +34,6 @@ private:
     Brush brush_;
     Color color_;
     bool erase_;
-    int detail_;
     Image before_, now_;
     std::vector<float> covered_;
     std::vector<PixelSpot> spots_; // other shapes only
@@ -47,11 +45,12 @@ private:
     std::vector<Area> areas_;
 };
 
-// Colors the whole patch of one color around a pixel of a cuboid's side, or all of another shape.
-[[nodiscard]] std::shared_ptr<const Image> filled(const ModelPart& part, Pixel pixel, const Color& color, int detail);
+// Colors the whole patch of one color around a pixel of a square, or all of a picture.
+[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Square& within, Pixel pixel, const Color& color);
+[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Color& color);
 
-// The color that is seen at a pixel, or at a point of another shape.
-[[nodiscard]] Color colorAt(const ModelPart& part, Pixel pixel);
+// The color that is seen at a pixel of the skin, or of the grids.
+[[nodiscard]] Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids = false);
 [[nodiscard]] Pixel nearestPixel(const ModelPart& part, const Vec3& point, const Vec3& normal);
 
 // Moves a skin to a shape with other faces, so it looks the same where the two

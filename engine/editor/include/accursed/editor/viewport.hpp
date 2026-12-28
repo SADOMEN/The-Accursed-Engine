@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/mesh_tools.hpp"
 #include "accursed/editor/model_editor.hpp"
 #include "accursed/editor/skin_tools.hpp"
@@ -76,15 +77,26 @@ public:
     void paintSkins(bool on);
     [[nodiscard]] bool paintingSkins() const { return skinning_; }
     SkinTool skinTool = SkinTool::brush;
+    void chooseSkinTool(SkinTool tool);
     Brush brush;
     bool bothSides = false; // paints the other side of the model as well, left to right
     bool tiles = false;     // new skins start with the pixels of a tile
     void showGuides(bool show);
     [[nodiscard]] bool guidesShown() const { return guides_; }
     [[nodiscard]] int detail(const ModelPart& part) const { return detailOf(part, tiles); }
-    void setDetail(int detail); // of the active part
+    // Of the active grid when there is one, and otherwise of the active part.
+    [[nodiscard]] int shownDetail() const;
+    [[nodiscard]] std::vector<int> shownChoices() const;
+    void setDetail(int detail);
     void clearSelectedSkin();
-    // Paints on a flat picture of the active part's skin instead of on the model.
+    // The grid that was last painted on or put on a face, on a shape that is not a cuboid.
+    [[nodiscard]] std::optional<int> activeGrid() const;
+    // Shape layer: puts grids on the selected faces, one for each flat area, and
+    // goes to the skin layer to paint them. False when no faces are selected.
+    bool insertGrids();
+    void removeGrid(); // the active one
+    // Paints on a flat picture of the active cuboid's sides, or the active grid,
+    // instead of on the model. The pixel is counted in all of the part's skin or grids.
     void paintFlat(Pixel pixel);
     void endStroke();
     [[nodiscard]] bool painting() const { return stroking_; }
@@ -186,12 +198,23 @@ private:
     bool pressSkin(const MouseButtonChanged& button);
     void strokeTo(double x, double y);
     void paintAlong(const Ray& ray);
-    void strokeOn(std::size_t part, const std::function<void(Stroke&)>& paint);
+    // Pixels in the skin of a part, or in its grids.
+    struct Spot {
+        std::size_t part = 0;
+        bool onGrid = false;
+        std::optional<Square> square; // empty where a round brush paints
+        Pixel pixel;
+    };
+    [[nodiscard]] Spot spotAt(const Hit& hit) const;
+    void strokeOn(const Spot& spot, const std::function<void(Stroke&)>& paint);
     void showStrokes();
-    void fillAt(std::size_t part, Pixel pixel);
-    void pickAt(std::size_t part, Pixel pixel);
+    void fillAt(const Spot& spot);
+    void pickAt(const Spot& spot);
+    [[nodiscard]] int gridSize() const;
+    void putGrid(const Hit& hit, bool everyFace);
     void hover(int x, int y);
-    void drawGuides(Look& lines) const;
+    void drawGuides(Look& lines, Look& marks) const;
+    void drawGridGuides(const ModelPart& part, Look& lines) const;
 
     void placeBeside();
     void clearComparison();
@@ -221,7 +244,11 @@ private:
     MouseButton lookButton_ = MouseButton::left;
     bool skinning_ = false, guides_ = true;
     bool stroking_ = false;
-    std::map<std::size_t, Stroke> strokes_; // by part
+    std::map<std::pair<std::size_t, bool>, Stroke> strokes_; // by part, and whether on its grids
+    std::size_t activeGridPart_ = 0;
+    int activeGrid_ = -1;
+    int gridSize_ = 0; // for new grids, or 0 until one is chosen
+    std::optional<std::pair<std::size_t, FaceId>> hoverFace_; // while choosing where to put a grid
     std::optional<Pixel> lastFlat_;
     std::string hover_; // what is under the mouse
     int lastX_ = 0, lastY_ = 0;

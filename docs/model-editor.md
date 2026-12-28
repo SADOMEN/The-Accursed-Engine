@@ -81,22 +81,37 @@ Every part has its own skin, made of pixels:
 
 The sides of a box are called **front, back, top, bottom, left and right**. Left is the side of the left arm. The names and the lines between pixels are drawn on the part until you turn off **Guides**. The panel on the right shows all six sides flat, and you can paint there as well.
 
-Balls, cylinders and shapes you edited have no such sides. There you paint straight onto the surface with a round brush. It crosses from face to face, and does not reach through to the back of something thin.
+Balls, cylinders and other shapes have no such sides. There you paint straight onto the surface with a round brush. It crosses from face to face, and does not reach through to the back of something thin. To paint sharp pixels on them instead, insert grids.
+
+### Grids on any face
+
+A grid gives one face of a shape its own pixels, just like the side of a block.
+
+![Grids on the faces of a shape](images/face-grids.png)
+
+- **In the skin layer:** press **Insert grid** (or T) and click a face. Hold Shift and click to give every face one.
+- **While editing a shape:** select one or more faces and press **Insert grid**. Faces that lie flat next to each other share one grid. You are then in the skin layer, ready to paint.
+- Grids start at 16 x 16, or 8 x 8 for tiles. **Pixels** changes the size of the grid with the yellow border, which is the last one you clicked.
+- Each grid is stretched to fit its face. On a face that is not a rectangle, the grid covers the smallest rectangle around it.
+- The panel on the right shows that grid flat, and you can paint there too.
+- **Remove** takes the grid with the yellow border off again.
+
+Grids keep their pixels when you cut, extrude or mirror the shape. New walls from an extrude start without a grid.
 
 | Tool | Key | What it does |
 | --- | --- | --- |
 | Brush | B | Paints with the chosen color |
 | Erase | E | Brings back the part's own color |
-| Fill | G | Fills a patch of one color. On shapes that are not boxes, the whole part |
+| Fill | G | Fills a patch of one color on a box or a grid. Elsewhere, the whole part except its grids |
 | Pick | I | Takes a color from the model, then goes back to the brush |
 
-- **Brush size** counts pixels on a box. On other shapes, 32 is one meter wide.
+- **Brush size** counts pixels on a box or a grid. On other shapes, 32 is one meter wide.
 - **Strength** mixes the paint with what is there. **Soft** fades the brush out at its edge, on shapes that are not boxes.
 - **Both sides** paints the other half of the model at the same time.
 - **Pixels** changes how detailed the part is. Fewer pixels lose detail that more pixels do not bring back, except with Undo.
 - Drag the background, or use the right mouse button, to turn the view.
 
-A skin stays in place when you change the shape later. A box whose shape is edited becomes one painted surface without named sides, so it is best to finish its shape first.
+A skin stays in place when you change the shape later. When you edit the shape of a painted box, its six sides become grids, so they stay sharp. They no longer have names such as front and top.
 
 **Inventory** shows the picture for an inventory: the front side of a block or item. For a model with several parts, it is the whole model seen from the front. Games do not have an inventory yet, so for now this is only shown here.
 
@@ -123,6 +138,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **More shapes to add:** add a line to `shapeKinds()` in [mesh_tools.cpp](../engine/editor/src/mesh_tools.cpp). The tools that change shapes are in the same file.
 - **Shapes in model files:** a part can have `points` and `faces`. Points go from -0.5 to 0.5 and are stretched to the part's size. Each face lists its points by number, starting at 0.
 - **Skins in model files:** a model's skins are in one picture next to it, such as `hero.png` next to `hero.txt`. You can change it in any paint program that keeps transparency. In the model file, `skin = 0, 64, 32` means that a part's skin starts 0 pixels from the left and 64 from the top, with 32 x 32 pixels on each side. A box has its sides in two rows: front, back, top, then bottom, left, right.
+- **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 

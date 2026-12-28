@@ -1,5 +1,6 @@
 #include "accursed/editor/model_editor.hpp"
 
+#include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/skin_tools.hpp"
 
 #include <algorithm>
@@ -36,6 +37,9 @@ std::string otherSide(const std::string& name) {
     return name;
 }
 
+bool same(const std::shared_ptr<const Image>& a, const std::shared_ptr<const Image>& b) {
+    return a == b || (a && b && a->width == b->width && a->pixels == b->pixels);
+}
 bool same(const std::shared_ptr<const Mesh>& a, const std::shared_ptr<const Mesh>& b) {
     return a == b || (a && b && a->points == b->points && a->faces == b->faces);
 }
@@ -44,7 +48,7 @@ bool same(const Model& a, const Model& b) {
     return a.base == b.base && std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(), [](const ModelPart& p, const ModelPart& q) {
         return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
                p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
-               same(p.mesh, q.mesh) && (p.skin == q.skin || (p.skin && q.skin && p.skin->width == q.skin->width && p.skin->pixels == q.skin->pixels));
+               same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && p.grids == q.grids;
     });
 }
 
@@ -140,7 +144,9 @@ void ModelEditor::remember(State state) {
         std::size_t bytes = 0;
         for (const auto& old : history_) {
             for (const auto& part : old.model.parts) {
-                if (part.skin && counted.insert(part.skin.get()).second) bytes += part.skin->pixels.size();
+                for (const Image* picture : {part.skin.get(), part.gridSkin.get()}) {
+                    if (picture && counted.insert(picture).second) bytes += picture->pixels.size();
+                }
             }
         }
         return bytes;
@@ -213,6 +219,7 @@ void ModelEditor::mirror() {
             part.mesh = std::make_shared<const Mesh>(std::move(mesh));
         }
         part.skin = carriedOver(model().parts.at(i), part, true);
+        carryGrids(model().parts.at(i), part, true);
         state.model.parts.push_back(part);
         state.selection.push_back(state.model.parts.size() - 1);
     }

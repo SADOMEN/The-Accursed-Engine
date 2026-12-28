@@ -10,6 +10,8 @@
 
 namespace accursed {
 
+struct FaceGrids;
+
 // One piece of a model, such as an arm.
 struct ModelPart {
     std::string name;
@@ -21,6 +23,9 @@ struct ModelPart {
     std::shared_ptr<const Mesh> mesh;
     // Pixels painted over the color, or empty. See skin.hpp for how they are laid out.
     std::shared_ptr<const Image> skin;
+    // Grids of pixels on some faces of a shape, and their pixels. Both or neither. See face_grids.hpp.
+    std::shared_ptr<const FaceGrids> grids;
+    std::shared_ptr<const Image> gridSkin;
 };
 
 // Something built from parts: a player, an enemy, an item, a block or a tile.

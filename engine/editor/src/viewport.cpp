@@ -172,7 +172,7 @@ void Viewport::drawMarks() {
     const auto thick = [&](const Vec3& at, double pixels) { return unitsPerPixel(at) * pixels; };
 
     if (skinning_) {
-        if (guides_) drawGuides(lines);
+        drawGuides(lines, marks);
     } else if (editing_ && editor_.selectedPart()) {
         const Mesh mesh = activeMesh();
         const auto points = selectedPoints(mesh);
@@ -632,7 +632,7 @@ void Viewport::update() {
         ModelPart& part = model.parts.at(op.selection.back());
         if (op.moved) {
             const Changed changed = insetFaces(op.mesh, selectedFaces(op.mesh), amount);
-            part = withMesh(part, changed.mesh);
+            part = withMesh(part, changed.mesh, !part.mesh || !part.skin); // fitted each time, unless that is slow
             chosen_ = elementsOf(changed);
         }
         editor_.drag(std::move(model));
@@ -946,12 +946,13 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         drawMarks();
     };
     if (skinning_) {
-        const auto choose = [&](SkinTool tool) { skinTool = tool; };
+        const auto choose = [&](SkinTool tool) { chooseSkinTool(tool); };
         if (held == "escape") cancel();
         else if (held == "b") choose(SkinTool::brush);
         else if (held == "e") choose(SkinTool::erase);
         else if (held == "g") choose(SkinTool::fill);
         else if (held == "i") choose(SkinTool::pick);
+        else if (held == "t") choose(SkinTool::grid);
         else if (held != "home" && held != "period" && held.find("num") == std::string::npos) return false; // the rest is about shapes
         if (held == "escape" || held.size() == 1) {
             tell();

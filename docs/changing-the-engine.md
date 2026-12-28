@@ -17,6 +17,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | What a player can do, and what happens when things are touched | `engine/project/src/project_module.cpp` |
 | How skins are laid out, and how many pixels they start with | `engine/project/src/skin.cpp` |
 | What inventory pictures look like | `inventoryPicture` in the same file |
+| How grids on single faces are stored and drawn | `engine/project/src/face_grids.cpp` |
 | How hills and caves are shaped | `engine/blocks/src/landscapes.cpp` |
 | How much of a world is drawn at once, and how fast new land appears | the numbers at the top of `engine/blocks/src/blocks_module.cpp` |
 | How far the player can dig and build | `buildReach` in `engine/project/src/project_module.cpp` |

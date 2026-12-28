@@ -1,5 +1,6 @@
 #include "accursed/editor/mesh_tools.hpp"
 
+#include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/skin_tools.hpp"
 
 #include <algorithm>
@@ -181,22 +182,26 @@ ModelPart withMesh(ModelPart part, const Mesh& mesh, bool finished) {
     }
     part.position = plus(part.position, apply(turned, middle));
     part.mesh = std::make_shared<const Mesh>(std::move(own));
-    if (before.skin && !(before.mesh && before.mesh->faces == mesh.faces)) {
-        static std::shared_ptr<const Image> lastFrom, lastResult;
+    if ((before.skin || before.grids) && !(before.mesh && before.mesh->faces == mesh.faces)) {
+        static ModelPart lastFrom, lastResult;
         static std::vector<Mesh::Face> lastFaces;
-        if (finished || lastFrom != before.skin || lastFaces != mesh.faces) {
+        if (finished || lastFrom.skin != before.skin || lastFrom.gridSkin != before.gridSkin || lastFrom.grids != before.grids || lastFaces != mesh.faces) {
             ModelPart target = part;
             if (!before.mesh && mesh.faces == boxMesh().faces) {
                 // Only points moved, so what was painted on them moves with them.
                 target = before;
                 target.mesh = std::make_shared<const Mesh>(boxMesh());
             }
-            target.skin.reset();
-            lastResult = carriedOver(before, target);
-            lastFrom = before.skin;
+            // The sides of a cuboid turn into grids, which keeps them sharp.
+            target.skin = before.mesh ? carriedOver(before, target) : nullptr;
+            carryGrids(before, target);
+            lastResult = target;
+            lastFrom = before;
             lastFaces = mesh.faces;
         }
-        part.skin = lastResult;
+        part.skin = lastResult.skin;
+        part.grids = lastResult.grids;
+        part.gridSkin = lastResult.gridSkin;
     }
     return part;
 }

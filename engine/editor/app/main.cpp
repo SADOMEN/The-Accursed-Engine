@@ -54,7 +54,7 @@ enum Id : int {
     idCorner, idFront, idSide, idTop, idCompare, idPlay,
     idRotate, idGrid, idShape, idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide,
     idShapeLayer = 350, idSkinLayer, idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides,
-    idDetail, idClearSkin, idSheet,
+    idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridFaces,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600
@@ -261,6 +261,7 @@ private:
         control(L"BUTTON", "Erase", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idErase);
         control(L"BUTTON", "Fill", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idFill);
         control(L"BUTTON", "Pick", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPick);
+        control(L"BUTTON", "Insert grid", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idInsertGrid);
         label("Brush size");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idBrushSize);
         label("Strength");
@@ -281,6 +282,8 @@ private:
         button("Inset", idInset);
         button("Loop cut", idLoopCut);
         button("Subdivide", idSubdivide);
+        button("Insert grid", idGridFaces);
+        button("Remove", idRemoveGrid);
         label("View");
         button("Corner", idCorner);
         button("Front", idFront);
@@ -421,6 +424,8 @@ private:
         at += 12;
         for (const int id : {idUndo, idRedo}) next(item(id), 50, gap);
         at += 12;
+        put(item(idInsertGrid), at, gap, 74, 26);
+        put(item(idRemoveGrid), at + 78, gap, 60, 26);
         next(labels_["Step"], 34, gap);
         next(item(idStep), 100, gap, 300);
         at += 8;
@@ -447,7 +452,7 @@ private:
         at += 12;
         for (const int id : {idPoints, idEdges, idFaces}) next(item(id), 54, third_);
         at += 12;
-        for (const auto& [id, size] : {std::pair{idExtrude, 62}, {idInset, 50}, {idLoopCut, 66}, {idSubdivide, 72}}) next(item(id), size, third_);
+        for (const auto& [id, size] : {std::pair{idExtrude, 62}, {idInset, 50}, {idLoopCut, 66}, {idSubdivide, 72}, {idGridFaces, 74}}) next(item(id), size, third_);
         const int top = third_ + row + 8;
         const HWND picture = view_ ? static_cast<HWND>(kernel_.get<Platform>().nativeWindow()) : nullptr;
         if (picture) put(picture, left, top, width - left - right, height - top - 30);
@@ -460,10 +465,10 @@ private:
         const bool skin = view_->paintingSkins();
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
         for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idStep, idEditShape,
-                             idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide}) show(item(id), !skin);
+                             idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), !skin);
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), !skin);
         for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn", "Step"}) show(labels_[text], !skin);
-        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet}) show(item(id), skin);
+        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid}) show(item(id), skin);
         for (const char* text : {"Pixels", "Brush size", "Strength"}) show(labels_[text], skin);
         check(idShapeLayer, !skin);
         check(idSkinLayer, skin);
@@ -500,6 +505,13 @@ private:
         const int dpi = static_cast<int>(GetDpiForWindow(window_)), gap = MulDiv(6, dpi, 96), words = MulDiv(17, dpi, 96);
         const int inventory = MulDiv(50, dpi, 96);
         return {std::max(static_cast<int>(std::min((area.right - 2 * gap) / 3, (area.bottom - inventory - 2 * gap - 3 * words) / 2)), 8), gap, words};
+    }
+
+    // Where the active grid is, when there are no six sides.
+    [[nodiscard]] RECT gridPlace() const {
+        const Sheet places = sheet();
+        const int size = places.below() - places.words;
+        return {0, places.words, size, places.words + size};
     }
 
     static void drawImage(HDC to, const RECT& area, const Image& image, const RECT& from, const Color& under) {
@@ -543,8 +555,14 @@ private:
                     drawImage(to, place, skin, {x, y, x + detail, y + detail}, part->color);
                     edge(place);
                 }
+            } else if (const auto grid = view_->activeGrid()) {
+                const Square square = part->grids->grids.at(static_cast<std::size_t>(*grid));
+                write("Grid " + std::to_string(*grid + 1) + " of " + std::to_string(part->grids->grids.size()) + ". Paint here or on the model.", 0, 0);
+                const RECT place = gridPlace();
+                drawImage(to, place, *part->gridSkin, {square.x, square.y, square.x + square.size, square.y + square.size}, part->color);
+                edge(place);
             } else {
-                write("Painted shape. Use the brush on it.", 0, 0);
+                write("Use the brush on it, or Insert grid.", 0, 0);
                 const int size = places.below() - places.words;
                 const RECT place{0, places.words, size, places.words + size};
                 drawImage(to, place, skin, {0, 0, skin.width, skin.height}, part->color);
@@ -575,7 +593,15 @@ private:
     // The mouse on the sheet paints on the side it is over.
     void paintOnSheet(int x, int y) {
         const auto* part = editor_.selectedPart();
-        if (!part || !isCuboid(*part)) return;
+        if (part && !isCuboid(*part)) {
+            const auto grid = view_->activeGrid();
+            const RECT place = gridPlace();
+            if (!grid || x < place.left || y < place.top || x >= place.right || y >= place.bottom) return;
+            const Square square = part->grids->grids.at(static_cast<std::size_t>(*grid));
+            view_->paintFlat({square.x + (x - place.left) * square.size / (place.right - place.left), square.y + (y - place.top) * square.size / (place.bottom - place.top)});
+            return;
+        }
+        if (!part) return;
         const Sheet places = sheet();
         const int detail = view_->detail(*part);
         for (int i = 0; i < 6; ++i) {
@@ -629,7 +655,7 @@ private:
 
     void sayHelp() {
         if (view_->paintingSkins()) {
-            say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color. Drag the background to turn the view.");
+            say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color, T insert a grid. Drag the background to turn the view.");
             return;
         }
         if (view_->editingShape()) {
@@ -690,20 +716,22 @@ private:
         enable(idDelete, shaping ? chosen : part && editor_.selection().size() < parts.size());
         enable(idEditShape, part || parts.size() == 1);
         for (const int id : {idPoints, idEdges, idFaces, idLoopCut}) enable(id, shaping);
-        for (const int id : {idExtrude, idInset, idSubdivide}) enable(id, shaping && chosen);
+        for (const int id : {idExtrude, idInset, idSubdivide, idGridFaces}) enable(id, shaping && chosen);
         check(idEditShape, shaping);
         const int element = idPoints + static_cast<int>(view_->element());
         for (const int id : {idPoints, idEdges, idFaces}) check(id, shaping && id == element);
 
         if (view_->paintingSkins()) {
-            const std::array<int, 4> tools{idBrush, idErase, idFill, idPick};
+            const std::array<int, 5> tools{idBrush, idErase, idFill, idPick, idInsertGrid};
             for (std::size_t i = 0; i < tools.size(); ++i) check(tools[i], static_cast<std::size_t>(view_->skinTool) == i);
             showDetail();
-            enable(idClearSkin, part && part->skin);
+            enable(idClearSkin, part && (part->skin || part->gridSkin));
+            enable(idRemoveGrid, view_->activeGrid().has_value());
             enable(idSoft, part && !isCuboid(*part));
             // The sheet only needs drawing again when something on it changed.
             std::vector<const void*> now{part ? part->skin.get() : nullptr, part ? part->mesh.get() : nullptr};
-            for (const auto& each : parts) now.push_back(each.skin.get());
+            for (const auto& each : parts) now.push_back(each.skin.get()), now.push_back(each.gridSkin.get()), now.push_back(each.grids.get());
+            now.push_back(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(view_->activeGrid().value_or(-1) + 1)));
             now.push_back(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(toWindows(view_->paint))));
             now.push_back(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(editor_.selected().value_or(999))));
             if (now != shownSheet_) InvalidateRect(item(idSheet), nullptr, FALSE);
@@ -726,8 +754,8 @@ private:
     // The choices for how many pixels the chosen part has.
     void showDetail() {
         const auto* part = editor_.selectedPart();
-        std::vector<int> choices = part ? detailChoices(*part) : std::vector<int>{};
-        const int now = part ? view_->detail(*part) : 0;
+        std::vector<int> choices = part ? view_->shownChoices() : std::vector<int>{};
+        const int now = part ? view_->shownDetail() : 0;
         if (part && std::find(choices.begin(), choices.end(), now) == choices.end()) choices.insert(choices.begin(), now);
         if (choices == details_ && now == shownDetail_) return;
         details_ = choices;
@@ -947,7 +975,7 @@ private:
     void useColor(COLORREF color) {
         view_->paint = fromWindows(color);
         if (view_->paintingSkins()) { // chooses the paint, and leaves the parts alone
-            if (view_->skinTool == SkinTool::erase || view_->skinTool == SkinTool::pick) view_->skinTool = SkinTool::brush;
+            if (view_->skinTool != SkinTool::brush && view_->skinTool != SkinTool::fill) view_->skinTool = SkinTool::brush;
             showModel();
             return;
         }
@@ -1060,7 +1088,19 @@ private:
         case idBrush:
         case idErase:
         case idFill:
-        case idPick: view_->skinTool = static_cast<SkinTool>(id - idBrush); break;
+        case idPick:
+            view_->chooseSkinTool(static_cast<SkinTool>(id - idBrush));
+            break;
+        case idInsertGrid:
+            view_->chooseSkinTool(SkinTool::grid);
+            break;
+        case idRemoveGrid: view_->removeGrid(); break;
+        case idGridFaces:
+            if (view_->insertGrids()) {
+                showLayer();
+                sayHelp();
+            }
+            break;
         case idBrushSize:
             if (notice == CBN_SELCHANGE) view_->brush.size = brushSizes.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
             break;
@@ -1112,7 +1152,7 @@ private:
             return 0;
         case WM_GETMINMAXINFO: {
             const int dpi = static_cast<int>(GetDpiForWindow(window_));
-            reinterpret_cast<MINMAXINFO*>(second)->ptMinTrackSize = {MulDiv(1100, dpi, 96), MulDiv(760, dpi, 96)};
+            reinterpret_cast<MINMAXINFO*>(second)->ptMinTrackSize = {MulDiv(1140, dpi, 96), MulDiv(760, dpi, 96)};
             return 0;
         }
         case WM_DPICHANGED: {
