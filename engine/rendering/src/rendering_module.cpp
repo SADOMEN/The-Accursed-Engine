@@ -1,0 +1,194 @@
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <utility>
+
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/platform/platform.hpp"
+#include "accursed/rendering/rendering.hpp"
+#include "accursed/world/world_module.hpp"
+
+namespace accursed {
+
+namespace {
+
+using Wide = std::array<double, 16>;
+
+Wide multiply(const Wide& a, const Wide& b) {
+    Wide result{};
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 4; ++column) {
+            for (std::size_t i = 0; i < 4; ++i) result[row * 4 + column] += a[row * 4 + i] * b[i * 4 + column];
+        }
+    }
+    return result;
+}
+
+Matrix narrow(const Wide& wide) {
+    Matrix result{};
+    std::transform(wide.begin(), wide.end(), result.begin(), [](double value) { return static_cast<float>(value); });
+    return result;
+}
+
+double dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+// Turns around x first, then y, then z.
+Wide turning(const Turn& turn) {
+    const auto radians = [](double degrees) { return degrees * std::numbers::pi / 180; };
+    const double cx = std::cos(radians(turn.x)), sx = std::sin(radians(turn.x));
+    const double cy = std::cos(radians(turn.y)), sy = std::sin(radians(turn.y));
+    const double cz = std::cos(radians(turn.z)), sz = std::sin(radians(turn.z));
+    return {cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, 0,
+            sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, 0,
+            -sy,     cy * sx,                cy * cx,                0,
+            0,       0,                      0,                      1};
+}
+
+// From a position measured from the camera's eye to the screen.
+Wide projection(const CameraView& view, double widthPerHeight) {
+    const auto& r = view.right;
+    const auto& u = view.up;
+    const auto& f = view.forward;
+    const Wide facing{r.x, r.y, r.z, 0, u.x, u.y, u.z, 0, f.x, f.y, f.z, 0, 0, 0, 0, 1};
+    const double depth = view.furthest - view.nearest;
+    if (view.heightShown > 0) {
+        const double scale = 2 / view.heightShown;
+        return multiply({scale / widthPerHeight, 0, 0, 0, 0, scale, 0, 0, 0, 0, 1 / depth, -view.nearest / depth, 0, 0, 0, 1},
+                        facing);
+    }
+    const double scale = 1 / std::tan(view.angleShown * std::numbers::pi / 360);
+    const double stretch = view.furthest / depth;
+    return multiply({scale / widthPerHeight, 0, 0, 0, 0, scale, 0, 0, 0, 0, stretch, -view.nearest * stretch, 0, 0, 1, 0},
+                    facing);
+}
+
+class RenderingModule final : public Module, public Rendering {
+public:
+    explicit RenderingModule(PartShelf<GraphicsBackend>::Factory makeBackend) : makeBackend_(std::move(makeBackend)) {
+        addDefaultCameras(cameras_);
+    }
+
+    ModuleInfo info() const override {
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 0}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+    }
+
+    void start(Kernel& kernel) override {
+        platform_ = &kernel.get<Platform>();
+        world_ = &kernel.get<World>();
+        backend_ = makeBackend_();
+        backend_->start(platform_->nativeWindow());
+        sceneRemoved_ = kernel.messages().subscribe<SceneRemoved>(
+            [this](const SceneRemoved& message) { looks_.erase(message.scene); });
+        kernel.provide<Rendering>(*this);
+    }
+
+    void update(double) override { draw(false); }
+
+    void stop() noexcept override {
+        sceneRemoved_.reset();
+        backend_.reset();
+        camera_.reset();
+        looks_.clear();
+        shown_.clear();
+        world_ = nullptr;
+        platform_ = nullptr;
+    }
+
+    void show(const std::string& scene) override {
+        const Environment& environment = find(scene).environment();
+        const bool styleDecides = environment.names.rendering == "style-camera" && environment.style;
+        show(scene, styleDecides ? environment.style->camera : environment.names.rendering);
+    }
+
+    void show(const std::string& scene, const std::string& camera) override {
+        (void)find(scene);
+        camera_ = cameras_.make(camera);
+        shown_ = scene;
+    }
+
+    void setLook(const std::string& scene, ObjectId object, const Look& look) override {
+        if (!find(scene).has(object)) {
+            throw RenderingError("Scene '" + scene + "' has no object " + std::to_string(object));
+        }
+        looks_[scene][object] = look;
+    }
+
+    void lookAt(Vec3 focus) override { focus_ = focus; }
+    void setBackground(Color color) override { background_ = color; }
+    Image capture() override { return draw(true); }
+    PartShelf<Camera>& cameras() override { return cameras_; }
+
+private:
+    [[nodiscard]] Scene& find(const std::string& name) const {
+        if (auto* scene = world_->findScene(name)) return *scene;
+        throw RenderingError("There is no scene named '" + name + "' to draw");
+    }
+
+    Image draw(bool capture) {
+        const WindowSize size = platform_->windowSize();
+        if (size.width <= 0 || size.height <= 0) return {};
+        Frame frame{.width = size.width, .height = size.height, .background = background_};
+        if (const auto* scene = world_->findScene(shown_); scene && camera_) fill(frame, *scene);
+        return backend_->draw(frame, capture);
+    }
+
+    void fill(Frame& frame, const Scene& scene) {
+        const CameraView view = camera_->look(focus_);
+        frame.flat = view.flat;
+        frame.towardsLight = {static_cast<float>(view.towardsLight.x), static_cast<float>(view.towardsLight.y),
+                              static_cast<float>(view.towardsLight.z)};
+        const Wide toScreen = projection(view, static_cast<double>(frame.width) / frame.height);
+
+        auto& looks = looks_[scene.name()];
+        std::erase_if(looks, [&](const auto& entry) { return !scene.has(entry.first); });
+        std::vector<std::pair<ObjectId, const Look*>> order;
+        for (const auto& [id, look] : looks) order.emplace_back(id, &look);
+        if (view.flat) {
+            std::stable_sort(order.begin(), order.end(),
+                             [](const auto& a, const auto& b) { return a.second->layer < b.second->layer; });
+        }
+
+        for (const auto& [id, look] : order) {
+            const Placement& placement = scene.placement(id);
+            const Vec3& p = placement.position;
+            // Measured from the eye before losing precision, so distant places stay steady.
+            const Vec3 from{p.x - view.eye.x, p.y - view.eye.y, p.z - view.eye.z};
+            const double reach = std::sqrt(dot(look->size, look->size)) / 2;
+            const double ahead = dot(from, view.forward);
+            if (ahead + reach < view.nearest || ahead - reach > view.furthest) continue;
+
+            const Wide turn = turning(placement.turn);
+            Wide place = turn;
+            for (std::size_t row = 0; row < 3; ++row) {
+                place[row * 4] *= look->size.x;
+                place[row * 4 + 1] *= look->size.y;
+                place[row * 4 + 2] *= look->size.z;
+            }
+            place[3] = from.x;
+            place[7] = from.y;
+            place[11] = from.z;
+            frame.boxes.push_back({narrow(multiply(toScreen, place)), narrow(turn), look->color});
+        }
+    }
+
+    PartShelf<GraphicsBackend>::Factory makeBackend_;
+    PartShelf<Camera> cameras_{"camera"};
+    Platform* platform_ = nullptr;
+    World* world_ = nullptr;
+    std::unique_ptr<GraphicsBackend> backend_;
+    std::unique_ptr<Camera> camera_;
+    std::string shown_;
+    std::map<std::string, std::map<ObjectId, Look>> looks_;
+    Vec3 focus_;
+    Color background_{0.09f, 0.10f, 0.14f};
+    Subscription sceneRemoved_;
+};
+
+} // namespace
+
+std::unique_ptr<Module> makeRendering(PartShelf<GraphicsBackend>::Factory backend) {
+    return std::make_unique<RenderingModule>(std::move(backend));
+}
+
+} // namespace accursed

@@ -1,0 +1,50 @@
+# Changing the engine
+
+Each module has an `include` folder with its contract, which is what other modules may use, and a `src` folder with the code behind it. You can change anything in `src` without touching another module, as long as the contract stays the same.
+
+## Where to go for common changes
+
+| To change | Open |
+| --- | --- |
+| How close or how high a camera sits, and where the light comes from | `addDefaultCameras` in `engine/rendering/src/cameras.cpp` |
+| How boxes are shaded | the shader at the top of `engine/rendering/src/direct3d11_backend.cpp` |
+| What an object can look like | `Look` in `engine/rendering/include/accursed/rendering/rendering.hpp` |
+| Which keys are reported | `keyName` in `engine/platform/src/windows_platform.cpp` |
+| The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
+| Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |
+| The demo's levels, colours and controls | `examples/window_demo.cpp` |
+
+## Adding or swapping a sub-module
+
+Cameras, spaces, layouts, regions and lookups each sit on a shelf, by name. Add yours to the shelf, then ask for it by name. Nothing in the engine has to change:
+
+```cpp
+class CloseCamera final : public accursed::Camera { /* implement look() */ };
+
+rendering.cameras().add("close-camera", [] { return std::make_unique<CloseCamera>(); });
+rendering.show("my scene", "close-camera");
+```
+
+To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes.
+
+## Swapping a whole module
+
+Write a class based on `Module` that provides the same contract, such as `"rendering"` 1.0, and offers the same interface in `start()`. Then add it to the kernel instead of the old one. If you add both, pick one with `kernel.choose("rendering", "your-module-name")`.
+
+## Directions
+
+`x` is right and `y` is up. `z` depends on the environment:
+
+| Environment | What z means |
+| --- | --- |
+| 2D | Not used. `Look::layer` decides what is in front |
+| 2.5D side view | Depth, from 0 (near) to 16 (far) |
+| 2.5D angled view | Height above the ground, from 0 to 16. Here `y` runs along the ground, away from you |
+| 3D | Depth, with larger numbers further from the starting camera |
+
+## What is basic on purpose
+
+- Every object is drawn as a coloured box. There are no pictures, models or shadows yet.
+- Each box is sent to the graphics card on its own, which is simple but will be slow with many thousands of boxes.
+- An object's look is kept by Rendering. It should move into World once objects can be made of parts.
+- Platform and Rendering only run on Windows.

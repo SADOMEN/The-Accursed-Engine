@@ -5,3 +5,11 @@ foreach(name kernel_tests world_tests)
 endforeach()
 
 add_test(NAME environments_demo COMMAND environments_demo)
+
+if(WIN32)
+    add_executable(rendering_tests rendering_tests.cpp)
+    target_link_libraries(rendering_tests PRIVATE accursed_rendering)
+    target_compile_definitions(rendering_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_test(NAME rendering_tests COMMAND rendering_tests)
+    add_test(NAME window_demo_pictures COMMAND window_demo --pictures ${CMAKE_CURRENT_BINARY_DIR})
+endif()

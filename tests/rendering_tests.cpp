@@ -1,0 +1,200 @@
+#include <windows.h>
+
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/platform/platform.hpp"
+#include "accursed/rendering/rendering.hpp"
+#include "accursed/world/world_module.hpp"
+#include "check.hpp"
+
+using namespace accursed;
+
+namespace {
+
+constexpr Color red{1, 0, 0}, green{0, 1, 0}, black{0, 0, 0};
+
+// The whole engine with a hidden window and one scene.
+struct Running {
+    Kernel kernel;
+    explicit Running(EnvironmentChoice choice) {
+        kernel.add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+        kernel.add(std::make_unique<WorldModule>(std::move(choice)));
+        kernel.add(makeRendering());
+        kernel.start();
+        kernel.get<World>().createScene("a");
+        rendering().show("a");
+        rendering().setBackground(black);
+    }
+    Scene& scene() { return *kernel.get<World>().findScene("a"); }
+    Rendering& rendering() { return kernel.get<Rendering>(); }
+    HWND window() { return static_cast<HWND>(kernel.get<Platform>().nativeWindow()); }
+    ObjectId box(Vec3 position, Color color, int layer = 0) {
+        const auto id = scene().add(Placement{position, Turn{}});
+        rendering().setLook("a", id, Look{color, Vec3{1, 1, 1}, layer});
+        return id;
+    }
+};
+
+// Where a colour is in the picture. x and y are the middle, from -1 to 1, with up positive.
+struct Seen {
+    int pixels = 0;
+    double x = 0, y = 0;
+};
+
+Seen look(const Image& image, bool wantRed) {
+    Seen seen;
+    for (int y = 0; y < image.height; ++y) {
+        for (int x = 0; x < image.width; ++x) {
+            const auto* pixel = &image.pixels[static_cast<std::size_t>(y * image.width + x) * 4];
+            if (pixel[wantRed ? 0 : 1] < 60 || pixel[wantRed ? 1 : 0] > 20) continue;
+            ++seen.pixels;
+            seen.x += (x + 0.5) / image.width * 2 - 1;
+            seen.y += 1 - (y + 0.5) / image.height * 2;
+        }
+    }
+    if (seen.pixels > 0) {
+        seen.x /= seen.pixels;
+        seen.y /= seen.pixels;
+    }
+    return seen;
+}
+
+const std::vector<EnvironmentChoice> everyView{{.environment = "2D"},
+                                               {.environment = "2.5D"},
+                                               {.environment = "2.5D", .style = "angled-view"},
+                                               {.environment = "2.5D", .style = "flat-characters"},
+                                               {.environment = "3D"}};
+
+} // namespace
+
+int main() {
+    test("every view draws what it looks at in the middle, the right way round", [] {
+        for (const auto& choice : everyView) {
+            Running engine(choice);
+            CHECK(look(engine.rendering().capture(), true).pixels == 0);
+            const auto id = engine.box({5, 5, 5}, red);
+            const Vec3 centre = engine.scene().placement(id).position;
+            engine.rendering().lookAt(centre);
+            const Seen middle = look(engine.rendering().capture(), true);
+            CHECK(middle.pixels > 100);
+            CHECK(std::abs(middle.x) < 0.05 && std::abs(middle.y) < 0.12);
+
+            engine.scene().place(id, Placement{Vec3{centre.x + 2, centre.y, centre.z}, Turn{}});
+            CHECK(look(engine.rendering().capture(), true).x > 0.1);
+            engine.scene().place(id, Placement{Vec3{centre.x, centre.y + 2, centre.z}, Turn{}});
+            CHECK(look(engine.rendering().capture(), true).y > 0.1);
+        }
+    });
+
+    test("height goes up in the angled view and depth shrinks things in the side view", [] {
+        Running angled({.environment = "2.5D", .style = "angled-view"});
+        angled.box({0, 0, 3}, red);
+        CHECK(look(angled.rendering().capture(), true).y > 0.1);
+
+        Running side({.environment = "2.5D"});
+        const auto id = side.box({0, 0, 0}, red);
+        const int close = look(side.rendering().capture(), true).pixels;
+        side.scene().place(id, Placement{Vec3{0, 0, 10}, Turn{}});
+        CHECK(look(side.rendering().capture(), true).pixels < close / 2);
+    });
+
+    test("nearer covers further, and in 2D higher layers cover lower ones", [] {
+        for (const bool nearerFirst : {true, false}) {
+            Running engine({.environment = "3D"});
+            // The red box is inside the green one, so every bit of it is behind something.
+            const auto add = [&](bool outer) {
+                const auto id = engine.box({0, 0, 0}, outer ? green : red);
+                if (!outer) engine.rendering().setLook("a", id, Look{red, Vec3{0.5, 0.5, 0.5}, 0});
+            };
+            add(nearerFirst);
+            add(!nearerFirst);
+            const Image image = engine.rendering().capture();
+            CHECK(look(image, false).pixels > 100);
+            CHECK(look(image, true).pixels == 0);
+        }
+        Running flat({.environment = "2D"});
+        flat.box({0, 0, 0}, green, 5);
+        flat.box({0, 0, 0}, red, 1);
+        CHECK(look(flat.rendering().capture(), true).pixels == 0);
+        CHECK(look(flat.rendering().capture(), false).pixels > 100);
+    });
+
+    test("removed objects and scenes disappear", [] {
+        Running engine({.environment = "2D"});
+        const auto id = engine.box({0, 0, 0}, red);
+        engine.scene().remove(id);
+        CHECK(look(engine.rendering().capture(), true).pixels == 0);
+        CHECK_FAILS(engine.rendering().setLook("a", id, {}), "has no object");
+        engine.box({0, 0, 0}, red);
+        engine.kernel.get<World>().removeScene("a");
+        CHECK(look(engine.rendering().capture(), true).pixels == 0);
+        CHECK_FAILS(engine.rendering().show("a"), "no scene named 'a'");
+    });
+
+    test("a camera can be swapped or added", [] {
+        class FarCamera final : public Camera {
+        public:
+            CameraView look(Vec3 focus) const override {
+                return {.eye = {focus.x, focus.y, focus.z - 10},
+                        .right = {1, 0, 0},
+                        .up = {0, 1, 0},
+                        .forward = {0, 0, 1},
+                        .heightShown = 100,
+                        .flat = true};
+            }
+        };
+        Running engine({.environment = "2D"});
+        engine.box({0, 0, 0}, red);
+        const int before = look(engine.rendering().capture(), true).pixels;
+        engine.rendering().cameras().add("far", [] { return std::make_unique<FarCamera>(); });
+        engine.rendering().show("a", "far");
+        const int after = look(engine.rendering().capture(), true).pixels;
+        CHECK(after > 0 && after < before / 10);
+        CHECK_FAILS(engine.rendering().show("a", "missing"), "no camera named 'missing'");
+    });
+
+    test("the picture follows the window size", [] {
+        Running engine({.environment = "3D"});
+        CHECK(engine.rendering().capture().width == 320);
+        SetWindowPos(engine.window(), nullptr, 0, 0, 700, 500, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        const Image image = engine.rendering().capture();
+        const WindowSize size = engine.kernel.get<Platform>().windowSize();
+        CHECK(size.width > 600 && image.width == size.width && image.height == size.height);
+    });
+
+    test("key presses and the close button are reported", [] {
+        Running engine({.environment = "2D"});
+        std::string heard;
+        const auto listening = engine.kernel.messages().subscribe<KeyChanged>(
+            [&](const KeyChanged& change) { heard += (change.down ? "+" : "-") + change.key; });
+        PostMessageW(engine.window(), WM_KEYDOWN, 'A', 0);
+        PostMessageW(engine.window(), WM_KEYDOWN, 'A', 0); // a repeat
+        PostMessageW(engine.window(), WM_KEYDOWN, VK_LEFT, 0);
+        PostMessageW(engine.window(), WM_KEYUP, 'A', 0);
+        engine.kernel.update(0.016);
+        CHECK(heard == "+a+left-a");
+        SendMessageW(engine.window(), WM_KILLFOCUS, 0, 0);
+        engine.kernel.update(0.016);
+        CHECK(heard == "+a+left-a-left");
+        CHECK(!engine.kernel.get<Platform>().closeRequested());
+        PostMessageW(engine.window(), WM_CLOSE, 0, 0);
+        engine.kernel.update(0.016);
+        CHECK(engine.kernel.get<Platform>().closeRequested());
+    });
+
+    test("the engine can stop and start again", [] {
+        Running engine({.environment = "3D"});
+        engine.kernel.stop();
+        engine.kernel.start();
+        engine.kernel.get<World>().createScene("a");
+        engine.rendering().show("a");
+        engine.box({0, 0, 0}, red);
+        CHECK(look(engine.rendering().capture(), true).pixels > 0);
+    });
+
+    return failures == 0 ? 0 : 1;
+}

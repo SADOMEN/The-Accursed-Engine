@@ -1,0 +1,57 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+
+namespace accursed {
+
+class RenderingError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Each part is from 0 to 1.
+struct Color {
+    float red = 1, green = 1, blue = 1;
+};
+
+// Row by row. Multiplies a column of x, y, z, 1.
+using Matrix = std::array<float, 16>;
+
+struct Box {
+    Matrix toScreen{}; // from the box's own corners (-0.5 to 0.5) to the screen
+    Matrix turn{};     // only the turning, used for light
+    Color color;
+};
+
+// Everything a backend needs to draw one picture.
+struct Frame {
+    int width = 0, height = 0;
+    Color background;
+    // Flat pictures have no light, and later boxes cover earlier ones.
+    // Otherwise nearer boxes cover further ones.
+    bool flat = false;
+    std::array<float, 3> towardsLight{0, 1, 0};
+    std::vector<Box> boxes;
+};
+
+struct Image {
+    int width = 0, height = 0;
+    std::vector<std::uint8_t> pixels; // red, green, blue, alpha, from the top left
+};
+
+// Talks to the graphics card. Swap this to support another graphics system.
+class GraphicsBackend {
+public:
+    virtual ~GraphicsBackend() = default;
+    virtual void start(void* nativeWindow) = 0;
+    // Also returns the picture when capture is true, which is slow.
+    virtual Image draw(const Frame& frame, bool capture) = 0;
+};
+
+[[nodiscard]] std::unique_ptr<GraphicsBackend> makeDirect3D11Backend();
+
+} // namespace accursed

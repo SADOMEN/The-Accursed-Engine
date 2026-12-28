@@ -1,0 +1,45 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "accursed/kernel/module.hpp"
+#include "accursed/kernel/part_shelf.hpp"
+#include "accursed/rendering/backend.hpp"
+#include "accursed/rendering/camera.hpp"
+#include "accursed/world/scene.hpp"
+
+namespace accursed {
+
+// How an object is drawn. Every object is a coloured box for now.
+struct Look {
+    Color color;
+    Vec3 size{1, 1, 1};
+    int layer = 0; // only used by flat cameras: higher layers cover lower ones
+};
+
+// The "rendering" contract. Objects stay invisible until they are given a look.
+class Rendering {
+public:
+    virtual ~Rendering() = default;
+
+    // Shows a scene, using the camera its environment asks for.
+    virtual void show(const std::string& scene) = 0;
+    // The same, with a different camera.
+    virtual void show(const std::string& scene, const std::string& camera) = 0;
+    virtual void setLook(const std::string& scene, ObjectId object, const Look& look) = 0;
+    virtual void lookAt(Vec3 focus) = 0;
+    virtual void setBackground(Color color) = 0;
+    // Draws the current picture and returns it.
+    [[nodiscard]] virtual Image capture() = 0;
+
+    // Mods add their own cameras here.
+    [[nodiscard]] virtual PartShelf<Camera>& cameras() = 0;
+};
+
+// The Rendering module that comes with the engine. Pass a different way to make
+// a backend to swap the graphics system.
+[[nodiscard]] std::unique_ptr<Module> makeRendering(
+    PartShelf<GraphicsBackend>::Factory backend = makeDirect3D11Backend);
+
+} // namespace accursed

@@ -13,6 +13,10 @@ endif()
 
 add_subdirectory(engine/kernel)
 add_subdirectory(engine/world)
+if(WIN32)
+    add_subdirectory(engine/platform)
+    add_subdirectory(engine/rendering)
+endif()
 add_subdirectory(examples)
 
 include(CTest)

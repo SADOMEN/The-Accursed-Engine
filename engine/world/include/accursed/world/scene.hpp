@@ -31,6 +31,7 @@ public:
     void place(ObjectId id, const Placement& placement);
     void remove(ObjectId id);
 
+    [[nodiscard]] bool has(ObjectId id) const { return objects_.contains(id); }
     [[nodiscard]] const Placement& placement(ObjectId id) const;
     [[nodiscard]] Vec3 snap(Vec3 position) const;
     [[nodiscard]] RegionId regionOf(ObjectId id) const;

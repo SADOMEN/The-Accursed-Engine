@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -9,6 +8,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "accursed/kernel/part_shelf.hpp"
 
 namespace accursed {
 
@@ -82,36 +83,6 @@ public:
     virtual void remove(ObjectId id) = 0;
     // Everything within the radius, edge included, in any order.
     [[nodiscard]] virtual std::vector<ObjectId> nearby(Vec3 position, double radius) const = 0;
-};
-
-// A named shelf of interchangeable sub-modules of one kind.
-template <typename Part>
-class PartShelf {
-public:
-    using Factory = std::function<std::unique_ptr<Part>()>;
-
-    explicit PartShelf(std::string kind) : kind_(std::move(kind)) {}
-
-    void add(const std::string& name, Factory factory) {
-        if (name.empty() || !factory) throw WorldError("A " + kind_ + " needs a name and a way to make it");
-        if (!factories_.emplace(name, std::move(factory)).second) {
-            throw WorldError("There is already a " + kind_ + " named '" + name + "'");
-        }
-    }
-
-    [[nodiscard]] bool has(const std::string& name) const { return factories_.contains(name); }
-
-    [[nodiscard]] std::unique_ptr<Part> make(const std::string& name) const {
-        const auto found = factories_.find(name);
-        if (found == factories_.end()) throw WorldError("There is no " + kind_ + " named '" + name + "'");
-        auto part = found->second();
-        if (!part) throw WorldError("The " + kind_ + " named '" + name + "' could not be made");
-        return part;
-    }
-
-private:
-    std::string kind_;
-    std::map<std::string, Factory> factories_;
 };
 
 // The default sub-modules an environment loads, by name.
