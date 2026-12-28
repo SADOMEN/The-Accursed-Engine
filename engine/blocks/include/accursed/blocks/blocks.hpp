@@ -41,6 +41,9 @@ public:
     // Mods add their own landscape shapes here.
     using ShapeMaker = std::function<std::shared_ptr<const Landscape>(const LandscapeSettings&)>;
     virtual void addShape(const std::string& name, ShapeMaker maker) = 0;
+    // Puts something on top of every landscape, such as plants. One with the same name takes its place.
+    using LayerMaker = std::function<std::shared_ptr<const Landscape>(std::shared_ptr<const Landscape> below, const LandscapeSettings&, const BlockKinds&)>;
+    virtual void addLayer(const std::string& name, LayerMaker maker) = 0;
 };
 
 // The Blocks module that comes with the engine.

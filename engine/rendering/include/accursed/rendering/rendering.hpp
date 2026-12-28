@@ -22,6 +22,7 @@ struct LookPart {
     std::shared_ptr<const Mesh> mesh; // empty for a box. Its points go from -0.5 to 0.5, and size stretches it
     bool light = true;                // false for one even colour, however it is turned
     std::shared_ptr<const Image> skin; // painted over the color. The mesh has to say where each corner is in it
+    bool cutout = false;              // clear pixels of the skin are holes
 };
 
 // How an object is drawn: as one coloured box, or as several.
@@ -34,6 +35,20 @@ struct Look {
     std::vector<LookPart> parts;
     bool onTop = false; // can be seen through everything else, for marks and handles
     bool glow = false;  // always fully bright, for things that give light themselves
+};
+
+// What an object is made of, on top of its look. It stays when the look changes.
+struct Material {
+    Color tint;
+    double shine = 0; // from 0 to 1. Flat cameras never show it
+    bool glow = false;
+};
+
+// One small cube that belongs to no object, such as a spark. It is always fully bright.
+struct Speck {
+    Vec3 position;
+    double size = 0.1;
+    Color color;
 };
 
 // A lamp, a torch or anything else that shines. It shines in every direction, unless towards is set.
@@ -73,6 +88,10 @@ public:
     // The same, with a different camera.
     virtual void show(const std::string& scene, const std::string& camera) = 0;
     virtual void setLook(const std::string& scene, ObjectId object, const Look& look) = 0;
+    virtual void setMaterial(const std::string& scene, ObjectId object, const Material& material) = 0;
+    // All the specks of a scene, in place of the ones before.
+    virtual void setSpecks(const std::string& scene, std::vector<Speck> specks) = 0;
+    virtual void setScreen(const ScreenLook& look) = 0;
     // The lights an object carries. They move with it, also when it has no look.
     // An empty list takes them away.
     virtual void setLights(const std::string& scene, ObjectId object, std::vector<Light> lights) = 0;

@@ -44,12 +44,12 @@ struct Playing {
     std::string failed; // the last command that could not be done
     accursed::Subscription failures;
 
-    // more can add modules of its own.
-    explicit Playing(const std::filesystem::path& folder, const std::function<void(accursed::Kernel&)>& more = {}, bool draws = false) {
+    // more can add modules of its own, before those of the engine. mods come right before the game.
+    explicit Playing(const std::filesystem::path& folder, const std::function<void(accursed::Kernel&)>& more = {}, bool draws = false, const std::function<void(accursed::Kernel&)>& mods = {}) {
         using namespace accursed;
         const GameInfo game = readGameInfo(folder);
         if (more) more(kernel);
-        addEngineModules(kernel, {.game = folder, .window = {.width = 640, .height = 360, .visible = false}, .sound = "silent", .draws = draws});
+        addEngineModules(kernel, {.game = folder, .window = {.width = 640, .height = 360, .visible = false}, .sound = "silent", .draws = draws, .mods = mods});
         chooseModules(kernel, game);
         failures = kernel.messages().subscribe<CommandFailed>([this](const CommandFailed& message) { failed = message.text + ": " + message.problem; });
         kernel.start();

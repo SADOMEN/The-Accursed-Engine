@@ -38,7 +38,7 @@ public:
         }
     }
     void leave() override { greeters.clear(); }
-    void update(double seconds) override { time += seconds; }
+    void tick(double seconds) override { time += seconds; }
     void save(SaveData& to) const override { to["greeter"]["time"] = textOf(time); }
     void restore(const SaveData& from) override { time = numberIn(from.at("greeter").at("time")).value_or(0); }
 

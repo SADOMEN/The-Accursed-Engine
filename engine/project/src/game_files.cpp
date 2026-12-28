@@ -155,6 +155,10 @@ void Sounds::add(const Section& section) {
             throw ProjectError(section.file, given ? given->line : section.line, error.what());
         }
     }
+    sound.group = fields.text("group", sound.group);
+    sound.loudness = fields.number("loudness", sound.loudness);
+    sound.everywhere = fields.yes("everywhere", sound.everywhere);
+    if (sound.loudness < 0 || sound.loudness > 1) throw ProjectError(section.file, section.line, "'loudness' should be from 0 to 1");
     fields.finish();
     all.push_back(std::move(sound));
 }
@@ -285,6 +289,11 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     const bool touchable = !object.touched.text.empty() || !object.touchSound.empty();
     object.wanders = numberWithin(fields, "wanders", 0, 0, 1000);
     object.chases = numberWithin(fields, "chases", 0, 0, 1000);
+    object.mind = lowercase(fields.text("mind", ""));
+    object.group = fields.text("group", "");
+    if (const auto* setting = fields.find("chases when")) object.chasesWhen = {setting->value, setting->file, setting->line};
+    object.needsToSee = fields.yes("needs to see", false);
+    if (!object.mind.empty() && !object.npc && !isTemplate) throw ProjectError(section.file, section.line, "Only an object with 'controls = npc' can have a 'mind'");
     if ((object.wanders > 0 || object.chases > 0) && !object.npc && !isTemplate) {
         throw ProjectError(section.file, section.line, "Only an object with 'controls = npc' can have 'wanders' or 'chases'");
     }
@@ -444,6 +453,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
             if (scene.landscape) throw ProjectError(section.file, section.line, "A scene can only have one [landscape]");
             scene.landscape = readLandscape(section, allKinds);
             scene.landscape->sounds = kindSounds;
+            scene.landscape->settings.scene = name;
             continue;
         }
         if (section.kind == "light") {

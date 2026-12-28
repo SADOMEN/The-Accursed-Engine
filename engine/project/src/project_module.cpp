@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "accursed/ai/ai.hpp"
 #include "accursed/animation/animation.hpp"
 #include "accursed/audio/audio.hpp"
 #include "accursed/commands/commands.hpp"
@@ -32,11 +33,9 @@ constexpr double secondsBetweenChecks = 0.5; // how often to look for saved file
 constexpr double buildReach = 6;             // meters from the player to a block they can change
 constexpr double walkSpeed = 4;              // meters per second at which the walk animation has its own speed
 constexpr double npcTurnSpeed = 270;         // degrees per second
-constexpr double wanderPart = 0.5;           // of its speed, when an NPC is only walking around
-constexpr double shortestRest = 1, longestRest = 4; // seconds between two walks
-constexpr double longestWalk = 12;           // seconds before an NPC picks another place
+constexpr double pathEvery = 0.8;            // seconds between two looks for a way
+constexpr double callReach = 20;             // meters an NPC can call others of its group
 constexpr double deepestDrop = 3;            // meters an NPC dares to go down at once
-constexpr double givesUp = 1.5;              // times how near a player had to come, before an NPC stops chasing
 constexpr double eyeHeight = 0.375;          // above the middle, as a part of the whole height
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 constexpr double pointerSpeed = 0.9;         // of the window's height each second, with a controller
@@ -55,10 +54,15 @@ struct Character {
     std::string stepSound, jumpSound, chaseSound; // or empty
     double walked = 0; // meters since the last footstep
 
-    // What an NPC is doing now. Directions are the model's own: y is up.
-    enum class Doing { resting, wandering, chasing } doing = Doing::resting;
-    double left = shortestRest; // seconds until it does something else
-    Vec3 goal;                  // where it is walking to
+    // For NPCs.
+    std::string mindName, group;
+    bool needsToSee = false;
+    std::string chasesWhen;
+    std::unique_ptr<Mind> mind = {}; // or empty for one that only stands there
+    bool hunting = false, arrived = false, stuck = false;
+    std::optional<Vec3> goal = {};   // where it is going. Directions are the model's own: y is up
+    std::vector<Vec3> path = {};     // the places on the way there, or empty to go straight
+    double pathLeft = 0;             // seconds until it looks for the way again
 };
 
 // An object that makes a sound by itself.
@@ -89,7 +93,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 1}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -103,6 +107,7 @@ public:
         audio_ = &kernel.get<Audio>();
         input_ = &kernel.get<Input>();
         assets_ = &kernel.get<Assets>();
+        ai_ = &kernel.get<Ai>();
         commands_ = &kernel.get<Commands>();
         parts_ = &kernel.get<GameParts>();
         messages_ = &kernel.messages();
@@ -248,6 +253,7 @@ private:
             for (const auto& object : scene.objects) {
                 checkLine(object.touched, "'when touched'");
                 checkLine(object.used, "'when used'");
+                if (!object.chasesWhen.text.empty()) checkLine({"if " + object.chasesWhen.text + ": pause", object.chasesWhen.file, object.chasesWhen.line}, "'chases when'");
             }
         }
         checkScenes(game);
@@ -292,7 +298,7 @@ private:
     }
 
     void updateParts(double seconds) {
-        for (auto* part : parts_->all()) part->update(seconds);
+        for (auto* part : parts_->all()) part->tick(seconds);
     }
 
     // ---- Commands that every game has ----
@@ -562,7 +568,11 @@ private:
         }
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
         if (object.player || object.npc) {
-            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound});
+            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound, 0,
+                                                                           object.mind, object.group, object.needsToSee, object.chasesWhen.text});
+            if (Character& one = object.player ? made.players.back() : made.npcs.back(); object.npc) {
+                if (!one.mindName.empty() || one.wanders > 0 || one.chases > 0) one.mind = ai_->minds().make(one.mindName.empty() ? "roamer" : one.mindName);
+            }
         }
         if (!object.touched.text.empty()) made.touched[id] = object.touched.text;
         if (!object.used.text.empty()) made.used[id] = object.used.text;
@@ -946,54 +956,54 @@ private:
 
     double chance(double from, double to) { return std::uniform_real_distribution<double>(from, to)(random_); }
 
-    // NPCs walk to places around where they started, and some come after a player.
+    // Does what the minds of the NPCs want.
     void roam(double seconds) {
         Scene& scene = *world_->findScene(current_);
         const Environment& environment = scene.environment();
         const bool deep = zIsHeight_ || (!environment.style && environment.space->limit(Vec3{0, 0, 1}).z == 1);
         for (auto& npc : running_.npcs) {
-            if (!scene.has(npc.id) || (npc.wanders <= 0 && npc.chases <= 0)) continue;
+            if (!npc.mind || !scene.has(npc.id)) continue;
             const Body& body = physics_->body(current_, npc.id);
             if (body.kind != BodyKind::moving) continue;
-            const Vec3 at = upright(scene.placement(npc.id).position), home = upright(npc.start.position);
+            const Vec3 at = upright(scene.placement(npc.id).position);
             if (at.y < game_.scenes.at(current_).fallLimit) {
                 toStart(npc);
-                npc.doing = Character::Doing::resting;
+                npc.hunting = false;
                 continue;
             }
-            npc.left -= seconds;
-
-            const bool wasChasing = npc.doing == Character::Doing::chasing;
-            double nearest = npc.chases * (wasChasing ? givesUp : 1);
-            if (wasChasing) npc.doing = Character::Doing::resting; // unless a player is still near
+            MindView view{.position = at, .home = upright(npc.start.position), .seconds = seconds, .wanders = npc.wanders, .chases = npc.chases, .deep = deep, .arrived = npc.arrived, .stuck = npc.stuck};
+            view.chance = [this](double from, double to) { return chance(from, to); };
+            if (!isSo(npc.chasesWhen)) view.chases = 0;
             for (const auto& player : running_.players) {
-                if (!scene.has(player.id)) continue;
+                if (!scene.has(player.id) || (npc.needsToSee && !sees(npc, player))) continue;
                 const Vec3 there = upright(scene.placement(player.id).position), way = geometry::minus(there, at);
-                const double distance = std::sqrt(geometry::dot(way, way));
-                if (distance >= nearest) continue;
-                nearest = distance;
-                npc.goal = there;
-                npc.doing = Character::Doing::chasing;
+                view.players.push_back({player.id, there, std::sqrt(geometry::dot(way, way))});
             }
-            if (!wasChasing && npc.doing == Character::Doing::chasing) play(npc.id, npc.chaseSound);
-            if (wasChasing && npc.doing != Character::Doing::chasing) npc.left = shortestRest;
-            if (npc.doing == Character::Doing::resting && npc.left <= 0 && npc.wanders > 0) {
-                const double angle = chance(0, 2 * 3.14159265358979), far_ = npc.wanders * std::sqrt(chance(0, 1));
-                npc.goal = deep ? geometry::plus(home, {std::cos(angle) * far_, 0, std::sin(angle) * far_}) : geometry::plus(home, {chance(-npc.wanders, npc.wanders), 0, 0});
-                npc.doing = Character::Doing::wandering;
-                npc.left = longestWalk;
+            std::sort(view.players.begin(), view.players.end(), [](const SeenCharacter& a, const SeenCharacter& b) { return a.distance < b.distance; });
+            for (const auto& other : running_.npcs) {
+                if (npc.group.empty() || &other == &npc || other.group != npc.group || !other.hunting || !scene.has(other.id)) continue;
+                const Vec3 way = geometry::minus(upright(scene.placement(other.id).position), at);
+                if (std::sqrt(geometry::dot(way, way)) < callReach) view.called = other.goal;
             }
+
+            const Thought thought = npc.mind->think(view);
+            if (thought.hunting && !npc.hunting) play(npc.id, npc.chaseSound);
+            npc.hunting = thought.hunting;
+            npc.goal = thought.goal;
+            npc.arrived = npc.stuck = false;
 
             Vec3 velocity = upright(body.velocity);
             velocity.x = velocity.z = 0;
-            if (npc.doing != Character::Doing::resting) {
-                const bool wanders = npc.doing == Character::Doing::wandering;
-                const Vec3 way{npc.goal.x - at.x, 0, deep ? npc.goal.z - at.z : 0};
+            if (thought.goal) {
+                const Vec3 goal = nextPlace(npc, at, upright(body.size), deep, seconds);
+                const Vec3 way{goal.x - at.x, 0, deep ? goal.z - at.z : 0};
                 const double distance = std::hypot(way.x, way.z);
                 const Vec3 step = distance > 0.25 ? geometry::times(way, 1 / distance) : Vec3{};
                 const Going going = distance > 0.25 ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
+                npc.arrived = going == Going::arrived;
+                npc.stuck = going == Going::stuck;
                 if (going == Going::walk || going == Going::jump) {
-                    const double speed = npc.speed * (wanders ? wanderPart : 1);
+                    const double speed = npc.speed * std::clamp(thought.speed, 0.0, 10.0);
                     velocity.x = step.x * speed;
                     velocity.z = step.z * speed;
                     if (going == Going::jump) {
@@ -1001,15 +1011,50 @@ private:
                         play(npc.id, npc.jumpSound);
                     }
                 }
-                if (wanders && (going == Going::arrived || going == Going::stuck || npc.left <= 0)) {
-                    npc.doing = Character::Doing::resting;
-                    npc.left = chance(shortestRest, longestRest);
-                }
             }
             physics_->setVelocity(current_, npc.id, upright(velocity));
         }
     }
 
+    // An empty condition is always so, and one about something that is not there never is.
+    [[nodiscard]] bool isSo(const std::string& condition) const {
+        try {
+            return condition.empty() || commands_->isSo(condition, {current_, player(), 0});
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    // Whether nothing solid stands between their eyes.
+    [[nodiscard]] bool sees(const Character& one, const Character& other) const {
+        const Vec3 from = eyesOf(one), way = geometry::minus(eyesOf(other), from);
+        const double distance = std::sqrt(geometry::dot(way, way));
+        if (distance < 0.01) return true;
+        const auto hit = physics_->firstHit(current_, upright(from), upright(way), distance, one.id);
+        return !hit || hit->object == other.id;
+    }
+
+    // Straight to the goal, or to the next place on the way around what is in between.
+    [[nodiscard]] Vec3 nextPlace(Character& npc, const Vec3& at, const Vec3& size, bool deep, double seconds) {
+        if (!deep) return *npc.goal;
+        npc.pathLeft -= seconds;
+        if (npc.pathLeft <= 0 && physics_->onGround(current_, npc.id)) {
+            npc.pathLeft = chance(0.7, 1.3) * pathEvery; // not all of them at the same moment
+            npc.path.clear();
+            const auto solid = [&](const Vec3& low, const Vec3& high) { return physics_->solidIn(current_, upright(low), upright(high)); };
+            // Looking for a way is a lot of work, so only when something is in between.
+            const Vec3 way = geometry::minus(*npc.goal, at);
+            const double distance = std::hypot(way.x, way.z);
+            bool blocked = false;
+            for (double along = 0.5; along < distance && !blocked; along += 0.5) {
+                const Vec3 there = geometry::plus(at, geometry::times({way.x, 0, way.z}, along / distance));
+                blocked = solid({there.x - size.x / 2, at.y - size.y / 2 + 1.05, there.z - size.z / 2}, {there.x + size.x / 2, at.y + size.y / 2, there.z + size.z / 2});
+            }
+            if (blocked) npc.path = ai_->findPath({at, *npc.goal, size, npc.jump > 0, deepestDrop, solid});
+        }
+        while (!npc.path.empty() && std::hypot(npc.path.front().x - at.x, npc.path.front().z - at.z) < 0.35) npc.path.erase(npc.path.begin());
+        return npc.path.empty() ? *npc.goal : npc.path.front();
+    }
     enum class Going { walk, jump, stuck, arrived };
 
     // Whether an NPC can take its next step. It jumps onto a block, and stops at walls and deep drops.
@@ -1037,9 +1082,9 @@ private:
             const bool walks = std::hypot(velocity.x, velocity.z) > 0.1;
             // One that has walked keeps facing the way it went.
             Facing wanted = npc.facing;
-            if (npc.wanders > 0 || npc.chases > 0) wanted.across = rigging_->facing(current_, npc.id).across;
+            if (npc.mind) wanted.across = rigging_->facing(current_, npc.id).across;
             if (walks) wanted = towards({velocity.x, 0, velocity.z}, wanted);
-            double nearest = npc.doing == Character::Doing::chasing ? npc.chases * givesUp : walks ? 0 : npc.watches;
+            double nearest = npc.hunting ? 1000 : walks ? 0 : npc.watches;
             for (const auto& player : running_.players) {
                 if (!scene.has(player.id)) continue;
                 const Vec3 way = geometry::minus(eyesOf(player), eyes);
@@ -1125,6 +1170,7 @@ private:
     Audio* audio_ = nullptr;
     Input* input_ = nullptr;
     Assets* assets_ = nullptr;
+    Ai* ai_ = nullptr;
     Commands* commands_ = nullptr;
     GameParts* parts_ = nullptr;
     MessageBus* messages_ = nullptr;

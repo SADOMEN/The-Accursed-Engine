@@ -64,7 +64,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 8}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 9}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -76,6 +76,7 @@ public:
             [this](const SceneRemoved& message) {
                 looks_.erase(message.scene);
                 lights_.erase(message.scene);
+                materials_.erase(message.scene);
             });
         kernel.provide<Rendering>(*this);
     }
@@ -87,6 +88,9 @@ public:
         backend_.reset();
         camera_.reset();
         looks_.clear();
+        materials_.clear();
+        specks_ = {};
+        screen_ = {};
         lights_.clear();
         pictures_.clear();
         shown_.clear();
@@ -112,6 +116,14 @@ public:
         }
         looks_[scene][object] = look;
     }
+
+    void setMaterial(const std::string& scene, ObjectId object, const Material& material) override {
+        if (!find(scene).has(object)) throw RenderingError("Scene '" + scene + "' has no object " + std::to_string(object));
+        if (!(material.shine >= 0 && material.shine <= 1)) throw RenderingError("A material's shine has to be from 0 to 1");
+        materials_[scene][object] = material;
+    }
+    void setSpecks(const std::string& scene, std::vector<Speck> specks) override { specks_ = {scene, std::move(specks)}; }
+    void setScreen(const ScreenLook& look) override { screen_ = look; }
 
     void setLights(const std::string& scene, ObjectId object, std::vector<Light> lights) override {
         if (!find(scene).has(object)) {
@@ -171,6 +183,7 @@ private:
         Frame frame{.width = size.width, .height = size.height, .background = background_};
         if (const auto* scene = world_->findScene(shown_); scene && camera_) fill(frame, *scene);
         for (const auto& [name, picture] : pictures_) frame.pictures.push_back(picture);
+        frame.screen = screen_;
         return backend_->draw(frame, capture);
     }
 
@@ -190,6 +203,8 @@ private:
 
         auto& looks = looks_[scene.name()];
         std::erase_if(looks, [&](const auto& entry) { return !scene.has(entry.first); });
+        auto& materials = materials_[scene.name()];
+        std::erase_if(materials, [&](const auto& entry) { return !scene.has(entry.first); });
         std::vector<std::pair<ObjectId, const Look*>> order;
         for (const auto& [id, look] : looks) order.emplace_back(id, &look);
         if (view.flat) {
@@ -199,18 +214,30 @@ private:
 
         for (const auto& [id, look] : order) {
             const std::size_t first = frame.boxes.size();
+            const auto found = materials.find(id);
+            const Material material = found == materials.end() ? Material{} : found->second;
+            const bool bright = look->glow || material.glow;
             const Placement& placement = scene.placement(id);
             const Rotation turn = rotation(placement.turn);
             // Measured from the eye before losing precision, so distant places stay steady.
             const Vec3 from = minus(placement.position, view.eye);
-            if (look->parts.empty()) drawBox(frame, view, toScreen, from, turn, look->size, look->color, nullptr, !look->glow);
+            if (look->parts.empty()) drawBox(frame, view, toScreen, from, turn, look->size, look->color, nullptr, !bright);
             for (const auto& part : look->parts) {
+                const std::size_t before = frame.boxes.size();
                 drawBox(frame, view, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
-                        part.size, part.color, part.mesh, part.light && !look->glow, part.skin);
+                        part.size, part.color, part.mesh, part.light && !bright, part.skin);
+                if (part.cutout && frame.boxes.size() > before) frame.boxes.back().cutout = true;
             }
             for (std::size_t i = first; i < frame.boxes.size(); ++i) {
                 frame.boxes[i].onTop = look->onTop;
                 frame.boxes[i].owner = id;
+                frame.boxes[i].tint = material.tint;
+                frame.boxes[i].shine = static_cast<float>(material.shine);
+            }
+        }
+        if (specks_.first == scene.name()) {
+            for (const auto& speck : specks_.second) {
+                if (speck.size > 0) drawBox(frame, view, toScreen, minus(speck.position, view.eye), Rotation{}, {speck.size, speck.size, speck.size}, speck.color, nullptr, false);
             }
         }
         std::stable_partition(frame.boxes.begin(), frame.boxes.end(), [](const Box& box) { return !box.onTop; });
@@ -300,6 +327,9 @@ private:
     std::string shown_;
     std::map<std::string, std::map<ObjectId, Look>> looks_;
     std::map<std::string, std::map<ObjectId, std::vector<Light>>> lights_;
+    std::map<std::string, std::map<ObjectId, Material>> materials_;
+    std::pair<std::string, std::vector<Speck>> specks_; // and their scene
+    ScreenLook screen_;
     std::map<std::string, FlatPicture> pictures_;
     Vec3 focus_;
     Daylight daylight_;

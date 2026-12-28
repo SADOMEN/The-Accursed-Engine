@@ -105,6 +105,7 @@ public:
 
 // Settings for the landscapes that come with the engine.
 struct LandscapeSettings {
+    std::string scene; // the one it is for
     std::string shape = "hills";
     std::uint32_t seed = 1;
     int ground = 0;     // the usual height

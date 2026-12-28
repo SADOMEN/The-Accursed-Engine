@@ -1,0 +1,74 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "accursed/interface/painter.hpp"
+#include "accursed/kernel/module.hpp"
+#include "accursed/kernel/part_shelf.hpp"
+
+namespace accursed {
+
+// The colors and letters of everything on the screen. One [theme] in a file.
+struct GameTheme {
+    std::string font = "Segoe UI";
+    double textSize = 1; // 2 is twice as large
+    Color text{0.93f, 0.93f, 0.95f}, title{1, 0.84f, 0.43f};
+    Color back{0.09f, 0.10f, 0.12f}, button{0.17f, 0.19f, 0.23f}, chosen{0.15f, 0.33f, 0.55f};
+    double solid = 0.92; // how much the back hides of the game, from 0 to 1
+};
+
+// One line of a menu that can be chosen.
+struct MenuChoice {
+    std::string text;
+    std::function<void()> chosen;
+    bool closes = true; // the menu, before chosen is called
+};
+
+// A list of choices in the middle of the screen, for the keyboard, the mouse and controllers.
+struct MenuData {
+    std::string title, text; // either can be empty
+    std::vector<MenuChoice> choices;
+    bool pauses = true;    // the game stands still behind it
+    bool canClose = true;  // with escape
+    bool atBottom = false; // for conversations
+};
+
+// The "interface" contract: everything that is written over the game.
+// Games use [text], [bar], [image], [button], [menu], [theme] and [language].
+class Interface {
+public:
+    virtual ~Interface() = default;
+
+    // Opens a menu on top of the one that is open, if any. Closing it goes back to that one.
+    virtual void open(MenuData menu) = 0;
+    // The [menu] with this name.
+    virtual void openNamed(const std::string& menu) = 0;
+    virtual void close() = 0;
+    virtual void closeAll() = 0;
+    [[nodiscard]] virtual const MenuData* menu() const = 0; // the one that is open, or null
+    // Moves the choice up or down, and chooses it. The keys do this by themselves.
+    virtual void move(int by) = 0;
+    virtual void choose() = 0;
+    [[nodiscard]] virtual std::size_t chosen() const = 0;
+
+    // Shows a line of text for a moment. More than one wait for each other.
+    virtual void say(const std::string& text) = 0;
+    [[nodiscard]] virtual const std::string& said() const = 0; // now, or empty
+    // What a [text] says now, or empty when it is hidden.
+    [[nodiscard]] virtual std::string textOfItem(const std::string& name) const = 0;
+
+    // Looks a text up in languages/<language>.txt. Without a translation it stays the same.
+    [[nodiscard]] virtual std::string translate(const std::string& text) const = 0;
+    virtual void setLanguage(const std::string& language) = 0; // empty for the game's own
+    [[nodiscard]] virtual const std::string& language() const = 0;
+
+    // Mods add their own ways to draw here. "windows" is there already.
+    [[nodiscard]] virtual PartShelf<Painter>& painters() = 0;
+};
+
+[[nodiscard]] std::unique_ptr<Module> makeInterface();
+
+} // namespace accursed

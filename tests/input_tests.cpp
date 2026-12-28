@@ -11,6 +11,7 @@
 #include "accursed/captions/captions.hpp"
 #include "accursed/controls/player_settings.hpp"
 #include "accursed/input/input.hpp"
+#include "accursed/ai/ai.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/physics/physics.hpp"
@@ -120,6 +121,7 @@ struct Game {
         kernel.add(inputWith(pads));
         kernel.add(makeControlsMenu());
         kernel.add(makeCaptions());
+        kernel.add(makeAi());
         kernel.add(makeAssets());
         kernel.add(makeCommands());
         kernel.add(makeGameParts());

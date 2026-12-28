@@ -17,6 +17,7 @@ struct EngineOptions {
     std::string sound = "speakers"; // or "silent"
     std::function<GameExtras()> extras = {};
     bool draws = true; // false to only try things out, without a window
+    std::function<void(Kernel&)> mods = {}; // adds modules right before the game, so they can use all the others
 };
 
 // Adds every module that comes with the engine, for playing a game. The program that plays games,

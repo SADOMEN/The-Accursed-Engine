@@ -13,4 +13,4 @@ add_library(accursed_project STATIC
     src/text_file.cpp
 )
 target_include_directories(accursed_project PUBLIC include)
-target_link_libraries(accursed_project PUBLIC accursed_animation accursed_audio accursed_blocks accursed_commands accursed_input accursed_physics accursed_platform accursed_rendering accursed_rigging accursed_world)
+target_link_libraries(accursed_project PUBLIC accursed_ai accursed_animation accursed_audio accursed_blocks accursed_commands accursed_input accursed_physics accursed_platform accursed_rendering accursed_rigging accursed_world)

@@ -1,3 +1,3 @@
 add_library(accursed_game STATIC src/engine_modules.cpp)
 target_include_directories(accursed_game PUBLIC include)
-target_link_libraries(accursed_game PUBLIC accursed_captions accursed_controls accursed_project accursed_saves accursed_work)
+target_link_libraries(accursed_game PUBLIC accursed_captions accursed_controls accursed_project accursed_ai accursed_building accursed_effects accursed_gameplay accursed_interface accursed_music accursed_saves accursed_work)

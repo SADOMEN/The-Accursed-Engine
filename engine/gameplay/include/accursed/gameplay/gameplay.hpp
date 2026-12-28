@@ -1,0 +1,86 @@
+#pragma once
+
+// Building blocks for the rules of a game: values, items, recipes, quests, conversations and
+// abilities. What they mean is up to the game's files. The engine itself knows no health or money.
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "accursed/kernel/module.hpp"
+
+namespace accursed {
+
+// A number the game remembers. One [value].
+struct ValueKind {
+    std::string name, title;
+    double start = 0;
+    std::optional<double> least, most;
+    double eachSecond = 0;   // how much it changes by itself
+    bool resets = false;     // starts again with every scene
+    std::string whenLeast, whenMost, whenChanged; // commands
+};
+
+// Something the player can carry. One [item].
+struct ItemKind {
+    std::string name, title, text;
+    int most = 999;
+    std::string whenUsed;    // commands
+    bool usedUp = true;      // whether using it takes one away
+};
+
+struct Amount {
+    std::string item;
+    int count = 1;
+};
+// One [recipe].
+struct RecipeKind {
+    std::string name, title;
+    std::vector<Amount> needs, makes;
+};
+
+enum class QuestState { hidden, open, done };
+// One [quest].
+struct QuestKind {
+    std::string name, title, text;
+    std::string doneWhen, whenDone; // a condition, and commands
+    bool starts = true;             // open from the start
+};
+
+// Sent when a value or the number of an item changed. object is empty for the game's own.
+struct ValueChanged {
+    std::string name, object;
+    double before = 0, now = 0;
+};
+struct QuestChanged {
+    std::string quest;
+    QuestState state = QuestState::hidden;
+};
+
+// The "gameplay" contract. Games use it with sections and commands. This is for modules.
+class Gameplay {
+public:
+    virtual ~Gameplay() = default;
+
+    // A value of the game, or of one object by its name. Throws CommandError when there is no such value.
+    [[nodiscard]] virtual double value(const std::string& name, const std::string& object = "") const = 0;
+    virtual void setValue(const std::string& name, double number, const std::string& object = "") = 0;
+    [[nodiscard]] virtual const std::map<std::string, ValueKind>& values() const = 0;
+
+    [[nodiscard]] virtual int count(const std::string& item) const = 0;
+    // How many there was room for. A negative count takes away, or nothing at all when there are too few.
+    virtual int give(const std::string& item, int count) = 0;
+    [[nodiscard]] virtual const std::map<std::string, ItemKind>& items() const = 0;
+
+    [[nodiscard]] virtual bool canCraft(const std::string& recipe) const = 0;
+    virtual bool craft(const std::string& recipe) = 0;
+
+    [[nodiscard]] virtual QuestState quest(const std::string& name) const = 0;
+    virtual void setQuest(const std::string& name, QuestState state) = 0;
+};
+
+[[nodiscard]] std::unique_ptr<Module> makeGameplay();
+
+} // namespace accursed

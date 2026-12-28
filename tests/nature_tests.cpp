@@ -1,0 +1,201 @@
+// How NPCs think and find their way, and what grows in landscapes.
+
+#include "accursed/ai/ai.hpp"
+#include "accursed/blocks/blocks.hpp"
+#include "accursed/building/building.hpp"
+#include "playing.hpp"
+
+using namespace accursed;
+
+namespace {
+
+const std::string flatGround = "environment = 3D\n[object floor]\nposition = 0, -1, 0\nsize = 80, 1, 80\nbody = still\n";
+const std::string ground = "environment = 3D\n[block grass]\ncolor = green\n[block sand]\ncolor = yellow\n[block wood]\ncolor = brown\n[landscape]\nsurface = grass\nhills = 0\ncaves = no\n[object hero]\ncontrols = player\n";
+
+double apart(Playing& playing, const std::string& a, const std::string& b) {
+    const Vec3 x = playing.at(a), y = playing.at(b);
+    return std::hypot(x.x - y.x, x.z - y.z);
+}
+
+// How many blocks of a kind stand on the ground around the middle.
+int counted(Playing& playing, const std::string& name, int y) {
+    const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+    const BlockId wanted = *grid.kinds().find(name);
+    int count = 0;
+    for (int x = -40; x < 40; ++x) {
+        for (int z = -40; z < 40; ++z) count += grid.at({x, y, z}) == wanted;
+    }
+    return count;
+}
+
+} // namespace
+
+int main() {
+    test("paths go around walls, up steps and never through gaps that are too small", [] {
+        Kernel kernel;
+        kernel.add(makeAi());
+        kernel.start();
+        const auto& ai = kernel.get<Ai>();
+        // A floor at 0, and a wall along z at x = 3 with a hole at z = 6.
+        const auto overlap = [](double a, double b, double c, double d) { return a < d && c < b; };
+        bool hole = true;
+        PathAsk ask{.from = {0, 1, 0}, .to = {6, 1, 0}, .size = {0.8, 2, 0.8}};
+        ask.solid = [&](const Vec3& low, const Vec3& high) {
+            if (low.y < 0 && low.x > -20 && high.x < 20 && low.z > -20 && high.z < 20) return true;
+            const bool inHole = hole && low.z > 5.4 && high.z < 6.6;
+            return overlap(low.x, high.x, 2.5, 3.5) && overlap(low.y, high.y, 0, 3) && !inHole;
+        };
+        const auto path = ai.findPath(ask);
+        CHECK(!path.empty() && path.back() == ask.to);
+        double furthest = 0;
+        for (const auto& place : path) furthest = std::max(furthest, place.z);
+        CHECK(furthest > 5 && furthest < 8);
+        hole = false;
+        CHECK(ai.findPath(ask).size() < 500 && (ai.findPath(ask).empty() || ai.findPath(ask).back().x == 6));
+        // One step of a meter can be jumped on, but only by someone who jumps.
+        ask.solid = [](const Vec3& low, const Vec3& high) { return low.y < 0 || (high.x > 2.5 && low.y < 1); };
+        ask.to = {6, 2, 0};
+        CHECK(!ai.findPath(ask).empty());
+        ask.jumps = false;
+        CHECK(ai.findPath(ask).empty());
+    });
+
+    test("each mind does something else", [] {
+        TestFolder game;
+        const auto scene = [&](const std::string& settings) {
+            game.write("scenes/a.txt", flatGround + "[object hero]\ncontrols = player\n[object npc]\ncontrols = npc\nmodel = npc/a\nposition = 6, 0.6, 0\n" + settings);
+        };
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "");
+        scene("mind = follower\n");
+        {
+            Playing playing(game.folder);
+            playing.run(4);
+            CHECK(apart(playing, "hero", "npc") < 4);
+        }
+        scene("mind = coward\nchases = 8\n");
+        {
+            Playing playing(game.folder);
+            playing.run(3);
+            CHECK(apart(playing, "hero", "npc") > 7.5);
+        }
+        scene("mind = guard\nchases = 3\n");
+        {
+            Playing playing(game.folder);
+            playing.run(2);
+            CHECK(std::abs(playing.at("npc").x - 6) < 0.6);
+        }
+        scene("mind = wizard\n");
+        CHECK(failsWith([&] { checkGame(game.folder); }, "There is no mind named 'wizard'"));
+    });
+
+    test("a mind from a mod can be used by its name", [] {
+        struct Mod final : Module {
+            struct East final : Mind {
+                Thought think(const MindView& view) override { return {Vec3{view.position.x + 5, 0, view.position.z}, 1, false}; }
+            };
+            ModuleInfo info() const override { return {"east", {1, 0}, {}, {{"ai", {1, 0}}}}; }
+            void start(Kernel& kernel) override { kernel.get<Ai>().minds().add("east", [] { return std::make_unique<East>(); }); }
+        };
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("scenes/a.txt", flatGround + "[object npc]\ncontrols = npc\nmodel = npc/a\nposition = 0, 0.6, 0\nspeed = 4\nmind = east\n");
+        Playing playing(game.folder, {}, false, [](Kernel& kernel) { kernel.add(std::make_unique<Mod>()); });
+        playing.run(2);
+        CHECK(playing.at("npc").x > 6 && std::abs(playing.at("npc").z) < 0.1);
+    });
+
+    test("hunters walk around a wall, need to see when told so, and call their group", [] {
+        TestFolder game;
+        const std::string wall = "[object wall]\nposition = 5, 1, 0\nsize = 1, 5, 12\nbody = still\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n";
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("scenes/a.txt", flatGround + wall + "[object npc]\ncontrols = npc\nmodel = npc/a\nposition = 9, 0.6, 0\nchases = 15\nspeed = 5\n");
+        {
+            Playing playing(game.folder);
+            playing.run(8);
+            CHECK(apart(playing, "hero", "npc") < 1.6);
+        }
+        game.write("scenes/a.txt", flatGround + wall + "[object npc]\ncontrols = npc\nmodel = npc/a\nposition = 9, 0.6, 0\nchases = 15\nneeds to see = yes\nspeed = 5\n");
+        {
+            Playing playing(game.folder);
+            playing.run(4);
+            CHECK(playing.at("npc").x > 8);
+        }
+        // The far one only knows about the player because the near one is of its group.
+        const auto group = [&](const std::string& second) {
+            game.write("scenes/a.txt", flatGround + "[object hero]\ncontrols = player\n[object near one]\ncontrols = npc\nmodel = npc/a\nposition = 6, 0.6, 0\nchases = 8\ngroup = wolves\n[object far one]\ncontrols = npc\nmodel = npc/a\nposition = 16, 0.6, 0\nchases = 8\n" + second);
+            Playing playing(game.folder);
+            playing.run(4);
+            return apart(playing, "hero", "far one");
+        };
+        CHECK(group("group = wolves\n") < 5);
+        CHECK(group("group = sheep\n") > 12);
+    });
+
+    test("plants and structures grow at the same places every time", [] {
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("structures/tree.txt", "[blocks]\nw = wood\ns = sand\n[layer]\n1 = .w.\n[layer]\n1 = .w.\n[layer]\n1 = sss\n2 = sws\n3 = sss\n")
+            .write("scenes/a.txt", ground + "[plant tree]\nevery = 10\nchance = 0.5\n");
+        Playing playing(game.folder);
+        const int trees = counted(playing, "wood", 0);
+        CHECK(trees > 15 && trees < 50);
+        CHECK(counted(playing, "wood", 1) == trees && counted(playing, "sand", 2) > trees * 6);
+        Playing again(game.folder);
+        CHECK(counted(again, "wood", 0) == trees);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        for (int x = -3; x <= 3; ++x) {
+            for (int z = -3; z <= 3; ++z) CHECK(grid.at({x, 1, z}) == air);
+        }
+    });
+
+    test("structures can stand at one place, and be built by a command", [] {
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("structures/gate.txt", "[blocks]\nw = wood\n[wall]\n1 = www\n2 = w_w\n3 = w_w\n").write("scenes/a.txt", ground + "[structure gate]\nat = 8, 0, 4\n");
+        Playing playing(game.folder);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const BlockId wood = *grid.kinds().find("wood");
+        CHECK(grid.at({7, 0, 4}) == wood && grid.at({8, 0, 4}) == air && grid.at({9, 2, 4}) == wood && grid.at({8, 2, 4}) == wood && grid.at({8, 3, 4}) == air);
+        CHECK(playing.say("build gate at -8, 0, 0") && grid.at({-9, 0, 0}) == wood && grid.at({-8, 2, 0}) == wood);
+        CHECK(playing.say("set block sand at 0, 5, 9") && grid.at({0, 5, 9}) == *grid.kinds().find("sand"));
+        CHECK(playing.say("set block nothing at 0, 5, 9") && grid.at({0, 5, 9}) == air);
+        CHECK(!playing.say("build tower") && !playing.say("set block gold at 0, 0, 0") && !playing.say("build gate at here"));
+    });
+
+    test("biomes have their own ground and plants", [] {
+        TestFolder game;
+        const std::string scene = "biome size = 20\n" + ground + "[biome forest]\n[biome desert]\nsurface = sand\nunder = sand\n[plant post]\nblock = wood\nevery = 4\nbiomes = desert\n";
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("scenes/a.txt", scene);
+        Playing playing(game.folder);
+        const int grass = counted(playing, "grass", -1), sand = counted(playing, "sand", -1);
+        CHECK(grass > 500 && sand > 500 && grass + sand == 6400);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const BlockId wood = *grid.kinds().find("wood"), desert = *grid.kinds().find("sand");
+        int posts = 0;
+        for (int x = -40; x < 40; ++x) {
+            for (int z = -40; z < 40; ++z) {
+                if (grid.at({x, 0, z}) != wood) continue;
+                ++posts;
+                CHECK(grid.at({x, -1, z}) == desert);
+            }
+        }
+        CHECK(posts > 30);
+        const auto refused = [&](const std::string& text, const std::string& words) {
+            game.write("scenes/a.txt", ground + text);
+            return failsWith([&] { checkGame(game.folder); }, words);
+        };
+        CHECK(refused("[plant oak]\n", "structures/oak.txt"));
+        CHECK(refused("[plant oak]\nblock = gold\n", "no block or tile named 'gold'"));
+        CHECK(refused("[plant oak]\nblock = wood\nbiomes = sea\n", "no [biome sea]"));
+        CHECK(refused("[biome x]\nsurface = moon\n", "named 'moon'"));
+    });
+
+    test("in 2D worlds they grow along the line", [] {
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("structures/bush.txt", "[blocks]\nw = wood\n[wall]\n1 = www\n")
+            .write("scenes/a.txt", "environment = 2D\n[tile grass]\ncolor = green\n[tile wood]\ncolor = brown\n[landscape]\nhills = 0\ncaves = no\n[plant bush]\nevery = 12\n[object hero]\ncontrols = player\n");
+        Playing playing(game.folder);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        int count = 0;
+        for (int x = -120; x < 120; ++x) count += grid.at({x, 0, 0}) == *grid.kinds().find("wood");
+        CHECK(count >= 48 && count <= 60);
+    });
+
+    return failures == 0 ? 0 : 1;
+}

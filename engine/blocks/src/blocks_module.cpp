@@ -65,7 +65,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 1}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
+        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 2}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -86,6 +86,7 @@ public:
     void stop() noexcept override {
         sceneRemoved_.reset();
         worlds_.clear();
+        layers_.clear();
         world_ = nullptr;
         physics_ = nullptr;
         rendering_ = nullptr;
@@ -103,8 +104,9 @@ public:
         LandscapeSettings settings = given;
         settings.flat = environment.space->limit(Vec3{0, 0, 1}).z == 0;
         const auto maker = shapes_.find(settings.shape);
-        const auto landscape = maker != shapes_.end() ? maker->second(settings) : makeLandscape(settings);
+        auto landscape = maker != shapes_.end() ? maker->second(settings) : makeLandscape(settings);
         if (!landscape) throw BlocksError("There is no landscape shape named '" + settings.shape + "'");
+        for (const auto& [own, add] : layers_) landscape = add(landscape, settings, *kinds);
 
         BlockWorld made;
         made.grid = std::make_shared<BlockGrid>(std::move(kinds), landscape, settings.flat, settings.daylightReach);
@@ -148,6 +150,7 @@ public:
         blocks.middle = middle;
     }
 
+    void addLayer(const std::string& name, LayerMaker maker) override { layers_[name] = std::move(maker); }
     void addShape(const std::string& name, ShapeMaker maker) override {
         if (name.empty() || !maker) throw BlocksError("A landscape shape needs a name and a way to make it");
         if (!shapes_.emplace(name, std::move(maker)).second) throw BlocksError("There is already a landscape shape named '" + name + "'");
@@ -233,6 +236,7 @@ private:
     MessageBus* messages_ = nullptr;
     std::map<std::string, ShapeMaker> shapes_;
     std::map<std::string, BlockWorld> worlds_;
+    std::map<std::string, LayerMaker> layers_;
     Subscription sceneRemoved_;
 };
 

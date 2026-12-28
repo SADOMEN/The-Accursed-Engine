@@ -2,13 +2,20 @@
 
 #include <memory>
 
+#include "accursed/ai/ai.hpp"
 #include "accursed/animation/animation.hpp"
 #include "accursed/audio/audio.hpp"
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/building/building.hpp"
 #include "accursed/captions/captions.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/controls/controls.hpp"
+#include "accursed/effects/effects.hpp"
+#include "accursed/effects/sprites.hpp"
+#include "accursed/gameplay/gameplay.hpp"
 #include "accursed/input/input.hpp"
+#include "accursed/interface/interface.hpp"
+#include "accursed/music/music.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
@@ -59,9 +66,17 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeCaptions(options.captions));
     kernel.add(makeWork());
     kernel.add(makeAssets());
+    kernel.add(makeAi());
     kernel.add(makeCommands());
     kernel.add(makeGameParts());
     kernel.add(makeSaves());
+    kernel.add(makeEffects());
+    kernel.add(makeSprites());
+    kernel.add(makeMusic());
+    kernel.add(makeInterface());
+    kernel.add(makeWorldBuilding());
+    kernel.add(makeGameplay());
+    if (options.mods) options.mods(kernel);
     // The game comes last, so that everything it can use has started before its files are read.
     kernel.add(makeProject(options.game, options.extras));
 }

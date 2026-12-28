@@ -3,8 +3,10 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "accursed/kernel/module.hpp"
 #include "accursed/world/scene.hpp"
@@ -43,6 +45,14 @@ struct Parted {
     ObjectId first = 0, second = 0;
 };
 
+// What a straight line runs into.
+struct RayHit {
+    ObjectId object = 0; // or 0 for the terrain
+    Vec3 position;
+    Vec3 facing;         // straight out of the side that was hit
+    double distance = 0;
+};
+
 // What an environment allows, as x, y and z.
 struct PhysicsRules {
     std::array<bool, 3> collides{true, true, true}; // directions that matter when checking for a hit
@@ -73,6 +83,12 @@ public:
 
     // Whether anything that never moves, such as a wall or the ground, reaches into the space from low to high.
     [[nodiscard]] virtual bool solidIn(const std::string& scene, const Vec3& low, const Vec3& high) const = 0;
+
+    // The first thing in a direction, up to so many meters away. Sensors and one object can be skipped.
+    // Something that the line starts inside of does not count.
+    [[nodiscard]] virtual std::optional<RayHit> firstHit(const std::string& scene, const Vec3& from, const Vec3& direction, double meters, ObjectId skip = 0) const = 0;
+    // Every object with a body that reaches into the space from low to high.
+    [[nodiscard]] virtual std::vector<ObjectId> bodiesIn(const std::string& scene, const Vec3& low, const Vec3& high) const = 0;
 
     virtual void setGravity(const std::string& scene, Vec3 gravity) = 0;
     // Moving bodies land on it and bump into it. Null takes it away.

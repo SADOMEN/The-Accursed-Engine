@@ -169,7 +169,7 @@ public:
     }
     void restore(const SaveData&) override { soon_ = false; } // it was just opened
 
-    void update(double seconds) override {
+    void tick(double seconds) override {
         if (project_ && !project_->paused()) sinceSave_ += seconds;
         if (!soon_ && (autosave_ <= 0 || sinceSave_ < autosave_)) return;
         soon_ = false;

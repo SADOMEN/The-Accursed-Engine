@@ -59,6 +59,22 @@ struct Box {
     bool hidden = false; // out of the camera's sight, and only there to cast a shadow
     std::uint64_t owner = 0; // the object it is part of
     std::vector<std::uint32_t> lights; // which of the frame's lights reach it, mostLightsOnBox at most
+    Color tint;           // mixed with everything, also with the skin
+    float shine = 0;      // how much it mirrors the lights, from 0 to 1
+    bool cutout = false;  // clear pixels of the skin are holes, and it blocks no light
+};
+
+// How the finished picture is changed. As it is here, nothing happens. Flat pictures, such as text, stay the same.
+struct ScreenLook {
+    double brightness = 1, contrast = 1;
+    double colorful = 1;  // 0 is only gray
+    double darkEdges = 0; // from 0 to 1
+    Color tint;
+    Color cover{0, 0, 0}; // laid over everything, from not at all with 0 to nothing else with 1
+    double covered = 0;
+    [[nodiscard]] bool plain() const {
+        return brightness == 1 && contrast == 1 && colorful == 1 && darkEdges == 0 && covered == 0 && tint.red == 1 && tint.green == 1 && tint.blue == 1;
+    }
 };
 
 // A light that fades away until nothing is left at its reach.
@@ -99,6 +115,7 @@ struct Frame {
     std::vector<FrameLight> lights; // on top of the daylight
     std::vector<Box> boxes;
     std::vector<FlatPicture> pictures;
+    ScreenLook screen;
 };
 
 // Talks to the graphics card. Swap this to support another graphics system.

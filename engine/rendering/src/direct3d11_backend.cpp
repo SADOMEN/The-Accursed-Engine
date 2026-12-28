@@ -32,8 +32,9 @@ cbuffer BoxData : register(b0) {
     row_major float4x4 turn;
     row_major float4x4 place; // measured from the camera's eye
     float4 color;
-    uint4 use;          // x is 1 when there is a skin, y is how many lights reach it, z is 1 when some of the skin glows, w is 1 to be always bright
+    uint4 use;          // x is 1 when there is a skin and 2 when it has holes, y is how many lights reach it, z is 1 when some of the skin glows, w is 1 to be always bright
     uint4 which[16];    // those lights, by number
+    float4 finish;      // mixed with everything. w is how shiny it is
 };
 struct Lamp {
     float3 place;
@@ -122,11 +123,16 @@ float lampReaches(uint which, Lamp lamp, float3 place, float3 normal) {
 }
 
 // How much light falls on a place, in each color.
-float3 lightAt(float3 place, float3 normal, float open) {
+float3 lightAt(float3 place, float3 normal, float open, inout float3 mirrored) {
     bool flat = towardsLight.w > 0;
     float direct = flat ? 1 : saturate(dot(normal, towardsLight.xyz));
     if (shading.y > 0 && direct > 0) direct *= daylightReaches(place, normal);
     float3 light = daylight.rgb * lerp(shading.x, 1, direct * open);
+    // Shiny things show a small bright spot where a light would be in a mirror.
+    bool shiny = finish.w > 0 && !flat;
+    float3 toEye = normalize(-place);
+    float sharp = lerp(8, 160, finish.w);
+    if (shiny) mirrored += daylight.rgb * direct * open * pow(saturate(dot(normal, normalize(towardsLight.xyz + toEye))), sharp);
     for (uint i = 0; i < use.y; ++i) {
         Lamp lamp = lamps[which[i / 4][i % 4]];
         float3 away = lamp.place - place;
@@ -139,6 +145,7 @@ float3 lightAt(float3 place, float3 normal, float open) {
         if (edge > -1.5) facing *= smoothstep(edge, lerp(edge, 1, 0.4), dot(-way, lamp.towards.xyz));
         if (which[i / 4][i % 4] < (uint)shading.z && left * facing > 0) facing *= lampReaches(which[i / 4][i % 4], lamp, place, normal);
         light += lamp.color.rgb * left * left * facing;
+        if (shiny && facing > 0) mirrored += lamp.color.rgb * left * left * pow(saturate(dot(normal, normalize(way + toEye))), sharp);
     }
     return light;
 }
@@ -148,12 +155,14 @@ float4 pixelMain(Corner corner) : SV_Target {
     // Flat pictures have no depth, so a side that faces away would cover the one in front of it.
     if (towardsLight.w > 0 && size > 0 && dot(corner.normal, forward.xyz) > -0.001 * size) discard;
     bool bright = size == 0 || use.w > 0 || corner.open > 1.5;
-    float3 light = bright ? 1 : lightAt(corner.place, corner.normal / size, corner.open);
+    float3 mirrored = 0;
+    float3 light = bright ? 1 : lightAt(corner.place, corner.normal / size, corner.open, mirrored);
     float4 painted = skin.Sample(reading, corner.inSkin);
+    if (use.x > 1 && painted.a < 0.5) discard;
     float amount = use.x > 0 && corner.inSkin.x >= 0 ? painted.a : 0;
     float glowing = glow.Sample(reading, corner.inSkin);
     if (use.z > 0 && corner.inSkin.x >= 0) light = max(light, glowing);
-    return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * light, 1);
+    return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * finish.rgb * light + mirrored * finish.w, 1);
 }
 )";
 
@@ -198,6 +207,21 @@ Corner vertexPicture(uint id : SV_VertexID) {
     return result;
 }
 float4 pixelPicture(Corner corner) : SV_Target { return picture.Sample(reading, corner.inPicture); }
+
+// Changes the finished picture.
+cbuffer ScreenData : register(b1) {
+    float4 look; // brightness, contrast, how colorful, and how dark the edges are
+    float4 tint;
+    float4 cover; // laid over it. w is how much
+};
+float4 pixelScreen(Corner corner) : SV_Target {
+    float3 color = picture.Load(int3(corner.position.xy, 0)).rgb * tint.rgb * look.x;
+    color = (color - 0.5) * look.y + 0.5;
+    color = lerp(dot(color, float3(0.3, 0.59, 0.11)), color, look.z);
+    float2 away = corner.inPicture * 2 - 1;
+    color *= 1 - look.w * smoothstep(0.3, 1.8, dot(away, away));
+    return float4(lerp(saturate(color), cover.rgb, cover.w), 1);
+}
 )";
 
 Matrix multiply(const Matrix& a, const Matrix& b) {
@@ -234,6 +258,10 @@ struct BoxData {
     float color[4];
     std::uint32_t use[4];
     std::uint32_t which[Frame::mostLightsOnBox];
+    float finish[4];
+};
+struct ScreenData {
+    float look[4], tint[4], cover[4];
 };
 struct FrameData {
     float towardsLight[4];
@@ -374,7 +402,8 @@ public:
             }
             const std::size_t lights = std::min(box.lights.size(), Frame::mostLightsOnBox);
             BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1},
-                         {box.skin ? 1u : 0u, static_cast<std::uint32_t>(lights), box.skin && !box.skin->glow.empty() ? 1u : 0u, box.bright ? 1u : 0u}, {}};
+                         {box.skin ? (box.cutout ? 2u : 1u) : 0u, static_cast<std::uint32_t>(lights), box.skin && !box.skin->glow.empty() ? 1u : 0u, box.bright ? 1u : 0u}, {},
+                         {box.tint.red, box.tint.green, box.tint.blue, box.shine}};
             std::copy_n(box.lights.begin(), lights, data.which);
             if (box.skin && box.skin.get() != skinNow) {
                 skinNow = box.skin.get();
@@ -395,6 +424,7 @@ public:
             context_->Draw(shape ? shape->corners : 36, 0);
         }
 
+        if (!frame.screen.plain()) changeScreen(frame);
         if (!frame.pictures.empty()) drawPictures(frame);
 
         Image image = capture ? read(frame.width, frame.height) : Image{};
@@ -430,6 +460,48 @@ private:
         check(device_->CreateBlendState(&mixing, &mixed_), "setting up pictures");
         const CD3D11_BUFFER_DESC data(4 * sizeof(float), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
         check(device_->CreateBuffer(&data, nullptr, &pictureData_), "making the picture buffer");
+    }
+
+    // Copies what is there so far, and draws it again the way the screen should look.
+    void changeScreen(const Frame& frame) {
+        preparePictures();
+        if (!screenPixels_) {
+            const auto pixels = compile("pixelScreen", "ps_5_0", pictureShader);
+            check(device_->CreatePixelShader(pixels->GetBufferPointer(), pixels->GetBufferSize(), nullptr, &screenPixels_), "loading the screen shader");
+            const CD3D11_BUFFER_DESC data(sizeof(ScreenData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+            check(device_->CreateBuffer(&data, nullptr, &screenData_), "making the screen buffer");
+        }
+        ComPtr<ID3D11Texture2D> picture;
+        check(swapChain_->GetBuffer(0, IID_PPV_ARGS(&picture)), "copying the screen");
+        if (!screenCopy_) {
+            const CD3D11_TEXTURE2D_DESC description(DXGI_FORMAT_R8G8B8A8_UNORM, static_cast<UINT>(frame.width), static_cast<UINT>(frame.height), 1, 1);
+            check(device_->CreateTexture2D(&description, nullptr, &screenCopy_), "copying the screen");
+            check(device_->CreateShaderResourceView(screenCopy_.Get(), nullptr, &screenSees_), "copying the screen");
+        }
+        context_->CopyResource(screenCopy_.Get(), picture.Get());
+
+        const auto narrow = [](double number) { return static_cast<float>(number); };
+        const ScreenLook& look = frame.screen;
+        const ScreenData data{{narrow(look.brightness), narrow(look.contrast), narrow(look.colorful), narrow(look.darkEdges)},
+                              {look.tint.red, look.tint.green, look.tint.blue, 1}, {look.cover.red, look.cover.green, look.cover.blue, narrow(look.covered)}};
+        const std::array<float, 4> area{-1, 1, 1, -1};
+        const auto send = [&](ID3D11Buffer* buffer, const void* from, std::size_t size) {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            check(context_->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "changing the screen");
+            std::memcpy(mapped.pData, from, size);
+            context_->Unmap(buffer, 0);
+        };
+        send(screenData_.Get(), &data, sizeof(data));
+        send(pictureData_.Get(), area.data(), sizeof(area));
+        context_->OMSetDepthStencilState(laterWins_.Get(), 0);
+        context_->IASetInputLayout(nullptr);
+        context_->VSSetShader(pictureVertices_.Get(), nullptr, 0);
+        context_->PSSetShader(screenPixels_.Get(), nullptr, 0);
+        context_->VSSetConstantBuffers(0, 1, pictureData_.GetAddressOf());
+        context_->PSSetConstantBuffers(1, 1, screenData_.GetAddressOf());
+        context_->PSSetShaderResources(0, 1, screenSees_.GetAddressOf());
+        context_->PSSetSamplers(0, 1, sharp_.GetAddressOf());
+        context_->Draw(6, 0);
     }
 
     void drawPictures(const Frame& frame) {
@@ -512,7 +584,7 @@ private:
         std::vector<Caster> casters;
         for (const auto& box : frame.boxes) {
             const auto& m = box.place;
-            if (box.onTop || box.bright) continue;
+            if (box.onTop || box.bright || box.cutout) continue;
             float size = 0;
             for (std::size_t i = 0; i < 12; ++i) size += i % 4 == 3 ? 0 : m[i] * m[i];
             casters.push_back({&box, {m[3], m[7], m[11]}, std::sqrt(size) / 2});
@@ -670,6 +742,8 @@ private:
         context_->OMSetRenderTargets(0, nullptr, nullptr);
         target_.Reset();
         depth_.Reset();
+        screenCopy_.Reset();
+        screenSees_.Reset();
         check(swapChain_->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0),
               "resizing");
         ComPtr<ID3D11Texture2D> picture, depth;
@@ -712,6 +786,10 @@ private:
     ComPtr<ID3D11VertexShader> pictureVertices_;
     ComPtr<ID3D11PixelShader> picturePixels_;
     ComPtr<ID3D11Buffer> pictureData_;
+    ComPtr<ID3D11PixelShader> screenPixels_;
+    ComPtr<ID3D11Buffer> screenData_;
+    ComPtr<ID3D11Texture2D> screenCopy_;
+    ComPtr<ID3D11ShaderResourceView> screenSees_;
     ComPtr<ID3D11BlendState> mixed_;
     ComPtr<ID3D11Buffer> shadowData_;
     ComPtr<ID3D11DepthStencilView> daylightDepth_;

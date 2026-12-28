@@ -33,7 +33,7 @@ public:
         outputs_.add("silent", [] { return std::make_unique<Silent>(); });
     }
 
-    ModuleInfo info() const override { return {"accursed-audio", {0, 1}, {{"audio", {1, 0}}}, {{"world", {1, 0}}}}; }
+    ModuleInfo info() const override { return {"accursed-audio", {0, 1}, {{"audio", {1, 1}}}, {{"world", {1, 0}}}}; }
 
     void start(Kernel& kernel) override {
         world_ = &kernel.get<World>();
@@ -50,13 +50,13 @@ public:
             const Sound& sound = sounds_.at(one.sound);
             const Scene* scene = world_->findScene(one.scene);
             const bool gone = one.object != 0 && !(scene && scene->has(one.object));
-            if (!scene || (one.loops ? gone : one.age >= sound.length())) {
+            if ((!scene && !one.scene.empty()) || (one.loops ? gone : one.age >= sound.length())) {
                 silence(id, one);
                 entry = playing_.erase(entry);
                 continue;
             }
             if (one.object != 0 && !gone) one.position = scene->placement(one.object).position;
-            if (one.scene == listener_.scene) {
+            if (one.scene == listener_.scene || one.scene.empty()) {
                 heard_.push_back(hear(id, one, sound));
                 sendOut(id, one, sound, heard_.back());
             } else {
@@ -82,6 +82,7 @@ public:
         for (const auto& sound : sounds) {
             checkVolume(sound.volume);
             if (sound.name.empty()) throw AudioError("A sound needs a name");
+            checkLoudness(sound.loudness);
             if (!(sound.length() > 0)) throw AudioError("The sound '" + sound.name + "' has to last longer than 0 seconds");
             if (!all.emplace(sound.name, sound).second) throw AudioError("There are two sounds named '" + sound.name + "'");
         }
@@ -104,6 +105,11 @@ public:
         if (!world_->findScene(scene)) throw AudioError("There is no scene named '" + scene + "' to play a sound in");
         return begin({sound, scene, 0, position, loops});
     }
+    PlayId playEverywhere(const std::string& sound, bool loops) override { return begin({sound, "", 0, {}, loops}); }
+    void setPlayLoudness(PlayId id, double loudness) override {
+        checkLoudness(loudness);
+        if (const auto found = playing_.find(id); found != playing_.end()) found->second.loudness = loudness;
+    }
     void stop(PlayId id) override {
         const auto found = playing_.find(id);
         if (found == playing_.end()) return;
@@ -114,8 +120,16 @@ public:
     void setListener(const Listener& listener) override { listener_ = listener; }
     const std::vector<HeardSound>& heard() const override { return heard_; }
     void setLoudness(double loudness) override {
-        if (!(loudness >= 0 && loudness <= 1)) throw AudioError("Loudness has to be from 0 to 1");
+        checkLoudness(loudness);
         loudness_ = loudness;
+    }
+    void setGroupLoudness(const std::string& group, double loudness) override {
+        checkLoudness(loudness);
+        groups_[group] = loudness;
+    }
+    double groupLoudness(const std::string& group) const override {
+        const auto found = groups_.find(group);
+        return found == groups_.end() ? 1 : found->second;
     }
     PartShelf<AudioOutput>& outputs() override { return outputs_; }
 
@@ -127,8 +141,12 @@ private:
         bool loops = false;
         double age = 0;    // seconds
         bool sent = false; // whether the output is playing it
+        double loudness = 1;
     };
 
+    static void checkLoudness(double loudness) {
+        if (!(loudness >= 0 && loudness <= 1)) throw AudioError("Loudness has to be from 0 to 1");
+    }
     static void checkVolume(double meters) {
         if (!(meters >= 0 && meters <= Sound::mostVolume)) throw AudioError("A sound's volume has to be from 0 to 200 meters");
     }
@@ -146,10 +164,11 @@ private:
     }
 
     [[nodiscard]] HeardSound hear(PlayId id, const Playing& one, const Sound& sound) const {
+        if (one.scene.empty() || sound.everywhere) return {id, one.sound, one.object, listener_.position, 0, one.loudness, 0};
         const Vec3 way = geometry::minus(one.position, listener_.position);
         const double distance = std::sqrt(geometry::dot(way, way));
         const double side = geometry::dot(way, listener_.right) / std::max(distance, closeBy);
-        return {id, one.sound, one.object, one.position, distance, loudnessAt(distance, sound.volume), std::clamp(side, -1.0, 1.0)};
+        return {id, one.sound, one.object, one.position, distance, loudnessAt(distance, sound.volume) * one.loudness, std::clamp(side, -1.0, 1.0)};
     }
 
     // Only what can be heard is sent to the output. The rest goes on in silence, so it is at the right moment later.
@@ -167,7 +186,7 @@ private:
         }
         if (!one.sent) output_->play(id, sound.clip, one.loops, std::fmod(one.age, sound.length()));
         one.sent = true;
-        output_->place(id, heard.loudness * loudness_, heard.side);
+        output_->place(id, heard.loudness * sound.loudness * groupLoudness(sound.group) * loudness_, heard.side);
     }
 
     void silence(PlayId id, Playing& one) {
@@ -196,6 +215,7 @@ private:
     Listener listener_;
     std::vector<HeardSound> heard_;
     double loudness_ = 1;
+    std::map<std::string, double> groups_;
     Subscription sceneRemoved_;
 };
 

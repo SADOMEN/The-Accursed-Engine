@@ -21,6 +21,9 @@ struct Sound {
     double volume = 16;   // how many meters away it can be heard
     double seconds = 1.5; // how long it lasts while it has no clip
     std::shared_ptr<const SoundClip> clip;
+    std::string group = "sounds"; // for turning some of them up or down together, such as music
+    double loudness = 1;          // from 0 to 1, for a file that is too loud
+    bool everywhere = false;      // just as loud however far away it is
 
     [[nodiscard]] double length() const { return clip ? clip->seconds() : seconds; }
     [[nodiscard]] const std::string& text() const { return caption.empty() ? name : caption; }
@@ -61,6 +64,10 @@ public:
     // Plays a sound that follows an object. One that loops goes on until it is stopped or the object is gone.
     virtual PlayId play(const std::string& sound, const std::string& scene, ObjectId object, bool loops = false) = 0;
     virtual PlayId playAt(const std::string& sound, const std::string& scene, Vec3 position, bool loops = false) = 0;
+    // Comes from nowhere, and goes on in every scene, such as music.
+    virtual PlayId playEverywhere(const std::string& sound, bool loops = false) = 0;
+    // For one that is playing, from 0 to 1, such as to let it fade away. Nothing happens when it is over.
+    virtual void setPlayLoudness(PlayId id, double loudness) = 0;
     virtual void stop(PlayId id) = 0;
 
     virtual void setListener(const Listener& listener) = 0;
@@ -68,6 +75,9 @@ public:
 
     // How loud everything is, from 0 to 1. This does not change how far away sounds can be heard.
     virtual void setLoudness(double loudness) = 0;
+    // The same for one group. Each starts at 1.
+    virtual void setGroupLoudness(const std::string& group, double loudness) = 0;
+    [[nodiscard]] virtual double groupLoudness(const std::string& group) const = 0;
 
     // Mods add their own ways to make sound here. "speakers" and "silent" are there already.
     [[nodiscard]] virtual PartShelf<AudioOutput>& outputs() = 0;

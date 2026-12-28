@@ -49,6 +49,10 @@ struct ObjectData {
     double watches = 8;          // NPCs turn to a player this many meters away, or 0 for never
     double wanders = 0;          // NPCs walk around, up to this many meters from where they start, or 0 for never
     double chases = 0;           // NPCs come after a player this many meters away, or 0 for never
+    std::string mind;            // decides what an NPC does, or empty for the usual one. See ai.hpp
+    std::string group;           // NPCs of one group help each other
+    bool needsToSee = false;     // whether walls hide players from it
+    CommandLine chasesWhen;      // a condition, such as trust < 0, or empty for always
     std::string animation;       // to play while standing still, or empty for the usual one
     // Names of sounds, or empty for none.
     std::string sound;           // plays all the time, or again every so many seconds

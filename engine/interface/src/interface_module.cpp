@@ -1,0 +1,676 @@
+#include "accursed/interface/interface.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <deque>
+#include <initializer_list>
+#include <map>
+#include <optional>
+#include <sstream>
+#include <utility>
+
+#include "accursed/commands/commands.hpp"
+#include "accursed/controls/controls.hpp"
+#include "accursed/input/input.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/project/project.hpp"
+
+namespace accursed {
+
+namespace {
+
+// ---- Numbers worth changing ----
+constexpr double textPart = 1.0 / 32;    // height of the letters, as a part of the window's
+constexpr double widestMenu = 0.6;       // of the window
+constexpr double tallestMenu = 0.85;
+constexpr double shortestSaid = 2.5;     // seconds a line of text stays
+constexpr double readingSpeed = 16;      // letters per second, for longer lines
+const std::string hudName = "a hud ", menuName = "b menu", saidName = "b said"; // before the settings menu in the alphabet, so that one covers them
+
+constexpr std::array<const char*, 9> places{"top left", "top", "top right", "left", "middle", "right", "bottom left", "bottom", "bottom right"};
+
+// A [text], [bar], [image] or [button] on the screen, or a [button] of a menu.
+struct Item {
+    std::string kind, name, scene; // scene is empty for every scene
+    int line = 0;
+    std::string file;
+    std::string text, shownWhen, commands, menu, picture;
+    std::string value, most;       // of a bar
+    std::size_t place = 0;         // which of the places
+    double size = 1, width = 8;    // compared with the usual letters
+    std::optional<Color> color;
+};
+
+struct NamedMenu {
+    std::string name, scene, title, text, key;
+    bool pauses = true, canClose = true, startsOpen = false;
+};
+
+struct Area {
+    int left = 0, top = 0, width = 0, height = 0;
+    [[nodiscard]] bool has(double x, double y) const { return x >= left && y >= top && x < left + width && y < top + height; }
+};
+
+class InterfaceModule final : public Module, public Interface, public GamePart {
+public:
+    InterfaceModule() { painters_.add("windows", makeWindowsPainter); }
+
+    ModuleInfo info() const override {
+        return {"accursed-interface", {0, 1}, {{"interface", {1, 0}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+    }
+
+    void start(Kernel& kernel) override {
+        platform_ = &kernel.get<Platform>();
+        rendering_ = &kernel.get<Rendering>();
+        input_ = &kernel.get<Input>();
+        assets_ = &kernel.get<Assets>();
+        commands_ = &kernel.get<Commands>();
+        controls_ = kernel.find<ControlsMenu>();
+        parts_ = &kernel.get<GameParts>();
+        parts_->add(*this);
+        presses_ = kernel.messages().subscribe<InputPress>([this](const InputPress& press) {
+            if (press.down) this->press(press.key);
+        });
+        addCommands();
+        kernel.provide<Interface>(*this);
+    }
+
+    void stop() noexcept override {
+        parts_->remove(*this);
+        presses_.reset();
+        leave();
+        painter_.reset();
+        items_.clear();
+        menus_.clear();
+        words_.clear();
+        language_.clear();
+    }
+
+    // ---- The contract ----
+
+    void open(MenuData menu) override {
+        open_.push_back({std::move(menu), "", 0, 0});
+        opened();
+    }
+    void openNamed(const std::string& name) override {
+        const NamedMenu* menu = findMenu(name);
+        if (!menu) throw CommandError("There is no menu named '" + name + "' here");
+        if (!open_.empty() && open_.back().name == name) return;
+        MenuData data{menu->title, menu->text, {}, menu->pauses, menu->canClose};
+        open_.push_back({std::move(data), name, 0, 0});
+        opened();
+    }
+    void close() override {
+        if (open_.empty()) return;
+        open_.pop_back();
+        closed();
+    }
+    void closeAll() override {
+        if (open_.empty()) return;
+        open_.clear();
+        closed();
+    }
+    const MenuData* menu() const override {
+        if (open_.empty()) return nullptr;
+        shownMenu_ = open_.back().data;
+        shownMenu_.choices.clear();
+        for (const auto& choice : choices(open_.back())) shownMenu_.choices.push_back({choice.text, choice.run, false});
+        return &shownMenu_;
+    }
+    void move(int by) override {
+        if (open_.empty()) return;
+        const auto count = static_cast<int>(choices(open_.back()).size());
+        if (count > 0) open_.back().chosen = static_cast<std::size_t>(((static_cast<int>(open_.back().chosen) + by) % count + count) % count);
+    }
+    void choose() override {
+        if (open_.empty()) return;
+        const auto all = choices(open_.back());
+        if (open_.back().chosen < all.size()) all[open_.back().chosen].run();
+        else if (all.empty() && open_.back().data.canClose) close();
+    }
+    std::size_t chosen() const override { return open_.empty() ? 0 : open_.back().chosen; }
+
+    void say(const std::string& text) override {
+        if (!text.empty()) saying_.push_back({text, std::max(shortestSaid, static_cast<double>(text.size()) / readingSpeed)});
+    }
+    const std::string& said() const override {
+        static const std::string none;
+        return saying_.empty() ? none : saying_.front().first;
+    }
+    std::string textOfItem(const std::string& name) const override {
+        for (const auto* item : shownItems()) {
+            if (item->name == name) return written(item->text);
+        }
+        return {};
+    }
+
+    std::string translate(const std::string& text) const override {
+        const auto found = words_.find(text);
+        return found == words_.end() ? text : found->second;
+    }
+    void setLanguage(const std::string& language) override {
+        words_ = language.empty() ? std::map<std::string, std::string>{} : wordsOf(language);
+        language_ = language;
+    }
+    const std::string& language() const override { return language_; }
+    PartShelf<Painter>& painters() override { return painters_; }
+
+    // ---- As a part of the game ----
+
+    std::vector<std::string> sections() const override { return {"text", "bar", "image", "button", "menu", "theme", "language"}; }
+
+    void load(const GameData& game) override {
+        std::vector<Item> items;
+        std::vector<NamedMenu> menus;
+        std::map<std::string, GameTheme> themes;
+        std::string language, painter = "windows";
+        for (const bool whole : {true, false}) {
+            for (const auto& [scene, section] : game.others) {
+                if (section.kind == "theme" && scene.empty() == whole) themes[scene] = readTheme(section, themes[""], whole ? &painter : nullptr);
+            }
+        }
+        for (const auto& [scene, section] : game.others) {
+            if (section.kind == "menu") menus.push_back(readMenu(section, scene));
+            else if (section.kind == "language") {
+                Fields fields(section);
+                language = fields.text("use", "");
+                fields.finish();
+                if (language == "none") language.clear();
+                if (!language.empty()) (void)wordsOf(language);
+            } else if (section.kind == "text" || section.kind == "bar" || section.kind == "image" || section.kind == "button") items.push_back(readItem(section, scene));
+        }
+        for (const auto& item : items) {
+            if (item.menu.empty()) continue;
+            if (std::none_of(menus.begin(), menus.end(), [&](const NamedMenu& menu) { return menu.name == item.menu && (menu.scene.empty() || menu.scene == item.scene); })) throw ProjectError(item.file, item.line, "There is no [menu " + item.menu + "] here");
+        }
+        items_ = std::move(items);
+        menus_ = std::move(menus);
+        themes_ = std::move(themes);
+        if (language != gameLanguage_) {
+            gameLanguage_ = language;
+            setLanguage(language);
+        } else if (!language_.empty()) setLanguage(assets_->find("languages/" + language_ + ".txt") ? language_ : gameLanguage_);
+        if (painter != painterName_) painter_.reset();
+        painterName_ = painter;
+    }
+
+    void check(const GameData&) override {
+        for (const auto& item : items_) {
+            try {
+                if (!item.commands.empty()) commands_->check(item.commands);
+                if (!item.shownWhen.empty()) commands_->check("if " + item.shownWhen + ": close");
+            } catch (const std::exception& error) {
+                throw ProjectError(item.file, item.line, error.what());
+            }
+        }
+    }
+
+    void enter(Project& project, const RunningScene& scene) override {
+        project_ = &project;
+        scene_ = scene.name;
+        const auto own = themes_.find(scene_);
+        theme_ = own != themes_.end() ? own->second : themes_[""];
+        for (const auto& menu : menus_) {
+            if (menu.startsOpen && (menu.scene.empty() || menu.scene == scene_)) openNamed(menu.name);
+        }
+    }
+    void leave() override {
+        closeAll();
+        saying_.clear();
+        for (const auto& [name, drawn] : drawn_) rendering_->setPicture(name, nullptr, 0, 0);
+        drawn_.clear();
+        buttons_.clear();
+        rows_.clear();
+        project_ = nullptr;
+        scene_.clear();
+    }
+    void save(SaveData& to) const override { to["interface"]["language"] = language_; }
+    void restore(const SaveData& from) override {
+        const auto found = from.find("interface");
+        if (found == from.end() || !found->second.contains("language")) return;
+        const std::string& wanted = found->second.at("language");
+        if (wanted.empty() || assets_->find("languages/" + wanted + ".txt")) setLanguage(wanted);
+    }
+
+    void tick(double seconds) override {
+        if (!project_) return;
+        if (!saying_.empty() && (open_.empty() || !open_.back().data.pauses)) {
+            saying_.front().second -= seconds;
+            if (saying_.front().second <= 0) saying_.pop_front();
+        }
+        const bool settings = controls_ && controls_->isOpen();
+        // Closing the settings gives the keys back to the game, but this menu may still be open.
+        if (!open_.empty() && !settings) input_->onlyPresses(true);
+        settingsOpen_ = settings;
+        point();
+        draw();
+    }
+
+private:
+    struct Open {
+        MenuData data;
+        std::string name; // of a [menu], or empty
+        std::size_t chosen = 0, first = 0;
+    };
+    struct Choice {
+        std::string text;
+        std::function<void()> run;
+    };
+
+    [[nodiscard]] Doer doer() const { return {scene_, project_ ? project_->player() : 0, 0}; }
+    [[nodiscard]] std::string written(const std::string& text) const { return commands_->fill(translate(text), doer()); }
+
+    void addCommands() {
+        const auto needsMenu = [this](const std::string& name) {
+            if (std::none_of(menus_.begin(), menus_.end(), [&](const NamedMenu& menu) { return menu.name == name; })) throw CommandError("There is no [menu " + name + "]");
+        };
+        commands_->add({"open", "open <menu>: opens a [menu]", [this](const std::string& rest, const Doer&) { openNamed(rest); }, needsMenu});
+        commands_->add({"close", "close: closes the menu that is open", [this](const std::string&, const Doer&) { close(); }, {}});
+        commands_->add({"say", "say <text>: shows a line of text for a moment. It can have values, such as {scene}", [this](const std::string& rest, const Doer& who) { say(commands_->fill(translate(rest), who)); }, [](const std::string& rest) {
+            if (rest.empty()) throw CommandError("'say' needs a text");
+        }});
+        commands_->add({"settings", "settings: opens the menu with the keys and the default keyboard", [this](const std::string&, const Doer&) {
+            if (controls_) controls_->open(true);
+        }, {}});
+        commands_->add({"language", "language <name>: uses languages/<name>.txt, or the game's own words with 'none'", [this](const std::string& rest, const Doer&) { setLanguage(rest == "none" ? "" : rest); }, [this](const std::string& rest) {
+            if (rest != "none") (void)wordsOf(rest);
+        }});
+        commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
+            if (name == "language") return language_.empty() ? "none" : language_;
+            if (name == "menu") return open_.empty() ? "none" : open_.back().name;
+            return std::nullopt;
+        });
+    }
+
+    // Each line is the game's own words, = and the other language's.
+    std::map<std::string, std::string> wordsOf(const std::string& language) const {
+        const std::string file = "languages/" + language + ".txt";
+        const auto path = assets_->find(file);
+        if (!path) throw ProjectError("There is no language named '" + language + "'. Expected " + file);
+        std::map<std::string, std::string> words;
+        const std::string text = readTextFile(*path, file);
+        std::istringstream lines(text.starts_with("\xEF\xBB\xBF") ? text.substr(3) : text);
+        std::string raw;
+        for (int number = 1; std::getline(lines, raw); ++number) {
+            const std::string line = trimmed(raw);
+            if (line.empty() || line.front() == '#') continue;
+            const auto equals = line.find(" = ");
+            if (equals == std::string::npos) throw ProjectError(file, number, "Expected 'words = other words'");
+            words[trimmed(line.substr(0, equals))] = trimmed(line.substr(equals + 3));
+        }
+        return words;
+    }
+
+    // ---- Menus ----
+
+    [[nodiscard]] const NamedMenu* findMenu(const std::string& name) const {
+        const NamedMenu* best = nullptr;
+        for (const auto& menu : menus_) {
+            if (menu.name == name && (menu.scene == scene_ || (menu.scene.empty() && !best))) best = &menu;
+        }
+        return best;
+    }
+
+    [[nodiscard]] bool isShown(const Item& item) const {
+        if (!item.scene.empty() && item.scene != scene_) return false;
+        try {
+            return item.shownWhen.empty() || commands_->isSo(item.shownWhen, doer());
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    [[nodiscard]] std::vector<const Item*> shownItems() const {
+        std::vector<const Item*> all;
+        for (const auto& item : items_) {
+            if (item.menu.empty() && isShown(item)) all.push_back(&item);
+        }
+        return all;
+    }
+
+    [[nodiscard]] std::vector<Choice> choices(const Open& menu) const {
+        auto* self = const_cast<InterfaceModule*>(this);
+        std::vector<Choice> all;
+        for (const auto& choice : menu.data.choices) {
+            all.push_back({written(choice.text), [self, choice] {
+                if (choice.closes) self->close();
+                if (choice.chosen) choice.chosen();
+            }});
+        }
+        if (menu.name.empty()) return all;
+        for (const auto& item : items_) {
+            if (item.kind == "button" && item.menu == menu.name && isShown(item)) all.push_back({written(item.text), [self, line = item.commands] { (void)self->commands_->run(line, self->doer()); }});
+        }
+        return all;
+    }
+
+    void opened() {
+        input_->onlyPresses(true);
+        if (project_ && open_.back().data.pauses) project_->pause(true);
+        const auto pointer = input_->pointer();
+        if (pointer) pointed_ = {pointer->x, pointer->y}; // only a mouse that moves chooses
+    }
+    void closed() {
+        rows_.clear();
+        const bool pauses = std::any_of(open_.begin(), open_.end(), [](const Open& one) { return one.data.pauses; });
+        if (project_ && !pauses) project_->pause(false);
+        if (open_.empty() && !(controls_ && controls_->isOpen())) input_->onlyPresses(false);
+    }
+
+    void press(const std::string& key) {
+        if (!project_ || settingsOpen_ || (controls_ && controls_->isOpen())) return;
+        const auto is = [&](std::initializer_list<const char*> keys) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
+        const auto pointer = input_->pointer();
+        if (open_.empty()) {
+            for (const auto& menu : menus_) {
+                if (!menu.key.empty() && menu.key == key && (menu.scene.empty() || menu.scene == scene_)) {
+                    openNamed(menu.name);
+                    return;
+                }
+            }
+            if (key != "mouse left" || !pointer) return;
+            for (const auto& [area, line] : buttons_) {
+                if (!area.has(pointer->x, pointer->y)) continue;
+                (void)commands_->run(std::string(line), doer());
+                return;
+            }
+            return;
+        }
+        const NamedMenu* named = open_.back().name.empty() ? nullptr : findMenu(open_.back().name);
+        if (is({"up", "w", "pad up", "pad left stick up", "wheel up"})) move(-1);
+        else if (is({"down", "s", "pad down", "pad left stick down", "wheel down"})) move(1);
+        else if (is({"enter", "space", "e", "pad a"})) choose();
+        else if (is({"escape", "pad b"}) || (named && !named->key.empty() && named->key == key)) {
+            if (open_.back().data.canClose) close();
+        } else if (key == "mouse left" && pointer) {
+            for (const auto& [area, index] : rows_) {
+                if (!area.has(pointer->x, pointer->y)) continue;
+                open_.back().chosen = index;
+                choose();
+                return;
+            }
+        }
+    }
+
+    // The mouse chooses what it moves over.
+    void point() {
+        const auto pointer = input_->pointer();
+        if (!pointer || open_.empty() || pointed_ == std::pair{pointer->x, pointer->y}) return;
+        pointed_ = {pointer->x, pointer->y};
+        for (const auto& [area, index] : rows_) {
+            if (area.has(pointer->x, pointer->y)) open_.back().chosen = index;
+        }
+    }
+
+    // ---- Drawing ----
+
+    Painter& painter() {
+        if (!painter_) painter_ = painters_.make(painterName_);
+        return *painter_;
+    }
+
+    // Only paints when something looks different from last time.
+    void show(const std::string& name, int left, int top, int width, int height, const std::vector<Paint>& paints) {
+        std::string looks = std::to_string(width) + "," + std::to_string(height);
+        for (const auto& one : paints) {
+            looks += "|" + std::to_string(static_cast<int>(one.kind)) + "," + std::to_string(one.left) + "," + std::to_string(one.top) + "," + std::to_string(one.width) + "," + std::to_string(one.height) + "," +
+                     std::to_string(one.size) + "," + textOf(one.color.red) + "," + textOf(one.color.green) + "," + textOf(one.color.blue) + "," + textOf(one.solid) + "," + std::to_string(reinterpret_cast<std::uintptr_t>(one.image.get())) + "," + one.text;
+        }
+        Drawn& drawn = drawn_[name];
+        drawn.now = true;
+        if (looks != drawn.looks) {
+            drawn.picture = std::make_shared<const Image>(painter().paint(width, height, paints, theme_.font));
+            drawn.looks = std::move(looks);
+        } else if (drawn.left == left && drawn.top == top) return;
+        drawn.left = left;
+        drawn.top = top;
+        rendering_->setPicture(name, drawn.picture, left, top);
+    }
+
+    void draw() {
+        const WindowSize window = platform_->windowSize();
+        if (window.width <= 0 || window.height <= 0) return;
+        for (auto& [name, drawn] : drawn_) drawn.now = false;
+        letters_ = std::max(static_cast<int>(window.height * textPart * theme_.textSize), 11);
+        drawItems(window);
+        if (!saying_.empty()) drawSaid(window);
+        if (!open_.empty()) drawMenu(window);
+        std::erase_if(drawn_, [&](const auto& entry) {
+            if (!entry.second.now) rendering_->setPicture(entry.first, nullptr, 0, 0);
+            return !entry.second.now;
+        });
+    }
+
+    [[nodiscard]] double numberOf(const std::string& text) const {
+        if (const auto number = numberIn(text)) return *number;
+        return numberIn(commands_->read(text, doer()).value_or("0")).value_or(0);
+    }
+
+    // Items in the same place stand below each other, in the order of the files.
+    void drawItems(const WindowSize& window) {
+        struct Ready {
+            const Item* item;
+            int width, height;
+            std::vector<Paint> paints;
+        };
+        std::array<std::vector<Ready>, places.size()> ready;
+        for (const Item* item : shownItems()) {
+            const int size = std::max(static_cast<int>(letters_ * item->size), 8), pad = size / 3;
+            const Color color = item->color.value_or(item->kind == "bar" ? theme_.chosen : item->kind == "image" ? Color{} : theme_.text);
+            Ready made{item, 0, 0, {}};
+            if (item->kind == "text" || item->kind == "button") {
+                const std::string text = written(item->text);
+                const auto [wide, high] = painter().measure(text, theme_.font, size, static_cast<int>(window.width * 0.5));
+                made.width = wide + 2 * pad;
+                made.height = high + pad;
+                made.paints.push_back({Paint::Kind::box, 0, 0, made.width, made.height, item->kind == "button" ? theme_.button : theme_.back, item->kind == "button" ? theme_.solid : theme_.solid * 0.6});
+                made.paints.push_back({Paint::Kind::text, pad, pad / 2, wide, high, color, 1, nullptr, text, size, false, true});
+            } else if (item->kind == "bar") {
+                const double most = numberOf(item->most), part = most > 0 ? std::clamp(numberOf(item->value) / most, 0.0, 1.0) : 0;
+                made.width = static_cast<int>(size * item->width);
+                made.height = size;
+                const int edge = std::max(size / 8, 1), inside = made.width - 2 * edge;
+                made.paints.push_back({Paint::Kind::box, 0, 0, made.width, made.height, theme_.back, theme_.solid});
+                made.paints.push_back({Paint::Kind::box, edge, edge, static_cast<int>(std::lround(inside * part)), made.height - 2 * edge, color});
+                if (!item->text.empty()) made.paints.push_back({Paint::Kind::text, edge, 0, inside, made.height, theme_.text, 1, nullptr, written(item->text), std::max(size * 3 / 5, 8), true});
+            } else {
+                try {
+                    const auto image = assets_->picture(item->picture);
+                    made.height = size * 2;
+                    made.width = std::max(made.height * image->width / std::max(image->height, 1), 1);
+                    made.paints.push_back({Paint::Kind::picture, 0, 0, made.width, made.height, color, 1, image});
+                } catch (const std::exception&) {
+                    continue; // it was there when the game was read
+                }
+            }
+            ready[item->place].push_back(std::move(made));
+        }
+        buttons_.clear();
+        const int edge = letters_ / 2, between = letters_ / 4;
+        for (std::size_t place = 0; place < places.size(); ++place) {
+            int whole = -between;
+            for (const auto& one : ready[place]) whole += one.height + between;
+            const std::size_t row = place / 3, column = place % 3;
+            int top = row == 0 ? edge : row == 1 ? (window.height - whole) / 2 : window.height - edge - whole;
+            for (const auto& one : ready[place]) {
+                const int left = column == 0 ? edge : column == 1 ? (window.width - one.width) / 2 : window.width - edge - one.width;
+                show(hudName + one.item->scene + " " + one.item->kind + " " + one.item->name, left, top, one.width, one.height, one.paints);
+                if (!one.item->commands.empty()) buttons_.push_back({{left, top, one.width, one.height}, one.item->commands});
+                top += one.height + between;
+            }
+        }
+    }
+
+    void drawSaid(const WindowSize& window) {
+        const int pad = letters_ / 2;
+        const auto [wide, high] = painter().measure(said(), theme_.font, letters_, static_cast<int>(window.width * widestMenu));
+        const int width = wide + 2 * pad, height = high + 2 * pad;
+        show(saidName, (window.width - width) / 2, window.height * 4 / 5 - height / 2, width, height,
+             {{Paint::Kind::box, 0, 0, width, height, theme_.back, theme_.solid}, {Paint::Kind::text, pad, pad, wide, high, theme_.text, 1, nullptr, said(), letters_, true, true}});
+    }
+
+    void drawMenu(const WindowSize& window) {
+        Open& menu = open_.back();
+        const auto all = choices(menu);
+        menu.chosen = std::min(menu.chosen, all.empty() ? 0 : all.size() - 1);
+        const int pad = letters_, row = letters_ * 2, most = static_cast<int>(window.width * widestMenu), large = letters_ * 3 / 2;
+        const std::string title = written(menu.data.title), text = written(menu.data.text);
+        int inside = letters_ * 12, top = pad;
+        std::pair<int, int> titleSize{0, 0}, textSize{0, 0};
+        if (!title.empty()) titleSize = painter().measure(title, theme_.font, large, most);
+        if (!text.empty()) textSize = painter().measure(text, theme_.font, letters_, most);
+        inside = std::max({inside, titleSize.first, textSize.first});
+        for (const auto& choice : all) inside = std::max(inside, std::min(painter().measure(choice.text, theme_.font, letters_).first + pad, most));
+        const int width = inside + 2 * pad;
+
+        std::vector<Paint> paints(1);
+        if (!title.empty()) {
+            paints.push_back({Paint::Kind::text, pad, top, inside, titleSize.second, theme_.title, 1, nullptr, title, large, !menu.data.atBottom, true});
+            top += titleSize.second + pad / 2;
+        }
+        if (!text.empty()) {
+            paints.push_back({Paint::Kind::text, pad, top, inside, textSize.second, theme_.text, 1, nullptr, text, letters_, false, true});
+            top += textSize.second + pad / 2;
+        }
+        // Long lists show the part around the choice.
+        const std::size_t fits = std::min(all.size(), static_cast<std::size_t>(std::max((static_cast<int>(window.height * tallestMenu) - top - pad) / row, 1)));
+        menu.first = std::min(menu.first, all.size() - fits);
+        if (menu.chosen < menu.first) menu.first = menu.chosen;
+        if (fits > 0 && menu.chosen >= menu.first + fits) menu.first = menu.chosen + 1 - fits;
+        rows_.clear();
+        for (std::size_t i = menu.first; i < menu.first + fits; ++i) {
+            const bool now = i == menu.chosen;
+            paints.push_back({Paint::Kind::box, pad, top, inside, row - letters_ / 4, now ? theme_.chosen : theme_.button, 1});
+            paints.push_back({Paint::Kind::text, pad + pad / 2, top, inside - pad, row - letters_ / 4, theme_.text, 1, nullptr, all[i].text, letters_, !menu.data.atBottom});
+            rows_.push_back({{pad, top, inside, row - letters_ / 4}, i});
+            top += row;
+        }
+        if (menu.first > 0) paints.push_back({Paint::Kind::text, width - pad, pad / 2, pad, row / 2, theme_.title, 1, nullptr, "\xE2\x96\xB2", letters_ * 2 / 3, true});
+        if (menu.first + fits < all.size()) paints.push_back({Paint::Kind::text, width - pad, top - row / 2, pad, row / 2, theme_.title, 1, nullptr, "\xE2\x96\xBC", letters_ * 2 / 3, true});
+        const int height = top + pad * 3 / 4;
+        paints.front() = {Paint::Kind::box, 0, 0, width, height, theme_.back, theme_.solid};
+        const int left = (window.width - width) / 2, down = menu.data.atBottom ? window.height - height - letters_ : (window.height - height) / 2;
+        show(menuName, left, std::max(down, 0), width, height, paints);
+        for (auto& [area, index] : rows_) {
+            area.left += left;
+            area.top += std::max(down, 0);
+        }
+    }
+
+    // ---- Reading ----
+
+    static void named(const Section& section) {
+        if (section.name.empty()) throw ProjectError(section.file, section.line, "This needs a name, such as [" + section.kind + " coins]");
+    }
+
+    Item readItem(const Section& section, const std::string& scene) const {
+        named(section);
+        Item item{.kind = section.kind, .name = section.name, .scene = scene, .line = section.line, .file = section.file};
+        Fields fields(section);
+        const bool button = item.kind == "button", bar = item.kind == "bar", image = item.kind == "image";
+        item.text = fields.text("text", button ? section.name : "");
+        item.shownWhen = fields.text("shown when", "");
+        if (button) {
+            item.commands = fields.text("do", "");
+            item.menu = fields.text("menu", "");
+            if (item.commands.empty()) throw ProjectError(section.file, section.line, "A button needs 'do', with the commands it is for, such as: do = close");
+        }
+        if (bar) {
+            item.value = fields.text("value", section.name);
+            item.most = fields.text("most", "100");
+            item.width = fields.number("width", item.width);
+        }
+        if (image) {
+            item.picture = fields.text("picture", section.name + ".png");
+            (void)assets_->picture(item.picture);
+        }
+        if (item.kind == "text" && item.text.empty()) throw ProjectError(section.file, section.line, "This needs a 'text', such as: text = Coins: {coins}");
+        if (const auto* setting = fields.find("place")) {
+            const auto found = std::find(places.begin(), places.end(), lowercase(setting->value));
+            std::string known;
+            for (const char* place : places) known += (known.empty() ? "" : ", ") + std::string(place);
+            if (found == places.end()) throw ProjectError(setting->file, setting->line, "'place' should be one of: " + known);
+            item.place = static_cast<std::size_t>(found - places.begin());
+        }
+        item.size = fields.number("size", 1);
+        if (item.size < 0.2 || item.size > 20 || item.width < 1 || item.width > 100) throw ProjectError(section.file, section.line, "'size' should be from 0.2 to 20, and 'width' from 1 to 100");
+        if (fields.find("color")) item.color = fields.color("color", {});
+        fields.finish();
+        return item;
+    }
+
+    static NamedMenu readMenu(const Section& section, const std::string& scene) {
+        named(section);
+        NamedMenu menu{.name = section.name, .scene = scene};
+        Fields fields(section);
+        menu.title = fields.text("title", "");
+        menu.text = fields.text("text", "");
+        menu.pauses = fields.yes("pauses", true);
+        menu.canClose = fields.yes("can close", true);
+        menu.startsOpen = fields.yes("starts open", false);
+        menu.key = lowercase(fields.text("key", ""));
+        fields.finish();
+        if (!menu.key.empty() && !isKey(menu.key)) throw ProjectError(section.file, section.line, "There is no key named '" + menu.key + "'");
+        return menu;
+    }
+
+    GameTheme readTheme(const Section& section, GameTheme theme, std::string* painter) const {
+        Fields fields(section);
+        theme.font = fields.text("font", theme.font);
+        theme.textSize = fields.number("text size", theme.textSize);
+        theme.text = fields.color("text", theme.text);
+        theme.title = fields.color("title", theme.title);
+        theme.back = fields.color("back", theme.back);
+        theme.button = fields.color("button", theme.button);
+        theme.chosen = fields.color("chosen", theme.chosen);
+        theme.solid = fields.number("solid", theme.solid);
+        if (painter) *painter = fields.text("painter", *painter);
+        fields.finish();
+        if (theme.textSize < 0.3 || theme.textSize > 5 || theme.solid < 0 || theme.solid > 1) throw ProjectError(section.file, section.line, "'text size' should be from 0.3 to 5, and 'solid' from 0 to 1");
+        if (painter && !painters_.has(*painter)) throw ProjectError(section.file, section.line, "There is no painter named '" + *painter + "'");
+        return theme;
+    }
+
+    struct Drawn {
+        std::string looks;
+        std::shared_ptr<const Image> picture;
+        int left = 0, top = 0;
+        bool now = false;
+    };
+
+    PartShelf<Painter> painters_{"painter"};
+    std::unique_ptr<Painter> painter_;
+    std::string painterName_ = "windows";
+    std::vector<Item> items_;
+    std::vector<NamedMenu> menus_;
+    std::map<std::string, GameTheme> themes_; // by scene. Without a name is for the whole game
+    GameTheme theme_;
+    std::map<std::string, std::string> words_;
+    std::string language_, gameLanguage_;
+    std::string scene_;
+    std::vector<Open> open_;
+    mutable MenuData shownMenu_;
+    std::deque<std::pair<std::string, double>> saying_; // with the seconds that are left
+    std::map<std::string, Drawn> drawn_;
+    std::vector<std::pair<Area, std::string>> buttons_; // on the screen, with their commands
+    std::vector<std::pair<Area, std::size_t>> rows_;    // of the open menu
+    std::pair<double, double> pointed_{-1, -1};
+    bool settingsOpen_ = false;
+    int letters_ = 16;
+    Platform* platform_ = nullptr;
+    Rendering* rendering_ = nullptr;
+    Input* input_ = nullptr;
+    Assets* assets_ = nullptr;
+    Commands* commands_ = nullptr;
+    ControlsMenu* controls_ = nullptr;
+    GameParts* parts_ = nullptr;
+    Project* project_ = nullptr;
+    Subscription presses_;
+};
+
+} // namespace
+
+std::unique_ptr<Module> makeInterface() { return std::make_unique<InterfaceModule>(); }
+
+} // namespace accursed

@@ -24,6 +24,8 @@ constexpr double longestUpdate = 0.25;    // after a long pause, skip ahead no f
 constexpr double fastest = 200;           // units per second
 constexpr double slowestBounce = 1;       // slower hits do not bounce, so things come to rest
 constexpr double touchGap = 1e-4;         // closer than this counts as touching
+constexpr double longestRay = 1000;       // meters
+constexpr double rayPiece = 4;            // meters of a line that are compared with the terrain at once
 
 double& part(Vec3& v, std::size_t direction) { return direction == 0 ? v.x : direction == 1 ? v.y : v.z; }
 double part(const Vec3& v, std::size_t direction) { return direction == 0 ? v.x : direction == 1 ? v.y : v.z; }
@@ -70,7 +72,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-physics", {0, 1}, {{"physics", {1, 3}}}, {{"world", {1, 0}}}};
+        return {"accursed-physics", {0, 1}, {{"physics", {1, 4}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -153,6 +155,68 @@ public:
         bool solid = false;
         if (state.terrain) state.terrain->boxes(low, high, [&](const Vec3& other, const Vec3& otherSize) { solid = solid || inside(other, otherSize); });
         return solid;
+    }
+
+    std::optional<RayHit> firstHit(const std::string& name, const Vec3& from, const Vec3& direction, double meters, ObjectId skip) const override {
+        const Scene& scene = findScene(name);
+        const double length = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
+        if (!isNumber(from) || !isNumber(direction) || !(length > 1e-12) || !(meters >= 0)) throw PhysicsError("A line needs a direction and a length");
+        const auto found = scenes_.find(name);
+        if (found == scenes_.end()) return std::nullopt;
+        const SceneBodies& state = found->second;
+        const Vec3 way{direction.x / length, direction.y / length, direction.z / length};
+        const auto along = [&](double far_) { return Vec3{from.x + way.x * far_, from.y + way.y * far_, from.z + way.z * far_}; };
+        std::optional<RayHit> best;
+        double nearest = std::min(meters, longestRay);
+        const auto meet = [&](ObjectId object, const Vec3& middle, const Vec3& size) {
+            double enters = -1, leaves = nearest;
+            std::size_t side = 0;
+            for (std::size_t i = 0; i < 3; ++i) {
+                if (!state.rules.collides.at(i)) continue;
+                const double speed = part(way, i), low = part(middle, i) - part(size, i) / 2 - part(from, i), high = low + part(size, i);
+                if (std::abs(speed) < 1e-12) {
+                    if (low > 0 || high < 0) return;
+                    continue;
+                }
+                const double first = std::min(low / speed, high / speed), last = std::max(low / speed, high / speed);
+                if (first > enters) {
+                    enters = first;
+                    side = i;
+                }
+                leaves = std::min(leaves, last);
+            }
+            if (enters < 0 || enters > leaves || (best && enters >= nearest)) return;
+            nearest = enters;
+            RayHit hit{object, along(enters), {}, enters};
+            part(hit.facing, side) = part(way, side) > 0 ? -1 : 1;
+            best = hit;
+        };
+        for (const auto& [id, other] : state.bodies) {
+            if (id != skip && other.body.kind != BodyKind::sensor && scene.has(id)) meet(id, scene.placement(id).position, other.body.size);
+        }
+        // The terrain can be endless, so only what is around the line is asked for, a piece at a time.
+        for (double start = 0; state.terrain && start < nearest; start += rayPiece) {
+            const Vec3 a = along(start), b = along(std::min(start + rayPiece, nearest));
+            state.terrain->boxes({std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}, {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)},
+                                 [&](const Vec3& middle, const Vec3& size) { meet(0, middle, size); });
+        }
+        return best;
+    }
+
+    std::vector<ObjectId> bodiesIn(const std::string& name, const Vec3& low, const Vec3& high) const override {
+        const Scene& scene = findScene(name);
+        std::vector<ObjectId> all;
+        const auto found = scenes_.find(name);
+        if (found == scenes_.end()) return all;
+        const Vec3 middle{(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2}, size{high.x - low.x, high.y - low.y, high.z - low.z};
+        for (const auto& [id, other] : found->second.bodies) {
+            bool inside = scene.has(id);
+            for (std::size_t i = 0; inside && i < 3; ++i) {
+                if (found->second.rules.collides.at(i)) inside = overlap(middle, size, scene.placement(id).position, other.body.size, i) > touchGap;
+            }
+            if (inside) all.push_back(id);
+        }
+        return all;
     }
 
     void setGravity(const std::string& scene, Vec3 gravity) override {

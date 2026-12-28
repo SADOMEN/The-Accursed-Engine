@@ -50,7 +50,9 @@ public:
     virtual void added(const PlacedObject& /*object*/) {}
     // The scene is about to go away.
     virtual void leave() {}
-    virtual void update(double /*seconds*/) {}
+    // Every frame, also while the game is paused. It is not named update, because a module that is
+    // a part as well already has one of those.
+    virtual void tick(double /*seconds*/) {}
 
     // For saved games. restore is called right after enter.
     virtual void save(SaveData& /*to*/) const {}
