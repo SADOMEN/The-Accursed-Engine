@@ -711,6 +711,94 @@ int main(int count, char** arguments) {
         CHECK(lights().size() == 8);
     });
 
+    test("faces that match can be painted together", [] {
+        // An arm and a leg of the same size, and a head.
+        ModelPart arm = cube(), leg = cube(), head = cube();
+        arm.size = {0.25, 0.75, 0.25}, leg.size = {0.25, 0.76, 0.25};
+        arm.position.x = -1, leg.position.x = 1;
+        const Model model{"", {arm, leg, head}};
+        const FaceId front = [] { FaceId f = 0; while (sideOfFace(f) != Side::front) ++f; return f; }();
+        CHECK(facesLike(model, 0, front, Together::no).size() == 1);
+        CHECK(facesLike(model, 0, front, Together::part).size() == 4 && facesLike(model, 0, front, Together::model).size() == 8);
+        CHECK(facesLike(model, 2, front, Together::model).size() == 6);
+        CHECK(facesLike({"", {shape("Ball")}}, 0, 3, Together::model).empty());
+        // Grids on a shape: the three walls of a wedge that are not squares only match their own kind.
+        const ModelPart wedge = withSideGrids(cube(), {8, 24});
+        CHECK(facesLike({"", {wedge}}, 0, 0, Together::part).size() == 6 && facesLike({"", {wedge, cube()}}, 0, 0, Together::model).size() == 6);
+
+        Editing e({"", {cube()}});
+        e.view->paintSkins(true);
+        e.view->paint = red;
+        e.view->together = Together::part;
+        e.view->paintFlat({2, 3});
+        e.view->paintFlat({5, 3});
+        e.view->endStroke();
+        for (int s = 0; s < 6; ++s) {
+            for (int x = 2; x <= 5; ++x) CHECK(at(*e.first().skin, s % 3 * 16 + x, s / 3 * 16 + 3) == (Rgba{255, 0, 0, 255}));
+        }
+        CHECK(painted(*e.first().skin) == 24);
+        e.view->skinTool = SkinTool::fill;
+        e.view->paint = blue;
+        e.view->paintFlat({0, 0});
+        CHECK(painted(*e.first().skin) == 6 * 256 && at(*e.first().skin, 40, 20) == (Rgba{0, 0, 255, 255}));
+        e.editor.undo(); // all of it in one step
+        CHECK(painted(*e.first().skin) == 24);
+        // On the model as well, with grids.
+        Editing g({"", {withSideGrids(cube(), {4, 6})}});
+        g.view->paintSkins(true);
+        g.view->paint = red;
+        g.view->together = Together::model;
+        g.click(g.view->onScreen({0.05, 0.55, -0.5}));
+        const auto& part = g.first();
+        for (const auto& grid : part.grids->grids) {
+            CHECK(painted(cutOut(*part.gridSkin, grid)) == 1);
+            CHECK(cutOut(*part.gridSkin, grid).pixels == cutOut(*part.gridSkin, part.grids->grids[0]).pixels);
+        }
+    });
+
+    test("the paint of a face can be copied to others", [] {
+        ModelPart small = marked(8), ball = shape("Wedge");
+        small.position.x = 2, ball.position.x = 4;
+        small.skin.reset();
+        ModelPart from = marked();
+        Image skin = *from.skin;
+        skin.setGlow(5, Glow::up);
+        from.skin = std::make_shared<const Image>(skin);
+        Editing e({"", {from, small, ball}});
+        e.view->paintSkins(true);
+        const auto side = [&](std::size_t part, int s, int wide) { return cutOut(*e.editor.model().parts.at(part).skin, {s % 3 * wide, s / 3 * wide, wide, wide}); };
+        CHECK(!e.view->canPaste() && !e.view->copyFace() && !e.view->pasteFace());
+        const Image front = side(0, 0, 16);
+        e.view->pointAtFlat({3, 3});
+        CHECK(e.view->key("c", false, true, false) && e.view->canPaste());
+        CHECK(e.view->status().find("Copied cube front, 16 x 16") == 0);
+        e.view->pointAtFlat({40, 20}); // right
+        CHECK(e.view->key("v", false, true, false));
+        CHECK(side(0, 5, 16).pixels == front.pixels && side(0, 5, 16).glowAt(5) == Glow::up && side(0, 4, 16).pixels != front.pixels);
+        e.editor.undo();
+        CHECK(side(0, 5, 16).pixels != front.pixels);
+        // To another part, by pointing at the model. A shape gets a grid for it.
+        const auto point = [&](Vec3 at) { const Vec3 on = e.view->onScreen(at); e.view->pointAt(static_cast<int>(on.x), static_cast<int>(on.y)); };
+        point({2.05, 0.55, -0.5});
+        CHECK(e.view->pasteFace() && side(1, 0, 16).pixels == front.pixels);
+        e.view->turnTo(180, 0);
+        e.view->frame();
+        point({4.05, 0.3, 0.5});
+        CHECK(e.view->pasteFace());
+        const ModelPart& shaped = e.editor.model().parts[2];
+        CHECK(shaped.grids && shaped.grids->grids.size() == 1 && cutOut(*shaped.gridSkin, shaped.grids->grids[0]).pixels == front.pixels);
+        // Onto all sides at once.
+        e.editor.select(0);
+        e.view->pointAtFlat({3, 3});
+        CHECK(e.view->copyFaceToMatching());
+        for (int s = 0; s < 6; ++s) CHECK(side(0, s, 16).pixels == front.pixels);
+        CHECK(painted(*e.editor.model().parts[1].skin) == 256); // only that part
+        // Fewer pixels: each takes the one in its middle.
+        Image half = clearSkin(cube(), 8);
+        putOver(half, {8, 0, 8, 8}, front);
+        CHECK(at(half, 8, 0) == (Rgba{255, 255, 255, 255}) && at(half, 9, 1) == (Rgba{255, 255, 255, 255}) && at(half, 10, 2) == (Rgba{20, 100, 200, 255}) && at(half, 0, 0)[3] == 0);
+    });
+
     test("painting both sides turns left and right around", [] {
         Editing e({"", {cube()}});
         e.view->paintSkins(true);

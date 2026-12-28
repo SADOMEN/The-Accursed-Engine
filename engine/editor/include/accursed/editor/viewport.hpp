@@ -112,6 +112,15 @@ public:
     void showDark(bool dark); // to see that light
     [[nodiscard]] bool darkShown() const { return dark_; }
     bool bothSides = false; // paints the other side of the model as well, left to right
+    Together together = Together::no; // whether faces that match are painted at the same time
+    // Copying the paint of a face with sharp pixels: the one the mouse is over, or was over last. status() tells
+    // what happened. The copy is kept, also for other models.
+    bool copyFace();
+    bool pasteFace(); // a face without a grid gets one first
+    bool copyFaceToMatching(); // of the model when that is what together says, and otherwise of the part
+    [[nodiscard]] bool canPaste() const { return copiedPaint_.width > 0; }
+    void pointAt(int x, int y);  // at the model, in the picture
+    void pointAtFlat(Pixel pixel); // counted as in paintFlat
     bool tiles = false;     // new skins start with the pixels of a tile
     void showGuides(bool show);
     [[nodiscard]] bool guidesShown() const { return guides_; }
@@ -284,9 +293,15 @@ private:
         bool onGrid = false;
         std::optional<PixelArea> area; // empty where a round brush paints
         Pixel pixel;
+        FaceId face = 0;
     };
     [[nodiscard]] Spot spotAt(const Hit& hit) const;
-    void strokeOn(const Spot& spot, const std::function<void(Stroke&)>& paint);
+    void strokeOn(const Spot& spot, const std::function<void(Stroke&, const Spot&)>& paint);
+    [[nodiscard]] const std::vector<SharpFace>& likeFace(std::size_t part, FaceId face);
+    [[nodiscard]] std::vector<Spot> spotsLike(const Spot& spot);
+    void putPaint(Model& model, const std::vector<SharpFace>& faces, const Image& paint) const;
+    [[nodiscard]] std::string nameOfFace(std::size_t part, FaceId face) const;
+    bool sayAboutFace(std::string words, bool done);
     void showStrokes();
     void fillAt(const Spot& spot);
     void pickAt(const Spot& spot);
@@ -349,6 +364,10 @@ private:
     std::optional<std::pair<std::size_t, FaceId>> hoverFace_; // while choosing where to put a grid
     std::optional<Pixel> lastFlat_;
     std::string hover_; // what is under the mouse
+    std::string said_;  // about copying, until the mouse goes to another face
+    std::optional<std::pair<std::size_t, FaceId>> pointed_; // the last face under the mouse
+    Image copiedPaint_;
+    std::map<std::pair<std::size_t, FaceId>, std::vector<SharpFace>> alike_; // found before, during one stroke
     bool rigging_ = false;
     struct JointDrag {
         Vec3 start, grabbed;

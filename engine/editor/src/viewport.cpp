@@ -916,6 +916,7 @@ void Viewport::cancel() {
     if (stroking_) {
         stroking_ = false;
         strokes_.clear();
+        alike_.clear();
         editor_.cancelDrag();
     }
     if (stretch_) {
@@ -931,7 +932,7 @@ void Viewport::cancel() {
     tell();
 }
 
-std::string Viewport::status() const { return operation_ ? operation_->status : skinning_ ? hover_ : note_; }
+std::string Viewport::status() const { return operation_ ? operation_->status : skinning_ ? (said_.empty() ? hover_ : said_) : note_; }
 
 // What to select after a tool, in the way of every mode.
 Viewport::Elements Viewport::elementsOf(const Changed& changed) {
@@ -1031,6 +1032,8 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         else if (held == "g") choose(SkinTool::fill);
         else if (held == "i") choose(SkinTool::pick);
         else if (held == "t") choose(SkinTool::grid);
+        else if (held == "ctrl+c") return copyFace(), true;
+        else if (held == "ctrl+v") return pasteFace(), true;
         else if (held != "home" && held != "period" && held.find("num") == std::string::npos) return false; // the rest is about shapes
         if (held == "escape" || held.size() == 1) {
             tell();

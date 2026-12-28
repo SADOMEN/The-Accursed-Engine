@@ -54,6 +54,22 @@ private:
 [[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const PixelArea& within, Pixel pixel, const Color& color, Glow glow = Glow::none);
 [[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Color& color, Glow glow = Glow::none);
 
+// A face with sharp pixels: a side of a cuboid, or a grid.
+struct SharpFace {
+    std::size_t part = 0;
+    std::size_t face = 0;             // one of those that show it
+    bool onGrid = false;
+    PixelArea area;                   // in the skin, or in the grids
+    double width = 0, height = 0;     // meters
+};
+// Which faces are painted together.
+enum class Together { no, part, model };
+// The face itself, and the others with as many pixels and about the same size. Empty when it has no sharp pixels.
+[[nodiscard]] std::vector<SharpFace> facesLike(const Model& model, std::size_t part, std::size_t face, Together together, bool tiles = false);
+[[nodiscard]] Image cutOut(const Image& picture, const PixelArea& area);
+// Stretched to fit, when it is not the same size. Each pixel stays sharp.
+void putOver(Image& picture, const PixelArea& area, const Image& paint);
+
 // The color that is seen at a pixel of the skin, or of the grids.
 [[nodiscard]] Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids = false);
 [[nodiscard]] Glow glowAt(const ModelPart& part, Pixel pixel, bool onGrids = false);

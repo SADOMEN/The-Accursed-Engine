@@ -16,6 +16,7 @@ namespace {
 
 constexpr double brushUnit = 1.0 / 32; // meters, for a brush of size 1 on a shape
 constexpr int areaSize = 16;           // pixels
+constexpr double alikeSize = 0.05;     // how different the sizes of faces that are painted together can be
 
 std::size_t indexOf(const Image& image, Pixel pixel) {
     return static_cast<std::size_t>(pixel.y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(pixel.x);
@@ -65,7 +66,88 @@ private:
     std::vector<Triangle> triangles_;
 };
 
+// How wide and high the picture on a face is, in meters.
+std::pair<double, double> sizeOnFace(const Mesh& mesh, const Mesh::Face& face, const std::vector<PicturePoint>& corners) {
+    for (std::size_t i = 2; i < face.size(); ++i) {
+        const Vec3 one = minus(mesh.points[face[i - 1]], mesh.points[face[0]]), two = minus(mesh.points[face[i]], mesh.points[face[0]]);
+        const double ax = corners[i - 1].x - corners[0].x, ay = corners[i - 1].y - corners[0].y, bx = corners[i].x - corners[0].x, by = corners[i].y - corners[0].y;
+        const double area = ax * by - ay * bx;
+        if (std::abs(area) < 1e-9) continue;
+        const Vec3 across = times(minus(times(one, by), times(two, ay)), 1 / area), down = times(minus(times(two, ax), times(one, bx)), 1 / area);
+        return {std::sqrt(dot(across, across)), std::sqrt(dot(down, down))};
+    }
+    return {0, 0};
+}
+
+std::vector<SharpFace> sharpFaces(const ModelPart& part, std::size_t index, bool tiles) {
+    std::vector<SharpFace> result;
+    if (isCuboid(part)) {
+        const int detail = detailOf(part, tiles);
+        for (std::size_t f = 0; f < 6; ++f) {
+            const Side side = sideOfFace(f);
+            const auto length = [&](const Vec3& to) {
+                const Vec3 way = minus(to, onSide(side, 0, 0));
+                return std::abs(way.x) * part.size.x + std::abs(way.y) * part.size.y + std::abs(way.z) * part.size.z;
+            };
+            result.push_back({index, f, false, *areaOf(part, f, detail), length(onSide(side, 1, 0)), length(onSide(side, 0, 1))});
+        }
+    } else if (part.grids) {
+        const Mesh mesh = meshOf(part);
+        std::vector<bool> found(part.grids->grids.size());
+        for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
+            const auto* use = gridOn(part, f);
+            if (!use || found[static_cast<std::size_t>(use->grid)]) continue;
+            const auto [width, height] = sizeOnFace(mesh, mesh.faces[f], use->corners);
+            if (width <= 0) continue;
+            found[static_cast<std::size_t>(use->grid)] = true;
+            result.push_back({index, f, true, part.grids->grids[static_cast<std::size_t>(use->grid)], width, height});
+        }
+    }
+    return result;
+}
+
 } // namespace
+
+std::vector<SharpFace> facesLike(const Model& model, std::size_t part, std::size_t face, Together together, bool tiles) {
+    const ModelPart& own = model.parts.at(part);
+    const auto area = areaOf(own, face, detailOf(own, tiles));
+    if (!area) return {};
+    const auto same = [&](const SharpFace& other) { return other.part == part && other.area.x == area->x && other.area.y == area->y; };
+    std::vector<SharpFace> result;
+    for (const auto& each : sharpFaces(own, part, tiles)) {
+        if (same(each)) result.push_back(each);
+    }
+    if (result.empty()) return {{part, face, !isCuboid(own), *area, 0, 0}}; // too thin to measure
+    if (together == Together::no) return result;
+    const SharpFace first = result.front();
+    const auto alike = [](double a, double b) { return std::abs(a - b) <= std::max(a, b) * alikeSize; };
+    for (std::size_t p = 0; p < model.parts.size(); ++p) {
+        if (together == Together::part && p != part) continue;
+        for (const auto& each : sharpFaces(model.parts[p], p, tiles)) {
+            if (!same(each) && each.area.width == area->width && each.area.height == area->height && alike(each.width, first.width) && alike(each.height, first.height)) result.push_back(each);
+        }
+    }
+    return result;
+}
+
+Image cutOut(const Image& picture, const PixelArea& area) {
+    Image result{.width = area.width, .height = area.height};
+    result.pixels.resize(static_cast<std::size_t>(area.width) * static_cast<std::size_t>(area.height) * 4);
+    for (int y = 0; y < area.height; ++y) {
+        for (int x = 0; x < area.width; ++x) result.take(indexOf(result, {x, y}), picture, indexOf(picture, {area.x + x, area.y + y}));
+    }
+    return result;
+}
+
+void putOver(Image& picture, const PixelArea& area, const Image& paint) {
+    for (int y = 0; y < area.height; ++y) {
+        for (int x = 0; x < area.width; ++x) {
+            // The middle of each pixel, so the same number of pixels is an exact copy.
+            const Pixel from{(2 * x + 1) * paint.width / (2 * area.width), (2 * y + 1) * paint.height / (2 * area.height)};
+            picture.take(indexOf(picture, {area.x + x, area.y + y}), paint, indexOf(paint, from));
+        }
+    }
+}
 
 const char* glowName(Glow glow) {
     constexpr std::array<const char*, 9> names{"No glow", "Glowing light", "Directional light, straight out", "Directional light, up", "Directional light, down",

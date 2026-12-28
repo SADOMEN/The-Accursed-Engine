@@ -87,6 +87,8 @@ void Viewport::paintSkins(bool on) {
         editor_.select(editor_.selected().value_or(0));
     }
     skinning_ = on;
+    pointed_.reset();
+    said_.clear();
     hoverFace_.reset();
     hover_.clear();
     refresh();
@@ -378,7 +380,7 @@ void Viewport::drawGridGuides(const ModelPart& part, Look& look) const {
 
 Viewport::Spot Viewport::spotAt(const Hit& hit) const {
     const ModelPart& part = editor_.model().parts.at(hit.part);
-    Spot spot{hit.part, !isCuboid(part), areaOf(part, hit.face, detail(part)), {}};
+    Spot spot{hit.part, !isCuboid(part), areaOf(part, hit.face, detail(part)), {}, hit.face};
     if (!spot.area) spot.onGrid = false;
     else spot.pixel = spot.onGrid ? gridPixelAt(part, hit.face, hit.point) : pixelAt(part, hit.face, hit.point, detail(part));
     return spot;
@@ -400,6 +402,7 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
         return true;
     }
     editor_.select(hit->part);
+    said_.clear();
     if (skinTool == SkinTool::grid) {
         putGrid(*hit, button.shift);
         refresh();
@@ -437,11 +440,14 @@ void Viewport::useSkinTool(SkinTool tool, int x, int y, bool everyFace) {
 
 void Viewport::fillAt(const Spot& spot) {
     Model model = editor_.model();
-    ModelPart& part = model.parts.at(spot.part);
-    auto& picture = spot.onGrid ? part.gridSkin : part.skin;
-    const Image now = picture ? *picture : clearSkin(part, detail(part));
-    picture = spot.area ? filled(now, *spot.area, spot.pixel, paint, glow) : filled(now, paint, glow);
-    if (spot.onGrid) picture = withEdges(picture, *part.grids);
+    for (const Spot& each : spotsLike(spot)) {
+        ModelPart& part = model.parts.at(each.part);
+        auto& picture = each.onGrid ? part.gridSkin : part.skin;
+        const Image now = picture ? *picture : clearSkin(part, detail(part));
+        picture = each.area ? filled(now, *each.area, each.pixel, paint, glow) : filled(now, paint, glow);
+        if (each.onGrid) picture = withEdges(picture, *part.grids);
+    }
+    alike_.clear();
     editor_.change(std::move(model));
     refresh();
     tell();
@@ -473,22 +479,153 @@ void Viewport::paintAlong(const Ray& ray, bool otherSide) {
     const auto hit = hitBy(ray);
     if (!hit) return;
     const Spot spot = spotAt(*hit);
-    strokeOn(spot, [&](Stroke& stroke) {
+    strokeOn(spot, [&](Stroke& stroke, const Spot& on) {
         if (otherSide) stroke.glow = mirrored(glow);
-        if (spot.area) stroke.at(spot.pixel, *spot.area);
+        if (on.area) stroke.at(on.pixel, *on.area);
         else stroke.at(hit->point, hit->normal);
     });
 }
 
-void Viewport::strokeOn(const Spot& spot, const std::function<void(Stroke&)>& paintOn) {
-    const std::pair key{spot.part, spot.onGrid};
-    auto found = strokes_.find(key);
-    if (found == strokes_.end()) {
-        const ModelPart& part = editor_.model().parts.at(spot.part);
-        found = strokes_.emplace(key, Stroke(part, brush, paint, skinTool == SkinTool::erase, detail(part), spot.onGrid)).first;
+void Viewport::strokeOn(const Spot& spot, const std::function<void(Stroke&, const Spot&)>& paintOn) {
+    for (const Spot& each : spotsLike(spot)) {
+        const std::pair key{each.part, each.onGrid};
+        auto found = strokes_.find(key);
+        if (found == strokes_.end()) {
+            const ModelPart& part = editor_.model().parts.at(each.part);
+            found = strokes_.emplace(key, Stroke(part, brush, paint, skinTool == SkinTool::erase, detail(part), each.onGrid)).first;
+        }
+        found->second.glow = glow;
+        paintOn(found->second, each);
     }
-    found->second.glow = glow;
-    paintOn(found->second);
+}
+
+// ---- Faces that match, and copying from face to face ----
+
+const std::vector<SharpFace>& Viewport::likeFace(std::size_t part, FaceId face) {
+    auto found = alike_.find({part, face});
+    if (found == alike_.end()) found = alike_.emplace(std::pair{part, face}, facesLike(editor_.model(), part, face, together, tiles)).first;
+    return found->second;
+}
+
+// The same pixel on every face that is painted together with this one.
+std::vector<Viewport::Spot> Viewport::spotsLike(const Spot& spot) {
+    if (!spot.area || together == Together::no) return {spot};
+    std::vector<Spot> result;
+    for (const auto& each : likeFace(spot.part, spot.face)) {
+        result.push_back({each.part, each.onGrid, each.area, {each.area.x + spot.pixel.x - spot.area->x, each.area.y + spot.pixel.y - spot.area->y}, static_cast<FaceId>(each.face)});
+    }
+    return result;
+}
+
+void Viewport::pointAt(int x, int y) {
+    if (const auto hit = hitBy(rayAt(x + 0.5, y + 0.5))) pointed_ = {hit->part, hit->face};
+}
+
+void Viewport::pointAtFlat(Pixel pixel) {
+    const ModelPart* part = editor_.selectedPart();
+    if (!skinning_ || !part) return;
+    const auto before = pointed_;
+    if (const auto grid = activeGrid()) {
+        for (FaceId f = 0; f < part->grids->faces.size(); ++f) {
+            if (part->grids->faces[f].grid == *grid) pointed_ = {*editor_.selected(), f};
+        }
+    } else if (isCuboid(*part)) {
+        for (FaceId f = 0; f < 6; ++f) {
+            if (areaOf(*part, f, detail(*part))->contains(pixel)) pointed_ = {*editor_.selected(), f};
+        }
+    }
+    if (pointed_ == before || said_.empty()) return;
+    said_.clear();
+    tell();
+}
+
+std::string Viewport::nameOfFace(std::size_t part, FaceId face) const {
+    const ModelPart& on = editor_.model().parts.at(part);
+    if (isCuboid(on)) return on.name + " " + sideName(sideOfFace(face));
+    const auto* use = gridOn(on, face);
+    return on.name + (use ? " grid " + std::to_string(use->grid + 1) : "");
+}
+
+bool Viewport::sayAboutFace(std::string words, bool done) {
+    said_ = std::move(words);
+    alike_.clear();
+    refresh();
+    tell();
+    return done;
+}
+
+void Viewport::putPaint(Model& model, const std::vector<SharpFace>& faces, const Image& paintOver) const {
+    std::map<std::pair<std::size_t, bool>, Image> pictures; // one for each part, however many of its faces change
+    for (const auto& each : faces) {
+        const ModelPart& part = model.parts.at(each.part);
+        const auto& now = each.onGrid ? part.gridSkin : part.skin;
+        const auto found = pictures.try_emplace({each.part, each.onGrid}, now ? *now : clearSkin(part, detail(part))).first;
+        putOver(found->second, each.area, paintOver);
+    }
+    for (auto& [key, picture] : pictures) {
+        ModelPart& part = model.parts.at(key.first);
+        auto done = std::make_shared<const Image>(std::move(picture));
+        if (key.second) part.gridSkin = withEdges(std::move(done), *part.grids);
+        else part.skin = std::move(done);
+    }
+}
+
+// The face that was pointed at may be gone by now, after Undo for example.
+static bool stillThere(const std::optional<std::pair<std::size_t, FaceId>>& face, const Model& model) {
+    return face && face->first < model.parts.size() && face->second < meshOf(model.parts[face->first]).faces.size();
+}
+
+bool Viewport::copyFace() {
+    if (stroking_) return false;
+    if (!stillThere(pointed_, editor_.model())) return sayAboutFace("Point at a painted face first, then press Ctrl+C", false);
+    const auto [index, face] = *pointed_;
+    const ModelPart& part = editor_.model().parts[index];
+    const auto area = areaOf(part, face, detail(part));
+    if (!area) return sayAboutFace("Only a face with a grid can be copied. Insert grid puts one on it, with the paint that is there", false);
+    const auto& picture = isCuboid(part) ? part.skin : part.gridSkin;
+    copiedPaint_ = cutOut(picture ? *picture : clearSkin(part, detail(part)), *area);
+    return sayAboutFace("Copied " + nameOfFace(index, face) + ", " + std::to_string(area->width) + " x " + std::to_string(area->height) + ". Point at another face and press Ctrl+V", true);
+}
+
+bool Viewport::pasteFace() {
+    if (stroking_) return false;
+    if (!canPaste()) return sayAboutFace("Nothing is copied yet. Point at a painted face and press Ctrl+C", false);
+    if (!stillThere(pointed_, editor_.model())) return sayAboutFace("Point at a face first, then press Ctrl+V", false);
+    const auto [index, face] = *pointed_;
+    Model model = editor_.model();
+    ModelPart& part = model.parts[index];
+    if (!areaOf(part, face, detail(part))) part = withGrids(part, {face}, {copiedPaint_.width, copiedPaint_.height});
+    const auto faces = facesLike(model, index, face, together, tiles);
+    if (faces.empty()) return sayAboutFace("This face cannot have a grid", false);
+    putPaint(model, faces, copiedPaint_);
+    editor_.change(std::move(model));
+    editor_.select(index);
+    const auto* use = gridOn(editor_.model().parts[index], face);
+    activeGridPart_ = index;
+    activeGrid_ = use ? use->grid : -1;
+    std::string words = "Pasted on " + nameOfFace(index, face);
+    if (faces.size() > 1) words += " and " + std::to_string(faces.size() - 1) + " more that match";
+    const PixelArea& area = faces.front().area;
+    if (area.width != copiedPaint_.width || area.height != copiedPaint_.height) {
+        words += ". It was fitted from " + std::to_string(copiedPaint_.width) + " x " + std::to_string(copiedPaint_.height) + " to " + std::to_string(area.width) + " x " + std::to_string(area.height) + " pixels";
+    }
+    return sayAboutFace(words, true);
+}
+
+bool Viewport::copyFaceToMatching() {
+    if (stroking_) return false;
+    if (!stillThere(pointed_, editor_.model())) return sayAboutFace("Point at a painted face first", false);
+    const auto [index, face] = *pointed_;
+    Model model = editor_.model();
+    const ModelPart& part = model.parts[index];
+    const auto faces = facesLike(model, index, face, together == Together::model ? Together::model : Together::part, tiles);
+    if (faces.empty()) return sayAboutFace("This face has no grid yet. Insert grid puts one on it", false);
+    if (faces.size() == 1) return sayAboutFace("No other face has the same size and pixels as " + nameOfFace(index, face), false);
+    const auto& picture = isCuboid(part) ? part.skin : part.gridSkin;
+    const Image paintOver = cutOut(picture ? *picture : clearSkin(part, detail(part)), faces.front().area);
+    putPaint(model, faces, paintOver);
+    editor_.change(std::move(model));
+    return sayAboutFace("Put the paint of " + nameOfFace(index, face) + " on " + std::to_string(faces.size() - 1) + (faces.size() == 2 ? " other face" : " other faces"), true);
 }
 
 void Viewport::showStrokes() {
@@ -508,6 +645,7 @@ void Viewport::endStroke() {
     stroking_ = false;
     lastFlat_.reset();
     strokes_.clear();
+    alike_.clear();
     editor_.endDrag();
     refresh();
     tell();
@@ -527,6 +665,8 @@ void Viewport::paintFlat(Pixel pixel) {
         spot.area = PixelArea{pixel.x / wide * wide, pixel.y / wide * wide, wide, wide};
     }
     if (!spot.area->contains(pixel)) return;
+    pointAtFlat(pixel);
+    if (pointed_) spot.face = pointed_->second;
     if (!stroking_) {
         if (skinTool == SkinTool::fill) return fillAt(spot);
         if (skinTool == SkinTool::pick) return pickAt(spot);
@@ -534,13 +674,13 @@ void Viewport::paintFlat(Pixel pixel) {
         stroking_ = true;
         lastFlat_ = pixel;
     }
-    strokeOn(spot, [&](Stroke& stroke) {
+    strokeOn(spot, [&](Stroke& stroke, const Spot& on) {
         // Joined to the last pixel, unless that was on another side.
         const Pixel from = lastFlat_ && spot.area->contains(*lastFlat_) ? *lastFlat_ : pixel;
         const int steps = std::max({std::abs(pixel.x - from.x), std::abs(pixel.y - from.y), 1});
         for (int i = 0; i <= steps; ++i) {
-            stroke.at({from.x + static_cast<int>(std::lround(static_cast<double>(pixel.x - from.x) * i / steps)),
-                       from.y + static_cast<int>(std::lround(static_cast<double>(pixel.y - from.y) * i / steps))}, *spot.area);
+            stroke.at({on.area->x - spot.area->x + from.x + static_cast<int>(std::lround(static_cast<double>(pixel.x - from.x) * i / steps)),
+                       on.area->y - spot.area->y + from.y + static_cast<int>(std::lround(static_cast<double>(pixel.y - from.y) * i / steps))}, *on.area);
         }
     });
     lastFlat_ = pixel;
@@ -555,6 +695,10 @@ void Viewport::hover(int x, int y) {
         const ModelPart& part = editor_.model().parts.at(hit->part);
         words = part.name;
         const Spot spot = spotAt(*hit);
+        if (const std::pair here{hit->part, hit->face}; here != pointed_) {
+            pointed_ = here;
+            if (!std::exchange(said_, {}).empty()) hover_.clear(); // tell again what is here
+        }
         const std::string size = std::to_string(gridSize().width) + " x " + std::to_string(gridSize().height);
         if (skinTool == SkinTool::grid) {
             const auto* use = gridOn(part, hit->face);
@@ -566,6 +710,10 @@ void Viewport::hover(int x, int y) {
             words += spot.onGrid ? "  grid " + std::to_string(gridOn(part, hit->face)->grid + 1) : std::string("  ") + sideName(sideOfFace(hit->face));
             words += "  pixel " + std::to_string(spot.pixel.x - spot.area->x + 1) + ", " + std::to_string(spot.pixel.y - spot.area->y + 1) + " of " +
                      std::to_string(spot.area->width) + " x " + std::to_string(spot.area->height);
+            if (together != Together::no && !stroking_) {
+                const std::size_t others = facesLike(editor_.model(), hit->part, hit->face, together, tiles).size() - 1;
+                words += others == 0 ? "  No other face matches" : "  Paints " + std::to_string(others) + (others == 1 ? " other face too" : " other faces too");
+            }
         } else {
             words += "  painted shape, " + std::to_string(detail(part)) + " x " + std::to_string(detail(part)) + ". Insert grid puts pixels on a face";
         }

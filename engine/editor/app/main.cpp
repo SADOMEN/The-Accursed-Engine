@@ -69,7 +69,7 @@ enum Id : int {
     idRigLayer, idParent, idGuess, idClip,
     idJoint = 380, // three boxes
     idFacing = 384, // three boxes
-    idType = 477,
+    idType = 477, idTogether,
     idGoScene = 480, idGoModels, // the others in the bar are idCode, idTest and idPlay
     idCode = 390, idTest, idSound, idVolume, idCaptions, idRange,
     idNumbers = 400, // nine boxes: position, size and turn
@@ -83,6 +83,7 @@ enum Id : int {
     // Only in menus, or on keys.
     idMenuMove = 700, idMenuRotate, idMenuScale, idMenuDuplicate, idMenuAll, idMenuNone, idMenuBox, idMenuFrame, idMenuFrameAll, idPerspective,
     idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark, idPartCode, idSavedCode, idControls,
+    idFaceCopy, idFacePaste, idFaceToMatching,
     idMenuAdd = 750, // one for each shape
     idMenuGlow = 780, // one for each kind
     idMenuMoveTo = 790, // one for each mode
@@ -398,6 +399,8 @@ private:
             const bool box = part && isCuboid(*part), grid = view_->activeGrid().has_value();
             menu.title(part ? "Skin of " + part->name : "Skin");
             menu.line(idPickHere, "&Pick this color", "", part && here).line(idFillHere, "&Fill here", "", part && here).gap();
+            menu.line(idFaceCopy, "&Copy this face", "Ctrl+C", part && here).line(idFacePaste, "Pas&te on this face", "Ctrl+V", part && here && view_->canPaste());
+            menu.line(idFaceToMatching, "Put this face on all that &match", "", part && here).gap();
             menu.line(idBrush, "&Brush", "B", true, view_->skinTool == SkinTool::brush).line(idErase, "&Erase", "E", true, view_->skinTool == SkinTool::erase).gap();
             Menu glow;
             for (int i = 0; i < glowKinds; ++i) glow.line(idMenuGlow + i, glowName(static_cast<Glow>(i)), "", true, static_cast<int>(view_->glow) == i);
@@ -405,7 +408,7 @@ private:
             menu.line(idGridHere, "&Insert grid on this face", "", part && here && !box && !grid).line(idGridEvery, "Insert grid on e&very face", "", part && here && !box);
             menu.line(idRemoveGrid, "&Remove this grid", "", grid).gap();
             menu.line(idBothSides, "Paint both &sides", "", true, view_->bothSides).line(idGuides, "&Guides", "", true, view_->guidesShown());
-            menu.line(idClearSkin, "&Clear skin", "", part && (part->skin || part->gridSkin)).gap();
+            menu.line(idClearSkin, "Clear s&kin", "", part && (part->skin || part->gridSkin)).gap();
             menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().more("La&yer", layers);
         } else if (view_->editingRig()) {
             const RigTool tool = view_->rigTool();
@@ -643,6 +646,9 @@ private:
         control(L"BUTTON", "Soft", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idSoft);
         control(L"BUTTON", "Both sides", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idBothSides);
         control(L"BUTTON", "Guides", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idGuides);
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idTogether);
+        for (const wchar_t* text : {L"Paint one face", L"Matching, this part", L"Matching, all parts"}) SendMessageW(item(idTogether), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
+        SendMessageW(item(idTogether), CB_SETCURSEL, 0, 0);
         label("Glow");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idGlow);
         for (int i = 0; i < glowKinds; ++i) SendMessageW(item(idGlow), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(glowName(static_cast<Glow>(i))).c_str()));
@@ -929,6 +935,8 @@ private:
         next(item(idStrength), 68, third_, 300);
         at += 8;
         for (const auto& [id, size] : {std::pair{idSoft, 50}, {idBothSides, 76}, {idGuides, 58}}) next(item(id), size, third_);
+        at += 8;
+        next(item(idTogether), 140, third_, 300);
         at = left;
         next(item(idEditShape), 84, third_);
         at += 12;
@@ -996,7 +1004,7 @@ private:
         for (int i = 0; i < static_cast<int>(palette.size()); ++i) show(item(idColors + i), shape || skin);
         show(item(idMoreColors), shape || skin);
         show(labels_["Color"], shape || skin);
-        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
+        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idTogether, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
                              idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
         for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
         for (const int id : {idBend, idMoveJoints, idAttach, idStraight, idChain, idBending}) show(item(id), rig);
@@ -1480,26 +1488,31 @@ private:
         DeleteDC(to);
     }
 
-    // The mouse on the sheet paints on the side it is over.
-    void paintOnSheet(int x, int y) {
+    // The pixel of the skin, or of the grids, at a place on the sheet.
+    [[nodiscard]] std::optional<Pixel> pixelOnSheet(int x, int y) const {
         const auto* part = editor_.selectedPart();
         if (part && !isCuboid(*part)) {
             const auto grid = view_->activeGrid();
-            if (!grid) return;
+            if (!grid) return std::nullopt;
             const PixelArea pixels = part->grids->grids.at(static_cast<std::size_t>(*grid));
             const RECT place = gridPlace(pixels);
-            if (x < place.left || y < place.top || x >= place.right || y >= place.bottom) return;
-            view_->paintFlat({pixels.x + (x - place.left) * pixels.width / (place.right - place.left), pixels.y + (y - place.top) * pixels.height / (place.bottom - place.top)});
-            return;
+            if (x < place.left || y < place.top || x >= place.right || y >= place.bottom) return std::nullopt;
+            return Pixel{pixels.x + (x - place.left) * pixels.width / (place.right - place.left), pixels.y + (y - place.top) * pixels.height / (place.bottom - place.top)};
         }
-        if (!part) return;
+        if (!part) return std::nullopt;
         const Sheet places = sheet();
         const int detail = view_->detail(*part);
         for (int i = 0; i < 6; ++i) {
             const RECT place = places.of(i);
             if (x < place.left || y < place.top || x >= place.right || y >= place.bottom) continue;
-            view_->paintFlat({i % 3 * detail + (x - place.left) * detail / places.side, i / 3 * detail + (y - place.top) * detail / places.side});
+            return Pixel{i % 3 * detail + (x - place.left) * detail / places.side, i / 3 * detail + (y - place.top) * detail / places.side};
         }
+        return std::nullopt;
+    }
+
+    // The mouse on the sheet paints on the side it is over.
+    void paintOnSheet(int x, int y) {
+        if (const auto pixel = pixelOnSheet(x, y)) view_->paintFlat(*pixel);
     }
 
     LRESULT receiveSheet(HWND window, UINT message, WPARAM first, LPARAM second) {
@@ -1522,6 +1535,7 @@ private:
             return 0;
         case WM_MOUSEMOVE:
             if (GetCapture() == window && (first & MK_LBUTTON) && (view_->skinTool == SkinTool::brush || view_->skinTool == SkinTool::erase) && view_->painting()) paintOnSheet(x, y);
+            else if (const auto pixel = pixelOnSheet(x, y)) view_->pointAtFlat(*pixel); // for Ctrl+C and Ctrl+V
             return 0;
         case WM_LBUTTONUP: ReleaseCapture(); return 0;
         case WM_CAPTURECHANGED: view_->endStroke(); return 0;
@@ -1555,7 +1569,7 @@ private:
             return;
         }
         if (view_->paintingSkins()) {
-            say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color, T insert a grid. Drag the background to turn the view.");
+            say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color, T insert a grid. Ctrl+C and Ctrl+V copy the face under the mouse.");
             return;
         }
         if (view_->editingRig()) {
@@ -2733,6 +2747,16 @@ private:
         case idDarkness: view_->showDark(!view_->darkShown()); break;
         case idSoft: view_->brush.soft = !view_->brush.soft; break;
         case idBothSides: view_->bothSides = !view_->bothSides; break;
+        case idTogether:
+            if (notice != CBN_SELCHANGE) break;
+            view_->together = static_cast<Together>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+            say(view_->together == Together::no     ? "Painting changes one face at a time."
+                : view_->together == Together::part ? "Painting a face also paints the others of its part that have the same size and as many pixels."
+                                                    : "Painting a face also paints every other in the model that has the same size and as many pixels.");
+            break;
+        case idFaceCopy: view_->pointAt(clicked_.x, clicked_.y); view_->copyFace(); break;
+        case idFacePaste: view_->pointAt(clicked_.x, clicked_.y); view_->pasteFace(); break;
+        case idFaceToMatching: view_->pointAt(clicked_.x, clicked_.y); view_->copyFaceToMatching(); break;
         case idGuides: view_->showGuides(!view_->guidesShown()); break;
         case idDetail:
             if (notice == CBN_SELCHANGE) {

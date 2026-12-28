@@ -107,6 +107,7 @@ Press a key, move the mouse, then click to finish. A right click or Esc puts eve
 | 5 on the number pad | Turn perspective on or off |
 | . and Home | Look at what is selected, or at everything |
 | Ctrl+S, Ctrl+Z, Ctrl+Y | Save, undo, redo |
+| Ctrl+C, Ctrl+V | In the texture layer: copy the paint of the face under the mouse, and paste it on another |
 | Ctrl+D, Ctrl+M | Copy next to it, mirror |
 | F2 | Rename the part |
 | Shift+F11 | Go to the code |
@@ -171,10 +172,35 @@ Grids keep their pixels when you cut, extrude or mirror the shape. New walls fro
 
 - **Brush size** counts pixels on a box or a grid. On other shapes, 32 is one meter wide.
 - **Strength** mixes the paint with what is there. **Soft** fades the brush out at its edge, on shapes that are not boxes.
+- **Paint one face** can be changed to **Matching, this part** or **Matching, all parts**. See [Copying paint between faces](#copying-paint-between-faces).
 - **Both sides** paints the other half of the model at the same time.
 - **Width** and **Height** also work on a box. A size that is not in the **Pixels** list gives each of its six sides a grid of that size. You can then change each side on its own, but the sides no longer have names.
 - **Pixels** changes how detailed the part is. Fewer pixels lose detail that more pixels do not bring back, except with Undo.
 - Drag the background, or use the right mouse button, to turn the view.
+
+### Copying paint between faces
+
+This works on the sides of a box and on grids, with the glow as well.
+
+**Copy and paste:** point at a face and press **Ctrl+C**. Point at another face and press **Ctrl+V**. Both are also in the right-click menu, and you can point at the flat sides on the right too.
+
+- What you copied stays copied when you open another model.
+- A face with another number of pixels gets the picture fitted to it. Fewer pixels lose detail.
+- A face of a shape that has no grid yet gets one with as many pixels as the copy.
+
+**One face to all that match:** right-click a face and choose **Put this face on all that match**.
+
+**Painting them together:** choose what to paint in the list next to **Guides**. The brush, Erase, Fill and Ctrl+V then change all matching faces at once.
+
+| Choice | What a stroke paints |
+| --- | --- |
+| Paint one face | Only the face you paint on |
+| Matching, this part | Also the matching faces of the same part, such as all six sides of a block |
+| Matching, all parts | Also the matching faces of the other parts, such as both arms |
+
+![Painting all six sides of a block at once](images/matching-faces.png)
+
+Faces match when they have as many pixels both ways, and are about as wide and as high, give or take 5%. Only new paint is shared, so what was already different stays different.
 
 ### Glowing paint
 
