@@ -11,7 +11,7 @@ namespace {
 
 class GamePartsModule final : public Module, public GameParts {
 public:
-    ModuleInfo info() const override { return {"AI_accursed-game-parts", {0, 1}, {{"game parts", {1, 1}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-game-parts", {0, 1}, {{"game parts", {1, 2}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<GameParts>(*this); }
     void stop() noexcept override { parts_.clear(); }
 

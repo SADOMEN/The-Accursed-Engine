@@ -2,9 +2,12 @@
 #include "accursed/building/building.hpp"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -59,6 +62,7 @@ struct Growth {
     struct Piece {
         int y = 0;
         BlockId block = air;
+        BlockTurn turn;
     };
     std::map<std::pair<int, int>, std::vector<Piece>> columns; // by x and z from its middle
     int reach = 0;
@@ -80,6 +84,20 @@ public:
     int lowest() const override { return base_->lowest(); }
     int highest() const override { return base_->highest() + above_; }
 
+    bool anyTurned() const override {
+        return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), [](const Growth& one) {
+            return std::any_of(one.columns.begin(), one.columns.end(), [](const auto& column) {
+                return std::any_of(column.second.begin(), column.second.end(), [](const Growth::Piece& piece) { return piece.turn != BlockTurn{}; });
+            });
+        });
+    }
+    void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override {
+        base_->turns(x, z, lowY, turns);
+        grow(x, z, [&](const Growth::Piece& piece, int y) {
+            if (y >= lowY && y < lowY + chunkSize) turns[static_cast<std::size_t>(y - lowY)] = piece.turn;
+        });
+    }
+
     void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override {
         base_->column(x, z, lowY, blocks);
         if (!biomes_.empty()) {
@@ -93,7 +111,9 @@ public:
                 else if (y < top - 1 && y >= top - 1 - s_.topsoil && biome.under != air) block = biome.under;
             }
         }
-        for (std::size_t i = 0; i < growths_.size(); ++i) grow(growths_[i], static_cast<std::uint32_t>(i), x, z, lowY, blocks);
+        grow(x, z, [&](const Growth::Piece& piece, int y) {
+            if (y >= lowY && y < lowY + chunkSize) blocks[static_cast<std::size_t>(y - lowY)] = piece.block;
+        });
     }
 
 private:
@@ -115,10 +135,14 @@ private:
         return best;
     }
 
-    void grow(const Growth& one, std::uint32_t number, int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const {
+    // Calls set for everything that grows in one column.
+    template <typename Set> void grow(int x, int z, const Set& set) const {
+        for (std::size_t i = 0; i < growths_.size(); ++i) grow(growths_[i], static_cast<std::uint32_t>(i), x, z, set);
+    }
+    template <typename Set> void grow(const Growth& one, std::uint32_t number, int x, int z, const Set& set) const {
         if (one.at) {
             const BlockPlace at = blockAt(*one.at);
-            put(one, at.x, at.y + (one.ground ? surface(at.x, at.z) : 0), at.z, x, z, lowY, blocks);
+            put(one, at.x, at.y + (one.ground ? surface(at.x, at.z) : 0), at.z, x, z, set);
             return;
         }
         for (int cx = cellOf(x - one.reach, one.every); cx <= cellOf(x + one.reach, one.every); ++cx) {
@@ -132,18 +156,15 @@ private:
                 if (!one.biomes.empty() && std::find(one.biomes.begin(), one.biomes.end(), biome) == one.biomes.end()) continue;
                 const BlockId ground = !biomes_.empty() && biomes_[biome].surface != air ? biomes_[biome].surface : s_.surface;
                 if (one.on != air && one.on != ground) continue;
-                put(one, ox, surface(ox, oz), oz, x, z, lowY, blocks);
+                put(one, ox, surface(ox, oz), oz, x, z, set);
             }
         }
     }
 
-    static void put(const Growth& one, int ox, int oy, int oz, int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) {
+    template <typename Set> static void put(const Growth& one, int ox, int oy, int oz, int x, int z, const Set& set) {
         const auto found = one.columns.find({x - ox, z - oz});
         if (found == one.columns.end()) return;
-        for (const auto& piece : found->second) {
-            const int i = oy - one.sink + piece.y - lowY;
-            if (i >= 0 && i < chunkSize) blocks[static_cast<std::size_t>(i)] = piece.block;
-        }
+        for (const auto& piece : found->second) set(piece, oy - one.sink + piece.y);
     }
 
     std::shared_ptr<const Landscape> base_;
@@ -154,11 +175,110 @@ private:
     int above_;
 };
 
+// On top of everything else, what was built by hand. It can change while the world is there.
+class Built final : public Landscape {
+public:
+    struct Piece {
+        BlockId block = air;
+        BlockTurn turn;
+    };
+    Built(std::shared_ptr<const Landscape> base, std::string scene, bool flat) : base_(std::move(base)), scene_(std::move(scene)), flat_(flat) {}
+
+    [[nodiscard]] const std::string& scene() const { return scene_; }
+    [[nodiscard]] const BuiltBlocks& blocks() const { return blocks_; }
+    void use(const BuiltBlocks& blocks, const BlockKinds& kinds) {
+        blocks_ = blocks;
+        columns_.clear();
+        lowest_ = base_->lowest();
+        highest_ = base_->highest();
+        for (const auto& [at, one] : blocks) {
+            const auto id = one.block.empty() ? std::optional(air) : kinds.find(one.block);
+            if (!id || (flat_ && at.z != 0)) continue;
+            columns_[{at.x, at.z}][at.y] = {*id, one.turn};
+            lowest_ = std::min(lowest_, at.y);
+            highest_ = std::max(highest_, at.y + 1);
+        }
+    }
+    [[nodiscard]] Piece natural(const BlockPlace& at) const {
+        std::array<BlockId, chunkSize> blocks{};
+        std::array<BlockTurn, chunkSize> turns{};
+        base_->column(at.x, at.z, at.y, blocks);
+        if (base_->anyTurned()) base_->turns(at.x, at.z, at.y, turns);
+        return {blocks[0], turns[0]};
+    }
+
+    // Things stand on what was built on the ground, and in what was dug out of it.
+    int surface(int x, int z) const override {
+        int top = base_->surface(x, z);
+        const auto column = columns_.find({x, z});
+        if (column == columns_.end()) return top;
+        const auto at = [&](int y) {
+            const auto piece = column->second.find(y);
+            return piece == column->second.end() ? natural({x, y, z}).block : piece->second.block;
+        };
+        while (column->second.contains(top) && at(top) != air) ++top;
+        while (top > lowest_ && at(top - 1) == air) --top;
+        return top;
+    }
+    int lowest() const override { return lowest_; }
+    int highest() const override { return highest_; }
+    void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override {
+        base_->column(x, z, lowY, blocks);
+        own(x, z, lowY, [&](std::size_t i, const Piece& piece) { blocks[i] = piece.block; });
+    }
+    bool anyTurned() const override { return true; } // it can come later
+    void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override {
+        if (base_->anyTurned()) base_->turns(x, z, lowY, turns);
+        own(x, z, lowY, [&](std::size_t i, const Piece& piece) { turns[i] = piece.turn; });
+    }
+
+private:
+    template <typename Set> void own(int x, int z, int lowY, const Set& set) const {
+        const auto column = columns_.find({x, z});
+        if (column == columns_.end()) return;
+        for (auto piece = column->second.lower_bound(lowY); piece != column->second.end() && piece->first < lowY + chunkSize; ++piece) set(static_cast<std::size_t>(piece->first - lowY), piece->second);
+    }
+
+    std::shared_ptr<const Landscape> base_;
+    std::string scene_;
+    bool flat_;
+    BuiltBlocks blocks_;
+    std::map<std::pair<int, int>, std::map<int, Piece>> columns_;
+    int lowest_ = 0, highest_ = 0;
+};
+
+// Whole numbers with something between them.
+std::optional<std::vector<int>> wholeNumbers(const std::string& text) {
+    std::vector<int> all;
+    std::istringstream words(text);
+    for (std::string word; words >> word;) {
+        int value = 0;
+        if (word.back() == ',') word.pop_back();
+        const auto read = std::from_chars(word.data(), word.data() + word.size(), value);
+        if (read.ec != std::errc{} || read.ptr != word.data() + word.size() || std::abs(value) > 1000000) return std::nullopt;
+        all.push_back(value);
+    }
+    return all;
+}
+
+BuiltBlock readBlock(const std::string& words, const Setting& from) {
+    const auto turned = words.rfind(" turned ");
+    BuiltBlock made{turned == std::string::npos ? words : trimmed(words.substr(0, turned)), {}};
+    if (made.block == "nothing") made.block.clear();
+    if (turned == std::string::npos) return made;
+    const auto degrees = wholeNumbers(words.substr(turned + 8));
+    if (!degrees || degrees->size() != 3 || std::any_of(degrees->begin(), degrees->end(), [](int each) { return each % 90 != 0; })) {
+        throw ProjectError(from.file, from.line, "After 'turned' come three steps of 90 degrees, such as: stairs turned 0, 90, 0");
+    }
+    made.turn = blockTurn(Turn{static_cast<double>((*degrees)[0]), static_cast<double>((*degrees)[1]), static_cast<double>((*degrees)[2])});
+    return made;
+}
+
 // "[blocks]" says which letter is which block. "[layer]" is a piece seen from above, from the lowest
 // one up, and "[wall]" a piece seen from the front, from the nearest one back.
 Structure readStructure(const std::vector<Section>& sections, const std::string& name) {
     Structure made{.name = name};
-    std::map<char, std::string> letters;
+    std::map<char, BuiltBlock> letters;
     std::vector<std::vector<std::string>> pieces;
     std::string kind;
     const auto wrong = [](const Section& section, int line, const std::string& what) { throw ProjectError(section.file, line, what); };
@@ -167,7 +287,7 @@ Structure readStructure(const std::vector<Section>& sections, const std::string&
         if (section.kind == "blocks") {
             for (const auto& setting : section.settings) {
                 if (setting.key.size() != 1 || setting.key == "." || setting.key == "_") wrong(section, setting.line, "Use one letter for each block, such as: w = wood");
-                letters[setting.key[0]] = setting.value;
+                letters[setting.key[0]] = readBlock(setting.value, setting);
             }
         } else if (section.kind == "layer" || section.kind == "wall") {
             if (!kind.empty() && kind != section.kind) wrong(section, section.line, "Use only [layer] or only [wall] in one structure");
@@ -197,7 +317,7 @@ Structure readStructure(const std::vector<Section>& sections, const std::string&
                 const int row = static_cast<int>(r), piece = static_cast<int>(p), x = static_cast<int>(c) - middleX;
                 // The top row of a layer is the furthest away, like on a map.
                 const BlockPlace at = kind == "layer" ? BlockPlace{x, piece, static_cast<int>(rows) - 1 - row - middleZ} : BlockPlace{x, static_cast<int>(rows) - 1 - row, piece - middleZ};
-                made.blocks[at] = letter == '_' ? "" : letters.at(letter);
+                made.blocks[at] = letter == '_' ? BuiltBlock{} : letters.at(letter);
                 made.reach = std::max({made.reach, std::abs(at.x), std::abs(at.z)});
                 made.highest = std::max(made.highest, at.y);
             }
@@ -209,7 +329,7 @@ Structure readStructure(const std::vector<Section>& sections, const std::string&
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 2}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -242,6 +362,8 @@ public:
         structures_.clear();
         biomes_.clear();
         growths_.clear();
+        built_.clear();
+        worlds_.clear();
         scene_.clear();
     }
 
@@ -252,15 +374,22 @@ public:
         if (found == structures_.end()) throw BlocksError("There is no structure named '" + name + "'");
         const BlockGrid& grid = gridOf(scene);
         for (const auto& [place, block] : found->second.blocks) {
-            const auto id = block.empty() ? std::optional(air) : grid.kinds().find(block);
-            if (!id) throw BlocksError("The structure '" + name + "' needs a block named '" + block + "', which this scene does not have");
-            blocks_->setBlock(scene, {at.x + place.x, at.y + place.y, at.z + place.z}, *id);
+            const auto id = block.block.empty() ? std::optional(air) : grid.kinds().find(block.block);
+            if (!id) throw BlocksError("The structure '" + name + "' needs a block named '" + block.block + "', which this scene does not have");
+            blocks_->setBlock(scene, {at.x + place.x, at.y + place.y, at.z + place.z}, *id, block.turn);
         }
+    }
+
+    BlockId natural(const std::string& scene, const BlockPlace& at) const override {
+        const BlockGrid& grid = gridOf(scene);
+        if (const auto* built = dynamic_cast<const Built*>(&grid.landscape())) return built->natural(at).block;
+        return grid.at(at);
     }
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"biome", "plant", "structure"}; }
+    std::vector<std::string> sections() const override { return {"biome", "plant", "structure", "built"}; }
+    std::vector<std::string> quickSections() const override { return {"built"}; }
     std::vector<std::string> sceneSettings() const override { return {"biome size"}; }
 
     void load(const GameData& game) override {
@@ -272,6 +401,7 @@ public:
         std::vector<BiomeData> biomes;
         std::vector<GrowthData> growths;
         std::map<std::string, double> sizes;
+        std::map<std::string, BuiltBlocks> built;
         for (const auto& [name, scene] : game.scenes) {
             const Section section = othersOf(scene);
             Fields fields(section);
@@ -284,12 +414,17 @@ public:
                 biomes.push_back({section.name, scene, fields.text("surface", ""), fields.text("under", ""), section.file, section.line});
                 fields.finish();
                 if (section.name.empty()) throw ProjectError(section.file, section.line, "This needs a name, such as [biome desert]");
+            } else if (section.kind == "built") {
+                if (scene.empty()) throw ProjectError(section.file, section.line, "[built] belongs in a scene");
+                if (!built.emplace(scene, readBuilt(section)).second) throw ProjectError(section.file, section.line, "A scene can only have one [built]");
             } else if (section.kind == "plant" || section.kind == "structure") growths.push_back(readGrowth(section, scene, structures));
         }
         structures_ = std::move(structures);
         biomes_ = std::move(biomes);
         growths_ = std::move(growths);
         sizes_ = std::move(sizes);
+        built_ = std::move(built);
+        changeWorlds();
     }
 
     [[nodiscard]] bool shows() const override { return true; }
@@ -324,6 +459,34 @@ private:
         throw BlocksError("Say where, such as: at 4, 0, 2");
     }
 
+    // Worlds that are already there follow what is built in the scene now.
+    void changeWorlds() {
+        std::erase_if(worlds_, [](const auto& world) { return world.expired(); });
+        for (const auto& each : worlds_) {
+            const auto world = each.lock();
+            const BlockGrid* grid = blocks_->find(world->scene());
+            if (!grid || &grid->landscape() != world.get()) continue;
+            const BuiltBlocks before = world->blocks();
+            const auto found = built_.find(world->scene());
+            const BuiltBlocks now = found == built_.end() ? BuiltBlocks{} : found->second;
+            world->use(now, grid->kinds());
+            const auto change = [&](const BlockPlace& at, BlockId block, BlockTurn turn) {
+                if (grid->at(at) != block || grid->turnAt(at) != turn) blocks_->setBlock(world->scene(), at, block, turn);
+            };
+            for (const auto& [at, one] : now) {
+                const auto old = before.find(at);
+                if (old != before.end() && old->second == one) continue;
+                const auto id = one.block.empty() ? std::optional(air) : grid->kinds().find(one.block);
+                if (id) change(at, *id, one.turn);
+            }
+            for (const auto& [at, one] : before) {
+                if (now.contains(at)) continue;
+                const auto natural = world->natural(at);
+                change(at, natural.block, natural.turn);
+            }
+        }
+    }
+
     static GrowthData readGrowth(const Section& section, const std::string& scene, const std::map<std::string, Structure>& structures) {
         const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
         if (section.name.empty()) wrong("This needs a name, such as [" + section.kind + " oak]");
@@ -349,7 +512,7 @@ private:
     }
 
     // Adds what belongs to one scene to its landscape.
-    std::shared_ptr<const Landscape> grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, const BlockKinds& kinds) const {
+    std::shared_ptr<const Landscape> grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, const BlockKinds& kinds) {
         const auto block = [&](const std::string& name, const std::string& file, int line) {
             if (name.empty()) return air;
             if (const auto id = kinds.find(name)) return *id;
@@ -375,8 +538,8 @@ private:
             if (!data.block.empty()) made.columns[{0, 0}] = {{0, block(data.block, data.file, data.line)}};
             else {
                 const Structure& structure = structures_.at(data.structure);
-                for (const auto& [place, name] : structure.blocks) {
-                    if (!settings.flat || place.z == 0) made.columns[{place.x, place.z}].push_back({place.y, block(name, data.file, data.line)});
+                for (const auto& [place, one] : structure.blocks) {
+                    if (!settings.flat || place.z == 0) made.columns[{place.x, place.z}].push_back({place.y, block(one.block, data.file, data.line), one.turn});
                 }
                 made.reach = structure.reach;
                 tall = structure.highest + 1;
@@ -386,15 +549,28 @@ private:
             above = std::max(above, tall - std::min(data.sink, 0));
             growths.push_back(std::move(made));
         }
-        if (biomes.empty() && growths.empty()) return base;
-        const auto size = sizes_.find(settings.scene);
-        return std::make_shared<const Grown>(std::move(base), settings, std::move(biomes), size == sizes_.end() ? 96 : size->second, std::move(growths), above);
+        if (!biomes.empty() || !growths.empty()) {
+            const auto size = sizes_.find(settings.scene);
+            base = std::make_shared<const Grown>(std::move(base), settings, std::move(biomes), size == sizes_.end() ? 96 : size->second, std::move(growths), above);
+        }
+        const auto own = built_.find(settings.scene);
+        if (own != built_.end()) {
+            for (const auto& [at, one] : own->second) {
+                if (!one.block.empty() && !kinds.find(one.block)) throw BlocksError("Something is built with '" + one.block + "', and there is no such block or tile");
+            }
+        }
+        const auto made = std::make_shared<Built>(std::move(base), settings.scene, settings.flat);
+        made->use(own == built_.end() ? BuiltBlocks{} : own->second, kinds);
+        worlds_.push_back(made);
+        return made;
     }
 
     std::map<std::string, Structure> structures_;
     std::vector<BiomeData> biomes_;
     std::vector<GrowthData> growths_;
     std::map<std::string, double> sizes_; // of biomes, by scene
+    std::map<std::string, BuiltBlocks> built_; // by scene
+    std::vector<std::weak_ptr<Built>> worlds_;
     std::string scene_;
     World* world_ = nullptr;
     Blocks* blocks_ = nullptr;
@@ -403,6 +579,130 @@ private:
 };
 
 } // namespace
+
+std::string wordsOf(const BuiltBlock& block) {
+    std::string words = block.block.empty() ? "nothing" : block.block;
+    if (block.turn == BlockTurn{}) return words;
+    const Turn turn = degreesOf(block.turn);
+    const auto whole = [](double degrees) { return std::to_string(static_cast<int>(std::lround(degrees))); };
+    return words + " turned " + whole(turn.x) + ", " + whole(turn.y) + ", " + whole(turn.z);
+}
+
+BuiltBlocks readBuilt(const Section& section) {
+    BuiltBlocks all;
+    for (const auto& setting : section.settings) {
+        const auto wrong = [&](const std::string& what) { throw ProjectError(setting.file, setting.line, what); };
+        const auto at = setting.value.rfind(" at ");
+        if (at == std::string::npos) wrong("Say what is where, such as: 1 = stone at 3 0 5, 3..7 1 5");
+        const BuiltBlock block = readBlock(trimmed(setting.value.substr(0, at)), setting);
+        std::istringstream places(setting.value.substr(at + 4));
+        for (std::string place; std::getline(places, place, ',');) {
+            std::array<std::pair<int, int>, 3> range;
+            std::istringstream words(place);
+            std::size_t count = 0;
+            for (std::string word; words >> word; ++count) {
+                const auto dots = word.find("..");
+                const auto first = wholeNumbers(word.substr(0, dots)), last = dots == std::string::npos ? first : wholeNumbers(word.substr(dots + 2));
+                if (count > 2 || !first || !last || first->size() != 1 || last->size() != 1 || last->front() < first->front()) wrong("'" + trimmed(place) + "' should be a place such as 3 0 5, or 3..7 0 5 for a row");
+                range[count] = {first->front(), last->front()};
+            }
+            if (count != 3) wrong("'" + trimmed(place) + "' should be a place such as 3 0 5, or 3..7 0 5 for a row");
+            double total = static_cast<double>(all.size());
+            double own = 1;
+            for (const auto& [first, last] : range) own *= last - first + 1.0;
+            if (total + own > 1000000) wrong("That is more than a million blocks");
+            for (int x = range[0].first; x <= range[0].second; ++x) {
+                for (int y = range[1].first; y <= range[1].second; ++y) {
+                    for (int z = range[2].first; z <= range[2].second; ++z) all[{x, y, z}] = block;
+                }
+            }
+        }
+    }
+    return all;
+}
+
+std::vector<std::pair<std::string, std::string>> writeBuilt(const BuiltBlocks& blocks) {
+    std::map<BuiltBlock, std::set<BlockPlace>> kinds;
+    for (const auto& [at, block] : blocks) kinds[block].insert(at);
+    std::vector<std::pair<std::string, std::string>> lines;
+    for (auto& [block, places] : kinds) {
+        std::string line;
+        int count = 0;
+        const auto end = [&] {
+            if (!line.empty()) lines.emplace_back(std::to_string(lines.size() + 1), wordsOf(block) + " at " + line);
+            line.clear();
+            count = 0;
+        };
+        while (!places.empty()) {
+            // The largest box that starts here: as long as it goes, then as wide, then as high.
+            const BlockPlace low = *places.begin();
+            BlockPlace high = low;
+            const auto all = [&](const BlockPlace& from, const BlockPlace& to) {
+                for (int x = from.x; x <= to.x; ++x) {
+                    for (int y = from.y; y <= to.y; ++y) {
+                        for (int z = from.z; z <= to.z; ++z) {
+                            if (!places.contains({x, y, z})) return false;
+                        }
+                    }
+                }
+                return true;
+            };
+            while (places.contains({high.x + 1, low.y, low.z})) ++high.x;
+            while (all({low.x, low.y, high.z + 1}, {high.x, low.y, high.z + 1})) ++high.z;
+            while (all({low.x, high.y + 1, low.z}, {high.x, high.y + 1, high.z})) ++high.y;
+            for (int x = low.x; x <= high.x; ++x) {
+                for (int y = low.y; y <= high.y; ++y) {
+                    for (int z = low.z; z <= high.z; ++z) places.erase({x, y, z});
+                }
+            }
+            const auto range = [](int from, int to) { return std::to_string(from) + (to > from ? ".." + std::to_string(to) : ""); };
+            line += (line.empty() ? "" : ", ") + range(low.x, high.x) + " " + range(low.y, high.y) + " " + range(low.z, high.z);
+            if (++count == 24) end();
+        }
+        end();
+    }
+    return lines;
+}
+
+std::string structureText(const BuiltBlocks& blocks) {
+    std::optional<BlockPlace> low, high;
+    for (const auto& [at, block] : blocks) {
+        if (block.block.empty()) continue;
+        if (!low) low = high = at;
+        low = BlockPlace{std::min(low->x, at.x), std::min(low->y, at.y), std::min(low->z, at.z)};
+        high = BlockPlace{std::max(high->x, at.x), std::max(high->y, at.y), std::max(high->z, at.z)};
+    }
+    if (!low) throw BlocksError("There are no blocks in it");
+    if (high->x - low->x >= 64 || high->y - low->y >= 64 || high->z - low->z >= 64) throw BlocksError("A building can be 64 blocks wide, high and deep at most");
+    std::map<BuiltBlock, char> letters;
+    std::set<char> used;
+    const auto letterFor = [&](const BuiltBlock& block) {
+        if (block.block.empty()) return '_';
+        const auto known = letters.find(block);
+        if (known != letters.end()) return known->second;
+        // One from its own name when there is still one.
+        for (const char letter : lowercase(block.block.starts_with("AI_") ? block.block.substr(3) : block.block) + "abcdefghijklmnopqrstuvwxyz0123456789!$%&*+-/:;<>?@^~|") {
+            const bool fits = (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9') || std::string("!$%&*+-/:;<>?@^~|").find(letter) != std::string::npos;
+            if (fits && used.insert(letter).second) return letters[block] = letter;
+        }
+        throw BlocksError("There are too many different kinds of blocks in it");
+    };
+    std::string drawing;
+    for (int y = low->y; y <= high->y; ++y) {
+        drawing += "[layer]\n";
+        for (int z = high->z; z >= low->z; --z) {
+            drawing += std::to_string(high->z - z + 1) + " = ";
+            for (int x = low->x; x <= high->x; ++x) {
+                const auto found = blocks.find({x, y, z});
+                drawing += found == blocks.end() ? '.' : letterFor(found->second);
+            }
+            drawing += "\n";
+        }
+    }
+    std::string text = "# From the lowest layer up. Every line is a row from left to right, as seen from above.\n\n[blocks]\n";
+    for (const auto& [block, letter] : letters) text += std::string(1, letter) + " = " + wordsOf(block) + "\n";
+    return text + "\n" + drawing;
+}
 
 std::unique_ptr<Module> makeWorldBuilding() { return std::make_unique<WorldBuildingModule>(); }
 

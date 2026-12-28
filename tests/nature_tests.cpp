@@ -187,6 +187,57 @@ int main() {
         CHECK(refused("[biome x]\nsurface = moon\n", "named 'moon'"));
     });
 
+    test("what was built by hand is written shortly, and is there in the game", [] {
+        BuiltBlocks blocks;
+        for (int x = -3; x <= 3; ++x) {
+            for (int y = 0; y < 3; ++y) blocks[{x, y, 4}] = {"wood", {}};
+        }
+        blocks[{0, 0, 4}] = {"", {}};
+        blocks[{5, 0, 5}] = {"wood", blockTurn(Turn{0, 90, 0})};
+        Section section{.kind = "built"};
+        for (const auto& [key, value] : writeBuilt(blocks)) section.settings.push_back({key, value, "", 0});
+        CHECK(section.settings.size() == 3 && readBuilt(section) == blocks);
+
+        TestFolder game;
+        const auto scene = [&](const std::string& built) { game.write("scenes/a.txt", ground + built); };
+        game.write("game.txt", "");
+        scene("[built]\n1 = wood at 6..8 0..2 6\n2 = nothing at 10 -3..-1 10\n3 = wood turned 0, 90, 0 at 12 0 12\n[object box]\nposition = 7, 0, 6\non ground = yes\nbody = still\n[object low]\nposition = 10, 0, 10\non ground = yes\nbody = still\n");
+        Playing playing(game.folder);
+        playing.run(0.2);
+        CHECK(playing.failed.empty());
+        const auto& world = playing.kernel.get<Blocks>();
+        const BlockGrid* grid = world.find("a");
+        const BlockId wood = *grid->kinds().find("wood"), grass = *grid->kinds().find("grass");
+        CHECK(grid->at({7, 1, 6}) == wood && grid->at({7, 3, 6}) == air && grid->at({10, -1, 10}) == air && grid->at({10, -4, 10}) == grass);
+        CHECK(degreesOf(grid->turnAt({12, 0, 12})).y == 90);
+        CHECK(std::abs(playing.at("box").y - 3.5) < 0.01 && std::abs(playing.at("low").y + 2.5) < 0.01);
+        CHECK(playing.kernel.get<WorldBuilding>().natural("a", {7, 1, 6}) == air && playing.kernel.get<WorldBuilding>().natural("a", {10, -1, 10}) == grass);
+        TestFolder bad;
+        bad.write("game.txt", "").write("scenes/a.txt", ground + "[built]\n1 = gold at 0 0 0\n");
+        CHECK_FAILS(Playing(bad.folder), "gold");
+        bad.write("scenes/a.txt", ground + "[built]\n1 = wood at 0 0\n");
+        CHECK_FAILS(Playing(bad.folder), "3 0 5");
+    });
+
+    test("something built can be used again as a structure", [] {
+        BuiltBlocks blocks{{{10, 5, 20}, {"wood", {}}}, {{11, 5, 20}, {"wall", {}}}, {{12, 6, 21}, {"wood", blockTurn(Turn{0, 90, 0})}}, {{11, 6, 20}, {"", {}}}};
+        const std::string text = structureText(blocks);
+        CHECK(text.find("w = wall") == std::string::npos && text.find("w = wood\n") != std::string::npos && text.find("wood turned 0, 90, 0") != std::string::npos);
+        TestFolder game;
+        game.write("game.txt", "").write("structures/thing.txt", text).write("scenes/a.txt", ground + "[block wall]\ncolor = gray\n[structure thing]\nat = 8, 0, 8\n");
+        Playing playing(game.folder);
+        playing.run(0.2);
+        const BlockGrid* grid = playing.kernel.get<Blocks>().find("a");
+        const auto& made = playing.kernel.get<WorldBuilding>().structures().at("thing").blocks;
+        CHECK(made.size() == 4 && playing.failed.empty());
+        for (const auto& [at, one] : made) {
+            const BlockPlace there{8 + at.x, at.y, 8 + at.z};
+            CHECK(grid->at(there) == (one.block.empty() ? air : *grid->kinds().find(one.block)) && grid->turnAt(there) == one.turn);
+        }
+        CHECK_FAILS((void)structureText({{{0, 0, 0}, {"a", {}}}, {{70, 0, 0}, {"a", {}}}}), "64");
+        CHECK_FAILS((void)structureText({}), "no blocks");
+    });
+
     test("in 2D worlds they grow along the line", [] {
         TestFolder game;
         game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("structures/bush.txt", "[blocks]\nw = wood\n[wall]\n1 = www\n")

@@ -332,6 +332,109 @@ int main(int count, char** arguments) {
         CHECK(making.get("new", "on ground") == "yes" && making.at("new").x == x && close(making.at("new").y, top(making.at("new").x, making.at("new").z) + 0.5));
     });
 
+    const std::string field = "environment = 3D\n[block grass]\ncolor = green\n[block wood]\ncolor = brown\n[landscape]\nhills = 0\ncaves = no\nview = 32\n\n[object box]\nposition = 9, 0, 9\non ground = yes\nbody = still\n";
+    test("blocks are built and dug by hand, and every drag is one step", [&] {
+        Making making(field);
+        SceneView& view = *making.view;
+        making.run(20);
+        const BlockGrid* grid = view.kernel().get<Blocks>().find("one");
+        const auto things = view.thingsToBuild();
+        const auto thing = [&](const std::string& title) { return *std::find_if(things.begin(), things.end(), [&](const NewThing& each) { return each.title == title; }); };
+        const BlockId wood = *grid->kinds().find("wood"), grass = *grid->kinds().find("grass");
+        CHECK(things.size() == 4);
+        const auto on = [&](double x, double y, double z) { return view.onScreen({x, y, z}); };
+
+        view.place(thing("wood"));
+        making.drag(on(-2, 0, 3), on(3, 0, 3));
+        for (int x = -2; x <= 3; ++x) CHECK(grid->at({x, 0, 3}) == wood);
+        CHECK(view.text().get(view.text().find("built", ""), "1") == "wood at -2..3 0 3" && view.project().problem().empty());
+        CHECK(view.kernel().get<Blocks>().find("one") == grid); // was not made again
+        view.undo();
+        making.run();
+        CHECK(grid->at({0, 0, 3}) == air && view.text().text() == field);
+        view.redo();
+        making.run();
+        CHECK(grid->at({0, 0, 3}) == wood);
+
+        // A box, three high.
+        view.buildShape = BuildShape::walls;
+        making.mouse(MouseButton::left, true, on(-3, 0, 5));
+        making.move(on(1, 0, 8));
+        for (int i = 0; i < 2; ++i) view.kernel().messages().publish(MouseWheelTurned{1});
+        making.mouse(MouseButton::left, false, on(1, 0, 8));
+        making.run();
+        CHECK(grid->at({-3, 2, 5}) == wood && grid->at({1, 0, 8}) == wood && grid->at({-1, 1, 6}) == air && grid->at({-3, 3, 5}) == air);
+
+        // Stopping halfway puts everything back.
+        const std::string before = view.text().text();
+        view.buildShape = BuildShape::ball;
+        view.place(thing("Dig"));
+        making.mouse(MouseButton::left, true, on(6, 0, 0));
+        CHECK(grid->at({6, -1, 0}) == air && grid->at({6, -2, 0}) == air && view.busy());
+        view.key("escape", false, false);
+        making.run();
+        CHECK(grid->at({6, -1, 0}) == grass && view.text().text() == before);
+        making.click(on(9, 0, 6));
+        CHECK(grid->at({9, -1, 6}) == air);
+        view.undo();
+        making.run();
+        CHECK(grid->at({9, -1, 6}) == grass && view.text().text() == before);
+
+        // What was built is there again when the scene opens.
+        view.save();
+        making.view = std::make_unique<SceneView>(making.folder.folder, "one", nullptr, nullptr, false);
+        making.run();
+        CHECK(making.view->kernel().get<Blocks>().find("one")->at({-3, 2, 5}) == wood);
+    });
+
+    test("something that was built becomes a building to use again", [&] {
+        Making making(field + "[built]\n1 = wood at 0..2 0..1 4, 0 2 4\n2 = nothing at 5 -1 5\n");
+        SceneView& view = *making.view;
+        making.run(20);
+        const auto thing = [&](const std::string& title) {
+            const auto things = view.thingsToBuild();
+            const auto found = std::find_if(things.begin(), things.end(), [&](const NewThing& each) { return each.title == title; });
+            return found == things.end() ? NewThing{} : *found;
+        };
+        view.onTake = [&](const BuiltBlocks& blocks) { making.folder.write("structures/wall.txt", structureText(blocks)); };
+        view.place(thing("Save what I built..."));
+        making.drag(view.onScreen({-1, 0, 6}), view.onScreen({7, 0, 1}));
+        view.refresh();
+        making.run();
+        CHECK(thing("wall").kind == "build structure" && view.text().text().ends_with("5 -1 5\n"));
+        view.place(thing("wall"));
+        view.key("r", false, false);
+        making.click(view.onScreen({-5, 0, 2}));
+        const BlockGrid* grid = view.kernel().get<Blocks>().find("one");
+        int count = 0, across = 0;
+        for (int x = -9; x < -1; ++x) {
+            for (int z = -2; z < 7; ++z) {
+                for (int y = 0; y < 4; ++y) count += grid->at({x, y, z}) != air;
+                across += grid->at({x, 0, z}) != air && x == -5;
+            }
+        }
+        CHECK(count == 7 && across == 3); // turned a quarter
+        view.undo();
+        making.run();
+        CHECK(view.kernel().get<Blocks>().find("one")->at({-5, 0, 2}) == air);
+    });
+
+    test("tiles are built and dug in 2D", [] {
+        Making making("environment = 2D\n[tile grass]\ncolor = green\n[landscape]\nhills = 0\ncaves = no\n");
+        SceneView& view = *making.view;
+        making.run(10);
+        const auto things = view.thingsToBuild();
+        view.place(things.at(1));
+        view.buildShape = BuildShape::box;
+        making.drag(view.onScreen({2, 3.5, 0}), view.onScreen({5, 5.5, 0}));
+        const BlockGrid* grid = view.kernel().get<Blocks>().find("one");
+        CHECK(grid->at({2, 3, 0}) != air && grid->at({5, 5, 0}) != air && grid->at({6, 5, 0}) == air);
+        view.buildShape = BuildShape::blocks;
+        view.place(things.at(0));
+        making.click(view.onScreen({3, 4.5, 0}));
+        CHECK(grid->at({3, 4, 0}) == air && view.text().text().find("[built]") != std::string::npos);
+    });
+
     test("it works for 2D and both kinds of 2.5D", [] {
         for (const std::string start : {"environment = 2D\n", "environment = 2.5D\n", "environment = 2.5D\nstyle = angled-view\n"}) {
             Making making(start + "[object box]\nposition = 1, 1\nbody = still\n");

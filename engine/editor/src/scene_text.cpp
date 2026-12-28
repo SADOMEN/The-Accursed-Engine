@@ -136,6 +136,14 @@ int SceneText::copy(int from, const std::string& name) {
     return static_cast<int>(end) + 2;
 }
 
+void SceneText::fill(int at, const SettingList& settings) {
+    const auto first = lines_.begin() + at;
+    lines_.erase(first, lines_.begin() + static_cast<std::ptrdiff_t>(endOf(at)));
+    std::vector<std::string> added;
+    for (const auto& [key, value] : settings) added.push_back(key + " = " + value);
+    lines_.insert(lines_.begin() + at, added.begin(), added.end());
+}
+
 void SceneText::rename(int at, const std::string& name) { lines_.at(static_cast<std::size_t>(at) - 1) = heading(kind(at), name); }
 
 void SceneText::remove(int at) {

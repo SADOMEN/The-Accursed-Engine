@@ -55,6 +55,9 @@ public:
     // a part as well already has one of those.
     virtual void tick(double /*seconds*/) {}
 
+    // Sections that this part can change in load while the world stays, so that a change in the scene
+    // editor is quick.
+    [[nodiscard]] virtual std::vector<std::string> quickSections() const { return {}; }
     // Whether this changes how a scene looks. Only these parts also work in the scene editor.
     [[nodiscard]] virtual bool shows() const { return false; }
 

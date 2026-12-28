@@ -64,6 +64,7 @@ private:
     void use(int id);      // what was typed in a box
     void chooseColor(const std::string& key);
     void menuAt(int x, int y);
+    void saveBuilding(const BuiltBlocks& blocks);
     void command(int id, int notice);
     void save();
     [[nodiscard]] std::string textIn(int id) const;
@@ -83,7 +84,8 @@ private:
     std::vector<int> lines_;                 // of the list of objects, by their headings
     std::string listed_;                     // what the list shows, to see when it has to change
     std::unique_ptr<SceneView> view_;
-    bool filling_ = false, changed_ = false;
+    bool filling_ = false, changed_ = false, refill_ = false;
+    std::optional<BuiltBlocks> take_; // to ask a name for, once the picture is done with the click
     std::optional<POINT> menu_;
     std::map<int, std::string> shown_; // the text in each box, as it was put there
 };

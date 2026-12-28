@@ -180,7 +180,7 @@ at = 9, 0, 12
 
 `biome size` at the top of a scene is about how many meters a biome is wide.
 
-A structure is a drawing in letters. `[blocks]` says what each letter is. `[layer]` is a piece seen from above, from the lowest one up. `[wall]` is a piece seen from the front, from the nearest one back. `.` is nothing, and `_` makes a hole.
+A structure is a drawing in letters. `[blocks]` says what each letter is. `[layer]` is a piece seen from above, from the lowest one up. `[wall]` is a piece seen from the front, from the nearest one back. `.` is nothing, and `_` makes a hole. A turned block is written as `s = stairs turned 0, 90, 0`.
 
 ```
 [blocks]
@@ -193,6 +193,14 @@ w = planks
 ```
 
 `build house` puts one where the player is, and `set block stone at 3, 0, 5` changes one block.
+
+What you [build by hand](model-editor.md#building-by-hand) in the editor is in the `[built]` of a scene. Each line is a block and its places, along x, up, and along z. `3..7` is a row, and `nothing` is a hole.
+
+```
+[built]
+1 = planks at 3 0 5, 3..7 1 5
+2 = nothing at 0..2 -1 8
+```
 
 ## A main menu, and making worlds
 

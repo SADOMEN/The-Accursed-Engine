@@ -36,6 +36,10 @@ Choose a scene at the top left. **New scene** in the same list makes one, in 2D,
 | X, Y or Z after one of these | Only that way |
 | Shift+D | Copy it, and move the copy |
 | X or Delete | Take it away |
+| Shift and click | Select one more, or leave it out again |
+| B, and drag a box | Select everything in the box |
+| A | Select everything |
+| Ctrl+G, Ctrl+Shift+G | Make a group of what is selected, or take the group apart |
 | The arrow keys | Move it one step |
 | F, or the period key | Look at it |
 | Hold Ctrl | Leave out the steps |
@@ -47,7 +51,21 @@ On the right are the name, position, turn, size, body, color and what happens wh
 
 A change that the game cannot use is taken back, and the line at the bottom says why. **View in editor** can play the scene right away, also before you save it.
 
-The ground of a landscape is made from its settings, and is not built block by block here. In the 2.5D and 2D kinds, things move the way that environment does.
+**Several things** move, turn, grow, copy and go away together, and what you type on the right counts for all of them. Things in a group are always selected together by a click in the picture. The list still selects one of them alone.
+
+**Locked** things stay as they are, and the mouse goes through them. That helps with a floor that is always in the way.
+
+### Building by hand
+
+In a scene with a landscape, the list on the left starts with its blocks or tiles. Choose one, and click or drag in the picture to build. Hold Shift to dig, or choose **Dig**. R turns the block in 3D.
+
+**Build** at the top says what a drag makes: one block after the other, a filled box, walls around a place, or a ball. While you drag a box or walls, the mouse wheel makes them higher. Each drag is one step to undo.
+
+**Save what I built...** turns something into a building. Drag over it, and give it a name. Only what you built or dug by hand is taken along, and not the ground. It is then in the list to put down again, and [landscapes can grow it](game-rules.md#trees-houses-and-biomes) too.
+
+In a game where every world has another seed, the hills change and what you built stays at its height. Use `seeds = no`, or make a building of it and let the landscape place that.
+
+In the 2.5D and 2D kinds, things move the way that environment does.
 
 ## The model editor
 
@@ -420,6 +438,4 @@ The object's size comes from the model unless you set `size`. That changes only 
 
 - **More of Blender:** bevel, knife, merging points, joining parts, modifiers, smooth shading and sculpting.
 - **More for skins:** layers of paint, materials that shine or have bumps, and patterns.
-- **Structures:** buildings made from your blocks and tiles, placed into worlds as they are generated.
-- **Landscapes:** a mode for shaping the [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles) here instead of in a text file.
-- **More for scenes:** selecting several things at once, groups, and digging and building in the landscape while the game stands still.
+- **Landscapes:** a window for the settings of [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles), such as how high the hills are.

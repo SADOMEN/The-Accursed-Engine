@@ -35,6 +35,7 @@ constexpr double noBody = 0.5;                   // how large lights and invisib
 constexpr int dragStart = 3;                     // pixels before a click becomes a drag
 constexpr std::size_t mostUndo = 200;
 constexpr Color selectedColor{1.0f, 0.85f, 0.2f}, unseenColor{0.55f, 0.75f, 1.0f}, lightColor{1.0f, 0.95f, 0.6f}, placeColor{0.45f, 1.0f, 0.55f};
+constexpr Color digColor{1.0f, 0.45f, 0.4f};
 constexpr Color alsoColor{1.0f, 0.62f, 0.25f}; // selected, but not the last one
 constexpr const char* groupKey = "group";
 constexpr const char* lockedText = "This is locked. Uncheck Locked to change it";
@@ -184,6 +185,11 @@ SceneView::SceneView(const fs::path& game, const std::string& scene, void* insid
     buttons_ = messages.subscribe<MouseButtonChanged>([this](const MouseButtonChanged& button) { press(button); });
     moves_ = messages.subscribe<MouseMoved>([this](const MouseMoved& to) { moved(to.x, to.y); });
     wheel_ = messages.subscribe<MouseWheelTurned>([this](const MouseWheelTurned& wheel) {
+        if (stroke_ && (buildShape == BuildShape::box || buildShape == BuildShape::walls)) {
+            stroke_->tall = std::clamp(stroke_->tall + (wheel.steps > 0 ? 1 : -1), -63, 63);
+            shapeStroke();
+            return tell();
+        }
         const double nearer = std::pow(0.88, wheel.steps);
         sees_->orbit.distance = std::clamp(sees_->orbit.distance * nearer, closest, furthest);
         sees_->zoom = std::clamp(sees_->zoom * nearer, 0.1, 20.0);
@@ -242,6 +248,7 @@ void SceneView::update(double seconds) {
     kernel_.get<Rendering>().lookAt(focus);
     if (hasGround()) kernel_.get<Blocks>().lookAt(scene_, focus);
     kernel_.update(seconds);
+    if ((next_ || again_) && stroke_) cancelStroke();
     if (next_ || again_) {
         // Marks belong to the scene, and that is made again.
         if (Scene* scene = kernel_.get<World>().findScene(scene_); scene && marks_ != 0 && scene->has(marks_)) scene->remove(marks_);
@@ -289,6 +296,7 @@ void SceneView::changeTo(SceneText text, std::vector<int> chosen) {
 }
 
 void SceneView::undo() {
+    if (stroke_) return cancelStroke();
     if (drag_) return cancel();
     if (before_.empty() || next_) return;
     after_.push_back({now_.text, chosen_});
@@ -297,7 +305,7 @@ void SceneView::undo() {
 }
 
 void SceneView::redo() {
-    if (after_.empty() || next_ || drag_) return;
+    if (after_.empty() || next_ || drag_ || stroke_) return;
     before_.push_back({now_.text, chosen_});
     showNext(after_.back());
     after_.pop_back();
@@ -686,8 +694,9 @@ void SceneView::setTool(SceneTool tool) {
 }
 
 void SceneView::place(std::optional<NewThing> thing) {
-    if (drag_) cancel();
+    if (busy()) cancel();
     placing_ = std::move(thing);
+    if (building()) chosen_.clear();
     said_.clear();
     dirty_ = true;
     tell();
@@ -696,8 +705,14 @@ void SceneView::place(std::optional<NewThing> thing) {
 bool SceneView::key(const std::string& name, bool shift, bool ctrl) {
     ctrl_ = ctrl;
     shift_ = shift;
-    if (boxing_) {
+    if (boxing_ || stroke_) {
         if (name == "escape") cancel();
+        return true;
+    }
+    if (building() && name == "r" && !ctrl) {
+        if (hasGround() && kind_ == Kind::open) blockTurn_ = after(blockTurn_, blockTurn(shift && placing_->kind == "build block" ? Turn{90, 0, 0} : Turn{0, 90, 0}));
+        dirty_ = true;
+        tell();
         return true;
     }
     if (drag_ && (name == "x" || name == "y" || name == "z")) {
@@ -765,10 +780,15 @@ void SceneView::press(const MouseButtonChanged& button) {
             // A click on nothing, and not a turn of the camera.
             if (!lookMoved_ && button.button == MouseButton::left) select(std::vector<int>{});
             if (!lookMoved_ && button.button == MouseButton::right && onMenu) onMenu(button.x, button.y);
-        } else if (drag_ && !drag_->modal && button.button == MouseButton::left) finish();
+        } else if (stroke_ && button.button == MouseButton::left) finishStroke();
+        else if (drag_ && !drag_->modal && button.button == MouseButton::left) finish();
         return;
     }
     if (looking_ != Looking::no) return;
+    if (stroke_) {
+        if (button.button == MouseButton::right) cancel();
+        return;
+    }
     if (drag_) {
         if (button.button == MouseButton::left) finish();
         else if (button.button == MouseButton::right) cancel();
@@ -786,6 +806,7 @@ void SceneView::press(const MouseButtonChanged& button) {
         return look(button.shift);
     }
     if (button.button != MouseButton::left) return;
+    if (building()) return beginStroke(button.x, button.y);
     if (placing_) return putDown(button.x, button.y);
     if (const int handle = handleUnder(button.x, button.y); handle >= 0) return begin(tool_, handle, false);
     const auto there = under(button.x, button.y);
@@ -816,7 +837,8 @@ void SceneView::moved(int x, int y) {
         dirty_ = true;
         return;
     }
-    if (drag_) dragTo(x, y);
+    if (stroke_) strokeTo(x, y);
+    else if (drag_) dragTo(x, y);
     else if (placing_ || boxing_) dirty_ = true;
 }
 
@@ -1021,6 +1043,7 @@ void SceneView::finish() {
 }
 
 void SceneView::cancel() {
+    if (stroke_) return cancelStroke();
     if (std::exchange(boxing_, std::nullopt)) {
         dirty_ = true;
         return tell();
@@ -1192,7 +1215,9 @@ void SceneView::drawMarks() {
             look.parts.push_back(bar(minus(middle, way), plus(middle, way), long_ * 0.015, axisColors[static_cast<std::size_t>(drag_->axis)]));
         }
     }
-    if (placing_) {
+    if (building()) {
+        if (const auto mark = buildMark()) wires(mark->first, mark->second ? digColor : placeColor, 2);
+    } else if (placing_) {
         if (const auto spot = spotFor(*placing_, x_, y_)) wires({spot->middle, kind_ == Kind::tall && placing_->kind == "object" ? swapUp(placing_->size) : placing_->size, {}}, placeColor, 2);
     }
     if (boxing_ && boxing_->pressed) {
@@ -1226,6 +1251,18 @@ std::string SceneView::status() const {
         return text + (drag.modal ? "  Click to put it there, X, Y or Z for one direction, Escape to stop" : "  Hold Ctrl to go without steps");
     }
     if (!said_.empty()) return said_;
+    if (stroke_) {
+        std::string text = std::to_string(stroke_->now.size()) + (stroke_->now.size() == 1 ? " block" : " blocks");
+        if (buildShape == BuildShape::box || buildShape == BuildShape::walls) text += "  The wheel makes it higher or lower";
+        return text + "  Let go to finish, or press Escape to stop";
+    }
+    if (building()) {
+        if (placing_->kind == "build take") return "Drag over something that you built, to save it as a building. Escape stops";
+        if (placing_->kind == "build dig") return "Click or drag to dig. The middle button turns the view, and Escape stops";
+        const std::string turns = kind_ == Kind::open ? ", R turns it" : "";
+        if (placing_->kind == "build structure") return "Click where the building should go" + turns + ". Escape stops";
+        return "Click or drag to build with " + placing_->name + ". Hold Shift to dig" + turns + ", and Escape stops";
+    }
     if (placing_) return "Click where the " + placing_->title + " should go. Escape stops";
     if (chosen_.size() > 1) return std::to_string(chosen_.size()) + " things  Drag them, or press G to move, R to turn, S to resize, Shift+D to copy, X to delete, Ctrl+G to group";
     if (!chosen_.empty() && locked(chosen_.back())) return now_.text.name(chosen_.back()) + "  This is locked, so it stays as it is. Uncheck Locked to change it";

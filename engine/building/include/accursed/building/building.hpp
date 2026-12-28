@@ -4,20 +4,41 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/kernel/module.hpp"
+#include "accursed/project/text_file.hpp"
 
 namespace accursed {
+
+// One block that someone put down. Written as "stone", or "stairs turned 0, 90, 0".
+struct BuiltBlock {
+    std::string block; // empty makes a hole
+    BlockTurn turn;
+    auto operator<=>(const BuiltBlock&) const = default;
+};
+using BuiltBlocks = std::map<BlockPlace, BuiltBlock>;
+[[nodiscard]] std::string wordsOf(const BuiltBlock& block);
+
+// Everything that was built and dug by hand in a scene. Each line of its [built] says what goes
+// where, such as: 1 = stone at 3 0 5, 3..7 1 5
+[[nodiscard]] BuiltBlocks readBuilt(const Section& section);
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> writeBuilt(const BuiltBlocks& blocks);
 
 // A small thing made of blocks, such as a house or a tree. Its lowest layer stands on the ground,
 // with 0, 0, 0 in the middle.
 struct Structure {
     std::string name;
-    std::map<BlockPlace, std::string> blocks; // names of blocks. Empty makes a hole
+    BuiltBlocks blocks;
     int reach = 0;             // furthest from the middle, along x or z
     int lowest = 0, highest = 0;
 };
+
+// The text of a file in the folder structures. The blocks can come from anywhere in a world.
+// Throws a BlocksError when they are too far apart, or are more kinds than there are letters.
+[[nodiscard]] std::string structureText(const BuiltBlocks& blocks);
 
 // The "world building" contract. It adds biomes, plants and structures to every landscape, with
 // [biome], [plant], [structure] and the files in the folder structures.
@@ -28,6 +49,8 @@ public:
     [[nodiscard]] virtual const std::map<std::string, Structure>& structures() const = 0;
     // Puts one in a scene now. Throws a BlocksError when there is no such structure or world.
     virtual void build(const std::string& scene, const std::string& structure, const BlockPlace& at) = 0;
+    // What is at a place without anything that was built by hand.
+    [[nodiscard]] virtual BlockId natural(const std::string& scene, const BlockPlace& at) const = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makeWorldBuilding();

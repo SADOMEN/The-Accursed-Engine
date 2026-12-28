@@ -94,7 +94,7 @@ public:
         return {"AI_accursed-project",
                 {0, 1},
                 {{"project", {1, 3}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 1}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -544,7 +544,11 @@ private:
     }
 
     // Whether two versions of a scene only differ in their objects, light and camera.
-    static bool sameGround(const GameData& a, const GameData& b, const std::string& name) {
+    bool sameGround(const GameData& a, const GameData& b, const std::string& name) const {
+        std::set<std::string> quick;
+        for (const auto* part : parts_->all()) {
+            for (const auto& kind : part->quickSections()) quick.insert(kind);
+        }
         if (!a.scenes.contains(name) || !b.scenes.contains(name)) return false;
         const SceneData &one = a.scenes.at(name), &two = b.scenes.at(name);
         const auto settings = [](const std::vector<Setting>& all) {
@@ -555,7 +559,7 @@ private:
         const auto sections = [&](const GameData& game) {
             std::string text;
             for (const auto& [scene, section] : game.others) {
-                if (scene.empty() || scene == name) text += "[" + section.kind + " " + section.name + "]\n" + settings(section.settings);
+                if ((scene.empty() || scene == name) && !quick.contains(section.kind)) text += "[" + section.kind + " " + section.name + "]\n" + settings(section.settings);
             }
             return text;
         };

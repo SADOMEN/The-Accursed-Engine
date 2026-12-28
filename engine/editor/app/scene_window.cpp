@@ -10,7 +10,9 @@
 #include <stdexcept>
 #include <utility>
 
+#include "accursed/editor/game_maker.hpp"
 #include "accursed/editor/model_editor.hpp"
+#include "ask_dialog.hpp"
 #include "keys.hpp"
 #include "wide_text.hpp"
 
@@ -24,14 +26,20 @@ enum Id : int {
     idScenes = 100, idSave, idUndo, idRedo, idMove, idTurn, idResize, idStepLabel, idStep,
     idAddLabel = 120, idThings, idHelp,
     idObjectsLabel = 140, idObjects, idNameLabel, idName, idPositionLabel, idPosition, idTurnLabel, idTurnBox, idSizeLabel, idSize,
-    idBodyLabel, idBody, idTouchLabel, idTouch, idGround, idColor, idDaylight, idDuplicate, idDelete, idLook, idCode, idStatus, idLocked, idGroup, idBox, idUngroup, idAll
+    idBodyLabel, idBody, idTouchLabel, idTouch, idGround, idColor, idDaylight, idDuplicate, idDelete, idLook, idCode, idStatus, idLocked, idGroup, idBox, idAll, idShapeLabel, idShape
 };
 // Everything that is only there while a scene is open.
-constexpr std::array<int, 36> onlyOpen{idLocked, idGroup, idBox, idSave, idUndo, idRedo, idMove, idTurn, idResize, idStepLabel, idStep, idAddLabel, idThings, idHelp, idObjectsLabel, idObjects, idNameLabel, idName, idPositionLabel, idPosition,
+constexpr std::array<int, 38> onlyOpen{idShapeLabel, idShape, idLocked, idGroup, idBox, idSave, idUndo, idRedo, idMove, idTurn, idResize, idStepLabel, idStep, idAddLabel, idThings, idHelp, idObjectsLabel, idObjects, idNameLabel, idName, idPositionLabel, idPosition,
                                        idTurnLabel, idTurnBox, idSizeLabel, idSize, idBodyLabel, idBody, idTouchLabel, idTouch, idGround, idColor, idDaylight, idDuplicate, idDelete, idLook, idCode, idStatus};
 constexpr std::array<int, 5> boxes{idName, idPosition, idTurnBox, idSize, idTouch};
 
 constexpr std::array<std::pair<const char*, double>, 5> steps{{{"1/2 meter", 0.5}, {"1 meter", 1}, {"1/4 meter", 0.25}, {"1/10 meter", 0.1}, {"Free", 0}}};
+struct ShapeName {
+    const char* shown;
+    BuildShape shape;
+    int wide;
+};
+constexpr std::array<ShapeName, 5> shapes{{{"Block by block", BuildShape::blocks, 1}, {"Filled box", BuildShape::box, 1}, {"Walls", BuildShape::walls, 1}, {"Ball, 3 wide", BuildShape::ball, 3}, {"Ball, 5 wide", BuildShape::ball, 5}}};
 struct BodyKindName {
     const char *shown, *value;
 };
@@ -67,6 +75,11 @@ SceneWindow::SceneWindow(bool dark, HWND inside) {
     control(L"COMBOBOX", "", CBS_DROPDOWNLIST | stop, idStep);
     for (const auto& [text, step] : steps) SendMessageW(item(idStep), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
     SendMessageW(item(idStep), CB_SETCURSEL, 0, 0);
+
+    label("Build", idShapeLabel);
+    control(L"COMBOBOX", "", CBS_DROPDOWNLIST | stop, idShape);
+    for (const auto& shape : shapes) SendMessageW(item(idShape), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(shape.shown).c_str()));
+    SendMessageW(item(idShape), CB_SETCURSEL, 0, 0);
 
     label("Add to the scene", idAddLabel);
     control(WC_TREEVIEWW, "", TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | stop, idThings, WS_EX_CLIENTEDGE);
@@ -159,6 +172,9 @@ void SceneWindow::layOut() {
     at += 8;
     next(idStepLabel, 52);
     next(idStep, 96, 200);
+    at += 8;
+    next(idShapeLabel, 34);
+    next(idShape, 120, 200);
     if (!isOpen()) return;
 
     putAt(item(idAddLabel), gap, top, left - gap, 20);
@@ -234,6 +250,10 @@ void SceneWindow::open(const std::string& scene) {
         SetCursor(before);
         view_->onChange = [this] { changed_ = true; };
         view_->onMenu = [this](int x, int y) { menu_ = POINT{x, y}; }; // opened once the picture is done with the click
+        view_->onTake = [this](const BuiltBlocks& blocks) { take_ = blocks; };
+        const ShapeName& shape = shapes[static_cast<std::size_t>(std::max<LRESULT>(SendMessageW(item(idShape), CB_GETCURSEL, 0, 0), 0))];
+        view_->buildShape = shape.shape;
+        view_->ballWidth = shape.wide;
         view_->step = steps[static_cast<std::size_t>(std::max<LRESULT>(SendMessageW(item(idStep), CB_GETCURSEL, 0, 0), 0))].second;
         fillThings();
     }
@@ -251,8 +271,8 @@ void SceneWindow::addTo(GameExtras& all) const {
 void SceneWindow::refresh() {
     fillScenes();
     if (!view_) return;
-    fillThings();
     view_->refresh();
+    refill_ = true; // once it has read them
 }
 
 void SceneWindow::lookAtDisk() {
@@ -283,10 +303,29 @@ void SceneWindow::save() {
 
 void SceneWindow::update() {
     if (!view_) return;
-    view_->hold(GetKeyState(VK_CONTROL) < 0);
+    view_->hold(GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0);
     view_->update();
+    if (std::exchange(refill_, false)) fillThings();
     if (std::exchange(changed_, false)) show();
     if (const auto at = std::exchange(menu_, std::nullopt)) menuAt(at->x, at->y);
+    if (const auto blocks = std::exchange(take_, std::nullopt)) saveBuilding(*blocks);
+}
+
+// What was built by hand becomes a file that can be put down again, and grow in landscapes.
+void SceneWindow::saveBuilding(const BuiltBlocks& blocks) {
+    std::vector<AskField> fields{{.label = "Name", .value = "house"}, {.kind = AskField::Kind::note, .label = std::to_string(blocks.size()) + " blocks. It goes in the folder structures of the game."}};
+    const bool yes = ask(GetAncestor(window_, GA_ROOT), theme_.dark(), "Save as a building", fields, "Save", [&](const std::vector<AskField>& all) -> std::string {
+        const std::string& name = all[0].value;
+        if (const std::string problem = problemWithName(name); !problem.empty()) return problem;
+        const fs::path file = game_ / "structures" / toPath(name + ".txt");
+        if (fs::exists(file)) return "There is already a building named " + name;
+        saveText(file, structureText(blocks));
+        return "";
+    });
+    if (!yes) return;
+    view_->place(std::nullopt);
+    refresh();
+    if (onSaved) onSaved(game_ / "structures" / toPath(fields[0].value + ".txt"));
 }
 
 bool SceneWindow::handles(MSG& message) {
@@ -330,7 +369,9 @@ bool SceneWindow::handles(MSG& message) {
 // ---- The lists ----
 
 void SceneWindow::fillThings() {
-    things_ = thingsToPlace(game_, !view_->threeDirections());
+    things_ = view_->thingsToBuild();
+    const auto others = thingsToPlace(game_, !view_->threeDirections());
+    things_.insert(things_.end(), others.begin(), others.end());
     const HWND list = item(idThings);
     filling_ = true;
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
@@ -456,6 +497,7 @@ void SceneWindow::show() {
     for (const int id : {idDuplicate, idLook}) EnableWindow(item(id), some);
     EnableWindow(item(idDelete), some && (several || free));
 
+    for (const int id : {idShapeLabel, idShape}) EnableWindow(item(id), view_->hasGround());
     EnableWindow(item(idSave), view_->changed());
     EnableWindow(item(idUndo), view_->canUndo());
     EnableWindow(item(idRedo), view_->canRedo());
@@ -572,6 +614,14 @@ void SceneWindow::command(int id, int notice) {
     case idResize: view_->setTool(SceneTool::resize); picture(); break;
     case idStep:
         if (notice == CBN_SELCHANGE) view_->step = steps[static_cast<std::size_t>(SendMessageW(item(idStep), CB_GETCURSEL, 0, 0))].second;
+        break;
+    case idShape:
+        if (notice == CBN_SELCHANGE) {
+            const ShapeName& shape = shapes[static_cast<std::size_t>(SendMessageW(item(idShape), CB_GETCURSEL, 0, 0))];
+            view_->buildShape = shape.shape;
+            view_->ballWidth = shape.wide;
+            picture();
+        }
         break;
     case idObjects:
         if (notice == LBN_SELCHANGE) {

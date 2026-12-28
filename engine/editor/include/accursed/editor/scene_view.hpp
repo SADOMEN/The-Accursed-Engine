@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <set>
 #include <vector>
 
 #include "accursed/editor/scene_text.hpp"
@@ -18,6 +19,8 @@
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/rendering/rendering.hpp"
+
+#include "accursed/building/building.hpp"
 
 namespace accursed {
 
@@ -32,6 +35,9 @@ struct NewThing {
 [[nodiscard]] std::vector<NewThing> thingsToPlace(const std::filesystem::path& game, bool flat);
 
 enum class SceneTool { move, turn, resize };
+// What one drag of the mouse builds or digs: every block it goes over, everything between where it
+// begins and ends, only the outside of that, or a ball.
+enum class BuildShape { blocks, box, walls, ball };
 
 class SceneView {
 public:
@@ -103,14 +109,24 @@ public:
     void setTool(SceneTool tool);
     double step = 0.5;     // meters that positions snap to, or 0 for none. Ctrl does the opposite
     double turnStep = 15;  // degrees
-    void hold(bool ctrl) { ctrl_ = ctrl; } // whether Ctrl is down now
+    void hold(bool ctrl, bool shift) { // whether these keys are down now
+        if (std::exchange(shift_, shift) != shift) dirty_ = true;
+        ctrl_ = ctrl;
+    }
     // Every click puts one of these in the scene, until this is called without one.
     void place(std::optional<NewThing> thing);
     [[nodiscard]] const std::optional<NewThing>& placing() const { return placing_; }
+    // The blocks, tiles and structures to build with by hand, and digging. Nothing without a landscape.
+    [[nodiscard]] std::vector<NewThing> thingsToBuild() const;
+    [[nodiscard]] bool building() const { return placing_ && placing_->kind.starts_with("build "); }
+    BuildShape buildShape = BuildShape::blocks;
+    int ballWidth = 3;
+    // Something built by hand should become a structure. The one who listens asks for its name.
+    std::function<void(const BuiltBlocks&)> onTake;
     // A key by name, such as "g" or "delete". False when it does nothing here.
     bool key(const std::string& name, bool shift, bool ctrl);
     void cancel();
-    [[nodiscard]] bool busy() const { return drag_ || boxing_; }
+    [[nodiscard]] bool busy() const { return drag_ || boxing_ || stroke_; }
 
     // Where a place in the scene is in the picture, in pixels, and what is under a pixel.
     [[nodiscard]] Vec3 onScreen(const Vec3& place) const;
@@ -165,6 +181,20 @@ private:
         bool pressed = false, more = false;
         int x = 0, y = 0;
     };
+    // Building or digging, from the press of the button until it is let go.
+    struct Stroke {
+        BlockPlace first, last;
+        int axis = 1, way = 1; // where the side that was clicked looks
+        bool digs = false;
+        int tall = 0;          // how many layers more, with the wheel
+        std::set<BlockPlace> over; // where the mouse has been
+        BuiltBlocks now;
+        std::map<BlockPlace, BlockGrid::Change> before; // what was there
+    };
+    struct Aim {
+        BlockPlace place;
+        int axis = 1, way = 1;
+    };
     struct Spot {
         Vec3 position; // for the file
         Vec3 middle;
@@ -205,6 +235,20 @@ private:
     void finish();
     [[nodiscard]] std::optional<Spot> spotFor(const NewThing& thing, int x, int y) const;
     void putDown(int x, int y);
+    // ---- scene_build.cpp ----
+    [[nodiscard]] const BlockGrid* grid() const;
+    [[nodiscard]] std::optional<Aim> aimAt(int x, int y, bool digs) const;
+    [[nodiscard]] bool digging() const { return placing_->kind == "build dig" || (placing_->kind == "build block" && shift_); }
+    [[nodiscard]] BuiltBlocks turnedStructure(const std::string& name) const;
+    void beginStroke(int x, int y);
+    void strokeTo(int x, int y);
+    void shapeStroke();
+    void showStroke(BuiltBlocks wanted);
+    void finishStroke();
+    void cancelStroke();
+    void takeBuilding(const BlockPlace& low, const BlockPlace& high);
+    void built(const BuiltBlocks& changes); // one step to undo
+    [[nodiscard]] std::optional<std::pair<Box, bool>> buildMark() const; // and whether it digs
     void drawMarks();
     void tell();
 
@@ -222,6 +266,8 @@ private:
     SceneTool tool_ = SceneTool::move;
     std::optional<NewThing> placing_;
     std::optional<Drag> drag_;
+    std::optional<Stroke> stroke_;
+    BlockTurn blockTurn_; // of the next block or structure
     bool follow_ = false; // the selected thing should follow the mouse, once it is there
 
     Kind kind_ = Kind::open;

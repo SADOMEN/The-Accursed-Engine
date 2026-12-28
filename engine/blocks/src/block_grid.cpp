@@ -48,6 +48,13 @@ BlockGrid::Chunk& BlockGrid::chunk(const BlockPlace& at) const {
             landscape_->column(at.x * chunkSize + x, at.z * chunkSize + z, lowY, column);
         }
     }
+    if (landscape_->anyTurned()) {
+        std::vector<BlockTurn> turns(made.blocks.size());
+        for (int z = 0; z < (flat_ ? 1 : chunkSize); ++z) {
+            for (int x = 0; x < chunkSize; ++x) landscape_->turns(at.x * chunkSize + x, at.z * chunkSize + z, lowY, std::span<BlockTurn, chunkSize>(&turns[slot(x, 0, z)], chunkSize));
+        }
+        if (std::any_of(turns.begin(), turns.end(), [](BlockTurn turn) { return turn != BlockTurn{}; })) made.turns = std::move(turns);
+    }
     made.empty = std::all_of(made.blocks.begin(), made.blocks.end(), [](BlockId id) { return id == air; });
     return made;
 }

@@ -39,6 +39,7 @@ public:
     void set(int heading, const std::string& key, const std::string& value); // an empty value takes the line away
     int add(const std::string& kind, const std::string& name, const SettingList& settings); // at the end
     int copy(int heading, const std::string& name);                                         // right after it
+    void fill(int heading, const SettingList& settings); // only these, instead of all it had
     void rename(int heading, const std::string& name);
     void remove(int heading);
 
