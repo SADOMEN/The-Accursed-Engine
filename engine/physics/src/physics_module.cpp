@@ -69,7 +69,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-physics", {0, 1}, {{"physics", {1, 1}}}, {{"world", {1, 0}}}};
+        return {"accursed-physics", {0, 1}, {{"physics", {1, 2}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -269,7 +269,7 @@ private:
                 const auto found = state.bodies.find(other);
                 if (other == id || found == state.bodies.end()) continue;
                 Moving& obstacle = found->second;
-                if (obstacle.body.kind == BodyKind::sensor) continue;
+                if (obstacle.body.kind == BodyKind::sensor || (obstacle.body.passes && body.passes)) continue;
                 if (blocks(scene.placement(other).position, obstacle.body.size)) hit = &obstacle;
             }
             if (state.terrain) {

@@ -26,7 +26,7 @@ public:
                           const LandscapeSettings& settings, double view) = 0;
     // Null when the scene has no blocks.
     [[nodiscard]] virtual const BlockGrid* find(const std::string& scene) const = 0;
-    virtual void setBlock(const std::string& scene, const BlockPlace& place, BlockId block) = 0;
+    virtual void setBlock(const std::string& scene, const BlockPlace& place, BlockId block, BlockTurn turn = {}) = 0;
     // What to draw around, usually the player.
     virtual void lookAt(const std::string& scene, Vec3 focus) = 0;
 

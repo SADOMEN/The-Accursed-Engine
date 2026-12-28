@@ -2,11 +2,13 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "accursed/project/text_file.hpp"
 #include "accursed/rendering/rendering.hpp"
+#include "accursed/rigging/rig.hpp"
 
 namespace accursed {
 
@@ -28,6 +30,10 @@ struct ModelPart {
     std::shared_ptr<const Image> gridSkin;
     // For pixels that glow: how bright their light is, and how many meters it goes. See glow.cpp.
     double glowStrength = 1, glowReach = 8;
+    // The point it turns around when it is animated, compared with its middle and turned along with
+    // it, and the part it goes along with. Worked out from the names when left empty. See joints.hpp.
+    std::optional<Vec3> joint;
+    std::string attachedTo;
 };
 
 // Something built from parts: a player, an enemy, an item, a block or a tile.
@@ -44,10 +50,6 @@ struct Bounds {
     [[nodiscard]] Vec3 middle() const { return {(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2}; }
 };
 [[nodiscard]] Bounds boundsOf(const Model& model);
-
-// The same look or shape for a world where z is height, and back again.
-[[nodiscard]] LookPart swapUp(const LookPart& part);
-[[nodiscard]] Light swapUp(const Light& light);
 
 // Models are text files, with one [part name] for each piece. Their skins are
 // together in one picture with the same name, ending in .png.

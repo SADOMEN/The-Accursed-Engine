@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "accursed/blocks/block_turn.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/world/environment.hpp"
 
@@ -41,6 +42,8 @@ struct BlockKind {
     std::vector<Light> glow;    // from glowing pixels in its skin, placed like the parts
 };
 [[nodiscard]] BlockKind plainBlock(const std::string& name, const Color& color);
+// The same kind, already turned.
+[[nodiscard]] BlockKind turned(BlockKind kind, BlockTurn turn);
 
 // Every kind of block in a world. Numbers start at 1, because 0 is air.
 class BlockKinds {
@@ -59,8 +62,8 @@ public:
         int side = -1; // 0 to 5 when it lies against that side of the block, so a neighbour can hide it
     };
     [[nodiscard]] const std::vector<Face>& faces(BlockId id) const { return kinds_.at(id - 1u).faces; }
-    // Whether the block fills this whole side.
-    [[nodiscard]] bool covers(BlockId id, int side) const { return (kinds_.at(id - 1u).covered >> side & 1) != 0; }
+    // Whether the block fills this whole side, after turning it.
+    [[nodiscard]] bool covers(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).covered >> sideBefore(side, turn) & 1) != 0; }
     [[nodiscard]] const std::vector<SolidBox>& boxes(BlockId id) const { return kinds_.at(id - 1u).boxes; }
 
     // The skins of every kind together, or null when none has one.
@@ -122,7 +125,8 @@ public:
     BlockGrid(std::shared_ptr<const BlockKinds> kinds, std::shared_ptr<const Landscape> landscape, bool flat, double daylightReach = 0);
 
     [[nodiscard]] BlockId at(const BlockPlace& place) const;
-    void set(const BlockPlace& place, BlockId block);
+    [[nodiscard]] BlockTurn turnAt(const BlockPlace& place) const;
+    void set(const BlockPlace& place, BlockId block, BlockTurn turn = {});
 
     [[nodiscard]] const BlockKinds& kinds() const { return *kinds_; }
     [[nodiscard]] const Landscape& landscape() const { return *landscape_; }
@@ -148,7 +152,9 @@ public:
 private:
     struct Chunk {
         std::array<BlockId, chunkSize * chunkSize * chunkSize> blocks{};
+        std::vector<BlockTurn> turns; // empty while no block here is turned
         bool empty = true, changed = false;
+        [[nodiscard]] BlockTurn turn(std::size_t slot) const { return turns.empty() ? BlockTurn{} : turns[slot]; }
     };
     struct Hash {
         std::size_t operator()(const BlockPlace& p) const {

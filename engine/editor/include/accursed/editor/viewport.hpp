@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "accursed/animation/clip.hpp"
 #include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/mesh_tools.hpp"
 #include "accursed/editor/model_editor.hpp"
@@ -114,6 +115,22 @@ public:
     void paintFlat(Pixel pixel);
     void endStroke();
     [[nodiscard]] bool painting() const { return stroking_; }
+
+    // The rig layer, where the mouse moves joints, and the model can be seen moving. See rig_layer.cpp.
+    void editRig(bool on);
+    [[nodiscard]] bool editingRig() const { return rigging_; }
+    void playClip(std::optional<Clip> clip); // or empty to stop
+    void tryFacing(const Facing& facing);    // turns only what is seen, and not the model
+    [[nodiscard]] const Facing& triedFacing() const { return trying_; }
+    [[nodiscard]] bool previewing() const { return rigging_ && (clip_ || trying_ != Facing{}); }
+    void advance(double seconds); // call every frame
+    // The active part's joint, measured in the model, and the part it goes along with.
+    [[nodiscard]] std::optional<Vec3> activeJoint() const;
+    [[nodiscard]] std::string activeParent() const;
+    [[nodiscard]] std::vector<std::string> possibleParents() const;
+    void setJoint(const Vec3& place);
+    void setParent(const std::string& name); // or empty for nothing
+    void guessJoints(); // makes all of them anew from the names of the parts
 
     // Call after changing the model in any other way.
     void refresh();
@@ -231,6 +248,13 @@ private:
     void drawGuides(Look& lines, Look& marks) const;
     void drawGridGuides(const ModelPart& part, Look& lines) const;
 
+    // The rig layer.
+    bool pressRig(const MouseButtonChanged& button);
+    void dragJoint(int x, int y);
+    void drawJoints(Look& marks) const;
+    void showPreview();
+    [[nodiscard]] Vec3 onPlane(int x, int y, const Vec3& through) const;
+
     void placeBeside();
     void clearComparison();
     void drawMarks();
@@ -267,6 +291,18 @@ private:
     std::optional<std::pair<std::size_t, FaceId>> hoverFace_; // while choosing where to put a grid
     std::optional<Pixel> lastFlat_;
     std::string hover_; // what is under the mouse
+    bool rigging_ = false;
+    struct JointDrag {
+        Vec3 start, grabbed;
+        bool moved = false;
+        int x = 0, y = 0;
+    };
+    std::optional<JointDrag> jointDrag_;
+    std::optional<Clip> clip_;
+    double clipTime_ = 0;
+    Facing trying_;
+    std::optional<Rig> previewRig_;
+    const std::string previewScene_ = "editor preview";
     int lastX_ = 0, lastY_ = 0;
     Subscription buttons_, moves_, wheel_;
 };

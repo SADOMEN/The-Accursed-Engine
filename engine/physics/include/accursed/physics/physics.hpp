@@ -30,6 +30,7 @@ struct Body {
     double bounce = 0;     // 0 stops dead, 1 bounces back just as fast
     double friction = 10;  // how quickly it stops sliding on the ground
     double gravity = 1;    // 0 floats, 1 is normal
+    bool passes = false;   // two bodies that both have this walk through each other, and still report touching
 };
 
 // Sent when two bodies start or stop touching. first is always the older object.

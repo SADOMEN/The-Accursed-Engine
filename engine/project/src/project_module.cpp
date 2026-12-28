@@ -10,8 +10,11 @@
 #include <utility>
 #include <vector>
 
+#include "accursed/animation/animation.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
+#include "accursed/rigging/rigging.hpp"
+#include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
 
 namespace accursed {
@@ -20,16 +23,24 @@ namespace {
 
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
 constexpr double buildReach = 6;             // meters from the player to a block they can change
+constexpr double walkSpeed = 4;              // meters per second at which the walk animation has its own speed
+constexpr double npcTurnSpeed = 270;         // degrees per second
+constexpr double eyeHeight = 0.375;          // above the middle, as a part of the whole height
+constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 
-struct Player {
+// A player or an NPC.
+struct Character {
     ObjectId id = 0;
     Placement start;
-    double speed = 0, jump = 0;
+    double speed = 0, jump = 0, watches = 0;
+    std::string animation; // while standing still
+    Facing facing;         // at first
+    bool rigged = false;
 };
 
 // The parts of a running scene that the text files gave a behaviour.
 struct Behaviours {
-    std::vector<Player> players;
+    std::vector<Character> players, npcs;
     std::map<ObjectId, TouchAction> touched;
 };
 
@@ -41,7 +52,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 7}}, {"blocks", {1, 0}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 2}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -49,10 +60,17 @@ public:
         world_ = &kernel.get<World>();
         physics_ = &kernel.get<Physics>();
         rendering_ = &kernel.get<Rendering>();
+        rigging_ = &kernel.get<Rigging>();
+        animation_ = &kernel.get<Animation>();
         blocks_ = &kernel.get<Blocks>();
+        mouse_ = kernel.messages().subscribe<MouseMoved>([this](const MouseMoved& moved) {
+            pointer_ = {moved.x + 0.5, moved.y + 0.5};
+            pointed_ = true;
+        });
         buttons_ = kernel.messages().subscribe<MouseButtonChanged>([this](const MouseButtonChanged& change) { build(change); });
         keys_ = kernel.messages().subscribe<KeyChanged>([this](const KeyChanged& change) {
             if (change.down) chooseBlock(change.key);
+            if (change.down) turnBlock(change.key);
             if (change.down) held_.insert(change.key);
             else held_.erase(change.key);
         });
@@ -74,12 +92,20 @@ public:
         }
         if (!next_.empty()) enter(std::exchange(next_, {}));
         control();
+        watch();
+        for (const auto* all : {&running_.players, &running_.npcs}) {
+            for (const auto& one : *all) animate(one);
+        }
+        showSample();
     }
 
     void stop() noexcept override {
         keys_.reset();
         touches_.reset();
         buttons_.reset();
+        mouse_.reset();
+        pointer_.reset();
+        sample_ = 0;
         held_.clear();
         running_ = {};
         current_.clear();
@@ -99,6 +125,7 @@ public:
 private:
     // Builds every scene once, so a mistake is found now and not halfway through the game.
     void checkScenes(const GameData& game) {
+        for (const auto& clip : game.clips) animation_->setClip(clip);
         for (const auto& [name, scene] : game.scenes) {
             const std::string trial = "checking " + name;
             try {
@@ -152,12 +179,21 @@ private:
 
     void add(Scene& scene, const ObjectData& object, const Placement& placement, Behaviours& made) {
         const ObjectId id = scene.add(placement);
-        if (object.look) rendering_->setLook(scene.name(), id, *object.look);
-        std::vector<Light> lights = object.glow;
-        if (object.light) lights.push_back(*object.light);
-        if (!lights.empty()) rendering_->setLights(scene.name(), id, std::move(lights));
+        const std::string animation = object.animation.empty() ? "stand" : object.animation;
+        if (object.rig) {
+            rigging_->setRig(scene.name(), id, *object.rig, *object.look);
+            rigging_->face(scene.name(), id, object.facing);
+            animation_->play(scene.name(), id, animation);
+        } else {
+            if (object.look) rendering_->setLook(scene.name(), id, *object.look);
+            std::vector<Light> lights = object.glow;
+            if (object.light) lights.push_back(*object.light);
+            if (!lights.empty()) rendering_->setLights(scene.name(), id, std::move(lights));
+        }
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
-        if (object.player) made.players.push_back({id, scene.placement(id), object.speed, object.jump});
+        if (object.player || object.npc) {
+            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr});
+        }
         if (object.touched.kind != TouchAction::Kind::nothing) made.touched[id] = object.touched;
     }
 
@@ -165,7 +201,9 @@ private:
     void enter(const std::string& name) {
         if (!current_.empty()) world_->removeScene(current_);
         current_.clear();
+        sample_ = 0;
         const SceneData& data = game_.scenes.at(name);
+        goal_.clear();
         running_ = build(data, name);
         current_ = name;
         if (data.camera.empty()) rendering_->show(name);
@@ -190,47 +228,102 @@ private:
         const std::size_t number = static_cast<std::size_t>(key[0] - '0');
         if (number > landscape->kinds->count()) return;
         chosen_ = static_cast<BlockId>(number);
-        platform_->setTitle(game_.title + " - building with " + landscape->kinds->kind(chosen_).name);
+        showBlock();
     }
+
+    // R, T and F turn the next block by 90 degrees: around, forwards and sideways.
+    void turnBlock(const std::string& key) {
+        if (!builds() || (key != "r" && key != "t" && key != "f")) return;
+        const Turn step = key == "r" ? Turn{0, 90, 0} : key == "t" ? Turn{90, 0, 0} : Turn{0, 0, 90};
+        blockTurn_ = after(blockTurn_, blockTurn(step));
+        showBlock();
+    }
+
+    [[nodiscard]] bool builds() const {
+        return !current_.empty() && game_.scenes.at(current_).landscape && game_.scenes.at(current_).landscape->build;
+    }
+
+    [[nodiscard]] BlockId nextBlock() const { return chosen_ <= blocks_->find(current_)->kinds().count() ? chosen_ : BlockId{1}; }
+
+    void showBlock() {
+        const Turn turn = degreesOf(blockTurn_);
+        const auto whole = [](double degrees) { return std::to_string(static_cast<int>(degrees)); };
+        std::string title = game_.title + " - building with " + blocks_->find(current_)->kinds().kind(nextBlock()).name;
+        if (blockTurn_ != BlockTurn{}) title += ", turned " + whole(turn.x) + ", " + whole(turn.y) + ", " + whole(turn.z);
+        platform_->setTitle(title);
+    }
+
+    // The place that a click there would dig up or build in, if it is close enough.
+    [[nodiscard]] std::optional<BlockPlace> placeAt(double x, double y, bool digging) const {
+        if (!builds() || running_.players.empty()) return std::nullopt;
+        const BlockGrid* grid = blocks_->find(current_);
+        const Scene& scene = *world_->findScene(current_);
+        if (!grid || !scene.has(running_.players.front().id)) return std::nullopt;
+        const Sight sight = rendering_->sightAt(x, y);
+        BlockPlace place;
+        if (grid->flat()) {
+            place = blockAt({sight.from.x, sight.from.y, 0});
+            const auto filled = [&](int dx, int dy) { return grid->at({place.x + dx, place.y + dy, 0}) != air; };
+            if (filled(0, 0) != digging) return std::nullopt;
+            if (!digging && !filled(1, 0) && !filled(-1, 0) && !filled(0, 1) && !filled(0, -1)) return std::nullopt; // nothing to attach it to
+        } else {
+            const auto hit = firstBlock(*grid, sight.from, sight.direction, 100);
+            if (!hit || hit->block == hit->before) return std::nullopt;
+            place = digging ? hit->block : hit->before;
+        }
+        const Vec3 middle = middleOf(place), player = scene.placement(running_.players.front().id).position;
+        if (std::hypot(middle.x - player.x, middle.y - player.y, middle.z - player.z) > buildReach) return std::nullopt;
+        if (digging) {
+            // The very bottom stays, so nobody can fall out of the world.
+            return place.y > grid->landscape().lowest() ? std::optional(place) : std::nullopt;
+        }
+        for (const auto* all : {&running_.players, &running_.npcs}) {
+            for (const auto& other : *all) {
+                if (!scene.has(other.id) || !grid->kinds().kind(nextBlock()).solid) continue;
+                const Vec3 at = scene.placement(other.id).position, size = physics_->body(current_, other.id).size;
+                if (std::abs(at.x - middle.x) < (size.x + 1) / 2 && std::abs(at.y - middle.y) < (size.y + 1) / 2 &&
+                    (grid->flat() || std::abs(at.z - middle.z) < (size.z + 1) / 2)) return std::nullopt; // someone is standing there
+            }
+        }
+        return place;
+    }
+
+    static Vec3 middleOf(const BlockPlace& place) { return {static_cast<double>(place.x), place.y + 0.5, static_cast<double>(place.z)}; }
 
     // The left button digs, and the right button builds.
     void build(const MouseButtonChanged& change) {
         const bool digging = change.button == MouseButton::left;
-        if (!change.down || (!digging && change.button != MouseButton::right) || current_.empty()) return;
-        const BlockGrid* grid = blocks_->find(current_);
-        const Scene& scene = *world_->findScene(current_);
-        if (!grid || !game_.scenes.at(current_).landscape->build || running_.players.empty() || !scene.has(running_.players.front().id)) return;
-
-        const Sight sight = rendering_->sightAt(change.x + 0.5, change.y + 0.5);
-        BlockPlace place;
-        if (grid->flat()) {
-            place = blockAt({sight.from.x, sight.from.y, 0});
-            const auto filled = [&](int x, int y) { return grid->at({place.x + x, place.y + y, 0}) != air; };
-            if (filled(0, 0) != digging) return;
-            if (!digging && !filled(1, 0) && !filled(-1, 0) && !filled(0, 1) && !filled(0, -1)) return; // nothing to attach it to
-        } else {
-            const auto hit = firstBlock(*grid, sight.from, sight.direction, 100);
-            if (!hit || hit->block == hit->before) return;
-            place = digging ? hit->block : hit->before;
-        }
-        const Vec3 middle{static_cast<double>(place.x), place.y + 0.5, static_cast<double>(place.z)};
-        const Vec3 player = scene.placement(running_.players.front().id).position;
-        if (std::hypot(middle.x - player.x, middle.y - player.y, middle.z - player.z) > buildReach) return;
-        if (digging) {
-            // The very bottom stays, so nobody can fall out of the world.
-            if (place.y > grid->landscape().lowest()) blocks_->setBlock(current_, place, air);
-            return;
-        }
-        const BlockId block = chosen_ <= grid->kinds().count() ? chosen_ : BlockId{1};
-        for (const auto& other : running_.players) {
-            if (!scene.has(other.id) || !grid->kinds().kind(block).solid) continue;
-            const Vec3 at = scene.placement(other.id).position, size = physics_->body(current_, other.id).size;
-            if (std::abs(at.x - middle.x) < (size.x + 1) / 2 && std::abs(at.y - middle.y) < (size.y + 1) / 2 &&
-                (grid->flat() || std::abs(at.z - middle.z) < (size.z + 1) / 2)) return; // someone is standing there
-        }
-        blocks_->setBlock(current_, place, block);
+        if (!change.down || (!digging && change.button != MouseButton::right)) return;
+        const auto place = placeAt(change.x + 0.5, change.y + 0.5, digging);
+        if (!place) return;
+        if (digging) blocks_->setBlock(current_, *place, air);
+        else blocks_->setBlock(current_, *place, nextBlock(), blockTurn_);
     }
 
+    // A small block where the mouse is, turned like the one that would be built there.
+    void showSample() {
+        Scene& scene = *world_->findScene(current_);
+        const auto place = pointer_ ? placeAt(pointer_->first, pointer_->second, false) : std::nullopt;
+        if (!place) {
+            if (sample_ != 0 && scene.has(sample_)) scene.remove(sample_);
+            sample_ = 0;
+            return;
+        }
+        const Placement at{middleOf(*place), {}};
+        const std::pair now{nextBlock(), blockTurn_};
+        if (sample_ == 0 || !scene.has(sample_)) sample_ = scene.add(at);
+        else if (now == shownSample_) {
+            if (scene.placement(sample_).position != at.position) scene.place(sample_, at);
+            return;
+        } else scene.place(sample_, at);
+        shownSample_ = now;
+        Look look{.size = {}, .layer = 1, .parts = turned(blocks_->find(current_)->kinds().kind(now.first), now.second).parts};
+        for (auto& part : look.parts) {
+            part.position = geometry::times(geometry::minus(part.position, {0, 0.5, 0}), sampleSize);
+            part.size = geometry::times(part.size, sampleSize);
+        }
+        rendering_->setLook(current_, sample_, look);
+    }
     void reloadIfSaved() {
         const SaveTimes now = saveTimes(folder_);
         if (now == saved_) return;
@@ -259,7 +352,7 @@ private:
     void react(ObjectId player, ObjectId object) {
         const auto action = running_.touched.find(object);
         const bool isPlayer = std::any_of(running_.players.begin(), running_.players.end(),
-                                          [&](const Player& other) { return other.id == player; });
+                                          [&](const Character& other) { return other.id == player; });
         if (!isPlayer || action == running_.touched.end()) return;
         switch (action->second.kind) {
         case TouchAction::Kind::disappear:
@@ -282,6 +375,7 @@ private:
         // Which directions are walking and which is up depends on the environment.
         const bool zIsHeight = environment.style && environment.style->thirdDirection == "height";
         const bool walksDeep = !environment.style && environment.space->limit(Vec3{0, 0, 1}).z == 1;
+        zIsHeight_ = zIsHeight;
         const double across = held("right", "d") - held("left", "a");
         const double along = held("up", "w") - held("down", "s");
         const double fallLimit = game_.scenes.at(current_).fallLimit;
@@ -301,10 +395,88 @@ private:
                 velocity = {};
             }
             physics_->setVelocity(current_, player.id, velocity);
+            if (player.rigged) lookAround(player, {across, 0, walksDeep || zIsHeight ? along : 0.0});
         }
         if (!running_.players.empty() && scene.has(running_.players.front().id)) {
             look(scene.placement(running_.players.front().id).position);
         }
+    }
+
+    // ---- Turning and moving models. Directions here are the model's own: y is up. ----
+
+    [[nodiscard]] Vec3 upright(const Vec3& v) const { return zIsHeight_ ? geometry::swapUp(v) : v; }
+
+    [[nodiscard]] Vec3 eyesOf(const Character& one) const {
+        Vec3 eyes = upright(world_->findScene(current_)->placement(one.id).position);
+        eyes.y += upright(physics_->body(current_, one.id).size).y * eyeHeight;
+        return eyes;
+    }
+
+    // Players face the way they walk, and look at what the mouse points at.
+    void lookAround(const Character& player, const Vec3& walking) {
+        Facing wanted = rigging_->facing(current_, player.id);
+        const bool walks = walking != Vec3{};
+        if (walks) wanted = towards(walking, wanted);
+        wanted.up = player.facing.up;
+        if (pointer_) {
+            const Facing there = towards(geometry::minus(pointedAt(player), eyesOf(player)), wanted);
+            wanted.up = there.up;
+            if (walks) pointed_ = false;
+            else if (pointed_) wanted.across = there.across;
+        }
+        if (!walks && !pointed_) wanted.across = goal_.contains(player.id) ? goal_.at(player.id) : player.facing.across;
+        goal_[player.id] = wanted.across;
+        rigging_->turnTo(current_, player.id, wanted);
+    }
+
+    // The place in the world under the mouse.
+    [[nodiscard]] Vec3 pointedAt(const Character& player) const {
+        const Sight sight = rendering_->sightAt(pointer_->first, pointer_->second);
+        const Vec3 at = world_->findScene(current_)->placement(player.id).position;
+        const BlockGrid* grid = blocks_->find(current_);
+        if (grid && !grid->flat()) {
+            if (const auto hit = firstBlock(*grid, sight.from, sight.direction, 100)) return middleOf(hit->block);
+        }
+        // On the ground the player stands on, or in a side view as deep as the player.
+        const Environment& environment = world_->findScene(current_)->environment();
+        const bool side = environment.style ? !zIsHeight_ : environment.space->limit(Vec3{0, 0, 1}).z == 0;
+        const int d = side || zIsHeight_ ? 2 : 1;
+        const double half = side ? 0 : geometry::part(physics_->body(current_, player.id).size, d) / 2;
+        const double speed = geometry::part(sight.direction, d), far_ = geometry::part(at, d) - half - geometry::part(sight.from, d);
+        const double distance = std::abs(speed) > 1e-6 && far_ / speed > 0 ? std::min(far_ / speed, 100.0) : 100.0;
+        return upright(geometry::plus(sight.from, geometry::times(sight.direction, distance)));
+    }
+
+    // NPCs turn to a player who is near, and back again afterwards.
+    void watch() {
+        const Scene& scene = *world_->findScene(current_);
+        for (const auto& npc : running_.npcs) {
+            if (!scene.has(npc.id) || !npc.rigged) continue;
+            const Vec3 eyes = eyesOf(npc);
+            Facing wanted = npc.facing;
+            double nearest = npc.watches;
+            for (const auto& player : running_.players) {
+                if (!scene.has(player.id)) continue;
+                const Vec3 way = geometry::minus(eyesOf(player), eyes);
+                const double distance = std::sqrt(geometry::dot(way, way));
+                if (distance >= nearest) continue;
+                nearest = distance;
+                wanted = towards(way, npc.facing);
+            }
+            rigging_->turnTo(current_, npc.id, wanted, npcTurnSpeed);
+        }
+    }
+
+    // Chooses the animation that fits what a player or NPC is doing.
+    void animate(const Character& one) {
+        if (!one.rigged || !world_->findScene(current_)->has(one.id)) return;
+        const Vec3 velocity = upright(physics_->body(current_, one.id).velocity);
+        const double along = std::hypot(velocity.x, velocity.z);
+        const bool ground = physics_->onGround(current_, one.id);
+        if (!ground && velocity.y > 0.5) animation_->play(current_, one.id, "jump");
+        else if (!ground && velocity.y < -3) animation_->play(current_, one.id, "fall"); // not for one small step down
+        else if (ground && along > 0.3) animation_->play(current_, one.id, "walk", std::clamp(along / walkSpeed, 0.4, 2.0));
+        else if (ground) animation_->play(current_, one.id, one.animation);
     }
 
     std::filesystem::path folder_;
@@ -319,9 +491,18 @@ private:
     World* world_ = nullptr;
     Physics* physics_ = nullptr;
     Rendering* rendering_ = nullptr;
+    Rigging* rigging_ = nullptr;
+    Animation* animation_ = nullptr;
     Blocks* blocks_ = nullptr;
     BlockId chosen_ = 1;
-    Subscription keys_, touches_, buttons_;
+    BlockTurn blockTurn_; // of the next block
+    ObjectId sample_ = 0; // shows that block where the mouse is, or 0
+    std::pair<BlockId, BlockTurn> shownSample_;
+    bool zIsHeight_ = false;
+    std::optional<std::pair<double, double>> pointer_; // the mouse, once it has moved
+    bool pointed_ = false;                             // whether it moved since the player last walked
+    std::map<ObjectId, double> goal_;                  // the way each player was last turning to
+    Subscription keys_, touches_, buttons_, mouse_;
 };
 
 } // namespace

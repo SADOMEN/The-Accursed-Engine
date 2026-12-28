@@ -18,5 +18,9 @@ template = door
 position = -5, 0, 4
 when touched = go to tiles
 
+[object villager]
+template = villager
+position = 4, 0, 4
+
 [object player]
 template = player

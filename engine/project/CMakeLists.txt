@@ -1,11 +1,13 @@
 add_library(accursed_project STATIC
+    src/animation_files.cpp
     src/face_grids.cpp
     src/game_files.cpp
     src/glow.cpp
+    src/joints.cpp
     src/model.cpp
     src/project_module.cpp
     src/skin.cpp
     src/text_file.cpp
 )
 target_include_directories(accursed_project PUBLIC include)
-target_link_libraries(accursed_project PUBLIC accursed_blocks accursed_physics accursed_platform accursed_rendering accursed_world)
+target_link_libraries(accursed_project PUBLIC accursed_animation accursed_blocks accursed_physics accursed_platform accursed_rendering accursed_rigging accursed_world)

@@ -56,10 +56,18 @@ BlockId BlockGrid::at(const BlockPlace& place) const {
     return chunk(chunkOf(place)).blocks[slot(inside(place.x), inside(place.y), inside(place.z))];
 }
 
-void BlockGrid::set(const BlockPlace& place, BlockId block) {
+BlockTurn BlockGrid::turnAt(const BlockPlace& place) const {
+    if (at(place) == air) return {};
+    return chunk(chunkOf(place)).turn(slot(inside(place.x), inside(place.y), inside(place.z)));
+}
+
+void BlockGrid::set(const BlockPlace& place, BlockId block, BlockTurn turn) {
     if (flat_ && place.z != 0) return;
     Chunk& changed = chunk(chunkOf(place));
-    changed.blocks[slot(inside(place.x), inside(place.y), inside(place.z))] = block;
+    const std::size_t where = slot(inside(place.x), inside(place.y), inside(place.z));
+    changed.blocks[where] = block;
+    if (changed.turns.empty() && turn.number != 0) changed.turns.resize(changed.blocks.size());
+    if (!changed.turns.empty()) changed.turns[where] = turn;
     changed.changed = true;
     if (block == air) return;
     changed.empty = false;
@@ -78,9 +86,10 @@ int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y,
         const int way = side % 2 == 0 ? -1 : 1;
         const int nx = x + (side / 2 == 0 ? way : 0), ny = y + (side / 2 == 1 ? way : 0), nz = z + (side / 2 == 2 ? way : 0);
         const bool here = nx >= 0 && ny >= 0 && nz >= 0 && nx < chunkSize && ny < chunkSize && nz < chunkSize;
-        const BlockId other = here ? own.blocks[slot(nx, ny, nz)]
-                                   : this->at({at.x * chunkSize + nx, at.y * chunkSize + ny, at.z * chunkSize + nz});
-        if (other != air && kinds_->covers(other, side ^ 1)) hidden |= 1 << side;
+        const BlockPlace there{at.x * chunkSize + nx, at.y * chunkSize + ny, at.z * chunkSize + nz};
+        const BlockId other = here ? own.blocks[slot(nx, ny, nz)] : this->at(there);
+        if (other == air) continue;
+        if (kinds_->covers(other, side ^ 1, here ? own.turn(slot(nx, ny, nz)) : turnAt(there))) hidden |= 1 << side;
     }
     return hidden;
 }
@@ -139,14 +148,17 @@ std::vector<Light> BlockGrid::chunkLights(const BlockPlace& at) const {
                     light.position = plus(inBlock, minus(inWorld, middle));
                     lights.push_back(light);
                 };
+                const BlockTurn turn = own.turn(slot(x, y, z));
                 constexpr Vec3 center{0, 0.5, 0};
                 constexpr double wholeBlock = 0.51; // the lamp itself does not block it
                 if (kinds_->kind(id).light) {
                     Light light = *kinds_->kind(id).light;
                     light.clear = wholeBlock;
-                    add(light, plus(center, light.position));
+                    add(light, turned(plus(center, light.position), turn));
                 }
                 for (Light light : kinds_->kind(id).glow) {
+                    light.position = turned(light.position, turn);
+                    if (light.towards) light.towards = apply(rotationOf(turn), *light.towards);
                     // Whether it comes out of one side, or shines at one, that has another block against it.
                     const Vec3 from = minus(light.position, center), way = light.towards.value_or(Vec3{});
                     const auto covered = [&](double value, int direction, double most) {
@@ -193,11 +205,13 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                 const BlockPlace place{at.x * chunkSize + x, at.y * chunkSize + y, at.z * chunkSize + z};
                 const int hidden = hiddenSides(own, at, x, y, z);
                 if (hidden == 63) continue;
+                const BlockTurn turn = own.turn(slot(x, y, z));
                 for (const auto& face : kinds_->faces(id)) {
-                    if (face.side >= 0 && (hidden >> face.side & 1) != 0) continue;
-                    if (onlyFronts && !(cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0])).z < 0)) continue;
+                    if (face.side >= 0 && (hidden >> turnedSide(face.side, turn) & 1) != 0) continue;
+                    if (onlyFronts && !(apply(rotationOf(turn), cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0]))).z < 0)) continue;
                     Mesh::Face corners;
-                    for (const auto& point : face.points) {
+                    for (const auto& own_ : face.points) {
+                        const Vec3 point = turned(own_, turn);
                         corners.push_back(static_cast<std::uint32_t>(mesh.points.size()));
                         const Vec3 inWorld{place.x + point.x, place.y + point.y, place.z + point.z};
                         mesh.points.push_back(times(minus(inWorld, middle), 1.0 / chunkSize));

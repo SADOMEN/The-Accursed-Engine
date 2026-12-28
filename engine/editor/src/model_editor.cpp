@@ -49,7 +49,7 @@ bool same(const Model& a, const Model& b) {
         return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
                p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
                same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && p.grids == q.grids &&
-               p.glowStrength == q.glowStrength && p.glowReach == q.glowReach;
+               p.glowStrength == q.glowStrength && p.glowReach == q.glowReach && p.joint == q.joint && p.attachedTo == q.attachedTo;
     });
 }
 
@@ -187,7 +187,15 @@ void ModelEditor::remember(State state) {
 void ModelEditor::change(const ModelPart& part) {
     if (selection().empty()) return;
     State state = now();
-    state.model.parts.at(state.selection.back()) = part;
+    ModelPart& old = state.model.parts.at(state.selection.back());
+    // What goes along with it has to know its new name.
+    const std::string name = old.name;
+    old = part;
+    if (name != part.name) {
+        for (auto& each : state.model.parts) {
+            if (each.attachedTo == name) each.attachedTo = part.name;
+        }
+    }
     remember(std::move(state));
 }
 
@@ -216,6 +224,13 @@ std::pair<Model, ModelEditor::Selection> ModelEditor::doubled() const {
         part.name = freeName(result.first, part.name);
         parts.push_back(part);
         result.second.push_back(parts.size() - 1);
+    }
+    // Copies go along with each other, just as the originals do.
+    for (std::size_t i = 0; i < selection().size(); ++i) {
+        const std::string& name = model().parts.at(selection()[i]).name;
+        for (const auto copy : result.second) {
+            if (parts[copy].attachedTo == name) parts[copy].attachedTo = parts.at(result.second[i]).name;
+        }
     }
     return result;
 }
@@ -246,8 +261,15 @@ void ModelEditor::mirror() {
         }
         part.skin = carriedOver(model().parts.at(i), part, true);
         carryGrids(model().parts.at(i), part, true);
+        if (part.joint) part.joint->x = -part.joint->x;
         state.model.parts.push_back(part);
         state.selection.push_back(state.model.parts.size() - 1);
+    }
+    // They go along with what is on their own side, if there is such a part.
+    for (const auto i : state.selection) {
+        std::string& name = state.model.parts[i].attachedTo;
+        const std::string other = otherSide(name);
+        if (std::any_of(state.model.parts.begin(), state.model.parts.end(), [&](const ModelPart& part) { return part.name == other; })) name = other;
     }
     remember(std::move(state));
 }
@@ -257,7 +279,16 @@ void ModelEditor::remove() {
     State state;
     state.model.base = model().base;
     for (std::size_t i = 0; i < model().parts.size(); ++i) {
-        if (!isSelected(i)) state.model.parts.push_back(model().parts[i]);
+        if (isSelected(i)) continue;
+        ModelPart part = model().parts[i];
+        // Without the part it went along with, it goes along with the next one up.
+        for (std::size_t steps = 0; steps < model().parts.size() && !part.attachedTo.empty(); ++steps) {
+            const auto parent = std::find_if(model().parts.begin(), model().parts.end(), [&](const ModelPart& each) { return each.name == part.attachedTo; });
+            if (parent == model().parts.end()) part.attachedTo.clear();
+            else if (isSelected(static_cast<std::size_t>(parent - model().parts.begin()))) part.attachedTo = parent->attachedTo;
+            else break;
+        }
+        state.model.parts.push_back(std::move(part));
     }
     remember(std::move(state));
 }

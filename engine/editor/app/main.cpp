@@ -60,6 +60,9 @@ enum Id : int {
     idShapeLayer = 350, idSkinLayer, idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides,
     idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridFaces, idGridWidth, idGridHeight,
     idGlow, idGlowStrength, idGlowReach, idDarkness,
+    idRigLayer, idParent, idGuess, idClip,
+    idJoint = 380, // three boxes
+    idFacing = 384, // three boxes
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600,
@@ -231,7 +234,11 @@ public:
                 DispatchMessageW(&message);
             }
             if (IsIconic(window_)) Sleep(20);
-            else kernel_.update(1.0 / 60);
+            else {
+                kernel_.update(1.0 / 60);
+                const double now = kernel_.get<Platform>().secondsSinceStart();
+                view_->advance(std::min(now - std::exchange(shownAt_, now), 0.1));
+            }
             if (const auto at = std::exchange(menuAt_, std::nullopt)) {
                 POINT point{at->first, at->second};
                 ClientToScreen(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), &point);
@@ -355,6 +362,10 @@ private:
             menu.line(idBothSides, "Paint both &sides", "", true, view_->bothSides).line(idGuides, "&Guides", "", true, view_->guidesShown());
             menu.line(idClearSkin, "&Clear skin", "", part && (part->skin || part->gridSkin)).gap();
             menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().line(idShapeLayer, "Go to the S&hape layer");
+        } else if (view_->editingRig()) {
+            menu.title(part ? "Joint of " + part->name : "Joints");
+            menu.line(idGuess, "&Make joints from the names", "", all > 0).gap();
+            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().line(idShapeLayer, "Go to the S&hape layer");
         } else if (view_->editingShape()) {
             const Element element = view_->element();
             const bool chosen = view_->elementsSelected() > 0, face = element == Element::face;
@@ -455,6 +466,7 @@ private:
         label("Layer");
         control(L"BUTTON", "Shape", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idShapeLayer);
         control(L"BUTTON", "Skin", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idSkinLayer);
+        control(L"BUTTON", "Rig", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idRigLayer);
         label("Start from");
         list(idBases);
         button("New from this", idNew);
@@ -495,6 +507,15 @@ private:
         sheet.lpszClassName = L"AccursedSkinSheet";
         RegisterClassExW(&sheet);
         SetWindowLongPtrW(control(sheet.lpszClassName, "", 0, idSheet), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        label("Goes along with");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idParent);
+        label("Joint: left / right, up / down, front / back");
+        for (int i = 0; i < 3; ++i) edit(idJoint + i);
+        button("Make joints from the names", idGuess);
+        label("See it move");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idClip);
+        label("See it turn: up / down, around, lean");
+        for (int i = 0; i < 3; ++i) edit(idFacing + i);
         label("Color");
         for (int i = 0; i < static_cast<int>(palette.size()); ++i) control(L"BUTTON", "", BS_OWNERDRAW, idColors + i);
         button("More colors...", idMoreColors);
@@ -613,8 +634,8 @@ private:
         }
         y += (static_cast<int>(modelKinds().size() + 2) / 3) * (row + 4) + 6;
         put(labels_["Layer"], gap, y, 200, 20);
-        put(item(idShapeLayer), gap, y + 22, (left - 2 * gap - 4) / 2, row);
-        put(item(idSkinLayer), gap + (left - 2 * gap - 4) / 2 + 4, y + 22, (left - 2 * gap - 4) / 2, row);
+        int layer = 0;
+        for (const int id : {idShapeLayer, idSkinLayer, idRigLayer}) put(item(id), gap + layer++ * (third + 4), y + 22, third, row);
         y += 22 + row + 10;
         const int lists = height - y - 2 * (22 + row + 14), bases = lists * 35 / 100, saved = lists - bases;
         put(labels_["Start from"], gap, y, 200, 20);
@@ -669,6 +690,24 @@ private:
         put(labels_["Height"], x + 112, sizeTop, 44, row);
         put(item(idGridHeight), x + 160, sizeTop, 50, row);
         put(item(idSheet), x, sizeTop + row + 8, across, y - sizeTop - row - 14);
+        int rigTop = skinTop;
+        const auto rigRow = [&](const char* text) {
+            put(labels_[text], x, rigTop, across, 20);
+            rigTop += 22;
+        };
+        rigRow("Goes along with");
+        put(item(idParent), x, rigTop, across, 300);
+        rigTop += row + 8;
+        rigRow("Joint: left / right, up / down, front / back");
+        for (int i = 0; i < 3; ++i) put(item(idJoint + i), x + i * (cell + 4), rigTop, cell, row);
+        rigTop += row + 6;
+        put(item(idGuess), x, rigTop, across, row);
+        rigTop += row + 14;
+        rigRow("See it move");
+        put(item(idClip), x, rigTop, across, 300);
+        rigTop += row + 8;
+        rigRow("See it turn: up / down, around, lean");
+        for (int i = 0; i < 3; ++i) put(item(idFacing + i), x + i * (cell + 4), rigTop, cell, row);
         put(labels_["Color"], x, y, across, 20);
         y += 22;
         const int swatch = (across - 7 * 4) / 8;
@@ -741,25 +780,37 @@ private:
 
     // Each layer has its own tools, in the same places.
     void showLayer() {
-        const bool skin = view_->paintingSkins();
+        const bool skin = view_->paintingSkins(), rig = view_->editingRig(), shape = !skin && !rig;
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
-        for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idStep, idEditShape,
-                             idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), !skin);
-        for (int i = 0; i < 9; ++i) show(item(idNumbers + i), !skin);
-        for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn", "Step"}) show(labels_[text], !skin);
+        for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idEditShape,
+                             idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape);
+        for (int i = 0; i < 9; ++i) show(item(idNumbers + i), shape);
+        for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn"}) show(labels_[text], shape);
+        for (const int id : {idParent, idGuess, idClip}) show(item(id), rig);
+        for (int i = 0; i < 3; ++i) show(item(idJoint + i), rig), show(item(idFacing + i), rig);
+        for (const char* text : {"Goes along with", "Joint: left / right, up / down, front / back", "See it move", "See it turn: up / down, around, lean"}) show(labels_[text], rig);
+        show(item(idStep), !skin); // joints move in steps as well
+        show(labels_["Step"], !skin);
+        for (int i = 0; i < static_cast<int>(palette.size()); ++i) show(item(idColors + i), !rig);
+        show(item(idMoreColors), !rig);
+        show(labels_["Color"], !rig);
         for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
                              idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
         for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
         layOut(); // the picture is less high while painting
-        check(idShapeLayer, !skin);
+        check(idShapeLayer, shape);
         check(idSkinLayer, skin);
+        check(idRigLayer, rig);
         SetFocus(window_);
         InvalidateRect(window_, nullptr, TRUE);
     }
 
-    void chooseLayer(bool skin) {
+    void chooseLayer(int id) {
+        const bool skin = id == idSkinLayer;
         applyBoxes();
+        view_->editRig(id == idRigLayer);
         view_->paintSkins(skin);
+        if (id == idRigLayer) showClips();
         if (skin && view_->tiles) {
             view_->turnTo(0, 0);
             view_->frame();
@@ -767,6 +818,87 @@ private:
         showLayer();
         showModel();
         sayHelp();
+    }
+
+    // ---- Joints and animations ----
+
+    void showClips() {
+        clips_ = usualClips();
+        std::string problem;
+        if (!game_.empty()) try {
+            for (auto& own : loadClips(game_)) {
+                const auto usual = std::find_if(clips_.begin(), clips_.end(), [&](const Clip& each) { return each.name == own.name; });
+                if (usual != clips_.end()) *usual = std::move(own);
+                else clips_.push_back(std::move(own));
+            }
+        } catch (const std::exception& error) {
+            problem = error.what();
+        }
+        SendMessageW(item(idClip), CB_RESETCONTENT, 0, 0);
+        SendMessageW(item(idClip), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Nothing"));
+        for (const auto& clip : clips_) SendMessageW(item(idClip), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(clip.name).c_str()));
+        SendMessageW(item(idClip), CB_SETCURSEL, 0, 0);
+        if (!problem.empty()) say(problem);
+    }
+
+    void showRig() {
+        const auto joint = view_->activeJoint();
+        const std::array<double, 3> place = joint ? std::array<double, 3>{joint->x, joint->y, joint->z} : std::array<double, 3>{};
+        const Facing& facing = view_->triedFacing();
+        // Down is shown as 270 to 360, the way it is measured in game files.
+        const std::array<double, 3> turn{facing.up < 0 ? facing.up + 360 : facing.up, facing.across, facing.lean};
+        for (int i = 0; i < 3; ++i) {
+            if (!typedIn(idJoint + i)) setText(idJoint + i, joint ? number(place[static_cast<std::size_t>(i)]) : "");
+            enable(idJoint + i, joint && !view_->previewing());
+            if (!typedIn(idFacing + i)) setText(idFacing + i, number(turn[static_cast<std::size_t>(i)]));
+        }
+        enable(idParent, joint && !view_->previewing());
+        enable(idGuess, !editor_.model().parts.empty() && !view_->previewing());
+        std::vector<std::string> lines{"Nothing"};
+        for (const auto& name : view_->possibleParents()) lines.push_back(name);
+        const std::string parent = joint ? view_->activeParent() : "";
+        if (lines == parents_ && parent == shownParent_) return;
+        parents_ = lines;
+        shownParent_ = parent;
+        SendMessageW(item(idParent), CB_RESETCONTENT, 0, 0);
+        for (const auto& line : lines) SendMessageW(item(idParent), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(line).c_str()));
+        const auto chosen = std::find(lines.begin() + 1, lines.end(), parent);
+        SendMessageW(item(idParent), CB_SETCURSEL, parent.empty() || chosen == lines.end() ? 0 : static_cast<WPARAM>(chosen - lines.begin()), 0);
+    }
+
+    // Takes in a place typed for the joint, or a way to turn.
+    void applyRig() {
+        const auto read = [&](int first, std::array<double, 3> values, double most) -> std::optional<std::array<double, 3>> {
+            bool any = false;
+            for (int i = 0; i < 3; ++i) {
+                if (!typedIn(first + i)) continue;
+                SendMessageW(item(first + i), EM_SETMODIFY, FALSE, 0);
+                const std::string text = textOf(item(first + i));
+                double value = 0;
+                const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+                if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !(std::abs(value) <= most)) {
+                    showModel();
+                    say("\"" + text + "\" is not a number that can be used here.");
+                    return std::nullopt;
+                }
+                values[static_cast<std::size_t>(i)] = value;
+                any = true;
+            }
+            return any ? std::optional(values) : std::nullopt;
+        };
+        if (const auto joint = view_->activeJoint()) {
+            if (const auto place = read(idJoint, {joint->x, joint->y, joint->z}, 1000)) {
+                view_->setJoint({(*place)[0], (*place)[1], (*place)[2]});
+                showModel();
+            }
+        }
+        const Facing before = view_->triedFacing();
+        if (const auto turn = read(idFacing, {before.up, before.across, before.lean}, 3600)) {
+            view_->tryFacing({.across = (*turn)[1], .up = (*turn)[0], .lean = (*turn)[2]});
+            showModel();
+            say(canLook((*turn)[0]) ? "Players and NPCs turn in steps of 1.5 degrees. Set all three to 0 to go back to the joints."
+                                    : "Looking stops straight up at 90, and straight down at 270.");
+        }
     }
 
     // ---- The flat picture of a skin ----
@@ -980,6 +1112,11 @@ private:
             say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color, T insert a grid. Drag the background to turn the view.");
             return;
         }
+        if (view_->editingRig()) {
+            say(view_->previewing() ? "This only shows how it moves. Choose Nothing under See it move to change the joints again."
+                                    : "Each part turns around its joint. Drag a blue dot to move a joint, or click a part to choose it.");
+            return;
+        }
         if (view_->editingShape()) {
             say("Click points, edges or faces, with Shift for more. G moves, R rotates, S scales, E extrudes, I insets, Ctrl+R cuts. Tab goes back.");
             return;
@@ -1065,6 +1202,8 @@ private:
             if (now != shownSheet_) InvalidateRect(item(idSheet), nullptr, FALSE);
             shownSheet_ = std::move(now);
         }
+
+        if (view_->editingRig()) showRig();
 
         // While something follows the mouse, the line below tells what it is doing.
         const std::string doing = view_->status();
@@ -1450,6 +1589,7 @@ private:
     // Takes in anything typed into the boxes about the chosen part.
     void applyBoxes() {
         applySize();
+        applyRig();
         const auto* chosen = editor_.selectedPart();
         if (!chosen) return;
         ModelPart part = *chosen;
@@ -1555,6 +1695,10 @@ private:
             if (notice == EN_KILLFOCUS && GetFocus() != item(idGridWidth) && GetFocus() != item(idGridHeight)) applySize();
             return;
         }
+        if ((id >= idJoint && id < idJoint + 3) || (id >= idFacing && id < idFacing + 3)) {
+            if (notice == EN_KILLFOCUS) applyRig();
+            return;
+        }
         if (isBox) {
             if (notice == EN_KILLFOCUS) applyBoxes();
             return;
@@ -1572,7 +1716,7 @@ private:
             return;
         }
         const auto edited = [&] { view_->refresh(); showModel(); };
-        if (view_->paintingSkins() && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
+        if ((view_->paintingSkins() || view_->editingRig()) && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
         if (id >= idMenuGlow && id < idMenuGlow + glowKinds) {
             chooseGlow(static_cast<Glow>(id - idMenuGlow));
             return;
@@ -1636,7 +1780,24 @@ private:
             break;
         case idShapeLayer:
         case idSkinLayer:
-            if (view_->paintingSkins() != (id == idSkinLayer)) chooseLayer(id == idSkinLayer);
+        case idRigLayer:
+            if (view_->paintingSkins() != (id == idSkinLayer) || view_->editingRig() != (id == idRigLayer)) chooseLayer(id);
+            break;
+        case idGuess: view_->guessJoints(); showModel(); break;
+        case idParent:
+            if (notice == CBN_SELCHANGE) {
+                const auto line = static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+                view_->setParent(line == 0 ? "" : parents_.at(line));
+                showModel();
+            }
+            break;
+        case idClip:
+            if (notice == CBN_SELCHANGE) {
+                const auto line = static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+                view_->playClip(line == 0 ? std::nullopt : std::optional(clips_.at(line - 1)));
+                showModel();
+                sayHelp();
+            }
             break;
         case idBrush:
         case idErase:
@@ -1702,7 +1863,7 @@ private:
         case idPerspective: view_->key("num5", false, false, false); break;
         case idMenuColor: useColor(toWindows(view_->paint)); break;
         case idRename:
-            if (view_->paintingSkins() || !editor_.selectedPart()) break;
+            if (view_->paintingSkins() || view_->editingRig() || !editor_.selectedPart()) break;
             SetFocus(item(idPartName));
             SendMessageW(item(idPartName), EM_SETSEL, 0, -1);
             break;
@@ -1835,6 +1996,7 @@ private:
     POINT clicked_{};                           // where the open menu began, in the picture
     std::map<std::string, HWND> labels_;
     bool done_ = false;
+    double shownAt_ = 0;
 
     ModelEditor editor_;
     Kernel kernel_;
@@ -1852,6 +2014,9 @@ private:
     bool shownShaping_ = false, shownEmpty_ = false;
     std::vector<const void*> shownSheet_;
     std::vector<int> details_;
+    std::vector<Clip> clips_; // to choose from
+    std::vector<std::string> parents_;
+    std::string shownParent_;
     GridSize shownDetail_;
     std::vector<std::pair<std::string, std::function<void()>>> comparisons_;
     std::array<COLORREF, 16> customColors_{};

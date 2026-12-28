@@ -9,6 +9,7 @@
 #include <numbers>
 #include <utility>
 
+#include "accursed/project/joints.hpp"
 #include "accursed/world/geometry.hpp"
 
 namespace accursed {
@@ -36,7 +37,6 @@ constexpr Color darkBackground{0.03f, 0.03f, 0.05f}; // while looking at light i
 constexpr std::array<Color, 3> axisColors{{{0.90f, 0.30f, 0.33f}, {0.50f, 0.80f, 0.25f}, {0.30f, 0.55f, 0.95f}}};
 constexpr std::array<const char*, 3> axisNames{"x", "y", "z"};
 
-const std::string previewScene = "editor preview";
 const double halfAngle = std::tan(angleShown * std::numbers::pi / 360);
 
 CameraView viewFrom(const Orbit& orbit) {
@@ -126,9 +126,9 @@ double distanceToLine(double x, double y, const Vec3& a, const Vec3& b) {
 Viewport::Viewport(Kernel& kernel, ModelEditor& editor)
     : editor_(editor), platform_(kernel.get<Platform>()), world_(kernel.get<World>()),
       rendering_(kernel.get<Rendering>()) {
-    world_.createScene(previewScene, {.environment = "3D"});
+    world_.createScene(previewScene_, {.environment = "3D"});
     rendering_.cameras().add("editor-camera", [orbit = orbit_] { return std::make_unique<OrbitCamera>(orbit); });
-    rendering_.show(previewScene, "editor-camera");
+    rendering_.show(previewScene_, "editor-camera");
     for (ObjectId* object : {&floorObject_, &gridObject_, &modelObject_, &linesObject_, &marksObject_}) *object = scene().add({});
     showDark(false);
 
@@ -138,7 +138,7 @@ Viewport::Viewport(Kernel& kernel, ModelEditor& editor)
     refresh();
 }
 
-Scene& Viewport::scene() const { return *world_.findScene(previewScene); }
+Scene& Viewport::scene() const { return *world_.findScene(previewScene_); }
 
 void Viewport::showDark(bool dark) {
     dark_ = dark;
@@ -146,7 +146,7 @@ void Viewport::showDark(bool dark) {
     rendering_.setBackground(dark ? darkBackground : background);
     Look floor{.color = {0.55f, 0.55f, 0.58f}, .size = {}};
     if (dark) floor.parts.push_back({.position = {0, -0.06, 0}, .size = {24, 0.1, 24}, .color = floor.color});
-    rendering_.setLook(previewScene, floorObject_, floor);
+    rendering_.setLook(previewScene_, floorObject_, floor);
     refresh();
     tell();
 }
@@ -154,7 +154,7 @@ void Viewport::showDark(bool dark) {
 // Only in the dark, because it takes a while to work out and would not be seen anyway.
 void Viewport::shine() {
     if (stroking_ || operation_ || stretch_) return; // afterwards
-    rendering_.setLights(previewScene, modelObject_, dark_ ? lightsOf(editor_.model(), {}) : std::vector<Light>{});
+    rendering_.setLights(previewScene_, modelObject_, dark_ ? lightsOf(editor_.model(), {}) : std::vector<Light>{});
 }
 
 void Viewport::tell() {
@@ -175,10 +175,16 @@ void Viewport::refresh() {
                           std::all_of(chosen_.faces.begin(), chosen_.faces.end(), [&](FaceId f) { return f < mesh.faces.size(); });
         if (!fits) chosen_ = {};
     }
-    Look look = lookOf(editor_.model(), {});
-    if (look.parts.empty()) look.size = {}; // nothing to see
-    rendering_.setLook(previewScene, modelObject_, look);
-    shine();
+    if (previewing()) {
+        previewRig_ = rigOf(editor_.model(), {});
+        showPreview();
+    } else {
+        previewRig_.reset();
+        Look look = lookOf(editor_.model(), {});
+        if (look.parts.empty()) look.size = {}; // nothing to see
+        rendering_.setLook(previewScene_, modelObject_, look);
+        shine();
+    }
     if (beside_ && !busy() && !stretch_) placeBeside();
     drawMarks();
 }
@@ -221,7 +227,7 @@ void Viewport::drawMarks() {
                 marks.parts.push_back(dot3(middle, thick(middle, 7), selectionColor));
             }
         }
-    } else {
+    } else if (!previewing()) {
         for (const auto i : editor_.selection()) {
             const ModelPart& chosen = editor_.model().parts.at(i);
             const Color color = i == editor_.selected() ? selectionColor : otherColor;
@@ -234,8 +240,9 @@ void Viewport::drawMarks() {
         }
     }
 
+    if (rigging_ && !previewing()) drawJoints(marks);
     // Handles to pull or turn by.
-    if (!skinning_ && !operation_ && !stretch_ && anythingSelected() && (tool_ == Tool::move || tool_ == Tool::rotate)) {
+    if (!skinning_ && !rigging_ && !operation_ && !stretch_ && anythingSelected() && (tool_ == Tool::move || tool_ == Tool::rotate)) {
         const Vec3 middle = pivot();
         const double reach = thick(middle, handleLength);
         for (int d = 0; d < 3; ++d) {
@@ -286,9 +293,9 @@ void Viewport::drawMarks() {
             floor.parts.push_back(bar({i * 1.0, 0, -4}, {i * 1.0, 0, 4}, wide, zLine));
         }
     }
-    rendering_.setLook(previewScene, linesObject_, lines);
-    rendering_.setLook(previewScene, marksObject_, marks);
-    rendering_.setLook(previewScene, gridObject_, floor);
+    rendering_.setLook(previewScene_, linesObject_, lines);
+    rendering_.setLook(previewScene_, marksObject_, marks);
+    rendering_.setLook(previewScene_, gridObject_, floor);
 }
 
 void Viewport::showGrid(bool show) {
@@ -980,6 +987,12 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
             return true;
         }
     }
+    if (rigging_ && held != "home" && held != "period" && held.find("num") == std::string::npos) {
+        if (held != "escape") return false; // the rest is about shapes
+        selectNone();
+        tell();
+        return true;
+    }
     if (held == "g") begin(Action::move);
     else if (held == "r") begin(Action::rotate);
     else if (held == "s") begin(Action::scale);
@@ -1061,7 +1074,7 @@ int Viewport::handleUnder(int x, int y) const {
 }
 
 void Viewport::press(const MouseButtonChanged& button) {
-    if (!button.down && (stretch_ || (stroking_ && !lastFlat_) || (operation_ && operation_->releaseEnds))) moved(button.x, button.y); // end exactly where it was let go
+    if (!button.down && (stretch_ || jointDrag_ || (stroking_ && !lastFlat_) || (operation_ && operation_->releaseEnds))) moved(button.x, button.y); // end exactly where it was let go
     lastX_ = button.x;
     lastY_ = button.y;
 
@@ -1090,6 +1103,7 @@ void Viewport::press(const MouseButtonChanged& button) {
         return;
     }
     if (skinning_ && pressSkin(button)) return;
+    if (rigging_ && pressRig(button)) return;
     if (!button.down) {
         if (stretch_ && button.button == MouseButton::left) {
             stretch_.reset();
@@ -1187,6 +1201,10 @@ void Viewport::moved(int x, int y) {
         strokeTo(x, y);
         return;
     }
+    if (jointDrag_) {
+        dragJoint(x, y);
+        return;
+    }
     const int dx = x - std::exchange(lastX_, x), dy = y - std::exchange(lastY_, y);
     if (skinning_ && looking_ == Looking::no) hover(x, y);
     if (operation_) {
@@ -1272,7 +1290,7 @@ void Viewport::showAlone() {
 void Viewport::showBeside(Model other) {
     clearComparison();
     comparison_.push_back(scene().add({}));
-    rendering_.setLook(previewScene, comparison_.back(), lookOf(other, {}));
+    rendering_.setLook(previewScene_, comparison_.back(), lookOf(other, {}));
     beside_ = std::move(other);
     placeBeside();
     frame();
@@ -1329,7 +1347,7 @@ void Viewport::showIn(const SceneData& data) {
             }
             if (zIsHeight) place = {swapUp(place.position), swapUp(place.turn)};
             comparison_.push_back(scene().add(place));
-            rendering_.setLook(previewScene, comparison_.back(), look);
+            rendering_.setLook(previewScene_, comparison_.back(), look);
         }
     }
     if (grid) {
@@ -1342,7 +1360,7 @@ void Viewport::showIn(const SceneData& data) {
                     if (!mesh) continue;
                     constexpr double wide = chunkSize;
                     comparison_.push_back(scene().add({minus(grid->chunkMiddle(chunk), ground), {}}));
-                    rendering_.setLook(previewScene, comparison_.back(), {.parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = grid->kinds().picture()}}});
+                    rendering_.setLook(previewScene_, comparison_.back(), {.parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = grid->kinds().picture()}}});
                 }
             }
         }

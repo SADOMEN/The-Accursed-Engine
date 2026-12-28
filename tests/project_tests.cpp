@@ -10,6 +10,8 @@
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/world/geometry.hpp"
+#include "accursed/animation/animation.hpp"
+#include "accursed/rigging/rigging.hpp"
 #include "accursed/world/world_module.hpp"
 #include "check.hpp"
 
@@ -51,6 +53,8 @@ struct Running {
         kernel.add(makePhysics());
         kernel.add(makeRendering());
         kernel.add(makeBlocks());
+        kernel.add(makeRigging());
+        kernel.add(makeAnimation());
         kernel.add(makeProject(folder));
         kernel.start();
     }

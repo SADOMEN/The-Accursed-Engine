@@ -23,6 +23,12 @@ Each module has an `include` folder with its contract, which is what other modul
 | How skins are laid out, and how many pixels they start with | `engine/project/src/skin.cpp` |
 | What inventory pictures look like | `inventoryPicture` in the same file |
 | How grids on single faces are stored and drawn | `engine/project/src/face_grids.cpp` |
+| The steps players and NPCs turn in, and how far they can look up and down | `facingStep` and `furthestLook` in `engine/rigging/include/accursed/rigging/rig.hpp` |
+| How fast an NPC turns | `npcTurnSpeed` in `engine/project/src/project_module.cpp` |
+| How joints are made from the names of parts | `engine/project/src/joints.cpp` |
+| How standing, walking, jumping and falling look | `engine/animation/src/usual_clips.cpp` |
+| When each animation plays | `animate` in `engine/project/src/project_module.cpp` |
+| How blocks turn | `engine/blocks/src/block_turn.cpp` |
 | How hills and caves are shaped | `engine/blocks/src/landscapes.cpp` |
 | How much of a world is drawn at once, and how fast new land appears | the numbers at the top of `engine/blocks/src/blocks_module.cpp` |
 | How far the player can dig and build | `buildReach` in `engine/project/src/project_module.cpp` |
@@ -47,6 +53,8 @@ rendering.show("my scene", "close-camera");
 A new environment can bring its own physics too. Add its rules with `physics.addRules(name, ...)` and use that name in the environment's `physics` setting.
 
 A light with `towards` is a beam, and `angle` is how wide it is. Any object can carry lights. Call `rendering.setLights(scene, object, {light, light})` again to change them, for a lamp that flickers for example. `rendering.setDaylight({.color = color, .strength = 0.5})` can turn day into night while playing.
+
+Rigging and Animation are modules of their own. `rigging.setRig(scene, object, rig, look)` gives an object joints, `rigging.turnTo(scene, object, facing)` turns it step by step, and `rigging.setPose(...)` bends it. `animation.setClip(clip)` adds an animation and `animation.play(scene, object, "wave")` starts it.
 
 A new kind of landscape works the same way. Write a class based on `Landscape`, which says what block is where, and add it with `blocks.addShape("islands", ...)` before the game starts. Scenes can then use `shape = islands`. The model editor does not know about shapes from mods yet.
 
@@ -73,5 +81,5 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 - Each box or shape is drawn on its own, which is simple but will be slow with many thousands of them. Worlds of blocks avoid this by drawing 16 x 16 x 16 blocks as one shape.
 - The 3D camera does not turn or move out of the way, so hills and tunnels can hide the player.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.
-- Every solid object is a box that does not turn, and all moving objects weigh the same.
+- Every solid object is a box that does not turn, so a player who leans over still takes up the same room, and all moving objects weigh the same.
 - Platform and Rendering only run on Windows.

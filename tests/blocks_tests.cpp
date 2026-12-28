@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -8,6 +9,8 @@
 #include "accursed/physics/physics.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/animation/animation.hpp"
+#include "accursed/rigging/rigging.hpp"
 #include "accursed/world/world_module.hpp"
 #include "check.hpp"
 
@@ -44,6 +47,8 @@ struct Playing {
         kernel.add(makePhysics());
         kernel.add(makeRendering());
         kernel.add(makeBlocks());
+        kernel.add(makeRigging());
+        kernel.add(makeAnimation());
         kernel.add(makeProject(root / "games/block-worlds"));
         kernel.start();
         kernel.get<Project>().goTo(scene);
@@ -54,14 +59,16 @@ struct Playing {
     }
     std::string sceneName() { return kernel.get<Project>().currentScene(); }
     const BlockGrid& grid() { return *kernel.get<Blocks>().find(sceneName()); }
-    ObjectId player() { // the only moving body
+    ObjectId player() { // the last moving body in the sample's scenes
         Scene& scene = *kernel.get<World>().findScene(sceneName());
+        ObjectId found = 0;
         for (const auto id : scene.nearby({}, 1e6)) {
             try {
-                if (kernel.get<Physics>().body(sceneName(), id).kind == BodyKind::moving) return id;
+                if (kernel.get<Physics>().body(sceneName(), id).kind == BodyKind::moving) found = std::max(found, id);
             } catch (const PhysicsError&) {
             }
         }
+        if (found != 0) return found;
         throw std::runtime_error("no player");
     }
     Vec3 at() { return kernel.get<World>().findScene(sceneName())->placement(player()).position; }

@@ -3,6 +3,7 @@
 
 #include "accursed/project/game_files.hpp"
 
+#include "accursed/project/joints.hpp"
 #include "accursed/world/geometry.hpp"
 
 #include <algorithm>
@@ -18,12 +19,6 @@ namespace {
 namespace fs = std::filesystem;
 
 using Templates = std::map<std::string, Section>;
-
-std::string readFile(const fs::path& path, const std::string& name) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) throw ProjectError("Could not open " + name);
-    return {std::istreambuf_iterator<char>(file), {}};
-}
 
 // Loads each model once, the first time something uses it.
 class Models {
@@ -160,15 +155,56 @@ ObjectData readLamp(const Section& section) {
     return object;
 }
 
+// A block's turn, which has to be in steps of 90 degrees.
+BlockTurn readBlockTurn(Fields& fields) {
+    const Vec3 turn = fields.vector("turn", {});
+    for (const double degrees : {turn.x, turn.y, turn.z}) {
+        if (std::fmod(degrees, 90) != 0) {
+            const auto* setting = fields.find("turn");
+            throw ProjectError(setting->file, setting->line, "Blocks turn in steps of 90 degrees, so 'turn' should be numbers such as 0, 90, 180 or 270");
+        }
+    }
+    return blockTurn(Turn{turn.x, turn.y, turn.z});
+}
+
+// The way a player or NPC faces: up or down, around, and leaning over.
+Facing readFacing(Fields& fields) {
+    const Vec3 turn = fields.vector("turn", {});
+    if (!canLook(turn.x)) {
+        const auto* setting = fields.find("turn");
+        throw ProjectError(setting->file, setting->line, "Players and NPCs can look up to 90, which is straight up, and down to 270, which is straight down");
+    }
+    Facing facing{.across = turn.y, .up = turn.x, .lean = turn.z};
+    const auto* tilts = fields.find("tilts");
+    if (tilts && lowercase(tilts->value) != "head" && lowercase(tilts->value) != "body") throw ProjectError(tilts->file, tilts->line, "'tilts' should be head or body");
+    facing.wholeBody = tilts && lowercase(tilts->value) == "body";
+    return allowed(facing);
+}
+
 ObjectData readObject(const Section& section, Models& models, bool isTemplate = false) {
     Fields fields(section);
     ObjectData object{.name = section.name, .file = section.file, .line = section.line};
     (void)fields.find("template"); // already used by withTemplate
 
     object.placement.position = fields.vector("position", {});
-    const Vec3 turn = fields.vector("turn", {});
-    object.placement.turn = {turn.x, turn.y, turn.z};
     if (const auto* model = fields.find("model")) object.model = models.get(*model);
+    if (const auto* controls = fields.find("controls")) {
+        const std::string by = lowercase(controls->value);
+        if (by != "player" && by != "npc") throw ProjectError(controls->file, controls->line, "'controls' should be player or npc");
+        object.player = by == "player";
+        object.npc = by == "npc";
+        if (object.npc && !object.model && !isTemplate) throw ProjectError(controls->file, controls->line, "An NPC needs a model");
+    }
+    if (object.model && (object.player || object.npc)) {
+        object.facing = readFacing(fields);
+    } else {
+        const Vec3 turn = fields.vector("turn", {});
+        object.placement.turn = {turn.x, turn.y, turn.z};
+        if (isTemplate) (void)fields.find("tilts");
+    }
+    object.animation = fields.text("animation", "");
+    if (!object.animation.empty() && !object.model && !isTemplate) throw ProjectError(section.file, section.line, "Only an object with a model can have an animation");
+    object.watches = numberWithin(fields, "watches", object.watches, 0, 1000);
     object.ownSize = fields.find("size") != nullptr;
     object.ownSpacing = fields.find("spacing") != nullptr;
     const Vec3 size = fields.vector("size", object.model ? boundsOf(*object.model).size() : Vec3{1, 1, 1});
@@ -180,17 +216,11 @@ ObjectData readObject(const Section& section, Models& models, bool isTemplate = 
     if (fields.yes("visible", true)) object.look = look;
 
     object.touched = readTouch(fields);
-    if (const auto* controls = fields.find("controls")) {
-        if (lowercase(controls->value) != "player") {
-            throw ProjectError(controls->file, controls->line, "'controls' should be player");
-        }
-        object.player = true;
-    }
     object.speed = fields.number("speed", object.speed);
     object.jump = fields.number("jump", object.jump);
 
     // Players move and touchable things can be touched, unless told otherwise.
-    const std::string usual = object.player ? "moving"
+    const std::string usual = object.player || object.npc ? "moving"
                               : object.touched.kind != TouchAction::Kind::nothing ? "sensor" : "none";
     const std::string kind = lowercase(fields.text("body", usual));
     Body body{.size = size};
@@ -198,6 +228,7 @@ ObjectData readObject(const Section& section, Models& models, bool isTemplate = 
     body.bounce = fields.number("bounce", body.bounce);
     body.friction = fields.number("friction", body.friction);
     body.gravity = fields.number("gravity", body.gravity);
+    body.passes = object.player || object.npc; // so nobody can stand in the way
     if (kind == "still") body.kind = BodyKind::still;
     else if (kind == "moving") body.kind = BodyKind::moving;
     else if (kind == "sensor") body.kind = BodyKind::sensor;
@@ -255,6 +286,7 @@ void addKind(BlockKinds& kinds, const Section& section, Models& models) {
     }
     kind.solid = fields.yes("solid", true);
     kind.light = readOwnLight(fields);
+    kind = turned(std::move(kind), readBlockTurn(fields));
     fields.finish();
     kinds.add(std::move(kind));
 }
@@ -351,7 +383,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
         if (!scene.landscape && object.onGround.value_or(false)) {
             throw ProjectError(object.file, object.line, "'on ground' needs a scene with a [landscape]");
         }
-        object.onGround = scene.landscape && object.onGround.value_or(object.player);
+        object.onGround = scene.landscape && object.onGround.value_or(object.player || object.npc);
     }
     // Nobody should start again while still walking around in a cave.
     if (scene.landscape && !hasFallLimit) {
@@ -379,6 +411,12 @@ std::vector<fs::path> sceneFiles(const fs::path& folder) {
 
 } // namespace
 
+std::string readTextFile(const fs::path& path, const std::string& name) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) throw ProjectError("Could not open " + name);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
 ObjectData fitted(ObjectData object, bool zIsHeight) {
     if (!object.model || !object.look) return object;
     using namespace geometry;
@@ -394,6 +432,22 @@ ObjectData fitted(ObjectData object, bool zIsHeight) {
     // Measured from the middle of the body, which reaches down half its height.
     const double height = zIsHeight ? size.z : size.y;
     const Vec3 offset{middle.x, bounds.low.y + height / 2, middle.z};
+    if (object.moves()) {
+        Rig rig = rigOf(*object.model, offset);
+        if (zIsHeight) rig = accursed::swapUp(std::move(rig));
+        Posed still = posed(rig, {}, object.facing);
+        object.look->parts = std::move(still.parts);
+        object.glow = std::move(still.lights);
+        if (object.light) rig.lights.push_back({-1, *object.light});
+        object.rig = std::make_shared<const Rig>(std::move(rig));
+        // It can face any way, so it takes up as much room to the front as to the side.
+        if (object.body && !object.ownSize && (object.player || object.npc)) {
+            double& across = object.body->size.x;
+            double& along = zIsHeight ? object.body->size.y : object.body->size.z;
+            across = along = (across + along) / 2;
+        }
+        return object;
+    }
     Look look = lookOf(*object.model, offset);
     object.glow = lightsOf(*object.model, offset);
     if (zIsHeight) {
@@ -435,7 +489,7 @@ GameData loadGame(const fs::path& folder) {
     if (!fs::exists(folder / "game.txt")) {
         throw ProjectError("There is no game.txt in " + toText(folder));
     }
-    const auto sections = parseText(readFile(folder / "game.txt", "game.txt"), "game.txt");
+    const auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
 
     GameData game;
     Fields fields(sections.front());
@@ -468,8 +522,9 @@ GameData loadGame(const fs::path& folder) {
     for (const auto& path : sceneFiles(folder)) {
         const std::string file = "scenes/" + toText(path.filename());
         const std::string name = toText(path.stem());
-        game.scenes.emplace(name, readScene(parseText(readFile(path, file), file), name, templates, kinds, models));
+        game.scenes.emplace(name, readScene(parseText(readTextFile(path, file), file), name, templates, kinds, models));
     }
+    game.clips = loadClips(folder);
     if (game.scenes.empty()) throw ProjectError("There are no scenes. Add a .txt file to the scenes folder");
 
     const auto* start = fields.find("start");
@@ -500,10 +555,11 @@ GameData loadGame(const fs::path& folder) {
 SaveTimes saveTimes(const fs::path& folder) {
     auto files = sceneFiles(folder);
     files.push_back(folder / "game.txt");
-    std::error_code problem;
-    for (fs::recursive_directory_iterator entry(folder / "models", problem), end; !problem && entry != end;
-         entry.increment(problem)) {
-        if (lowercase(toText(entry->path().extension())) == ".txt") files.push_back(entry->path());
+    for (const char* within : {"models", "animations"}) {
+        std::error_code problem;
+        for (fs::recursive_directory_iterator entry(folder / within, problem), end; !problem && entry != end; entry.increment(problem)) {
+            if (lowercase(toText(entry->path().extension())) == ".txt") files.push_back(entry->path());
+        }
     }
     SaveTimes times;
     for (const auto& file : files) {

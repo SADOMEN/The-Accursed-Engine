@@ -19,5 +19,9 @@ template = door
 position = -5, 0
 when touched = go to night
 
+[object villager]
+template = villager
+position = 4, 0
+
 [object player]
 template = player

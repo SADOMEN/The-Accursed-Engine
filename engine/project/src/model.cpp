@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "accursed/project/face_grids.hpp"
+#include "accursed/project/joints.hpp"
 #include "accursed/rendering/image_file.hpp"
 #include "accursed/world/geometry.hpp"
 
@@ -283,10 +284,19 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         };
         part.glowStrength = within("glow strength", part.glowStrength, 0, 100);
         part.glowReach = within("glow reach", part.glowReach, 0.1, Light::furthest);
+        if (fields.find("joint")) part.joint = fields.vector("joint", {});
+        part.attachedTo = fields.text("attached to", "");
         fields.finish();
         model.parts.push_back(std::move(part));
     }
     if (model.parts.empty()) throw ProjectError(file, 1, "A model needs at least one [part ...]");
+    for (std::size_t i = 0; i < model.parts.size(); ++i) {
+        const ModelPart& part = model.parts[i];
+        if (part.attachedTo.empty()) continue;
+        const int parent = parentOf(model, i);
+        if (parent < 0) throw ProjectError(file, 1, "Part '" + part.name + "' is attached to '" + part.attachedTo + "', which is not another part");
+        if (wouldLoop(model, i, static_cast<std::size_t>(parent))) throw ProjectError(file, 1, "Part '" + part.name + "' is attached to itself, through other parts");
+    }
     return model;
 }
 
@@ -309,6 +319,8 @@ std::string writeModel(const Model& model) {
                 top += part.skin->height;
             }
         }
+        if (part.joint) text << "joint = " << numbers(part.joint->x, part.joint->y, part.joint->z) << "\n";
+        if (parentOf(model, static_cast<std::size_t>(&part - model.parts.data())) >= 0) text << "attached to = " << part.attachedTo << "\n";
         if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";
         if (part.glowReach != 8) text << "glow reach = " << number(part.glowReach) << "\n";
         if (part.mesh) writeMesh(text, *part.mesh);
@@ -375,29 +387,6 @@ void saveModel(const Model& model, const std::filesystem::path& path) {
         if (!stream) throw ProjectError("Could not save " + toText(path));
     }
     std::filesystem::rename(unfinished, path);
-}
-
-Light swapUp(const Light& light) {
-    Light result = light;
-    result.position = geometry::swapUp(light.position);
-    if (light.towards) result.towards = geometry::swapUp(*light.towards);
-    return result;
-}
-
-LookPart swapUp(const LookPart& part) {
-    LookPart result = part;
-    result.position = geometry::swapUp(part.position);
-    result.turn = geometry::swapUp(part.turn);
-    result.size = geometry::swapUp(part.size);
-    if (part.mesh) {
-        Mesh mesh = *part.mesh;
-        for (auto& point : mesh.points) point = geometry::swapUp(point);
-        // Swapping two directions is a mirror, which turns every face inside out.
-        for (auto& face : mesh.faces) std::reverse(face.begin(), face.end());
-        for (auto& corners : mesh.facePicture) std::reverse(corners.begin(), corners.end());
-        result.mesh = std::make_shared<const Mesh>(std::move(mesh));
-    }
-    return result;
 }
 
 Look lookOf(const Model& model, Vec3 offset) {

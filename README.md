@@ -11,6 +11,8 @@ Using AI to make a custom game engine as a tool for personal use. Highly modifia
 - `engine/physics`: falling, landing, pushing and touching
 - `engine/rendering`: basic drawing, with swappable cameras and graphics backend (Direct3D 11)
 - `engine/blocks`: worlds made of blocks or tiles, and the landscapes in them
+- `engine/rigging`: joints for models, and which way players and NPCs face
+- `engine/animation`: moves the joints, with standing, walking, jumping and falling to start with
 - `engine/project`: plays a game made of text files
 - `engine/launcher`: the program that opens a game
 - `engine/editor`: the model editor

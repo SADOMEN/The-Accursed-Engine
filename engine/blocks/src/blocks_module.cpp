@@ -37,8 +37,10 @@ public:
                 for (int x = first.x; x <= last.x; ++x) {
                     const BlockId id = grid_->at({x, y, z});
                     if (id == air) continue;
+                    const BlockTurn turn = grid_->turnAt({x, y, z});
                     for (const auto& box : grid_->kinds().boxes(id)) {
-                        visit({box.middle.x + x, box.middle.y + y, box.middle.z + z}, box.size);
+                        const Vec3 middle = turned(box.middle, turn);
+                        visit({middle.x + x, middle.y + y, middle.z + z}, turnedSize(box.size, turn));
                     }
                 }
             }
@@ -63,7 +65,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
+        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 1}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -115,10 +117,10 @@ public:
         return found == worlds_.end() ? nullptr : found->second.grid.get();
     }
 
-    void setBlock(const std::string& scene, const BlockPlace& place, BlockId block) override {
+    void setBlock(const std::string& scene, const BlockPlace& place, BlockId block, BlockTurn turn) override {
         BlockWorld& blocks = get(scene);
         if (block > blocks.grid->kinds().count()) throw BlocksError("There is no block number " + std::to_string(block));
-        blocks.grid->set(place, block);
+        blocks.grid->set(place, block, turn);
         daylightChanged(blocks, place);
         // The chunks next to it may now show or hide a side.
         for (const BlockPlace& step : {BlockPlace{}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {

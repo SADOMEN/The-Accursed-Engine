@@ -38,6 +38,21 @@ BlockPlace blockAt(const Vec3& position) {
 
 BlockKind plainBlock(const std::string& name, const Color& color) { return {name, {{.position = {0, 0.5, 0}, .color = color}}}; }
 
+BlockKind turned(BlockKind kind, BlockTurn turn) {
+    const Rotation& way = rotationOf(turn);
+    for (auto& piece : kind.parts) {
+        piece.position = turned(piece.position, turn);
+        piece.turn = turnOf(combine(way, rotation(piece.turn)));
+    }
+    const auto turnLight = [&](Light& light, const Vec3& middle) {
+        light.position = minus(turned(plus(light.position, middle), turn), middle);
+        if (light.towards) light.towards = apply(way, *light.towards);
+    };
+    if (kind.light) turnLight(*kind.light, {0, 0.5, 0});
+    for (auto& light : kind.glow) turnLight(light, {});
+    return kind;
+}
+
 PicturePoint BlockKinds::place(const Image& skin) {
     constexpr int usualWidth = 768, largest = 8192;
     const auto up = [](int value, int step) { return (value + step - 1) / step * step; };

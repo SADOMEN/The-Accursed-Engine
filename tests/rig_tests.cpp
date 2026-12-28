@@ -1,0 +1,424 @@
+// Turning blocks, turning players and NPCs, joints and animations.
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <string>
+
+#include "accursed/animation/animation.hpp"
+#include "accursed/blocks/blocks.hpp"
+#include "accursed/editor/model_editor.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/platform/platform.hpp"
+#include "accursed/project/joints.hpp"
+#include "accursed/project/project.hpp"
+#include "accursed/rigging/rigging.hpp"
+#include "accursed/world/world_module.hpp"
+#include "check.hpp"
+
+using namespace accursed;
+using namespace accursed::geometry;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path root;
+
+bool close(const Vec3& a, const Vec3& b, double off = 1e-6) { return std::abs(a.x - b.x) < off && std::abs(a.y - b.y) < off && std::abs(a.z - b.z) < off; }
+bool close(double a, double b, double off = 1e-6) { return std::abs(a - b) < off; }
+
+Facing way(double across, double up = 0, double lean = 0, bool wholeBody = false) {
+    Facing facing;
+    facing.across = across;
+    facing.up = up;
+    facing.lean = lean;
+    facing.wholeBody = wholeBody;
+    return facing;
+}
+
+Model base(const std::string& name) { return loadModel(root / "base-models" / (name + ".txt"), name); }
+const ModelPart& partOf(const Model& model, const std::string& name) {
+    for (const auto& part : model.parts) {
+        if (part.name == name) return part;
+    }
+    throw std::runtime_error("no part " + name);
+}
+
+// A game in a temporary folder that is removed afterwards.
+struct Game {
+    fs::path folder;
+    std::unique_ptr<Kernel> kernel;
+    explicit Game(const std::string& scene, const std::string& top = "") {
+        static int number = 0;
+        folder = fs::temp_directory_path() / ("accursed-rig-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(++number));
+        fs::create_directories(folder / "scenes");
+        fs::create_directories(folder / "models");
+        fs::create_directories(folder / "animations");
+        fs::copy_file(root / "base-models/player/Block_Base_Model_6.txt", folder / "models/six.txt");
+        std::ofstream(folder / "game.txt") << "title = x\n" << top;
+        std::ofstream(folder / "scenes/a.txt") << scene;
+    }
+    ~Game() {
+        kernel.reset();
+        std::error_code ignored;
+        fs::remove_all(folder, ignored);
+    }
+    Game(const Game&) = delete;
+    Game& operator=(const Game&) = delete;
+    Game& start() {
+        kernel = std::make_unique<Kernel>();
+        kernel->add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+        kernel->add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
+        kernel->add(makePhysics());
+        kernel->add(makeRendering());
+        kernel->add(makeBlocks());
+        kernel->add(makeRigging());
+        kernel->add(makeAnimation());
+        kernel->add(makeProject(folder));
+        kernel->start();
+        return *this;
+    }
+    void run(double seconds) {
+        for (int i = 0; i < static_cast<int>(std::lround(seconds * 60)); ++i) kernel->update(1.0 / 60);
+    }
+    void key(const std::string& name, bool down) { kernel->messages().publish(KeyChanged{name, down}); }
+    Facing facing(ObjectId id) { return kernel->get<Rigging>().facing("a", id); }
+    std::string playing(ObjectId id) { return kernel->get<Animation>().playing("a", id); }
+};
+
+const std::string ground = "[object floor]\nposition = 0, -1\nsize = 60, 1, 60\nbody = still\n";
+
+} // namespace
+
+int main(int count, char** arguments) {
+    if (count != 2) return 2;
+    root = arguments[1];
+
+    test("blocks turn in 24 ways, around any direction", [] {
+        std::set<std::string> seen;
+        for (std::uint8_t i = 0; i < BlockTurn::ways; ++i) {
+            const BlockTurn turn{i};
+            const Turn degrees = degreesOf(turn);
+            CHECK(blockTurn(degrees) == turn);
+            const Rotation& r = rotationOf(turn);
+            CHECK(close(cross(r.x, r.y), r.z)); // never a mirror image
+            seen.insert(std::to_string(turnedSide(1, turn)) + std::to_string(turnedSide(3, turn)));
+            for (int side = 0; side < 6; ++side) CHECK(sideBefore(turnedSide(side, turn), turn) == side && turnedSide(side ^ 1, turn) == (turnedSide(side, turn) ^ 1));
+            CHECK(after(turn, BlockTurn{}) == turn && after(BlockTurn{}, turn) == turn);
+        }
+        CHECK(seen.size() == 24 && BlockTurn{} == blockTurn(Turn{}));
+        CHECK(blockTurn(Turn{0, 360, 0}) == BlockTurn{} && blockTurn(Turn{3, 91, -2}) == blockTurn(Turn{0, 90, 0}));
+        // First around, and then forwards, in the directions of the world.
+        const BlockTurn both = after(blockTurn(Turn{0, 90, 0}), blockTurn(Turn{90, 0, 0}));
+        CHECK(close(apply(rotationOf(both), {1, 2, 3}), apply(rotation(Turn{90, 0, 0}), apply(rotation(Turn{0, 90, 0}), {1, 2, 3}))));
+        CHECK(close(turned({0, 0.5, 0}, both), {0, 0.5, 0}) && close(turnedSize({1, 0.5, 0.25}, blockTurn(Turn{0, 0, 90})), {0.5, 1, 0.25}));
+    });
+
+    test("a turned block looks, blocks and shines the way it is turned", [] {
+        auto kinds = std::make_shared<BlockKinds>();
+        BlockKind slab = plainBlock("slab", {1, 0, 0});
+        slab.parts[0].position.y = 0.25;
+        slab.parts[0].size.y = 0.5;
+        slab.glow.push_back(Light{.position = {0, 0.51, 0}, .towards = Vec3{0, 1, 0}});
+        kinds->add(slab);
+        kinds->add(plainBlock("full", {1, 1, 1}));
+        kinds->add(turned(slab, blockTurn(Turn{0, 0, 180})));
+        LandscapeSettings settings;
+        settings.shape = "level";
+        settings.ground = -50;
+        for (std::uint8_t i = 0; i < BlockTurn::ways; ++i) {
+            const BlockTurn turn{i};
+            BlockGrid grid(kinds, makeLandscape(settings), false);
+            const BlockPlace at{5, 5, 5};
+            grid.set(at, 1, turn);
+            CHECK(grid.turnAt(at) == turn && grid.at(at) == 1);
+            const auto mesh = grid.chunkMesh({0, 0, 0}, false);
+            CHECK(mesh->faces.size() == 6);
+            Vec3 low{99, 99, 99}, high{-99, -99, -99};
+            for (const auto& p : mesh->points) {
+                const Vec3 place = plus(times(p, chunkSize), grid.chunkMiddle({0, 0, 0}));
+                for (int d = 0; d < 3; ++d) part(low, d) = std::min(part(low, d), part(place, d)), part(high, d) = std::max(part(high, d), part(place, d));
+            }
+            // The full side was at the bottom.
+            const int bottom = turnedSide(2, turn), d = bottom / 2;
+            const double middle = 5 + (d == 1 ? 0.5 : 0), out = bottom % 2 == 0 ? -1 : 1;
+            CHECK(close(minus(high, low), turnedSize({1, 0.5, 1}, turn)));
+            CHECK(close(part(bottom % 2 == 0 ? low : high, d), middle + out * 0.5));
+            for (int side = 0; side < 6; ++side) CHECK(kinds->covers(1, side, turn) == (side == bottom));
+            // It shines away from its bottom, unless something is in the way there.
+            auto lights = grid.chunkLights({0, 0, 0});
+            CHECK(lights.size() == 1 && close(part(*lights[0].towards, d), -out));
+            BlockPlace next = at;
+            *std::array<int*, 3>{&next.x, &next.y, &next.z}[static_cast<std::size_t>(d)] += static_cast<int>(out);
+            grid.set(next, 2);
+            CHECK(grid.chunkMesh({0, 0, 0}, false)->faces.size() == 5 + 5); // neither side between them is drawn
+        }
+        // Taking it away forgets how it was turned.
+        BlockGrid grid(kinds, makeLandscape(settings), false);
+        grid.set({1, 1, 1}, 1, BlockTurn{5});
+        grid.set({1, 1, 1}, air);
+        grid.set({1, 1, 1}, 2);
+        CHECK(grid.turnAt({1, 1, 1}) == BlockTurn{});
+        CHECK(kinds->covers(3, 3) && !kinds->covers(3, 2) && close(kinds->boxes(3)[0].middle, {0, 0.75, 0}));
+    });
+
+    test("players and NPCs face any way in steps of 1.5 degrees, but never past straight up or down", [] {
+        const auto up = [](double degrees) { return allowed(way(0, degrees)).up; };
+        CHECK(up(0) == 0 && up(45) == 45 && up(90) == 90 && up(91) == 90 && up(120) == 90 && up(179) == 90);
+        CHECK(up(270) == -90 && up(269) == -90 && up(200) == -90 && up(315) == -45 && up(-90) == -90 && up(-100) == -90 && up(360) == 0);
+        CHECK(canLook(90) && canLook(270) && canLook(-90) && canLook(359) && !canLook(91) && !canLook(269) && !canLook(180));
+        CHECK(allowed(way(10)).across == 10.5 && allowed(way(-1.5)).across == 358.5 && allowed(way(0, 0, 361)).lean == 1.5);
+        // The short way around, one step at a time, and up and down never over the top.
+        Facing now = way(351, -90, 0);
+        const Facing wanted = way(9, 90, 270);
+        int steps = 0;
+        for (; now != wanted && steps < 1000; ++steps) {
+            const Facing next = closer(now, wanted, facingStep);
+            for (const auto& [a, b] : {std::pair{now.across, next.across}, {now.up, next.up}, {now.lean, next.lean}}) {
+                const double moved = std::abs(std::remainder(a - b, 360));
+                CHECK(close(moved, 0) || close(moved, 1.5));
+                CHECK(close(std::remainder(b, 1.5), 0));
+            }
+            CHECK(next.up >= now.up && next.up <= 90);
+            now = next;
+        }
+        CHECK(steps == 120);
+        CHECK(close(towards({1, 0, 0}).across, -90) && close(towards({0, 0, -5}).across, 0) && close(towards({0, 3, 0}, way(30)).up, 90));
+        CHECK(towards({0, 3, 0}, way(30)).across == 30 && close(towards({0, -1, -1}).up, -45));
+    });
+
+    test("joints are found from the names, for every base model", [] {
+        for (const char* folder : {"player", "enemy"}) {
+            for (const auto& name : modelNames(root / "base-models" / folder)) {
+                const Model model = withJoints(base(std::string(folder) + "/" + name));
+                int roots = 0;
+                for (std::size_t i = 0; i < model.parts.size(); ++i) {
+                    CHECK(model.parts[i].joint.has_value());
+                    roots += parentOf(model, i) < 0;
+                    const Bounds box = boundsOf(Model{"", {model.parts[i]}});
+                    const Vec3 at = jointOf(model.parts[i]);
+                    for (int d = 0; d < 3; ++d) CHECK(part(at, d) >= part(box.low, d) - 1e-9 && part(at, d) <= part(box.high, d) + 1e-9);
+                }
+                CHECK(roots == 1 && problemOf(rigOf(model, {})).empty());
+            }
+        }
+        const Model six = withJoints(base("player/Block_Base_Model_6"));
+        CHECK(close(jointOf(partOf(six, "left arm")), {-0.375, 1.375, 0}) && partOf(six, "left arm").attachedTo == "torso");
+        CHECK(close(jointOf(partOf(six, "head")), {0, 1.5, 0}) && close(jointOf(partOf(six, "right leg")), {0.125, 0.625, 0}));
+        const Model many = withJoints(base("player/Block_Base_Model_14"));
+        CHECK(partOf(many, "left hand").attachedTo == "left lower arm" && partOf(many, "left lower arm").attachedTo == "left upper arm");
+        CHECK(partOf(many, "right foot").attachedTo == "right lower leg" && close(jointOf(partOf(many, "right foot")), {0.125, 0.125, 0}));
+        Model hat = base("player/Block_Base_Model_6");
+        hat.parts.push_back({.name = "hat", .position = {0, 2.1, 0}, .size = {0.6, 0.2, 0.6}});
+        CHECK(partOf(withJoints(hat), "hat").attachedTo == "head");
+    });
+
+    test("a rig moves the pieces around their joints, and children go along", [] {
+        const Model model = base("player/Block_Base_Model_14");
+        const Rig rig = rigOf(model, {});
+        const auto at = [&](const std::string& name) { return *rig.find(name); };
+        // Nothing moves without a pose.
+        const Posed still = posed(rig, {});
+        CHECK(still.parts.size() == model.parts.size());
+        const Pose pose{{"left upper arm", {{90, 0, 0}, {}}}, {"left lower arm", {{90, 0, 0}, {}}}};
+        const auto places = placesOf(rig, pose);
+        // The upper arm points forwards, and the elbow bends the rest up.
+        const Vec3 upper = places[at("left upper arm")].of(partOf(model, "left upper arm").position);
+        const Vec3 hand = places[at("left hand")].of(partOf(model, "left hand").position);
+        CHECK(close(upper, {-0.375, 1.375, -0.03125}) && hand.y > 1.6 && hand.z < -0.15);
+        CHECK(close(places[at("right hand")].of({1, 2, 3}), {1, 2, 3}));
+        // Looking up only turns the head, and leaning turns everything.
+        const auto up = placesOf(rig, {}, way(0, 90));
+        CHECK(close(apply(up[*rig.head()].turn, {0, 0, -1}), {0, 1, 0}) && close(up[*rig.find("torso")].of({1, 2, 3}), {1, 2, 3}));
+        CHECK(close(up[*rig.head()].of({0, 1.5, 0}), {0, 1.5, 0}));
+        const auto whole = placesOf(rig, {}, way(0, 270, 0, true));
+        CHECK(close(apply(whole[*rig.find("torso")].turn, {0, 0, -1}), {0, -1, 0}));
+        const auto around = placesOf(rig, {}, way(270, 0, 90));
+        CHECK(close(apply(around[*rig.find("torso")].turn, {0, 0, -1}), {1, 0, 0}) && close(around[*rig.find("torso")].of({0, 1, 0}), {0, 0, -1}));
+        // The same pose where z is height.
+        const Posed usual = posed(rig, pose, way(30, 20)), high = posed(swapUp(rig), pose, way(30, 20));
+        for (const auto& part : usual.parts) {
+            const bool found = std::any_of(high.parts.begin(), high.parts.end(), [&](const LookPart& each) { return close(each.position, geometry::swapUp(part.position)); });
+            CHECK(found);
+        }
+        Rig loop = rig;
+        loop.joints[1].parent = 0;
+        loop.joints[0].parent = 1;
+        CHECK(problemOf(loop).find("belongs to itself") != std::string::npos);
+    });
+
+    test("joints are saved with the model, and mistakes are found", [] {
+        Model model = withJoints(base("player/Block_Base_Model_10"));
+        model.parts[2].joint = Vec3{0.1, 0.2, 0.3};
+        const Model again = parseModel(writeModel(model), "x");
+        for (std::size_t i = 0; i < model.parts.size(); ++i) CHECK(close(*again.parts[i].joint, *model.parts[i].joint, 1e-4) && again.parts[i].attachedTo == model.parts[i].attachedTo);
+        CHECK(writeModel(base("player/Block_Base_Model_6")).find("joint") == std::string::npos);
+        CHECK_FAILS((void)parseModel("[part a]\nattached to = b\n", "x"), "not another part");
+        CHECK_FAILS((void)parseModel("[part a]\nattached to = b\n[part b]\nattached to = a\n", "x"), "attached to itself");
+
+        // Renaming, copying, mirroring and deleting keep everything attached.
+        ModelEditor editor;
+        editor.start(withJoints(base("player/Block_Base_Model_10")));
+        const auto number = [&](const std::string& name) { return static_cast<std::size_t>(&partOf(editor.model(), name) - editor.model().parts.data()); };
+        editor.select(number("left upper arm"));
+        ModelPart renamed = *editor.selectedPart();
+        renamed.name = "left sleeve";
+        editor.change(renamed);
+        CHECK(partOf(editor.model(), "left lower arm").attachedTo == "left sleeve");
+        editor.undo();
+        editor.select({number("left upper arm"), number("left lower arm")});
+        editor.copy();
+        CHECK(partOf(editor.model(), "left lower arm 2").attachedTo == "left upper arm 2" && partOf(editor.model(), "left upper arm 2").attachedTo == "torso");
+        editor.undo();
+        editor.select({number("right upper arm"), number("right lower arm")});
+        editor.remove();
+        editor.select({number("left upper arm"), number("left lower arm")});
+        editor.mirror();
+        CHECK(partOf(editor.model(), "right lower arm").attachedTo == "right upper arm");
+        CHECK(close(jointOf(partOf(editor.model(), "right upper arm")), {0.375, 1.375, 0}));
+        editor.select(number("left upper arm"));
+        editor.remove();
+        CHECK(partOf(editor.model(), "left lower arm").attachedTo == "torso");
+    });
+
+    test("animations go smoothly from key to key, and are read from files", [] {
+        const Clip clip = parseClip("length = 2\n[joint left arm]\n0 = 0, 0, 0\n1 = 90, 0, 0\n1 move = 0, 0.5, 0\n2 = 0, 0, 0\n[joint head]\n0.5 = 0, 10, 0\n", "nod", "nod.txt");
+        CHECK(clip.name == "nod" && clip.length == 2 && clip.repeat && clip.joints.at("left arm").size() == 3);
+        CHECK(close(poseAt(clip, 0.5).at("left arm").turn.x, 45) && close(poseAt(clip, 1).at("left arm").move.y, 0.5));
+        CHECK(close(poseAt(clip, 3).at("left arm").turn.x, 90) && close(poseAt(clip, 0).at("head").turn.y, 10));
+        CHECK(close(mixed({}, poseAt(clip, 1), 0.5).at("left arm").turn.x, 45) && mixed(poseAt(clip, 1), {}, 1).empty());
+        Clip once = clip;
+        once.repeat = false;
+        CHECK(close(poseAt(once, 5).at("left arm").turn.x, 0));
+        CHECK(parseClip("[joint a]\n3 = 0, 0, 0\n", "x", "x").length == 3);
+        CHECK_FAILS((void)parseClip("[joint a]\nsoon = 0, 0, 0\n", "x", "x.txt"), "x.txt, line 2: Expected a number of seconds");
+        CHECK_FAILS((void)parseClip("length = 1\n[joint a]\n3 = 0, 0, 0\n", "x", "x"), "outside the animation");
+        CHECK_FAILS((void)parseClip("[part a]\n", "x", "x"), "only have [joint");
+        for (const auto& usual : usualClips()) {
+            CHECK(problemOf(usual).empty());
+            if (!usual.repeat) continue;
+            // No jump where it starts again.
+            for (const auto& [joint, keys] : usual.joints) CHECK(close(keys.front().pose.turn.x, keys.back().pose.turn.x) && close(keys.front().pose.turn.z, keys.back().pose.turn.z));
+        }
+    });
+
+    test("players turn the way they walk, with an animation for everything", [] {
+        for (const std::string world : {"environment = 2D", "environment = 2.5D\nstyle = angled-view", "environment = 3D"}) {
+            const bool angled = world.find("angled") != std::string::npos, flat = world == "environment = 2D";
+            Game game(world + "\n" + (angled ? "" : ground) + "[object p]\nmodel = six\ncontrols = player\nposition = 0, " + (angled ? "0" : "0.6") + "\n");
+            game.start().run(0.5);
+            const ObjectId player = angled ? 1 : 2;
+            CHECK(game.facing(player) == Facing{} && game.playing(player) == "stand");
+            game.key("right", true);
+            game.run(1.0 / 60);
+            game.run(1.0 / 60);
+            const double first = std::abs(std::remainder(game.facing(player).across, 360));
+            CHECK(first > 0 && first < 30 && close(std::remainder(first, 1.5), 0)); // not all at once
+            game.run(0.5);
+            CHECK(game.facing(player).across == 270 && game.playing(player) == "walk");
+            game.key("right", false);
+            game.key("up", true);
+            game.run(0.6);
+            CHECK(game.facing(player).across == (flat ? 270 : angled ? 180 : 180));
+            game.key("up", false);
+            game.run(0.5);
+            CHECK(game.playing(player) == "stand" && game.facing(player).across == (flat ? 270 : 180));
+            game.key("space", true);
+            game.run(0.1);
+            CHECK(game.playing(player) == "jump");
+            game.key("space", false);
+            game.run(0.55);
+            CHECK(game.playing(player) == "fall");
+            // It takes up as much room each way.
+            const Vec3 size = game.kernel->get<Physics>().body("a", player).size;
+            CHECK(close(size.x, angled ? size.y : size.z) && close(angled ? size.z : size.y, 2));
+        }
+    });
+
+    test("players look at the mouse, up to straight up and down", [] {
+        Game game("environment = 2D\n" + ground + "[object p]\nmodel = six\ncontrols = player\nposition = 0, 0.5\n");
+        game.start().run(0.3);
+        const auto point = [&](int x, int y) {
+            game.kernel->messages().publish(MouseMoved{x, y});
+            game.run(0.6);
+            return game.facing(2);
+        };
+        // The player is in the middle of the picture, which is 320 x 240 pixels.
+        const Facing right = point(310, 100), left = point(10, 60), above = point(160, 2), below = point(160, 238);
+        CHECK(right.across == 270 && std::abs(right.up) < 15);
+        CHECK(left.across == 90 && left.up > 10 && left.up < 40);
+        CHECK(above.up > 80 && above.up <= 90 && below.up < -80 && below.up >= -90);
+    });
+
+    test("NPCs turn to a player who is near, and back again", [] {
+        Game game("environment = 3D\n" + ground + "[object n]\nmodel = six\ncontrols = npc\nposition = 0, 0.5, 0\nturn = 0, 180, 0\nwatches = 5\nanimation = nod\n"
+                  "[object p]\nmodel = six\ncontrols = player\nposition = -3, 2, 0\nturn = 270, 0, 0\nspeed = 10\n");
+        std::ofstream(game.folder / "animations/nod.txt") << "[joint head]\n0 = 0, 0, 0\n1 = 20, 0, 0\n";
+        game.start();
+        CHECK(game.facing(2).across == 180 && game.facing(3).up == -90 && game.playing(2) == "nod");
+        game.run(1.2);
+        CHECK(game.facing(2).across == 90);
+        game.key("left", true);
+        game.run(1.5);
+        CHECK(game.facing(2).across == 180);
+        CHECK_FAILS(game.kernel->get<Animation>().play("a", 2, "dance"), "no animation named 'dance'");
+        CHECK_FAILS(game.kernel->get<Animation>().play("a", 1, "walk"), "has no rig");
+        CHECK_FAILS(game.kernel->get<Rigging>().face("a", 1, {}), "has no rig");
+        game.kernel->get<World>().findScene("a")->remove(2);
+        game.run(0.1);
+        CHECK(!game.kernel->get<Rigging>().rig("a", 2));
+    });
+
+    test("game files say what is wrong with a turn, an NPC or an animation", [] {
+        const auto refused = [](const std::string& object, const std::string& words, const std::string& top = "") {
+            Game game("environment = 3D\n[object x]\n" + object, top);
+            return failsWith([&] { game.start(); }, words);
+        };
+        CHECK(refused("model = six\ncontrols = npc\nturn = 91, 0, 0\n", "line 5: Players and NPCs can look up to 90"));
+        CHECK(refused("model = six\ncontrols = player\nturn = 269, 0, 0\n", "down to 270"));
+        CHECK(refused("controls = npc\n", "An NPC needs a model"));
+        CHECK(refused("controls = cat\n", "'controls' should be player or npc"));
+        CHECK(refused("model = six\nanimation = dance\n", "There is no animation named 'dance'"));
+        CHECK(refused("animation = walk\n", "Only an object with a model"));
+        CHECK(refused("model = six\ncontrols = npc\ntilts = feet\n", "'tilts' should be head or body"));
+        CHECK(refused("color = red\n", "Blocks turn in steps of 90 degrees", "[block b]\nturn = 0, 45, 0\n"));
+        Game good("environment = 3D\n[object x]\nmodel = six\ncontrols = npc\nturn = 270, 361, -90\ntilts = body\n", "[block b]\nturn = 0, -90, 180\n");
+        const ObjectData npc = loadGame(good.folder).scenes.at("a").objects.at(0);
+        CHECK(npc.facing.up == -90 && npc.facing.across == 1.5 && npc.facing.lean == 270 && npc.facing.wholeBody);
+    });
+
+    test("blocks are built the way they were turned with the keys", [] {
+        Game game("environment = 2D\n[landscape]\nshape = level\n[object p]\nmodel = six\ncontrols = player\n", "[block half]\nmodel = half\n");
+        std::ofstream(game.folder / "models/half.txt") << "[part a]\nposition = 0, 0.25, 0\nsize = 1, 0.5, 1\n";
+        game.start().run(0.3);
+        auto& scene = *game.kernel->get<World>().findScene("a");
+        const std::size_t before = scene.objectCount();
+        for (const char* key : {"f", "f", "r"}) game.key(key, true), game.key(key, false);
+        const BlockGrid& grid = *game.kernel->get<Blocks>().find("a");
+        const BlockPlace place{2, 0, 0};
+        CHECK(grid.at(place) == air && grid.at({2, -1, 0}) == 1);
+        // The pixel in the middle of that block.
+        const auto& rendering = game.kernel->get<Rendering>();
+        const Vec3 corner = rendering.sightAt(0, 0).from, other = rendering.sightAt(100, 100).from;
+        const int x = static_cast<int>((2 - corner.x) / (other.x - corner.x) * 100), y = static_cast<int>((0.5 - corner.y) / (other.y - corner.y) * 100);
+        game.kernel->messages().publish(MouseMoved{x, y});
+        game.run(0.1);
+        CHECK(scene.objectCount() == before + 1); // the small block that shows how it will be turned
+        game.kernel->messages().publish(MouseButtonChanged{MouseButton::right, true, x, y});
+        CHECK(grid.at(place) == 1 && grid.turnAt(place) == after(blockTurn(Turn{0, 0, 180}), blockTurn(Turn{0, 90, 0})));
+        CHECK(grid.kinds().covers(1, 3, grid.turnAt(place)));
+        // It goes away again where nothing can be built.
+        game.run(0.1);
+        const std::size_t built = scene.objectCount();
+        game.kernel->messages().publish(MouseMoved{x, 1});
+        game.run(0.1);
+        CHECK(scene.objectCount() <= built);
+        CHECK(grid.turnAt(place) != BlockTurn{});
+    });
+
+    return failures == 0 ? 0 : 1;
+}

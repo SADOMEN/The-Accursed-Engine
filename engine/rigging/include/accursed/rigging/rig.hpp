@@ -1,0 +1,94 @@
+#pragma once
+
+// A rig is what makes a model able to move: joints that its pieces turn around.
+// Everything here is measured in the model, where y is up and the front faces -z.
+
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "accursed/rendering/rendering.hpp"
+#include "accursed/world/geometry.hpp"
+
+namespace accursed {
+
+// ---- Numbers worth changing ----
+constexpr double facingStep = 1.5;    // players and NPCs turn this many degrees at a time
+constexpr double furthestLook = 90; // they can look from straight up to straight down
+
+// A point that pieces turn around, such as a shoulder. When its parent moves, it moves along.
+struct Joint {
+    std::string name;
+    int parent = -1; // a joint's number, or -1 when it belongs to nothing
+    Vec3 place;      // compared with the object
+};
+
+struct Rig {
+    struct Piece {
+        int joint = 0;
+        LookPart look; // placed as if nothing has moved
+    };
+    struct Shine {
+        int joint = -1; // or -1 when it only turns with the whole object
+        Light light;
+    };
+    std::vector<Joint> joints;
+    std::vector<Piece> pieces;
+    std::vector<Shine> lights;
+    bool zIsHeight = false; // made ready for a world where z is height, by swapUp
+
+    [[nodiscard]] std::optional<std::size_t> find(const std::string& joint) const;
+    [[nodiscard]] std::optional<std::size_t> head() const; // the first joint with "head" in its name
+};
+
+// Empty when the rig can be used, or else what is wrong with it.
+[[nodiscard]] std::string problemOf(const Rig& rig);
+
+// How far a joint is turned and moved, compared with how the model was made.
+struct JointPose {
+    Turn turn;
+    Vec3 move;
+};
+using Pose = std::map<std::string, JointPose>; // joints that are left out stay as they are
+
+// Which way a player or NPC faces, in degrees. All 0 is the way the model was made.
+struct Facing {
+    double across = 0;      // around the up direction
+    double up = 0;          // 0 is straight ahead, 90 is straight up, and 270 or -90 is straight down
+    double lean = 0;        // over to one side
+    bool wholeBody = false; // looking up and down tilts the whole body, and not only the head
+
+    bool operator==(const Facing&) const = default;
+};
+
+// Whether an angle is between straight down and straight up.
+[[nodiscard]] bool canLook(double up);
+// In whole steps of facingStep, and never past straight up or down. across and lean go from 0 to 360, up from -90 to 90.
+[[nodiscard]] Facing allowed(const Facing& facing);
+// The way from one place to another. Keeps the other angles of before.
+[[nodiscard]] Facing towards(const Vec3& way, const Facing& before = {});
+// One step closer to wanted, by at most this many degrees for each angle, and around the short way.
+[[nodiscard]] Facing closer(const Facing& now, const Facing& wanted, double most);
+
+// Where a joint takes the things that belong to it.
+struct JointPlace {
+    geometry::Rotation turn;
+    Vec3 move;
+    [[nodiscard]] Vec3 of(const Vec3& p) const { return geometry::plus(geometry::apply(turn, p), move); }
+};
+[[nodiscard]] std::vector<JointPlace> placesOf(const Rig& rig, const Pose& pose, const Facing& facing = {});
+
+// How to draw the rig in a pose. Flat pictures draw parts in order, so the ones at the back come first.
+struct Posed {
+    std::vector<LookPart> parts;
+    std::vector<Light> lights;
+};
+[[nodiscard]] Posed posed(const Rig& rig, const Pose& pose, const Facing& facing = {});
+
+// The same for a world where z is height, and back again.
+[[nodiscard]] LookPart swapUp(const LookPart& part);
+[[nodiscard]] Light swapUp(const Light& light);
+[[nodiscard]] Rig swapUp(Rig rig);
+
+} // namespace accursed

@@ -19,12 +19,14 @@
 #include <string>
 #include <vector>
 
+#include "accursed/animation/animation.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/rendering/rendering.hpp"
+#include "accursed/rigging/rigging.hpp"
 #include "accursed/world/world_module.hpp"
 
 using namespace accursed;
@@ -40,6 +42,8 @@ void run(const std::filesystem::path& folder, bool onlyCheck) {
     kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
     kernel.add(makePhysics());
     kernel.add(makeRendering());
+    kernel.add(makeRigging());
+    kernel.add(makeAnimation());
     kernel.add(makeBlocks());
     kernel.add(makeProject(folder));
     for (const auto& [contract, module] : game.modules) kernel.choose(contract, module);

@@ -55,6 +55,21 @@ int main() {
         }
     });
 
+    test("bodies that pass walk through each other, and still touch", [] {
+        for (const bool passes : {true, false}) {
+            Running engine({.environment = "3D"});
+            int touched = 0;
+            const auto listening = engine.kernel.messages().subscribe<Touched>([&](const Touched&) { ++touched; });
+            Body body{.kind = BodyKind::moving, .gravity = 0, .passes = true};
+            const auto still = engine.add({3, 5, 0}, body);
+            body.velocity.x = 6;
+            body.passes = passes;
+            const auto walker = engine.add({0, 5, 0}, body);
+            engine.run(1);
+            CHECK(touched == 1 && close(engine.at(walker).x, 6) == passes && close(engine.at(still).x, 3) == passes);
+        }
+    });
+
     test("the angled view falls along height and lands on the ground", [] {
         Running engine({.environment = "2.5D", .style = "angled-view"});
         const auto id = engine.add({0, 5, 8}, mover);

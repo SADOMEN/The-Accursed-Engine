@@ -12,6 +12,8 @@ my-game/
         player/
             hero.txt  made with the model editor
             hero.png  its skins
+    animations/
+        dance.txt     only if you make your own
 ```
 
 ## Playing it
@@ -88,7 +90,7 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `position` | Where its middle is: right, up, and depth or height | `0, 0, 0` |
 | `model` | A model from the `models` folder, such as `player/hero`. Make one with the [model editor](model-editor.md) | One plain box |
 | `size` | Width, height and depth | The model's size, or `1, 1, 1` |
-| `turn` | Degrees around each direction, for looks only | `0, 0, 0` |
+| `turn` | Degrees around each direction, for looks only. For players and NPCs, see [below](#players-and-npcs) | `0, 0, 0` |
 | `color` | A name such as `red`, or a code such as `#FF8800`. Models use their own colors | Light gray |
 | `visible` | `yes` or `no` | `yes` |
 | `light` | The color of the light it gives. See [lights](#lights) | No light |
@@ -100,7 +102,8 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `bounce` | From 0 (stops) to 1 (bounces right back) | `0` |
 | `friction` | How quickly it stops sliding | `10` |
 | `gravity` | 0 floats, 1 is normal | `1` |
-| `controls` | `player` lets the keyboard move it | Nothing moves it |
+| `controls` | `player` lets the keyboard move it, and `npc` makes it a [character](#players-and-npcs) that watches the player | Nothing moves it |
+| `animation` | An [animation](#animations) that it plays all the time | None, or what a player or NPC is doing |
 | `speed`, `jump` | How fast a player walks and jumps | `6` and `11` |
 | `when touched` | What happens when a player touches it: `disappear`, `restart` or `go to <scene>` | Nothing |
 | `copies` | How many to make in each direction | `1, 1, 1` |
@@ -109,6 +112,55 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `template` | Starts from a template | |
 
 One unit is one meter. In the angled view, the second number runs along the ground and the third is height.
+
+## Players and NPCs
+
+![A player, a villager who watches, and turned stairs](images/turning.png)
+
+A player faces the way they walk, and their head follows the mouse. An NPC stands where you put it and turns to a player who comes near:
+
+```
+[object villager]
+model = player/villager
+controls = npc
+position = 4, 0
+turn = 0, 90, 0
+watches = 8
+```
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `turn` | Which way it faces at first: **up or down**, **around** and **leaning over**, in degrees | `0, 0, 0` |
+| `watches` | How near a player has to be, in meters, before an NPC looks at them. `0` is never | `8` |
+| `tilts` | What tilts when it looks up or down: `head` or `body` | `head` |
+
+- They turn in steps of 1.5 degrees, in any direction. Other numbers become the nearest step.
+- Looking up and down stops at straight up and straight down. `0` is straight ahead, `90` is straight up and `270` is straight down. Anything between 90 and 270 is a mistake that the window's title tells you about.
+- With `turn = 0, 0, 0` they face the way the model does in the editor's **Front** view, which is towards you. `turn = 0, 90, 0` faces left, and `turn = 0, 270, 0` faces right.
+- Players and NPCs walk through each other, so nobody can block the way. NPCs do not walk around yet.
+
+### Animations
+
+Players and NPCs with a model move on their own. They play `stand`, `walk`, `jump` or `fall`, whichever fits. There is also `wave`, which you can give an NPC with `animation = wave`.
+
+This works for any model with parts named like those of the base models, such as `left arm` and `right leg`. To choose what turns around what, use the [Rig layer](model-editor.md#rigging) of the model editor.
+
+To make your own, put a text file in the `animations` folder. This is `animations/nod.txt`:
+
+```
+length = 1
+repeat = yes
+
+[joint head]
+0 = 0, 0, 0
+0.5 = -20, 0, 0
+1 = 0, 0, 0
+```
+
+- Each line is a time in seconds, and how far the joint is turned then: up or forwards, around, and sideways. In between, it moves smoothly.
+- A line such as `0.5 move = 0, 0.1, 0` also moves the joint, in meters.
+- Joints have the names of the model's parts. Those a model does not have are left out, so one animation works for many models.
+- A file named `walk.txt` replaces the usual walk, and so on.
 
 ## Templates
 
@@ -219,6 +271,7 @@ color = #7D818C
 | `model` | A model from the `models` folder. It has to fit in one meter each way | A plain block |
 | `color` | The color of a plain block | Gray |
 | `solid` | `no` lets everything pass through it | `yes` |
+| `turn` | Turns the block before anyone does, in steps of 90 degrees, such as `0, 90, 0` | `0, 0, 0` |
 | `light`, `light reach`, `light strength` | Makes the block a lamp, as for objects | No light |
 
 In a 2D world, each tile shows the front side of its skin. In a 3D world, every side of a block shows its own. The four blocks of the sample have skins of 16 x 16 pixels, which you can open in the model editor.
@@ -251,7 +304,19 @@ deep = stone
 | `daylight reach` | 2D: how many meters the daylight gets into the ground, up to 64. `0` is everywhere | `8` |
 | `build` | Whether the player can dig and build | `yes` |
 
-While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp, 6 is a lantern and 7 is a spotlight. Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
+While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp, 6 is a lantern, 7 is a spotlight and 8 is a set of stairs.
+
+Three keys turn the next block by 90 degrees. Together they reach all 24 ways a block can face. A small copy where the mouse is shows how it will be placed, and the window's title shows the degrees.
+
+| Key | Turns the block |
+| --- | --- |
+| R | Around, like a spinning top |
+| T | Forwards or backwards, tipping it over |
+| F | Sideways, rolling it over |
+
+Everything about a block turns along: its skin, its shape, what it blocks and the light of its glowing paint.
+
+Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
 
 ## For modders
 

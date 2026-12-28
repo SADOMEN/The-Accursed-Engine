@@ -1,6 +1,7 @@
 # Two worlds that go on forever: one made of blocks and one made of tiles.
 # Walk with the arrow keys or WASD, and jump with Space.
-# The left mouse button digs, the right one builds, and 1 to 7 choose the block.
+# The left mouse button digs, the right one builds, and 1 to 8 choose the block.
+# R, T and F turn the next block by 90 degrees: around, forwards and sideways.
 
 title = Block Worlds
 start = blocks
@@ -33,11 +34,21 @@ model = block/lantern
 [block spotlight]
 model = block/spotlight
 
+[block stairs]
+model = block/stairs
+
 [template player]
 model = player/explorer
 controls = player
 speed = 6
 jump = 9.5
+
+# Turns to a player who comes near.
+[template villager]
+model = player/villager
+controls = npc
+watches = 8
+animation = greet
 
 [template door]
 color = purple

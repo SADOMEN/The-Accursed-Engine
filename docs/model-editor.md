@@ -165,6 +165,25 @@ A skin stays in place when you change the shape later. When you edit the shape o
 
 **Inventory** shows the picture for an inventory: the front side of a block or item. For a model with several parts, it is the whole model seen from the front. Games do not have an inventory yet, so for now this is only shown here.
 
+## Rigging
+
+Choose **Rig** under **Layer** to set how a model moves. Every part turns around its **joint**, which is a blue dot. The lines show which part goes along with which: when an upper arm moves, the hand goes along.
+
+![The joints of a model, and the same model walking](images/rigging.png)
+
+Models get their joints from the names of their parts, so the base models work right away. To change them:
+
+- **Drag a blue dot** to move a joint. **Step** sets how far it jumps. The three boxes take exact numbers, in meters.
+- **Goes along with** sets which part the selected part follows.
+- **Make joints from the names** starts over. Names such as `head`, `torso`, `left arm`, `left lower arm` and `right foot` are understood.
+
+Then try it out:
+
+- **See it move** plays an animation: standing, walking, jumping, falling, waving, or one [of your own](making-a-game.md#animations).
+- **See it turn** faces the model up or down, around and leaning, in the steps of 1.5 degrees that players and NPCs use. Up stops at 90 and down stops at 270.
+
+This changes only what you see. The joints are saved with the model. Choose **Nothing** and set the three turns to 0 to go back to them.
+
 ## Comparing sizes
 
 A model is shown alone at first. **Next to** puts it beside a plain block, a plain tile or any model you have saved, or stands it in one of your scenes where the player starts.
@@ -190,6 +209,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Skins in model files:** a model's skins are in one picture next to it, such as `hero.png` next to `hero.txt`. You can change it in any paint program that keeps transparency. In the model file, `skin = 0, 64, 32` means that a part's skin starts 0 pixels from the left and 64 from the top, with 32 x 32 pixels on each side. A box has its sides in two rows: front, back, top, then bottom, left, right.
 - **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grids = 0, 64, 8, 24` is 8 pixels wide and 24 high. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
 - **Glow in model files:** `skin glow = 32` means that the glow of the part's skin is in the same picture, 32 pixels below its colors. `grid glow` does the same for grids. Each kind of glow has its own color there: white is all around, yellow is straight out, green is up, magenta is down, red is left, cyan is right, blue is front and orange is back. `glow strength` and `glow reach` set the light. How it is made from the pixels is in [glow.cpp](../engine/project/src/glow.cpp).
+- **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 - **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.
@@ -197,8 +217,8 @@ The object's size comes from the model unless you set `size`. That changes only 
 
 ## Not built yet
 
-- **More of Blender:** bevel, knife, merging points, joining parts, parts that follow another part, choosing the point a part turns around, modifiers, smooth shading and sculpting.
+- **More of Blender:** bevel, knife, merging points, joining parts, modifiers, smooth shading and sculpting.
 - **More for skins:** layers of paint, materials that shine or have bumps, and patterns.
 - **Structures:** buildings made from your blocks and tiles, placed into worlds as they are generated.
 - **Landscapes:** a mode for shaping the [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles) here instead of in a text file.
-- **Animation:** parts do not move on their own.
+- **Animation:** making animations with the mouse. For now they are text files, and the editor plays them.

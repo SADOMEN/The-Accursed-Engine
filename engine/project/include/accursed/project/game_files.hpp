@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "accursed/animation/clip.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/project/model.hpp"
@@ -38,8 +39,13 @@ struct ObjectData {
     Vec3 spacing{1, 1, 1};
     std::optional<bool> onGround; // height is measured from the landscape. Players do this unless told otherwise
     TouchAction touched;
-    bool player = false;
+    bool player = false, npc = false;
     double speed = 6, jump = 11; // for players
+    double watches = 8;          // NPCs turn to a player this many meters away, or 0 for never
+    std::string animation;       // to play while standing still, or empty for the usual one
+    Facing facing;               // the way a player or NPC with a model faces at first
+    std::shared_ptr<const Rig> rig; // for models that move. Filled in by fitted
+    [[nodiscard]] bool moves() const { return model && look && (player || npc || !animation.empty()); }
 };
 
 // The same object, ready for a world where z is height or a world where it is
@@ -82,10 +88,17 @@ struct GameData {
     int width = 1280, height = 720;
     std::map<std::string, std::string> modules; // contract to module name
     std::map<std::string, SceneData> scenes;
+    std::vector<Clip> clips; // from the animations folder
 };
 
 // Reads game.txt, every .txt file in the scenes folder, and the models they use.
 [[nodiscard]] GameData loadGame(const std::filesystem::path& folder);
+
+// One animation, and all of a game's, by name.
+[[nodiscard]] Clip parseClip(const std::string& text, const std::string& name, const std::string& file);
+[[nodiscard]] std::vector<Clip> loadClips(const std::filesystem::path& game);
+// Everything in a file. name is only for the message when it cannot be opened.
+[[nodiscard]] std::string readTextFile(const std::filesystem::path& path, const std::string& name);
 
 // When each of the game's files was last saved, to notice changes.
 using SaveTimes = std::map<std::filesystem::path, std::filesystem::file_time_type>;
