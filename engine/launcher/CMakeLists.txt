@@ -1,3 +1,3 @@
 add_executable(accursed WIN32 main.cpp)
-target_link_libraries(accursed PRIVATE accursed_captions accursed_project comdlg32)
+target_link_libraries(accursed PRIVATE accursed_captions accursed_controls accursed_project comdlg32)
 target_compile_definitions(accursed PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)

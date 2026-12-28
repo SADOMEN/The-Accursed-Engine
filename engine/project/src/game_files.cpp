@@ -571,6 +571,21 @@ std::vector<Placement> placesOf(const ObjectData& object, const Landscape* lands
     return places;
 }
 
+// A line of [controls], such as "jump = space, pad a".
+static void setKeys(std::vector<GameAction>& actions, const Setting& setting) {
+    const auto action = std::find_if(actions.begin(), actions.end(), [&](const GameAction& other) { return other.name == setting.key; });
+    if (action == actions.end()) {
+        std::string names;
+        for (const auto& other : actions) names += (names.empty() ? "" : ", ") + other.name;
+        throw ProjectError(setting.file, setting.line, "Players cannot '" + setting.key + "'. The choices are: " + names);
+    }
+    try {
+        action->keys = parseKeys(setting.value);
+    } catch (const InputError& error) {
+        throw ProjectError(setting.file, setting.line, error.what());
+    }
+}
+
 GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     if (!fs::exists(folder / "game.txt")) {
         throw ProjectError("There is no game.txt in " + toText(folder));
@@ -578,6 +593,7 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     const auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
 
     GameData game;
+    game.actions = usualActions();
     Fields fields(sections.front());
     game.title = fields.text("title", "The Accursed Engine");
     if (const auto* setting = fields.find("window")) {
@@ -616,8 +632,10 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
             addKind(kinds, kindSounds, section, models, sounds);
         } else if (section.kind == "modules") {
             for (const auto& setting : section.settings) game.modules[setting.key] = setting.value;
+        } else if (section.kind == "controls") {
+            for (const auto& setting : section.settings) setKeys(game.actions, setting);
         } else {
-            throw ProjectError(section.file, section.line, "game.txt can only have [modules], [sound ...], [template ...], [block ...] and [tile ...]");
+            throw ProjectError(section.file, section.line, "game.txt can only have [modules], [controls], [sound ...], [template ...], [block ...] and [tile ...]");
         }
     }
 

@@ -209,7 +209,8 @@ The model you are working on is in it too, also when you have not saved it. A pl
 | Q and E, or drag with the middle button | Turn the camera in 3D |
 | Wheel | Zoom |
 | C | Turn captions on or off |
-| Escape or F5 | Stop |
+| Escape | Open the [settings](making-a-game.md#keys-and-controllers), to change keys or the default keyboard |
+| F5 | Stop |
 
 Everything really runs, so what works here works in the game. When a file of the game is saved, such as in the Code window, the world starts again with the change. Using a tool of the editor stops it. There is no test world for 2.5D, but the 2.5D scenes of a game can be viewed.
 

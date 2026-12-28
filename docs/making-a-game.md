@@ -24,7 +24,7 @@ Run `accursed.exe` and choose the game's `game.txt`. You can also drop the game'
 
 Leave the game open while you edit. Each time you save a file, the scene starts again with your changes. If there is a mistake, the window's title says which file and line, and the last good version keeps playing.
 
-Arrow keys or WASD walk, Space jumps, C turns captions on or off and Escape quits.
+Arrow keys or WASD walk, Space jumps, C turns captions on or off and Escape opens the [settings](#keys-and-controllers), where players can change their keys or quit.
 
 ## A whole game
 
@@ -324,8 +324,49 @@ Captions show each sound that can be heard, for players who cannot hear well. An
 
 To see how far each sound reaches, use [View in editor](model-editor.md#testing-sounds).
 
-## Worlds of blocks and tiles
-A `[landscape]` gives a scene a world that goes on forever, made of blocks in 3D or tiles in 2D. Each block is 1 x 1 x 1 meters, each tile is 1 x 1 meters, and the base player models are 2 meters tall. The sample in [games/block-worlds](../games/block-worlds) has one of each.
+## Keys and controllers
+
+Games work with the keyboard, the mouse and an Xbox controller, or one that works like it. With a controller, the left stick walks, A jumps, the right stick points, and the triggers dig and build.
+
+### What players can change
+
+Escape, or Start on a controller, opens the settings over the game. There players can give each action another key, choose their default keyboard, or quit. Press Enter on a line and then the new key. Backspace brings back the usual keys. The choices are kept in `player-settings.txt` next to the program, and count for every game. The game goes on behind the settings.
+
+![The settings](images/settings.png)
+
+### More than one keyboard
+
+Each keyboard has a number, so an extra keyboard can be used for more keys. `KB_2-S` is the S key on the second keyboard, and it can do something else than `KB_1-S`. A plain `S` is that key on any keyboard. When one keyboard has a key of its own, only that one counts there.
+
+The first time a game starts on a computer with one keyboard, that one becomes KB_1. With more, the game asks the player to press a key on their default keyboard. **Default keyboard** in the settings changes it later. The other keyboards get the next numbers when they are first used. Once a second one has been used, each key that is chosen in the settings is only for the keyboard it was pressed on.
+
+Keep each keyboard in the same USB port. In another one, Windows may see it as a new keyboard. Two keyboards on one wireless receiver count as one.
+
+### The keys a game starts with
+
+A game can choose other keys in `game.txt`:
+
+```
+[controls]
+jump = space, kb_2-s, pad a
+dig = mouse left
+captions = none
+```
+
+What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `dig`, `build`, `next block`, `previous block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `captions`, `settings` and `quit`.
+
+| Keys | Names |
+| --- | --- |
+| Letters and digits | `a` to `z`, `0` to `9` |
+| Other keys | `space`, `enter`, `escape`, `shift`, `control`, `tab`, `backspace`, `caps lock`, `left`, `right`, `up`, `down`, `insert`, `delete`, `home`, `end`, `page up`, `page down`, `comma`, `period`, `minus`, `plus`, `f1` to `f24` without `f10` |
+| Number pad | `number 0` to `number 9`, `number plus`, `number minus`, `number times`, `number divide`, `number point` |
+| Mouse | `mouse left`, `mouse middle`, `mouse right`, `wheel up`, `wheel down` |
+| Controller | `pad a`, `pad b`, `pad x`, `pad y`, `pad up`, `pad down`, `pad left`, `pad right`, `pad start`, `pad back`, `pad left bumper`, `pad right bumper`, `pad left trigger`, `pad right trigger` |
+| Sticks | `pad left stick up`, `down`, `left`, `right` and `press`, and the same for `pad right stick` |
+
+Put `kb_1-` or `kb_2-` before a key of the keyboard to mean only that keyboard. Alt and F10 cannot be used, because Windows opens menus with them.
+
+## Worlds of blocks and tilesA `[landscape]` gives a scene a world that goes on forever, made of blocks in 3D or tiles in 2D. Each block is 1 x 1 x 1 meters, each tile is 1 x 1 meters, and the base player models are 2 meters tall. The sample in [games/block-worlds](../games/block-worlds) has one of each.
 
 ![A 3D world of blocks and a 2D world of tiles](images/block-worlds.png)
 

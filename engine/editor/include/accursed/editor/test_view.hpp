@@ -12,6 +12,7 @@
 
 #include "accursed/audio/audio.hpp"
 #include "accursed/captions/captions.hpp"
+#include "accursed/controls/player_settings.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
@@ -36,7 +37,8 @@ inline constexpr const char* testSound = "test sound";
 class TestView {
 public:
     // Opens in another window, such as the editor's. Fails when the game has a mistake.
-    TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible = true, bool captions = true);
+    TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible = true, bool captions = true,
+             std::filesystem::path playerSettings = {});
     ~TestView();
     TestView(const TestView&) = delete;
     TestView& operator=(const TestView&) = delete;
@@ -54,6 +56,7 @@ public:
 
     [[nodiscard]] Audio& audio() { return kernel_.get<Audio>(); }
     [[nodiscard]] Captions& captions() { return kernel_.get<Captions>(); }
+    [[nodiscard]] ControlsMenu& controls() { return kernel_.get<ControlsMenu>(); }
     [[nodiscard]] void* nativeWindow() const { return kernel_.get<Platform>().nativeWindow(); }
     [[nodiscard]] const Project& project() const { return kernel_.get<Project>(); }
     [[nodiscard]] Kernel& kernel() { return kernel_; }
@@ -75,6 +78,9 @@ private:
     std::shared_ptr<Turned> turned_ = std::make_shared<Turned>();
     std::map<std::string, std::string> environments_; // of each scene
     std::map<std::string, bool> held_;
+    PlayerSettings settings_;
+    std::filesystem::path settingsFile_; // or empty to neither use nor save them
+    Subscription quits_;
     std::string range_;
     std::map<ObjectId, Ring> rings_; // by what makes the sound
     bool finished_ = false, own_ = false, dragging_ = false;

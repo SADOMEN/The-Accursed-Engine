@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace accursed {
 
@@ -31,6 +32,13 @@ public:
     }
 
     [[nodiscard]] bool has(const std::string& name) const { return factories_.contains(name); }
+
+    // In alphabetical order.
+    [[nodiscard]] std::vector<std::string> names() const {
+        std::vector<std::string> all;
+        for (const auto& [name, factory] : factories_) all.push_back(name);
+        return all;
+    }
 
     [[nodiscard]] std::unique_ptr<Part> make(const std::string& name) const {
         const auto found = factories_.find(name);

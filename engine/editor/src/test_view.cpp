@@ -7,6 +7,7 @@
 
 #include "accursed/animation/animation.hpp"
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/input/input.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
@@ -74,7 +75,8 @@ constexpr double ringStays = 8;    // seconds after a sound, so it does not flic
 
 } // namespace
 
-TestView::TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible, bool captions) {
+TestView::TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible, bool captions, std::filesystem::path playerSettings)
+    : settingsFile_(std::move(playerSettings)) {
     const GameData data = loadGame(game, extras ? extras() : GameExtras{});
     // The same modules as in engine/launcher/main.cpp.
     kernel_.add(makeWindowsPlatform({.title = data.title, .width = 400, .height = 300, .visible = visible, .inside = inside}));
@@ -85,6 +87,8 @@ TestView::TestView(const std::filesystem::path& game, void* inside, std::functio
     kernel_.add(makeAnimation());
     kernel_.add(makeBlocks());
     kernel_.add(makeAudio());
+    kernel_.add(makeInput());
+    kernel_.add(makeControlsMenu());
     kernel_.add(makeCaptions(captions));
     kernel_.add(makeProject(game, std::move(extras)));
     for (const auto& [contract, module] : data.modules) kernel_.choose(contract, module);
@@ -95,8 +99,11 @@ TestView::TestView(const std::filesystem::path& game, void* inside, std::functio
         own_ = false; // a scene starts with its usual camera
     });
     keys_ = kernel_.messages().subscribe<KeyChanged>([this](const KeyChanged& change) {
-        held_[change.key] = change.down;
-        if (change.down && change.key == "escape") finished_ = true;
+        if (controls().isOpen()) held_.clear();
+        else held_[change.key] = change.down;
+    });
+    quits_ = kernel_.messages().subscribe<ActionChanged>([this](const ActionChanged& change) {
+        if (change.down && change.action == "quit") finished_ = true;
     });
     buttons_ = kernel_.messages().subscribe<MouseButtonChanged>([this](const MouseButtonChanged& change) {
         if (change.button == MouseButton::middle) dragging_ = change.down;
@@ -108,10 +115,16 @@ TestView::TestView(const std::filesystem::path& game, void* inside, std::functio
         x_ = moved.x;
         y_ = moved.y;
     });
-    wheel_ = kernel_.messages().subscribe<MouseWheelTurned>([this](const MouseWheelTurned& wheel) { zoomCamera(std::pow(0.88, wheel.steps)); });
+    wheel_ = kernel_.messages().subscribe<MouseWheelTurned>([this](const MouseWheelTurned& wheel) { 
+        if (!controls().isOpen()) zoomCamera(std::pow(0.88, wheel.steps));
+    });
 
     kernel_.start();
     this->captions().showDistances(true);
+    if (!settingsFile_.empty()) {
+        settings_ = loadPlayerSettings(settingsFile_);
+        useSettings(settings_, kernel_.get<Input>(), controls(), kernel_.get<Platform>());
+    }
     auto& cameras = kernel_.get<Rendering>().cameras();
     for (const std::string usual : {"flat-camera", "perspective-camera"}) {
         cameras.add("test " + usual, [&cameras, usual, turned = turned_] { return std::make_unique<TestCamera>(cameras.make(usual), turned); });
@@ -130,6 +143,13 @@ void TestView::update(double seconds) {
     kernel_.update(seconds);
     useCamera();
     showRings(seconds);
+    if (settingsFile_.empty()) return;
+    const Input& input = kernel_.get<Input>();
+    // The captions of the editor are a setting of its own.
+    if (const PlayerSettings chosen{settings_.captions, input.changes(), input.keyboards()}; chosen != settings_) {
+        settings_ = chosen;
+        savePlayerSettings(settings_, settingsFile_);
+    }
 }
 
 void TestView::showRange(const std::string& sound) {

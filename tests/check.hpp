@@ -1,11 +1,20 @@
 #pragma once
 
+#include <chrono>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <string>
 
 inline int failures = 0;
+
+// A place for files that no other test uses, also when the same tests run twice at once.
+inline std::filesystem::path ownFolder(const std::string& name) {
+    static const auto start = std::chrono::steady_clock::now().time_since_epoch().count();
+    static int number = 0;
+    return std::filesystem::temp_directory_path() / (name + "-" + std::to_string(start) + "-" + std::to_string(++number));
+}
 
 #define CHECK(condition)                                                                  \
     do {                                                                                  \

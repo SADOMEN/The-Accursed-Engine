@@ -132,14 +132,25 @@ int main(int count, char** arguments) {
         const Vec3 near_ = walk("d");
         CHECK(near_.z < -1 && std::abs(near_.x) < 0.01);
     });
-    test("Escape ends it, and a scene can be viewed too", [&] {
+    test("quitting in the settings ends it, and a scene can be viewed too", [&] {
         TestView view(sample, nullptr, [] { return GameExtras{.models = {}, .scenes = {}, .start = "tiles"}; }, false);
         CHECK(view.project().currentScene() == "tiles");
         view.zoomCamera(2);
         view.update(0.02);
         CHECK(!view.finished());
-        view.kernel().messages().publish(KeyChanged{"escape", true});
-        CHECK(view.finished());
+        const auto tap = [&](const char* key) {
+            view.kernel().messages().publish(KeyChanged{key, true});
+            view.kernel().messages().publish(KeyChanged{key, false});
+            view.update(0.02);
+        };
+        tap("escape");
+        CHECK(view.controls().isOpen() && !view.finished());
+        tap("escape");
+        CHECK(!view.controls().isOpen() && !view.finished());
+        tap("escape");
+        tap("down");
+        tap("enter");
+        CHECK(!view.controls().isOpen() && view.finished());
     });
 
     return failures == 0 ? 0 : 1;

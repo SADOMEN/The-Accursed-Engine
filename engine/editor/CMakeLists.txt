@@ -1,6 +1,6 @@
 add_library(accursed_editor_parts STATIC src/game_code.cpp src/grid_tools.cpp src/mesh_tools.cpp src/model_editor.cpp src/rig_layer.cpp src/skin_layer.cpp src/skin_tools.cpp src/test_view.cpp src/test_world.cpp src/viewport.cpp)
 target_include_directories(accursed_editor_parts PUBLIC include)
-target_link_libraries(accursed_editor_parts PUBLIC accursed_captions accursed_project)
+target_link_libraries(accursed_editor_parts PUBLIC accursed_captions accursed_controls accursed_project)
 
 add_executable(accursed_editor WIN32 app/main.cpp app/code_window.cpp app/theme.cpp)
 target_link_libraries(accursed_editor PRIVATE accursed_editor_parts comctl32 comdlg32 dwmapi ole32 uxtheme)

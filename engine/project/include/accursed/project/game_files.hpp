@@ -11,6 +11,7 @@
 #include "accursed/animation/clip.hpp"
 #include "accursed/audio/audio.hpp"
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/input/input.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/project/model.hpp"
 #include "accursed/project/text_file.hpp"
@@ -103,7 +104,11 @@ struct GameData {
     std::map<std::string, SceneData> scenes;
     std::vector<Clip> clips; // from the animations folder
     std::vector<Sound> sounds; // from every [sound], wherever it is
+    std::vector<GameAction> actions; // the usual ones, with the keys from [controls]
 };
+
+// What players can do in every game, and the keys for it.
+[[nodiscard]] std::vector<GameAction> usualActions();
 
 // Things to use as if they were in the game's folder, without saving them
 // there. They replace what has the same name.

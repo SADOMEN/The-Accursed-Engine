@@ -90,7 +90,7 @@ void write(const fs::path& file, const std::string& text) {
 }
 
 struct Game {
-    fs::path folder = fs::temp_directory_path() / "accursed_audio_tests";
+    fs::path folder = ownFolder("accursed-audio-test");
     Game() { fs::remove_all(folder); }
     ~Game() {
         std::error_code ignored;
@@ -217,6 +217,7 @@ int main() {
         kernel.add(makeAnimation());
         kernel.add(makeBlocks());
         kernel.add(makeAudio("silent"));
+        kernel.add(makeInput());
         kernel.add(makeCaptions());
         kernel.add(makeProject(game.folder));
         kernel.start();

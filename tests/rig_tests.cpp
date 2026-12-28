@@ -79,6 +79,7 @@ struct Game {
         kernel->add(makeRigging());
         kernel->add(makeAnimation());
         kernel->add(makeAudio("silent"));
+        kernel->add(makeInput());
         kernel->add(makeProject(folder));
         kernel->start();
         return *this;

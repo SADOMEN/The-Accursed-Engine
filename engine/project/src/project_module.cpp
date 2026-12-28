@@ -9,12 +9,12 @@
 #include <map>
 #include <optional>
 #include <random>
-#include <set>
 #include <utility>
 #include <vector>
 
 #include "accursed/animation/animation.hpp"
 #include "accursed/audio/audio.hpp"
+#include "accursed/input/input.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/rigging/rigging.hpp"
@@ -36,6 +36,7 @@ constexpr double deepestDrop = 3;            // meters an NPC dares to go down a
 constexpr double givesUp = 1.5;              // times how near a player had to come, before an NPC stops chasing
 constexpr double eyeHeight = 0.375;          // above the middle, as a part of the whole height
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
+constexpr double pointerSpeed = 0.9;         // of the window's height each second, with a controller
 constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
 
 // A player or an NPC.
@@ -80,7 +81,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -92,16 +93,9 @@ public:
         animation_ = &kernel.get<Animation>();
         blocks_ = &kernel.get<Blocks>();
         audio_ = &kernel.get<Audio>();
-        mouse_ = kernel.messages().subscribe<MouseMoved>([this](const MouseMoved& moved) {
-            pointer_ = {moved.x + 0.5, moved.y + 0.5};
-            pointed_ = true;
-        });
-        buttons_ = kernel.messages().subscribe<MouseButtonChanged>([this](const MouseButtonChanged& change) { build(change); });
-        keys_ = kernel.messages().subscribe<KeyChanged>([this](const KeyChanged& change) {
-            if (change.down) chooseBlock(change.key);
-            if (change.down) turnBlock(change.key);
-            if (change.down) held_.insert(change.key);
-            else held_.erase(change.key);
+        input_ = &kernel.get<Input>();
+        doings_ = kernel.messages().subscribe<ActionChanged>([this](const ActionChanged& change) {
+            if (change.down && !current_.empty()) act(change.action);
         });
         touches_ = kernel.messages().subscribe<Touched>([this](const Touched& message) { onTouched(message); });
 
@@ -109,6 +103,7 @@ public:
         GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
         checkScenes(game);
         game_ = std::move(game);
+        for (const auto& action : game_.actions) input_->setAction(action);
         audio_->setSounds(game_.sounds);
         enter(game_.start);
         kernel.provide<Project>(*this);
@@ -121,6 +116,7 @@ public:
             reloadIfSaved();
         }
         if (!next_.empty()) enter(std::exchange(next_, {}));
+        point(seconds);
         control();
         roam(seconds);
         watch();
@@ -136,13 +132,10 @@ public:
     }
 
     void stop() noexcept override {
-        keys_.reset();
+        doings_.reset();
         touches_.reset();
-        buttons_.reset();
-        mouse_.reset();
         pointer_.reset();
         sample_ = 0;
-        held_.clear();
         running_ = {};
         current_.clear();
         next_.clear();
@@ -258,25 +251,23 @@ private:
         if (blocks_->find(current_)) blocks_->lookAt(current_, focus);
     }
 
-    // The number keys choose what to build with.
-    void chooseBlock(const std::string& key) {
-        if (current_.empty()) return;
-        const auto& landscape = game_.scenes.at(current_).landscape;
-        if (!landscape || !landscape->build || key.size() != 1 || key[0] < '1' || key[0] > '9') return;
-        const std::size_t number = static_cast<std::size_t>(key[0] - '0');
-        if (number > landscape->kinds->count()) return;
-        chosen_ = static_cast<BlockId>(number);
+    // What happens once, when a key goes down. Walking and jumping are in control().
+    void act(const std::string& action) {
+        if (action == "dig" || action == "build") dig(action == "dig");
+        if (!builds()) return;
+        const int count = static_cast<int>(blocks_->find(current_)->kinds().count());
+        int chosen = nextBlock();
+        if (action == "next block") chosen = chosen % count + 1;
+        else if (action == "previous block") chosen = (chosen + count - 2) % count + 1;
+        else if (action.starts_with("block ") && action.size() == 7) chosen = action[6] - '0';
+        else if (action == "turn block") blockTurn_ = after(blockTurn_, blockTurn(Turn{0, 90, 0}));
+        else if (action == "turn block forwards") blockTurn_ = after(blockTurn_, blockTurn(Turn{90, 0, 0}));
+        else if (action == "turn block sideways") blockTurn_ = after(blockTurn_, blockTurn(Turn{0, 0, 90}));
+        else return;
+        if (chosen < 1 || chosen > count) return;
+        chosen_ = static_cast<BlockId>(chosen);
         showBlock();
     }
-
-    // R, T and F turn the next block by 90 degrees: around, forwards and sideways.
-    void turnBlock(const std::string& key) {
-        if (!builds() || (key != "r" && key != "t" && key != "f")) return;
-        const Turn step = key == "r" ? Turn{0, 90, 0} : key == "t" ? Turn{90, 0, 0} : Turn{0, 0, 90};
-        blockTurn_ = after(blockTurn_, blockTurn(step));
-        showBlock();
-    }
-
     [[nodiscard]] bool builds() const {
         return !current_.empty() && game_.scenes.at(current_).landscape && game_.scenes.at(current_).landscape->build;
     }
@@ -328,11 +319,11 @@ private:
 
     static Vec3 middleOf(const BlockPlace& place) { return {static_cast<double>(place.x), place.y + 0.5, static_cast<double>(place.z)}; }
 
-    // The left button digs, and the right button builds.
-    void build(const MouseButtonChanged& change) {
-        const bool digging = change.button == MouseButton::left;
-        if (!change.down || (!digging && change.button != MouseButton::right)) return;
-        const auto place = placeAt(change.x + 0.5, change.y + 0.5, digging);
+    // Digs up the block that is pointed at, or builds one there.
+    void dig(bool digging) {
+        const auto pointer = input_->pointer();
+        if (!pointer) return;
+        const auto place = placeAt(pointer->x, pointer->y, digging);
         if (!place) return;
         const BlockGrid& grid = *blocks_->find(current_);
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
@@ -376,6 +367,7 @@ private:
             GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
             checkScenes(game);
             game_ = std::move(game);
+            for (const auto& action : game_.actions) input_->setAction(action);
             audio_->setSounds(game_.sounds);
             problem_.clear();
             // Stay in the scene being worked on, if it still exists.
@@ -422,8 +414,47 @@ private:
         physics_->setVelocity(current_, one.id, {});
     }
 
-    [[nodiscard]] double held(const char* key, const char* other) const {
-        return held_.contains(key) || held_.contains(other) ? 1 : 0;
+    // How far the player goes one way instead of the other, from -1 to 1.
+    [[nodiscard]] double between(const char* less, const char* more) const { return input_->amount(more) - input_->amount(less); }
+
+    // Follows the mouse, or moves the pointer with a controller. That one is drawn as a cross.
+    void point(double seconds) {
+        const double x = between("look left", "look right"), y = between("look up", "look down");
+        const WindowSize size = platform_->windowSize();
+        if ((x != 0 || y != 0) && size.height > 0) {
+            const Pointer from = input_->pointer().value_or(Pointer{size.width / 2.0, size.height / 2.0});
+            const double far_ = pointerSpeed * size.height * seconds;
+            input_->setPointer({std::clamp(from.x + x * far_, 0.0, size.width - 1.0), std::clamp(from.y + y * far_, 0.0, size.height - 1.0), true});
+        }
+        const auto now = input_->pointer();
+        if (now && (!pointer_ || *pointer_ != std::pair{now->x, now->y})) {
+            pointer_ = {now->x, now->y};
+            pointed_ = true;
+        }
+        if (now && now->byController) {
+            const int half = cross()->width / 2;
+            rendering_->setPicture("pointer", cross(), static_cast<int>(now->x) - half, static_cast<int>(now->y) - half);
+        } else rendering_->setPicture("pointer", nullptr, 0, 0);
+    }
+
+    // White with a dark edge, so it can be seen on anything.
+    static const std::shared_ptr<const Image>& cross() {
+        static const std::shared_ptr<const Image> picture = [] {
+            constexpr int size = 23, middle = size / 2;
+            Image image{size, size, std::vector<std::uint8_t>(size * size * 4)};
+            for (int y = 0; y < size; ++y) {
+                for (int x = 0; x < size; ++x) {
+                    const int thin = std::min(std::abs(x - middle), std::abs(y - middle));
+                    if (thin > 2) continue;
+                    const auto at = static_cast<std::size_t>((y * size + x) * 4);
+                    const bool inside = thin <= 1 && x > 0 && y > 0 && x < size - 1 && y < size - 1;
+                    for (std::size_t i = 0; i < 3; ++i) image.pixels[at + i] = inside ? 255 : 0;
+                    image.pixels[at + 3] = 255;
+                }
+            }
+            return std::make_shared<const Image>(std::move(image));
+        }();
+        return picture;
     }
 
     void control() {
@@ -433,8 +464,8 @@ private:
         const bool zIsHeight = environment.style && environment.style->thirdDirection == "height";
         const bool walksDeep = !environment.style && environment.space->limit(Vec3{0, 0, 1}).z == 1;
         zIsHeight_ = zIsHeight;
-        const double across = held("right", "d") - held("left", "a");
-        const double along = held("up", "w") - held("down", "s");
+        const double across = between("walk left", "walk right");
+        const double along = between("walk down", "walk up");
         const double fallLimit = game_.scenes.at(current_).fallLimit;
         // In 3D, up walks away from the camera, whichever way it looks.
         const Vec3 away = walksDeep ? awayFromCamera() : Vec3{0, 0, 1};
@@ -446,7 +477,7 @@ private:
             velocity.x = (walksDeep ? walking.x : across) * player.speed;
             if (zIsHeight) velocity.y = along * player.speed;
             if (walksDeep) velocity.z = walking.z * player.speed;
-            if (held_.contains("space") && physics_->onGround(current_, player.id)) {
+            if (input_->held("jump") && physics_->onGround(current_, player.id)) {
                 (zIsHeight ? velocity.z : velocity.y) = player.jump;
                 play(player.id, player.jumpSound);
             }
@@ -689,7 +720,6 @@ private:
     std::string problem_;
     std::string current_, next_;
     Behaviours running_;
-    std::set<std::string> held_;
     Platform* platform_ = nullptr;
     World* world_ = nullptr;
     Physics* physics_ = nullptr;
@@ -698,16 +728,17 @@ private:
     Animation* animation_ = nullptr;
     Blocks* blocks_ = nullptr;
     Audio* audio_ = nullptr;
+    Input* input_ = nullptr;
     BlockId chosen_ = 1;
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0
     std::pair<BlockId, BlockTurn> shownSample_;
     bool zIsHeight_ = false;
-    std::optional<std::pair<double, double>> pointer_; // the mouse, once it has moved
+    std::optional<std::pair<double, double>> pointer_; // the mouse or the cross, once it has moved
     bool pointed_ = false;                             // whether it moved since the player last walked
     std::map<ObjectId, double> goal_;                  // the way each player was last turning to
     std::minstd_rand random_{7}; // the same every time, so a game can be tested
-    Subscription keys_, touches_, buttons_, mouse_;
+    Subscription doings_, touches_;
 };
 
 } // namespace

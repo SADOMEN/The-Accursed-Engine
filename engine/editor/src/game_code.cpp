@@ -21,7 +21,7 @@ struct EngineFile {
     const char* what;
     const char* file;
 };
-constexpr std::array<EngineFile, 18> engineFiles{{
+constexpr std::array<EngineFile, 21> engineFiles{{
     {"What players and NPCs do", "engine/project/src/project_module.cpp"},
     {"Settings in game files", "engine/project/src/game_files.cpp"},
     {"Environments", "engine/world/src/default_environments.cpp"},
@@ -36,6 +36,9 @@ constexpr std::array<EngineFile, 18> engineFiles{{
     {"Glowing paint", "engine/project/src/glow.cpp"},
     {"Sounds, and how they fade", "engine/audio/src/audio_module.cpp"},
     {"Captions", "engine/captions/src/captions_module.cpp"},
+    {"Keys, and telling keyboards apart", "engine/input/src/input_module.cpp"},
+    {"What players can do", "engine/project/src/controls.cpp"},
+    {"The settings menu", "engine/controls/src/controls_menu.cpp"},
     {"Moving and falling", "engine/physics/src/physics_module.cpp"},
     {"Cameras", "engine/rendering/src/cameras.cpp"},
     {"Lights and shadows", "engine/rendering/src/direct3d11_backend.cpp"},
@@ -113,7 +116,7 @@ public:
             }
             for (std::size_t i = 1; i < parts.size(); ++i) addPart(scene, place, parts[i], templates);
         }
-        for (const auto& [title, kinds] : {std::pair<std::string, std::vector<std::string>>{"Templates", {"template"}}, {"Blocks", {"block", "tile"}}, {"Sounds", {"sound"}}, {"Modules", {"modules"}}}) {
+        for (const auto& [title, kinds] : {std::pair<std::string, std::vector<std::string>>{"Templates", {"template"}}, {"Blocks", {"block", "tile"}}, {"Sounds", {"sound"}}, {"Controls", {"controls"}}, {"Modules", {"modules"}}}) {
             if (std::none_of(shared.begin(), shared.end(), [&](const Part& part) { return std::find(kinds.begin(), kinds.end(), part.kind) != kinds.end(); })) continue;
             const int under = group(-1, title);
             for (const auto& part : shared) {
@@ -180,6 +183,7 @@ private:
         else if (part.kind == "light") kind = CodeKind::light, name = "light: " + name;
         else if (part.kind == "sound") kind = CodeKind::sound;
         else if (part.kind == "landscape") kind = CodeKind::landscape, name = "landscape";
+        else if (part.kind == "controls") kind = CodeKind::game, name = "controls";
         else if (part.kind == "modules") kind = CodeKind::game, name = "modules";
         else if (part.kind != "object") name = part.kind + " " + name;
         if (kind == CodeKind::object) {

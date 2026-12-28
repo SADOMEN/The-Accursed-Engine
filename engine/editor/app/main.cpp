@@ -72,7 +72,7 @@ enum Id : int {
     idMoreColors = 600,
     // Only in menus, or on keys.
     idMenuMove = 700, idMenuRotate, idMenuScale, idMenuDuplicate, idMenuAll, idMenuNone, idMenuBox, idMenuFrame, idMenuFrameAll, idPerspective,
-    idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark, idPartCode, idSavedCode,
+    idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark, idPartCode, idSavedCode, idControls,
     idMenuAdd = 750, // one for each shape
     idMenuGlow = 780, // one for each kind
     idMenuTest = 800  // one for each world to view, and then one for each scene
@@ -1769,7 +1769,7 @@ private:
             if (world) result.scenes[scene] = testWorldText(game_, *world, open, result);
             return result;
         };
-        test_ = std::make_unique<TestView>(game_, window_, extras, true, settings_.captions);
+        test_ = std::make_unique<TestView>(game_, window_, extras, true, settings_.captions, programFolder() / "player-settings.txt");
         shownTest_.clear();
         shownSounds_.clear();
         SendMessageW(item(idSound), CB_RESETCONTENT, 0, 0);
@@ -1866,7 +1866,7 @@ private:
         shownTest_ = said;
         say(said.starts_with("PROBLEM") || said.find(" - ") != std::string::npos
                 ? said
-                : "Escape stops. WASD walks, Space jumps, Q and E turn the camera, the wheel zooms, the mouse digs and builds, 1 to 9 choose a block.");
+                : "F5 stops. WASD walks, Space jumps, the mouse digs and builds, Q, E and the wheel move the camera. Escape: settings and keys.");
     }
 
     // Keys and clicks in the game belong to the game. True when it was one of those.
@@ -1882,7 +1882,7 @@ private:
 
     // Working on the model again ends it. These go along with it.
     [[nodiscard]] static bool goesWithTest(int id) {
-        return id == idTest || id == idCode || id == idSave || id == idSettings || id == idDark || id == idName || id == idModels || id == idSavedCode || id == idShowFile || id == idSound || id == idCaptions || id == idRange;
+        return id == idTest || id == idCode || id == idSave || id == idSettings || id == idDark || id == idName || id == idModels || id == idSavedCode || id == idShowFile || id == idSound || id == idCaptions || id == idRange || id == idControls;
     }
 
     // ---- The Code window ----
@@ -2163,6 +2163,7 @@ private:
             GetWindowRect(item(idSettings), &place);
             Menu menu;
             menu.line(idDark, "&Dark mode", "", true, theme_.dark()).line(idCaptions, "&Captions for sounds", "C", true, settings_.captions);
+            menu.line(idControls, "&Keys and keyboards...", "Escape", test_ != nullptr);
             choose(menu, {place.left, place.bottom});
             break;
         }
@@ -2187,6 +2188,10 @@ private:
             backToTest();
             break;
         case idRange: backToTest(); break;
+        case idControls:
+            if (test_) test_->controls().open(true);
+            backToTest();
+            break;
         case idPartCode:
             if (const auto* part = editor_.selectedPart()) showModelCode("part " + part->name);
             break;

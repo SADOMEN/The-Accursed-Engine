@@ -22,7 +22,7 @@ struct CaptionLine {
 class Captions {
 public:
     virtual ~Captions() = default;
-    // The C key does the same.
+    // The action "captions" does the same, which is the C key at first.
     virtual void show(bool shown) = 0;
     [[nodiscard]] virtual bool shown() const = 0;
     // Also shows distances and loudness, and sounds that are too far away. For testing.

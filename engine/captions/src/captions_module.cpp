@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "accursed/audio/audio.hpp"
+#include "accursed/input/input.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/rendering/rendering.hpp"
@@ -17,22 +18,22 @@ constexpr double stays = 2;             // seconds a line can still be read afte
 constexpr std::size_t mostLines = 6;
 constexpr int smallestText = 16;        // pixels
 constexpr double textPart = 1.0 / 36;   // of the picture's height
-constexpr const char* key = "c";
+constexpr const char* turns = "captions"; // the action that shows or hides them
 
 class CaptionsModule final : public Module, public Captions {
 public:
     explicit CaptionsModule(bool shown) : shown_(shown) {}
 
     ModuleInfo info() const override {
-        return {"accursed-captions", {0, 1}, {{"captions", {1, 0}}}, {{"audio", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
+        return {"accursed-captions", {0, 1}, {{"captions", {1, 0}}}, {{"audio", {1, 0}}, {"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
     }
 
     void start(Kernel& kernel) override {
         audio_ = &kernel.get<Audio>();
         platform_ = &kernel.get<Platform>();
         rendering_ = &kernel.get<Rendering>();
-        keys_ = kernel.messages().subscribe<KeyChanged>([this](const KeyChanged& change) {
-            if (change.down && change.key == key) shown_ = !shown_;
+        keys_ = kernel.messages().subscribe<ActionChanged>([this](const ActionChanged& change) {
+            if (change.down && change.action == turns) shown_ = !shown_;
         });
         kernel.provide<Captions>(*this);
     }

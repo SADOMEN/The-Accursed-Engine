@@ -46,7 +46,12 @@ Each module has an `include` folder with its contract, which is what other modul
 | What is in the test world | `engine/editor/src/test_world.cpp` |
 | How a game runs in the editor, with its modules and camera | `engine/editor/src/test_view.cpp` |
 | How the Code window looks | `engine/editor/app/code_window.cpp` |
-| Which keys are reported | `keyName` in `engine/platform/src/windows_platform.cpp` |
+| What players can do, and the keys for it at first | `usualActions` in `engine/project/src/controls.cpp` |
+| What an action does | `act` and `control` in `engine/project/src/project_module.cpp` |
+| How keyboards are told apart | `markOf` in `engine/platform/src/windows_platform.cpp`, and `exactly` and `doneWith` in `engine/input/src/input_module.cpp` |
+| Which controllers work | `engine/input/src/xinput.cpp`, or add your own reader to `Input::controllers()` |
+| The settings that Escape opens | `engine/controls/src/controls_menu.cpp`, and its look in `menu_picture.cpp` next to it |
+| Which keys are reported | `namesOfKeys` in `engine/platform/src/windows_platform.cpp` |
 | The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
 | Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |
 | The demo's levels, colours and controls | `examples/window_demo.cpp` |
@@ -74,6 +79,10 @@ A new kind of landscape works the same way. Write a class based on `Landscape`, 
 
 To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes and other shapes, with flat pictures over them.
 
+### Actions of your own
+
+`kernel.get<Input>().setAction({"wave", "Wave", {"v", "pad x"}})` adds an action that players find in the settings. Listen to `ActionChanged` for the moment it is pressed, which also says on which keyboard or controller, or ask `held("wave")` while the game runs.
+
 ## Swapping a whole module
 
 Write a class based on `Module` that provides the same contract, such as `"rendering"` 1.0, and offers the same interface in `start()`. Then add it to the kernel instead of the old one. If you add both, pick one with `kernel.choose("rendering", "your-module-name")`.
@@ -96,5 +105,6 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 - The 3D camera does not turn or move out of the way, so hills and tunnels can hide the player.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.
 - Every solid object is a box that does not turn, so a player who leans over still takes up the same room, and all moving objects weigh the same.
+- Only Xbox controllers and ones that work like them can be used. The game does not pause while the settings are open.
 - Only `.wav` files can be played, there is no music yet, and walls do not make sounds quieter.
 - Platform, Rendering, Captions and the speakers only run on Windows.

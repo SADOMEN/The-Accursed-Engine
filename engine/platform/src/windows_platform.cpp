@@ -1,8 +1,15 @@
 #include <windows.h>
 
+#include <initguid.h>
+#include <objbase.h>
 #include <windowsx.h>
 
+#include <cfgmgr32.h>
+#include <devpkey.h>
+
+#include <algorithm>
 #include <chrono>
+#include <map>
 #include <set>
 #include <utility>
 #include <variant>
@@ -25,20 +32,70 @@ std::wstring wide(const std::string& text) {
     return result;
 }
 
+// Alt and F10 are left out, because Windows opens menus with them.
+const std::map<WPARAM, std::string>& namesOfKeys() {
+    static const std::map<WPARAM, std::string> names = [] {
+        std::map<WPARAM, std::string> all{
+            {VK_LEFT, "left"}, {VK_RIGHT, "right"}, {VK_UP, "up"}, {VK_DOWN, "down"}, {VK_SPACE, "space"}, {VK_RETURN, "enter"},
+            {VK_ESCAPE, "escape"}, {VK_SHIFT, "shift"}, {VK_CONTROL, "control"}, {VK_TAB, "tab"}, {VK_BACK, "backspace"}, {VK_CAPITAL, "caps lock"},
+            {VK_INSERT, "insert"}, {VK_DELETE, "delete"}, {VK_HOME, "home"}, {VK_END, "end"}, {VK_PRIOR, "page up"}, {VK_NEXT, "page down"},
+            {VK_OEM_COMMA, "comma"}, {VK_OEM_PERIOD, "period"}, {VK_OEM_MINUS, "minus"}, {VK_OEM_PLUS, "plus"},
+            {VK_ADD, "number plus"}, {VK_SUBTRACT, "number minus"}, {VK_MULTIPLY, "number times"}, {VK_DIVIDE, "number divide"}, {VK_DECIMAL, "number point"}};
+        for (char key = '0'; key <= '9'; ++key) all[static_cast<WPARAM>(key)] = std::string(1, key);
+        for (char key = 'A'; key <= 'Z'; ++key) all[static_cast<WPARAM>(key)] = std::string(1, static_cast<char>(key - 'A' + 'a'));
+        for (int i = 0; i <= 9; ++i) all[static_cast<WPARAM>(VK_NUMPAD0 + i)] = "number " + std::to_string(i);
+        for (int i = 1; i <= 24; ++i) {
+            if (i != 10) all[static_cast<WPARAM>(VK_F1 + i - 1)] = "f" + std::to_string(i);
+        }
+        return all;
+    }();
+    return names;
+}
+
 // Empty for keys that are not reported.
 std::string keyName(WPARAM key) {
-    if ((key >= '0' && key <= '9')) return std::string(1, static_cast<char>(key));
-    if (key >= 'A' && key <= 'Z') return std::string(1, static_cast<char>(key - 'A' + 'a'));
-    switch (key) {
-    case VK_LEFT: return "left";
-    case VK_RIGHT: return "right";
-    case VK_UP: return "up";
-    case VK_DOWN: return "down";
-    case VK_SPACE: return "space";
-    case VK_RETURN: return "enter";
-    case VK_ESCAPE: return "escape";
-    default: return {};
+    const auto found = namesOfKeys().find(key);
+    return found == namesOfKeys().end() ? std::string() : found->second;
+}
+
+// Asks Windows to also say which keyboard or mouse something came from. The usual messages
+// keep coming too, for typing in text boxes. This is once for the whole program.
+void askForDevices() {
+    static const bool asked = [] {
+        const RAWINPUTDEVICE wanted[2]{{1, 6, 0, nullptr}, {1, 2, 0, nullptr}}; // keyboards and mice
+        return RegisterRawInputDevices(wanted, 2, sizeof(RAWINPUTDEVICE)) != FALSE;
+    }();
+    (void)asked; // without it, everything comes from an unknown device
+}
+std::string utf8(const std::wstring& text) {
+    std::string result(text.size() * 3, '\0');
+    result.resize(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), static_cast<int>(result.size()), nullptr, nullptr)));
+    return result;
+}
+
+// Many keyboards count as more than one device, one for the letters and one for the extra keys.
+// Those have the same container, so that is the best mark. What is built into the computer has none.
+std::string markOf(HANDLE handle) {
+    UINT length = 0;
+    GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, nullptr, &length);
+    std::wstring path(length, L'\0');
+    if (length == 0 || GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, path.data(), &length) == static_cast<UINT>(-1)) return {};
+    while (!path.empty() && path.back() == L'\0') path.pop_back();
+    DEVPROPTYPE type = 0;
+    std::vector<wchar_t> instance(MAX_DEVICE_ID_LEN + 1);
+    ULONG size = static_cast<ULONG>(instance.size() * sizeof(wchar_t));
+    DEVINST device = 0;
+    GUID container{};
+    ULONG containerSize = sizeof(container);
+    const GUID computer{0, 0, 0, {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}};
+    if (CM_Get_Device_Interface_PropertyW(path.c_str(), &DEVPKEY_Device_InstanceId, &type, reinterpret_cast<BYTE*>(instance.data()), &size, 0) == CR_SUCCESS &&
+        CM_Locate_DevNodeW(&device, instance.data(), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS &&
+        CM_Get_DevNode_PropertyW(device, &DEVPKEY_Device_ContainerId, &type, reinterpret_cast<BYTE*>(&container), &containerSize, 0) == CR_SUCCESS &&
+        container != computer && container != GUID{}) {
+        wchar_t text[64]{};
+        if (StringFromGUID2(container, text, 64) > 0) return utf8(text);
     }
+    return utf8(path);
 }
 
 class WindowsPlatform final : public Module, public Platform {
@@ -46,18 +103,21 @@ public:
     explicit WindowsPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~WindowsPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 2}}}, {}}; }
+    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 3}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
         startTime_ = std::chrono::steady_clock::now();
         closeRequested_ = false;
         openWindow();
+        askForDevices();
         kernel.provide<Platform>(*this);
     }
 
     void update(double) override {
         MSG message;
+        // First the messages that know the device, and then the usual ones about the same keys.
+        while (PeekMessageW(&message, nullptr, WM_INPUT, WM_INPUT, PM_REMOVE)) DispatchMessageW(&message);
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
@@ -82,6 +142,26 @@ public:
         return {area.right, area.bottom};
     }
     bool closeRequested() const override { return closeRequested_; }
+    bool focused() const override { return !settings_.visible || (window_ && GetFocus() == window_); }
+    std::vector<std::string> attachedKeyboards() const override {
+        UINT count = 0;
+        GetRawInputDeviceList(nullptr, &count, sizeof(RAWINPUTDEVICELIST));
+        std::vector<RAWINPUTDEVICELIST> all(count);
+        const UINT found = GetRawInputDeviceList(all.data(), &count, sizeof(RAWINPUTDEVICELIST));
+        all.resize(found == static_cast<UINT>(-1) ? 0 : found);
+        std::vector<std::string> marks;
+        for (const auto& device : all) {
+            if (device.dwType != RIM_TYPEKEYBOARD) continue;
+            const std::string mark = markOf(device.hDevice);
+            // Windows makes one of its own for remote desktops.
+            if (mark.empty() || mark.find("RDP_KBD") != std::string::npos) continue;
+            if (std::find(marks.begin(), marks.end(), mark) == marks.end()) marks.push_back(mark);
+        }
+        return marks;
+    }
+    std::vector<Device> devices() const override {
+        return devices_;
+    }
     void setTitle(const std::string& title) override { SetWindowTextW(window_, wide(title).c_str()); }
     double secondsSinceStart() const override {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime_).count();
@@ -121,22 +201,68 @@ private:
         changes_.clear();
     }
 
+    // The number of a keyboard or mouse. Windows gives no device for keys that a program presses.
+    DeviceId idOf(HANDLE handle, bool keyboard) {
+        if (!handle) return unknownDevice;
+        const auto known = handles_.find(handle);
+        if (known != handles_.end()) return known->second;
+        const std::string kind = keyboard ? "keyboard " : "mouse ", mark = markOf(handle);
+        int count = 1;
+        for (const auto& device : devices_) {
+            if (!device.name.starts_with(kind)) continue;
+            if (!mark.empty() && device.mark == mark) return handles_[handle] = device.id;
+            ++count;
+        }
+        const DeviceId id = static_cast<DeviceId>(devices_.size()) + 1;
+        devices_.push_back({id, kind + std::to_string(count), mark});
+        return handles_[handle] = id;
+    }
+    void deviceInput(LPARAM message) {
+        RAWINPUT input{};
+        UINT size = sizeof(input);
+        if (GetRawInputData(reinterpret_cast<HRAWINPUT>(message), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1)) return;
+        if (input.header.dwType == RIM_TYPEMOUSE) {
+            mouse_ = idOf(input.header.hDevice, false);
+        } else if (input.header.dwType == RIM_TYPEKEYBOARD) {
+            const std::string name = keyName(input.data.keyboard.VKey);
+            if (name.empty()) return;
+            const DeviceId device = idOf(input.header.hDevice, true);
+            if (input.data.keyboard.Flags & RI_KEY_BREAK) {
+                if (!release(name, device)) release(name, unknownDevice);
+            } else {
+                pressedAt_[name] = GetMessageTime();
+                if (!held_.contains({name, unknownDevice})) press(name, device);
+            }
+        }
+    }
+
+    // Holding a key repeats it, so only the first press counts.
+    void press(const std::string& name, DeviceId device) {
+        if (held_.insert({name, device}).second) changes_.push_back(KeyChanged{name, true, device});
+    }
+    bool release(const std::string& name, DeviceId device) {
+        if (held_.erase({name, device}) == 0) return false;
+        changes_.push_back(KeyChanged{name, false, device});
+        return true;
+    }
+
+    // The usual messages only count when no device told about the same key.
     void keyDown(WPARAM key) {
         const std::string name = keyName(key);
-        // Windows repeats a held key, so only the first press counts.
-        if (!name.empty() && held_.insert(name).second) changes_.push_back(KeyChanged{name, true});
+        if (name.empty()) return;
+        const auto same = held_.lower_bound({name, 0});
+        if (same != held_.end() && same->first == name) return;
+        const auto told = pressedAt_.find(name);
+        if (told != pressedAt_.end() && static_cast<LONG>(static_cast<DWORD>(GetMessageTime()) - static_cast<DWORD>(told->second)) <= 0) return;
+        press(name, unknownDevice);
     }
 
-    void keyUp(WPARAM key) {
-        const std::string name = keyName(key);
-        if (held_.erase(name) > 0) changes_.push_back(KeyChanged{name, false});
-    }
+    void keyUp(WPARAM key) { release(keyName(key), unknownDevice); }
 
     void releaseAllKeys() {
-        for (const auto& name : held_) changes_.push_back(KeyChanged{name, false});
+        for (const auto& [name, device] : held_) changes_.push_back(KeyChanged{name, false, device});
         held_.clear();
     }
-
     void mouse(MouseButton button, bool down, LPARAM at) {
         if (down) {
             ++buttonsDown_;
@@ -146,7 +272,7 @@ private:
             ReleaseCapture();
         }
         changes_.push_back(MouseButtonChanged{button, down, GET_X_LPARAM(at), GET_Y_LPARAM(at),
-                                              GetKeyState(VK_SHIFT) < 0});
+                                              GetKeyState(VK_SHIFT) < 0, mouse_});
     }
 
     static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM first, LPARAM second) {
@@ -158,6 +284,7 @@ private:
         if (self) {
             switch (message) {
             case WM_CLOSE: self->closeRequested_ = true; return 0; // the game decides when to end
+            case WM_INPUT: self->deviceInput(second); break; // Windows still has to clean up
             case WM_KEYDOWN: self->keyDown(first); return 0;
             case WM_KEYUP: self->keyUp(first); return 0;
             case WM_KILLFOCUS: self->releaseAllKeys(); return 0; // the key-up would go to another window
@@ -185,12 +312,25 @@ private:
     HWND window_ = nullptr;
     bool closeRequested_ = false;
     std::chrono::steady_clock::time_point startTime_;
-    std::set<std::string> held_;
+    std::set<std::pair<std::string, DeviceId>> held_;
+    std::map<std::string, LONG> pressedAt_; // when a device last told about a key, in the time of messages
+    std::map<HANDLE, DeviceId> handles_;
+    std::vector<Device> devices_;
+    DeviceId mouse_ = unknownDevice; // the one that was used last
     int buttonsDown_ = 0;
     std::vector<std::variant<KeyChanged, MouseMoved, MouseButtonChanged, MouseWheelTurned>> changes_;
 };
 
 } // namespace
+
+const std::vector<std::string>& keyboardKeys() {
+    static const std::vector<std::string> keys = [] {
+        std::vector<std::string> all;
+        for (const auto& [code, name] : namesOfKeys()) all.push_back(name);
+        return all;
+    }();
+    return keys;
+}
 
 std::unique_ptr<Module> makeWindowsPlatform(WindowSettings settings) {
     return std::make_unique<WindowsPlatform>(std::move(settings));

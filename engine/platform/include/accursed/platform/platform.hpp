@@ -3,6 +3,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "accursed/kernel/module.hpp"
 
@@ -27,13 +28,25 @@ struct WindowSize {
     int height = 0;
 };
 
-// Sent once when a key goes down and once when it comes up.
-// Keys are named "a" to "z", "0" to "9", "left", "right", "up", "down",
-// "space", "enter" and "escape". Other keys are not reported yet.
-// An Input module will later turn these into game actions such as "jump".
+// One keyboard, mouse or controller. The number stays the same until the program ends.
+using DeviceId = int;
+inline constexpr DeviceId unknownDevice = 0;
+
+struct Device {
+    DeviceId id = unknownDevice;
+    std::string name; // such as "keyboard 2"
+    std::string mark; // what Windows knows it by, which is the same the next time in the same plug
+};
+
+// The keys that are reported: "a" to "z", "0" to "9", "left", "space", "shift" and so on.
+[[nodiscard]] const std::vector<std::string>& keyboardKeys();
+
+// Sent once when a key goes down and once when it comes up, for each keyboard.
+// For what a key does in a game, use the actions of the Input module instead.
 struct KeyChanged {
     std::string key;
     bool down = false;
+    DeviceId device = unknownDevice;
 };
 
 // The mouse, in pixels from the top left of the drawing area.
@@ -46,6 +59,7 @@ struct MouseButtonChanged {
     bool down = false;
     int x = 0, y = 0;
     bool shift = false; // whether Shift was held
+    DeviceId device = unknownDevice;
 };
 struct MouseWheelTurned {
     double steps = 0; // positive is away from you
@@ -59,6 +73,13 @@ public:
     // The size of the drawing area in pixels. Zero while the window is minimised.
     [[nodiscard]] virtual WindowSize windowSize() const = 0;
     [[nodiscard]] virtual bool closeRequested() const = 0;
+    // Whether the keyboard belongs to this window now. A hidden window always counts, for tests.
+    [[nodiscard]] virtual bool focused() const = 0;
+    // The Device::mark of each keyboard that is plugged in, used or not. Some mice with extra
+    // buttons count as a keyboard for Windows, so there can be more than you see.
+    [[nodiscard]] virtual std::vector<std::string> attachedKeyboards() const = 0;
+    // The keyboards and mice that were used so far.
+    [[nodiscard]] virtual std::vector<Device> devices() const = 0;
     virtual void setTitle(const std::string& title) = 0;
     [[nodiscard]] virtual double secondsSinceStart() const = 0;
     // The operating system's own handle, for a graphics backend. An HWND on Windows.
