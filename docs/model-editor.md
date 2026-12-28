@@ -55,7 +55,7 @@ Holding the right button and dragging still turns the view. The menu key on the 
 
 ## Dark mode
 
-Press **Settings** above the picture and choose **Dark mode**. The editor remembers it for next time. If you chose a color for title bars in Windows, the title bar keeps that color.
+The editor starts in dark mode. To make it light, press **Settings** above the picture and choose **Dark mode** to turn it off. The editor remembers your choice for next time. If you chose a color for title bars in Windows, the title bar keeps that color.
 
 ## Keys, as in Blender
 

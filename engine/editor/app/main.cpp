@@ -137,7 +137,7 @@ bool isGame(const fs::path& folder) {
 // What the editor remembers, in a small file next to the program.
 struct Settings {
     fs::path game; // the one that was open last
-    bool dark = false;
+    bool dark = true;
 
     static fs::path file() { return programFolder() / "editor-settings.txt"; }
 
@@ -149,7 +149,7 @@ struct Settings {
             if (equals == std::string::npos) continue;
             const std::string name = trimmed(line.substr(0, equals)), value = trimmed(line.substr(equals + 1));
             if (name == "game" && isGame(toPath(value))) settings.game = toPath(value);
-            if (name == "dark") settings.dark = value == "yes";
+            if (name == "dark") settings.dark = value != "no";
         }
         return settings;
     }
