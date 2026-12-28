@@ -33,7 +33,9 @@
 
 #include "accursed/editor/viewport.hpp"
 #include "accursed/physics/physics.hpp"
+#include "code_window.hpp"
 #include "theme.hpp"
+#include "wide_text.hpp"
 
 // Modern-looking buttons and lists.
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -63,12 +65,13 @@ enum Id : int {
     idRigLayer, idParent, idGuess, idClip,
     idJoint = 380, // three boxes
     idFacing = 384, // three boxes
+    idCode = 390,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600,
     // Only in menus, or on keys.
     idMenuMove = 700, idMenuRotate, idMenuScale, idMenuDuplicate, idMenuAll, idMenuNone, idMenuBox, idMenuFrame, idMenuFrameAll, idPerspective,
-    idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark,
+    idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark, idPartCode, idSavedCode,
     idMenuAdd = 750, // one for each shape
     idMenuGlow = 780 // one for each kind
 };
@@ -99,20 +102,6 @@ std::string keyName(WPARAM code) {
     case VK_DECIMAL: return "numperiod";
     default: return "";
     }
-}
-
-std::wstring wide(const std::string& text) {
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring result(static_cast<std::size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), length);
-    return result;
-}
-
-std::string narrow(const std::wstring& text) {
-    const int length = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-    std::string result(static_cast<std::size_t>(length), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), length, nullptr, nullptr);
-    return result;
 }
 
 std::string trimmed(const std::string& text) {
@@ -212,7 +201,8 @@ public:
     EditorWindow& operator=(const EditorWindow&) = delete;
 
     void run() {
-        const std::array<ACCEL, 7> keys{{{FVIRTKEY, VK_F2, idRename},
+        const std::array<ACCEL, 8> keys{{{FVIRTKEY, VK_F2, idRename},
+                                         {FVIRTKEY | FSHIFT, VK_F11, idCode},
                                          {FVIRTKEY | FCONTROL, 'S', idSave},
                                          {FVIRTKEY | FCONTROL, 'Z', idUndo},
                                          {FVIRTKEY | FCONTROL, 'Y', idRedo},
@@ -223,6 +213,7 @@ public:
         while (!done_) {
             MSG message;
             while (!done_ && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                if (code_ && code_->handles(message)) continue;
                 // While typing, Delete and Ctrl+Z belong to the text box.
                 const bool typing = typingIn(GetFocus());
                 if (!typing && menuKey(message)) continue;
@@ -365,7 +356,7 @@ private:
         } else if (view_->editingRig()) {
             menu.title(part ? "Joint of " + part->name : "Joints");
             menu.line(idGuess, "&Make joints from the names", "", all > 0).gap();
-            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().line(idShapeLayer, "Go to the S&hape layer");
+            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().line(idShapeLayer, "Go to the S&hape layer").line(idPartCode, "See its c&ode", "", part);
         } else if (view_->editingShape()) {
             const Element element = view_->element();
             const bool chosen = view_->elementsSelected() > 0, face = element == Element::face;
@@ -387,12 +378,14 @@ private:
             menu.line(idMenuMove, "&Move", "G").line(idMenuRotate, "&Rotate", "R").line(idMenuScale, "&Scale", "S").gap();
             menu.line(idMenuDuplicate, "&Duplicate", "Shift+D").line(idMirror, "M&irror", "Ctrl+M").line(idRename, "Re&name", "F2").more("&Add", add).gap();
             menu.line(idMenuAll, "Select a&ll", "A").line(idMenuFrame, "Loo&k at it", ".").more("&View", look).gap();
+            menu.line(idPartCode, "See its c&ode").gap();
             menu.line(idDelete, "Delete", "X", count < all);
         } else {
             menu.title(all == 0 ? "Empty scene" : "Nothing selected");
             menu.more("&Add", add).gap();
             menu.line(idMenuAll, "Select a&ll", "A", all > 0).line(idMenuBox, "&Box select", "B", all > 0).gap();
-            menu.line(idMenuFrameAll, "Loo&k at everything", "Home").more("&View", look);
+            menu.line(idMenuFrameAll, "Loo&k at everything", "Home").more("&View", look).gap();
+            menu.line(idCode, all == 0 ? "See the game's c&ode" : "See the c&ode", "Shift+F11");
         }
         choose(menu, at);
     }
@@ -425,7 +418,7 @@ private:
             }
             Menu menu;
             menu.title(saved_.at(static_cast<std::size_t>(line)).name).line(idOpen, "&Open", "Enter");
-            menu.line(idBesideThis, "Show &next to the open model").gap().line(idShowFile, "Show the &file");
+            menu.line(idBesideThis, "Show &next to the open model").gap().line(idSavedCode, "See the &code").line(idShowFile, "Show the &file");
             choose(menu, at);
             return true;
         }
@@ -568,6 +561,7 @@ private:
         label("Next to");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idCompare);
         button("Play game", idPlay);
+        button("Code", idCode);
         status_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX, 0, 0, 0, 0, window_, nullptr, program, nullptr);
         SendMessageW(status_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
 
@@ -743,6 +737,7 @@ private:
         next(item(idCompare), 200, gap + row + 6, 400);
         at += 8;
         next(item(idPlay), 84, gap + row + 6);
+        next(item(idCode), 54, gap + row + 6);
         const int third_ = gap + 2 * (row + 6);
         at = left;
         next(labels_["Brush size"], 62, third_);
@@ -1403,6 +1398,7 @@ private:
 
     void useGame(const fs::path& game) {
         game_ = game;
+        if (code_) code_->useGame(game_);
         remember();
         showGames();
     }
@@ -1410,7 +1406,7 @@ private:
     // A game was chosen from the list.
     void chooseGame(std::size_t line) {
         fs::path game = line < games_.size() ? games_[line] : askForGame(window_);
-        if (!game.empty() && game != game_ && mayLeave()) {
+        if (!game.empty() && game != game_ && mayLeave() && (!code_ || code_->mayLeave())) {
             view_->showAlone(); // the terrain belongs to the other game
             useGame(game);
             chooseKind(kind_);
@@ -1557,11 +1553,13 @@ private:
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             return false;
         }
+        if (code_ && !code_->mayLeave()) return false; // it may be this file that was changed there
         saveModel(editor_.model(), path);
         name_ = name;
         editor_.markSaved();
         showFiles();
         showModel();
+        if (code_) code_->refresh();
         say("Saved. Use it in a scene with: model = " + kind().folder + "/" + name_);
         return true;
     }
@@ -1677,8 +1675,63 @@ private:
         if (ChooseColorW(&question)) useColor(question.rgbResult);
     }
 
+    // ---- The Code window ----
+
+    CodeWindow& code() {
+        if (!code_) {
+            code_ = std::make_unique<CodeWindow>(theme_.dark());
+            code_->check = [this] { checkGame(game_, kernel_.get<World>(), kernel_.get<Rendering>()); };
+            code_->onSaved = [this](const fs::path& file) { codeSaved(file); };
+            code_->useGame(game_);
+        }
+        return *code_;
+    }
+
+    // The code of the open model, and of one of its parts when it has a heading.
+    void showModelCode(const std::string& heading = "") {
+        applyBoxes();
+        if (name_.empty() || editor_.changed()) code().showText((name_.empty() ? "A new model" : name_) + ", not saved yet", writeModel(editor_.model()), heading);
+        else code().show(savedFolder(kind()) / toPath(name_ + ".txt"), heading);
+    }
+
+    // The open model, or else the terrain that is shown, or else the game.
+    void showCode() {
+        if (!editor_.model().parts.empty()) {
+            showModelCode();
+            return;
+        }
+        if (game_.empty()) {
+            const fs::path game = askForGame(window_);
+            if (game.empty()) return;
+            useGame(game);
+            showFiles();
+        }
+        const std::string beside = comparisonName(), terrain = "Terrain: ";
+        code().show(beside.starts_with(terrain) ? game_ / "scenes" / toPath(beside.substr(terrain.size()) + ".txt") : game_ / "game.txt");
+    }
+
+    // A file was changed in the Code window, so what is shown here follows.
+    void codeSaved(const fs::path& file) {
+        showFiles();
+        if (comparisonName().starts_with("Terrain: ")) comparisons_.at(static_cast<std::size_t>(SendMessageW(item(idCompare), CB_GETCURSEL, 0, 0))).second();
+        if (name_.empty() || file != savedFolder(kind()) / toPath(name_ + ".txt")) return;
+        if (editor_.changed()) {
+            say("The code of this model was changed too. Saving the model here replaces that.");
+            return;
+        }
+        try {
+            editor_.start(loadModel(file, name_ + ".txt"));
+        } catch (const std::exception&) {
+            return; // the Code window tells what is wrong with it
+        }
+        shownSheet_.clear();
+        if (view_->paintingSkins()) view_->paintSkins(true); // chooses a part
+        view_->refresh();
+        showModel();
+    }
+
     void play() {
-        if (!mayLeave()) return;
+        if (!mayLeave() || (code_ && !code_->mayLeave())) return;
         const fs::path program = programFolder() / "accursed.exe";
         const std::wstring argument = L"\"" + game_.wstring() + L"\"";
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, nullptr, program.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
@@ -1901,10 +1954,20 @@ private:
         case idDark:
             settings_.dark = !theme_.dark();
             theme_.use(settings_.dark, window_);
+            if (code_) code_->useDark(settings_.dark);
             showSaved(); // its pictures have the color of the list behind them
             remember();
             break;
         case idPlay: play(); break;
+        case idCode: showCode(); break;
+        case idPartCode:
+            if (const auto* part = editor_.selectedPart()) showModelCode("part " + part->name);
+            break;
+        case idSavedCode: {
+            const auto line = SendMessageW(item(idModels), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED);
+            if (line >= 0) code().show(fs::path(saved_.at(static_cast<std::size_t>(line)).file));
+            break;
+        }
         default: break;
         }
     }
@@ -1939,7 +2002,7 @@ private:
             if (const auto* news = reinterpret_cast<const NMHDR*>(second); view_ && news->idFrom == idModels && news->code == NM_DBLCLK && reinterpret_cast<const NMITEMACTIVATE*>(second)->iItem >= 0) openChosen();
             return 0;
         case WM_CLOSE:
-            if (mayLeave()) done_ = true;
+            if (mayLeave() && (!code_ || code_->mayLeave())) done_ = true;
             return 0;
         case WM_SIZE:
             if (view_ && first != SIZE_MINIMIZED) layOut();
@@ -2001,6 +2064,7 @@ private:
     ModelEditor editor_;
     Kernel kernel_;
     std::unique_ptr<Viewport> view_;
+    std::unique_ptr<CodeWindow> code_; // once it was opened
 
     int kind_ = 0;
     std::string name_; // of the open model, or empty while it has never been saved

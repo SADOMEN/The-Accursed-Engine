@@ -1,6 +1,6 @@
 # Making a game without code
 
-A game is a folder of plain text files. You can edit them in Notepad. The sample in [games/first-game](../games/first-game) is a good one to copy and change.
+A game is a folder of plain text files. You can edit them in Notepad, or in [the editor's Code window](model-editor.md#the-code-of-anything), which lists everything in a game and points out mistakes. The sample in [games/first-game](../games/first-game) is a good one to copy and change.
 
 ```
 my-game/

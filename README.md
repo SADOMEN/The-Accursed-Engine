@@ -15,7 +15,7 @@ Using AI to make a custom game engine as a tool for personal use. Highly modifia
 - `engine/animation`: moves the joints, with standing, walking, jumping and falling to start with
 - `engine/project`: plays a game made of text files
 - `engine/launcher`: the program that opens a game
-- `engine/editor`: the model editor
+- `engine/editor`: the model editor, and a window with the code of everything in a game
 - `base-models`: the models the editor offers to start from
 - `games`: two sample games with no code
 - `examples`: small demos

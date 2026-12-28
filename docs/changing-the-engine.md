@@ -35,6 +35,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | How far the player can dig and build | `buildReach` in `engine/project/src/project_module.cpp` |
 | Which modules the program starts with | `run` in `engine/launcher/main.cpp` |
 | Base models, modes and tools in the model editor | see [the model editor](model-editor.md#for-modders) |
+| What the Code window lists, which engine file it opens for each thing, and its colors for words | `engine/editor/src/game_code.cpp` |
+| How the Code window looks | `engine/editor/app/code_window.cpp` |
 | Which keys are reported | `keyName` in `engine/platform/src/windows_platform.cpp` |
 | The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
 | Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |

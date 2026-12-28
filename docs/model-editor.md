@@ -50,6 +50,7 @@ Right-click the picture for a menu, as in Blender. It selects what you clicked, 
 - **In the skin layer:** pick the color or fill right where you clicked, or insert a grid on that face.
 - **With nothing selected:** add a shape or change the view.
 - **On the lists:** the names under **Parts** have the same menu. Those under **Saved models** can be opened, shown next to the open model, or found on your computer.
+- **See its code** shows the text behind a part, a model or the game. See [the code of anything](#the-code-of-anything).
 
 Holding the right button and dragging still turns the view. The menu key on the keyboard opens the menu too.
 
@@ -77,6 +78,7 @@ Press a key, move the mouse, then click to finish. A right click or Esc puts eve
 | Ctrl+S, Ctrl+Z, Ctrl+Y | Save, undo, redo |
 | Ctrl+D, Ctrl+M | Copy next to it, mirror |
 | F2 | Rename the part |
+| Shift+F11 | Open the Code window |
 
 ## Editing a shape
 
@@ -187,6 +189,21 @@ This changes only what you see. The joints are saved with the model. Choose **No
 ## Comparing sizes
 
 A model is shown alone at first. **Next to** puts it beside a plain block, a plain tile or any model you have saved, or stands it in one of your scenes where the player starts.
+
+## The code of anything
+
+Everything in a level is made of text, and the **Code** button shows it. Shift+F11 does the same, and so does **See its code** in the right-click menus.
+
+![The Code window](images/code-window.png)
+
+The list on the left has the whole game: its scenes with their environment, landscape, objects, players, NPCs and lights, and also its templates, blocks, models and animations. Choose one, and the lines that make it stand out on the right. Under each thing are links to what it uses, such as the template of an NPC and the model of that template. **Back** returns to where you were, and the box above the list searches it.
+
+- **Changing it:** type in the text and press **Save** or Ctrl+S. Saving checks the whole game. When there is a mistake, the window says what is wrong and goes to the line. The text is saved also when it has a mistake, so nothing you typed is lost.
+- **Seeing it:** the open model, and a terrain chosen under **Next to**, change when you save. So does a game that is running.
+- **How the engine does it** opens the C++ file that makes this kind of thing work. The list also has the engine's most useful files at the end. They can only be looked at here, because the engine has to be built again after a change. They are there when the editor is somewhere inside the engine's own folder.
+- **Open in text editor** uses the program that Windows opens the file with, such as Notepad++.
+
+A model with changes that are not saved yet shows its code to look at. Save the model to change its code.
 
 ## Using a model in a game
 

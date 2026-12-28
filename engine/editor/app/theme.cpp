@@ -2,6 +2,7 @@
 
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <richedit.h>
 #include <uxtheme.h>
 
 #include <cwchar>
@@ -57,8 +58,8 @@ BOOL CALLBACK themeOne(HWND child, LPARAM given) {
     const auto is = [&](const wchar_t* name) { return _wcsicmp(type, name) == 0; };
     const wchar_t* explorer = theme.dark() ? L"DarkMode_Explorer" : nullptr;
     const wchar_t* fields = theme.dark() ? L"DarkMode_CFD" : nullptr;
-    if (is(L"ListBox") || is(L"Edit") || is(WC_LISTVIEWW)) SetWindowSubclass(child, drawBorder, 1, static_cast<DWORD_PTR>(given));
-    if (is(L"Button") || is(L"ListBox")) {
+    if (is(L"ListBox") || is(L"Edit") || is(WC_LISTVIEWW) || is(WC_TREEVIEWW) || is(MSFTEDIT_CLASS)) SetWindowSubclass(child, drawBorder, 1, static_cast<DWORD_PTR>(given));
+    if (is(L"Button") || is(L"ListBox") || is(MSFTEDIT_CLASS)) {
         SetWindowTheme(child, explorer, nullptr);
     } else if (is(L"Edit")) {
         SetWindowTheme(child, fields, nullptr);
@@ -67,6 +68,11 @@ BOOL CALLBACK themeOne(HWND child, LPARAM given) {
         COMBOBOXINFO parts{};
         parts.cbSize = sizeof(parts);
         if (GetComboBoxInfo(child, &parts)) SetWindowTheme(parts.hwndList, explorer, nullptr); // its scroll bar
+    } else if (is(WC_TREEVIEWW)) {
+        SetWindowTheme(child, explorer, nullptr);
+        SendMessageW(child, TVM_SETBKCOLOR, 0, static_cast<LPARAM>(theme.colors().field));
+        SendMessageW(child, TVM_SETTEXTCOLOR, 0, static_cast<LPARAM>(theme.colors().text));
+        SendMessageW(child, TVM_SETLINECOLOR, 0, static_cast<LPARAM>(theme.colors().border));
     } else if (is(WC_LISTVIEWW)) {
         SetWindowTheme(child, explorer, nullptr);
         SendMessageW(child, LVM_SETBKCOLOR, 0, static_cast<LPARAM>(theme.colors().field));
