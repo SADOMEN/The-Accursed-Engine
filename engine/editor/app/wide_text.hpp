@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Windows uses wide text, and the rest of the engine uses UTF-8.

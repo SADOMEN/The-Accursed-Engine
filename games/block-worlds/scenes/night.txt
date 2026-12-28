@@ -1,3 +1,4 @@
+# Made by AI
 # The 3D world at night. Press 5, 6 or 7 and the right mouse button to place lamps.
 # The purple door goes back to the day.
 
@@ -10,9 +11,9 @@ seed = 7
 hills = 5
 hill width = 60
 depth = 24
-surface = grass
-under = dirt
-deep = stone
+surface = AI_grass
+under = AI_dirt
+deep = AI_stone
 view = 64
 
 # Lights with nothing to see, a little above the ground.
@@ -39,12 +40,12 @@ on ground = yes
 
 # These get their light from the glowing paint on them.
 [object lantern]
-model = block/lantern
+model = block/AI_lantern
 position = 3, 0, 3
 on ground = yes
 
 [object spotlight]
-model = block/spotlight
+model = block/AI_spotlight
 position = -3, 0, 8
 on ground = yes
 

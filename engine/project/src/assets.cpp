@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/project/assets.hpp"
 
 #include <algorithm>
@@ -55,7 +56,7 @@ public:
         sounds_.importers[".wav"] = [](const fs::path& file, const std::string& name) { return readWav(readTextFile(file, name)); };
     }
 
-    ModuleInfo info() const override { return {"accursed-assets", {0, 1}, {{"assets", {1, 1}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-assets", {0, 1}, {{"assets", {1, 1}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Assets>(*this); }
     void stop() noexcept override { more_.clear(); }
 

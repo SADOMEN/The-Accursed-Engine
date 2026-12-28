@@ -1,3 +1,4 @@
+// Made by AI
 // The test world: a scene with one of everything, written as text like any other
 // scene. To add something to it, add a few lines here.
 

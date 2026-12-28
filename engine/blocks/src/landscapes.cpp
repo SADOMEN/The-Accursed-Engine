@@ -1,3 +1,4 @@
+// Made by AI
 // The landscapes that come with the engine. To add one, write another Landscape
 // and add it in makeLandscape, or from a mod with Blocks::addShape.
 

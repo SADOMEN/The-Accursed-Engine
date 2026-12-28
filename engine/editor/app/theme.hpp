@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // The colors of the editor's window: light, as Windows draws it, or dark.

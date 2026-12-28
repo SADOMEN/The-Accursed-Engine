@@ -1,3 +1,4 @@
+# Made by AI
 add_library(accursed_audio STATIC src/audio_module.cpp src/speakers.cpp src/wav.cpp)
 target_include_directories(accursed_audio PUBLIC include)
 target_link_libraries(accursed_audio PUBLIC accursed_world PRIVATE ole32 xaudio2)

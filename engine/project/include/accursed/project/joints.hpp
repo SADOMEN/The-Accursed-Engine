@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // The joints of a model. Each part has one: the point it turns around, and the part it belongs to.

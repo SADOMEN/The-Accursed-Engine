@@ -1,3 +1,4 @@
+// Made by AI
 // Puts the same object in each environment and prints what each one does with it.
 
 #include <exception>

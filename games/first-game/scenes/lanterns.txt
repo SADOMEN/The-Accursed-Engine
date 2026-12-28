@@ -1,3 +1,4 @@
+# Made by AI
 # A 3D level at night, lit by lamps of different colors.
 # Each lamp is an object with a light. The player carries one too.
 

@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Small sums about positions and turning, shared by the modules that need them.

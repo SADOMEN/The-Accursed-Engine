@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/gameplay/gameplay.hpp"
 
 #include <algorithm>
@@ -48,7 +49,7 @@ std::string titleOf(Fields& fields, const Section& section) {
 class GameplayModule final : public Module, public Gameplay, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"accursed-gameplay", {0, 1}, {{"gameplay", {1, 1}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
+        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 1}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

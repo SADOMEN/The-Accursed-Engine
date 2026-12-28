@@ -1,3 +1,4 @@
+# Made by AI
 add_executable(environments_demo environments_demo.cpp)
 target_link_libraries(environments_demo PRIVATE accursed_world)
 

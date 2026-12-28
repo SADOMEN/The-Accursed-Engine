@@ -1,3 +1,4 @@
+# Made by AI
 add_library(accursed_rendering STATIC
     src/cameras.cpp
     src/direct3d11_backend.cpp

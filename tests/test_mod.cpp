@@ -1,3 +1,4 @@
+// Made by AI
 // A mod with a C++ module, for modding_tests.cpp. It becomes test_mod.dll.
 
 #include "accursed/commands/commands.hpp"

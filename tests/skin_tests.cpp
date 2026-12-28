@@ -1,3 +1,4 @@
+// Made by AI
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -185,7 +186,7 @@ int main(int count, char** arguments) {
         tall.size = {0.25, 1, 0.25};
         const Image thin = inventoryPicture({"", {tall}});
         CHECK(at(thin, 0, 8)[3] == 0 && at(thin, 8, 8) == (Rgba{128, 128, 128, 255}));
-        const Image player = inventoryPicture(loadModel(root / "games/block-worlds/models/player/explorer.txt", "explorer"));
+        const Image player = inventoryPicture(loadModel(root / "games/block-worlds/models/player/AI_explorer.txt", "AI_explorer"));
         CHECK(player.width == 128 && painted(player) > 128 * 128 / 4 && painted(player) < 128 * 128 / 2);
     });
 

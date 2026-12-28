@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/editor/viewport.hpp"
 
 #include <algorithm>
@@ -39,6 +40,8 @@ constexpr std::array<const char*, 3> axisNames{"x", "y", "z"};
 
 const double halfAngle = std::tan(angleShown * std::numbers::pi / 360);
 
+} // namespace
+
 CameraView viewFrom(const Orbit& orbit) {
     const double across = orbit.across * std::numbers::pi / 180, down = orbit.down * std::numbers::pi / 180;
     CameraView view;
@@ -56,6 +59,8 @@ CameraView viewFrom(const Orbit& orbit) {
     view.towardsLight = unit(plus(plus(times(view.forward, -1), times(view.up, 0.6)), times(view.right, -0.35)));
     return view;
 }
+
+namespace {
 
 class OrbitCamera final : public Camera {
 public:
@@ -175,7 +180,7 @@ void Viewport::refresh() {
                           std::all_of(chosen_.faces.begin(), chosen_.faces.end(), [&](FaceId f) { return f < mesh.faces.size(); });
         if (!fits) chosen_ = {};
     }
-    if (previewing()) {
+    if (rigging_ && (animating_ || previewing() || bent())) {
         previewRig_ = rigOf(editor_.model(), {});
         showPreview();
     } else {
@@ -228,8 +233,9 @@ void Viewport::drawMarks() {
             }
         }
     } else if (!previewing()) {
+        const Model shown = shownModel();
         for (const auto i : editor_.selection()) {
-            const ModelPart& chosen = editor_.model().parts.at(i);
+            const ModelPart& chosen = shown.parts.at(i);
             const Color color = i == editor_.selected() ? selectionColor : otherColor;
             ModelPart simple = chosen;
             if (chosen.mesh && edgesOf(*chosen.mesh).size() > mostLines) simple.mesh.reset();
@@ -378,7 +384,8 @@ Viewport::Ray Viewport::rayAt(double x, double y) const {
 
 std::optional<Viewport::Hit> Viewport::hitBy(const Ray& ray, std::optional<std::size_t> onlyPart) const {
     std::optional<Hit> nearest;
-    const auto& parts = editor_.model().parts;
+    const Model shown = shownModel();
+    const auto& parts = shown.parts;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         if (onlyPart && *onlyPart != i) continue;
         const Mesh mesh = meshOf(parts[i]);
@@ -864,6 +871,15 @@ void Viewport::confirm() {
 }
 
 void Viewport::cancel() {
+    if (jointDrag_) {
+        jointDrag_.reset();
+        editor_.cancelDrag();
+    }
+    if (bendDrag_) {
+        if (animating_) clips.endDrag();
+        bendDrag_.reset();
+    }
+    attachDrag_.reset();
     if (stroking_) {
         stroking_ = false;
         strokes_.clear();
@@ -882,7 +898,7 @@ void Viewport::cancel() {
     tell();
 }
 
-std::string Viewport::status() const { return operation_ ? operation_->status : skinning_ ? hover_ : ""; }
+std::string Viewport::status() const { return operation_ ? operation_->status : skinning_ ? hover_ : note_; }
 
 // What to select after a tool, in the way of every mode.
 Viewport::Elements Viewport::elementsOf(const Changed& changed) {
@@ -988,6 +1004,10 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         }
     }
     if (rigging_ && held != "home" && held != "period" && held.find("num") == std::string::npos) {
+        if (animating_ && held == "space") {
+            play(!playing_);
+            return true;
+        }
         if (held != "escape") return false; // the rest is about shapes
         selectNone();
         tell();
@@ -1203,6 +1223,13 @@ void Viewport::moved(int x, int y) {
     }
     if (jointDrag_) {
         dragJoint(x, y);
+        return;
+    }
+    if (bendDrag_ || attachDrag_) {
+        lastX_ = x;
+        lastY_ = y;
+        if (bendDrag_) dragBend(x, y);
+        else drawMarks();
         return;
     }
     const int dx = x - std::exchange(lastX_, x), dy = y - std::exchange(lastY_, y);

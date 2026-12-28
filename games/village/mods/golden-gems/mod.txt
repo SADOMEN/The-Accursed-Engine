@@ -1,3 +1,4 @@
+# Made by AI
 # A mod is a folder with a mod.txt. Turn it on with Mods in the bag, or with the command: use mod golden-gems
 
 title = Golden gems

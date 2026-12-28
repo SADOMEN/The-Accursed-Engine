@@ -1,0 +1,24 @@
+# Made by AI
+# A base model to start from. Add your own files here to offer more.
+
+base = AI_Tile_Base_Slope_4
+
+[part step 1]
+position = -0.375, 0.125, 0
+size = 0.25, 0.25, 1
+color = #8B909C
+
+[part step 2]
+position = -0.125, 0.25, 0
+size = 0.25, 0.5, 1
+color = #8B909C
+
+[part step 3]
+position = 0.125, 0.375, 0
+size = 0.25, 0.75, 1
+color = #8B909C
+
+[part step 4]
+position = 0.375, 0.5, 0
+size = 0.25, 1, 1
+color = #8B909C

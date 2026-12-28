@@ -1,3 +1,4 @@
+# Made by AI
 # The village. Everything that is not here is in game.txt, structures and scripts.
 
 environment = 3D
@@ -9,45 +10,45 @@ seed = 11
 hills = 5
 hill width = 70
 depth = 20
-surface = grass
-under = dirt
-deep = stone
+surface = AI_grass
+under = AI_dirt
+deep = AI_stone
 view = 72
 
 [biome meadow]
 
 [biome beach]
-surface = sand
-under = sand
+surface = AI_sand
+under = AI_sand
 
-[plant tree]
+[plant AI_tree]
 every = 9
 chance = 0.8
 biomes = meadow
 
-[plant pine]
+[plant AI_pine]
 every = 13
 chance = 0.7
 biomes = meadow
 
-[plant flowers]
-block = flower
+[plant AI_flowers]
+block = AI_flower
 every = 6
 chance = 0.6
 biomes = meadow
 
-[structure house]
+[structure AI_house]
 at = 9, 0, 12
 
-[structure house again]
-structure = house
+[structure AI_house again]
+structure = AI_house
 at = -10, 0, 14
 
 [object ada]
-model = player/villager
+model = player/AI_villager
 controls = npc
 watches = 8
-animation = greet
+animation = AI_greet
 position = 3, 0, 6
 when used = run ada
 
@@ -86,7 +87,7 @@ copies = 2, 1, 1
 spacing = 3, 1, 1
 
 [object player]
-model = player/explorer
+model = player/AI_explorer
 controls = player
 speed = 6
 jump = 9.5

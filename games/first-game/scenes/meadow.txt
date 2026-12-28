@@ -1,3 +1,4 @@
+# Made by AI
 # A flat 2D level. Reach the purple door on the right.
 
 environment = 2D

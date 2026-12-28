@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/world/world_module.hpp"
 
 #include <utility>
@@ -25,7 +26,7 @@ WorldModule::WorldModule(EnvironmentChoice projectChoice) : projectChoice_(std::
     addDefaultEnvironments(catalog_);
 }
 
-ModuleInfo WorldModule::info() const { return {"accursed-world", {0, 1}, {{"world", {1, 0}}}, {}}; }
+ModuleInfo WorldModule::info() const { return {"AI_accursed-world", {0, 1}, {{"world", {1, 0}}}, {}}; }
 
 void WorldModule::start(Kernel& kernel) {
     kernel_ = &kernel;

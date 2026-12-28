@@ -204,7 +204,7 @@ autosave = 60
 save new scenes = yes
 ```
 
-`autosave` is in seconds. `keeps = yes` at the top of a scene remembers it while you are somewhere else. When you change your game so that old saves no longer fit, raise `version` under `[saves]`. With `[save upgrade 1]` and lines such as `old name = new name`, saves of version 1 still find what has another name now.
+`autosave` is in seconds. `keeps = yes` at the top of a scene remembers it while you are somewhere else. When you change your game so that old saves no longer fit, raise `version` under `[saves]`. With `[save upgrade 1]` and lines such as `old name = new name`, saves of version 1 still find what has another name now. `item gem = red gem` renames only the item, and `block stone = rock` the blocks that were built.
 
 ## Playing together
 

@@ -1,0 +1,10 @@
+# Made by AI
+# A model. Edit it with the model editor, or by hand.
+
+base = AI_Item_Base_Gem_1
+
+[part gem]
+position = 0, 0.25, 0
+size = 0.3125, 0.3125, 0.125
+turn = 0, 0, 45
+color = #58C6D9

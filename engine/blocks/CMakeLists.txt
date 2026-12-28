@@ -1,3 +1,4 @@
+# Made by AI
 add_library(accursed_blocks STATIC
     src/block_grid.cpp
     src/block_kinds.cpp

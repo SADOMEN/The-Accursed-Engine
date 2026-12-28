@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 #include <array>
@@ -157,6 +158,9 @@ struct GameInfo {
 [[nodiscard]] Clip parseClip(const std::string& text, const std::string& name, const std::string& file);
 [[nodiscard]] std::vector<Clip> loadClips(const std::filesystem::path& game);
 [[nodiscard]] std::vector<Clip> loadClips(const Assets& assets);
+// The text for such a file, and saving it.
+[[nodiscard]] std::string writeClip(const Clip& clip);
+void saveClip(const Clip& clip, const std::filesystem::path& path);
 // Everything in a file. name is only for the message when it cannot be opened.
 [[nodiscard]] std::string readTextFile(const std::filesystem::path& path, const std::string& name);
 

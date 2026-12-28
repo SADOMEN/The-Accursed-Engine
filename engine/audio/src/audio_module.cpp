@@ -1,3 +1,4 @@
+// Made by AI
 // Keeps track of what is playing, how far away it is and how loud that makes
 // it. Making the sound itself is up to an AudioOutput.
 
@@ -33,7 +34,7 @@ public:
         outputs_.add("silent", [] { return std::make_unique<Silent>(); });
     }
 
-    ModuleInfo info() const override { return {"accursed-audio", {0, 1}, {{"audio", {1, 1}}}, {{"world", {1, 0}}}}; }
+    ModuleInfo info() const override { return {"AI_accursed-audio", {0, 1}, {{"audio", {1, 1}}}, {{"world", {1, 0}}}}; }
 
     void start(Kernel& kernel) override {
         world_ = &kernel.get<World>();

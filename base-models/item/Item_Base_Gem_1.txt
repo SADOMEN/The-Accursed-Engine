@@ -1,9 +1,0 @@
-# A base model to start from. Add your own files here to offer more.
-
-base = Item_Base_Gem_1
-
-[part gem]
-position = 0, 0.25, 0
-size = 0.3125, 0.3125, 0.125
-turn = 0, 0, 45
-color = #58C6D9

@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Playing together. One computer is the host. It moves the NPCs and decides what is so. The others

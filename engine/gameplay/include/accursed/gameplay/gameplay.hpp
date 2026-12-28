@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Building blocks for the rules of a game: values, items, recipes, quests, conversations and

@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/interface/interface.hpp"
 
 #include <algorithm>
@@ -57,7 +58,7 @@ public:
     InterfaceModule() { painters_.add("windows", makeWindowsPainter); }
 
     ModuleInfo info() const override {
-        return {"accursed-interface", {0, 1}, {{"interface", {1, 1}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 1}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

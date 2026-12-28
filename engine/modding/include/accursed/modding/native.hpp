@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Mods with their own C++ modules. Such a mod is a program, and can do anything that its player

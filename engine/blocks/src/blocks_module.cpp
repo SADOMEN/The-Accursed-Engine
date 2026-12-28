@@ -1,3 +1,4 @@
+// Made by AI
 // Shows the chunks around the point of interest and lets physics feel the ground.
 
 #include <algorithm>
@@ -65,7 +66,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 2}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 2}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {

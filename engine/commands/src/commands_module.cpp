@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/commands/commands.hpp"
 
 #include <algorithm>
@@ -56,7 +57,7 @@ Step splitStep(const std::string& line) {
 
 class CommandsModule final : public Module, public Commands {
 public:
-    ModuleInfo info() const override { return {"accursed-commands", {0, 1}, {{"commands", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-commands", {0, 1}, {{"commands", {1, 0}}}, {}}; }
 
     void start(Kernel& kernel) override {
         messages_ = &kernel.messages();

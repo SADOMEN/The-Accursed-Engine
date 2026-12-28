@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/modding/scripts.hpp"
 
 #include <algorithm>
@@ -81,7 +82,7 @@ public:
         languages_[".txt"] = [](const std::string& text, const std::string& file, const Commands& commands) { return std::make_unique<LineScript>(text, file, commands); };
     }
 
-    ModuleInfo info() const override { return {"accursed-scripts", {0, 1}, {{"scripts", {1, 0}}}, {{"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}}; }
+    ModuleInfo info() const override { return {"AI_accursed-scripts", {0, 1}, {{"scripts", {1, 0}}}, {{"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}}; }
 
     void start(Kernel& kernel) override {
         assets_ = &kernel.get<Assets>();

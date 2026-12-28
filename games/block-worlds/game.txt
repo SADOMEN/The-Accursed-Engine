@@ -1,3 +1,4 @@
+# Made by AI
 # Two worlds that go on forever: one made of blocks and one made of tiles.
 # Walk with the arrow keys or WASD, and jump with Space.
 # The left mouse button digs, the right one builds, and 1 to 8 choose the block.
@@ -42,44 +43,44 @@ seconds = 2
 # Every block is 1 x 1 x 1 meters, and every tile is 1 x 1 meters.
 # Their skins are the .png files next to their models.
 
-[block grass]
-model = block/grass
+[block AI_grass]
+model = block/AI_grass
 dig sound = digging
 build sound = building
 
-[block dirt]
-model = block/dirt
+[block AI_dirt]
+model = block/AI_dirt
 dig sound = digging
 build sound = building
 
-[block stone]
-model = block/stone
+[block AI_stone]
+model = block/AI_stone
 dig sound = digging
 build sound = building
 
-[block planks]
-model = block/planks
+[block AI_planks]
+model = block/AI_planks
 dig sound = digging
 build sound = building
 
 # Gives light. Try it at night, or deep in a cave.
-[block lamp]
+[block AI_lamp]
 color = #FFD27A
 light = #FFB050
 light reach = 9
 
 # Their skins have glowing paint. The first shines all around, the second to the right.
-[block lantern]
-model = block/lantern
+[block AI_lantern]
+model = block/AI_lantern
 
-[block spotlight]
-model = block/spotlight
+[block AI_spotlight]
+model = block/AI_spotlight
 
-[block stairs]
-model = block/stairs
+[block AI_stairs]
+model = block/AI_stairs
 
 [template player]
-model = player/explorer
+model = player/AI_explorer
 controls = player
 speed = 6
 jump = 9.5
@@ -87,25 +88,25 @@ step sound = footsteps
 
 # Walks around, and turns to a player who comes near.
 [template villager]
-model = player/villager
+model = player/AI_villager
 controls = npc
 watches = 8
 wanders = 5
-animation = greet
+animation = AI_greet
 step sound = footsteps
 sound = mumbling
 sound every = 7
 
 # Roams at night, and comes after a player it notices.
 [template wendigo]
-model = enemy/wendigo
+model = enemy/AI_wendigo
 controls = npc
 size = 0.8, 2.4, 0.8
 speed = 4.5
 jump = 9
 wanders = 12
 chases = 11
-animation = lurk
+animation = AI_lurk
 step sound = footsteps
 sound = growl
 sound every = 9
@@ -116,3 +117,17 @@ when touched = send back
 color = purple
 size = 1, 2, 1
 on ground = yes
+
+# The names of what AI made have AI in front since version 2. This lets older saves find them.
+[saves]
+version = 2
+
+[save upgrade 1]
+block grass = AI_grass
+block dirt = AI_dirt
+block stone = AI_stone
+block planks = AI_planks
+block lamp = AI_lamp
+block lantern = AI_lantern
+block spotlight = AI_spotlight
+block stairs = AI_stairs

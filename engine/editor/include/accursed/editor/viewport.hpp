@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 #include <functional>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "accursed/animation/clip.hpp"
+#include "accursed/editor/clip_editor.hpp"
 #include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/mesh_tools.hpp"
 #include "accursed/editor/model_editor.hpp"
@@ -16,6 +18,7 @@
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/game_files.hpp"
+#include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
 
 namespace accursed {
@@ -28,6 +31,15 @@ enum class Element { point, edge, face };
 // Things that follow the mouse until they are confirmed or cancelled.
 enum class Action { move, rotate, scale, duplicate, extrude, inset, loopCut, boxSelect };
 
+// What dragging a part does in the rig layer: bends it to try its joint, moves the
+// joint, or attaches the part to the one where the mouse is let go.
+enum class RigTool { bend, joint, attach };
+// Places for a joint that need no exact aim.
+enum class JointSpot { top, middle, bottom, usual };
+
+// The names of parts that the engine's own animations move, and what moves along with them.
+[[nodiscard]] const std::vector<std::string>& partRoles();
+
 // Where the editor's camera is. It circles around the focus.
 struct Orbit {
     Vec3 focus;
@@ -35,6 +47,7 @@ struct Orbit {
     double distance = 5;
     bool flat = false; // without perspective, so far things are not smaller
 };
+[[nodiscard]] CameraView viewFrom(const Orbit& orbit);
 
 // The picture in the middle of the editor: draws the model, and turns the
 // mouse and keys into changes. The keys and their names follow Blender.
@@ -116,13 +129,33 @@ public:
     void endStroke();
     [[nodiscard]] bool painting() const { return stroking_; }
 
-    // The rig layer, where the mouse moves joints, and the model can be seen moving. See rig_layer.cpp.
+    // The rig layer, where the mouse bends parts and sets up joints, and the model can be seen moving. See rig_layer.cpp.
     void editRig(bool on);
-    [[nodiscard]] bool editingRig() const { return rigging_; }
+    [[nodiscard]] bool editingRig() const { return rigging_ && !animating_; }
+    [[nodiscard]] RigTool rigTool() const { return rigTool_; }
+    void setRigTool(RigTool tool);
+    void straighten(); // ends all bending and trying
+    [[nodiscard]] bool bent() const { return !bend_.empty(); }
+    [[nodiscard]] std::size_t movedBy(const Clip& clip) const; // how many parts of the model an animation moves
+    // Names the active part so that animations know it, and gives it the joint that goes
+    // with the name. Says what is wrong, or nothing.
+    std::string setRole(const std::string& name);
+    void placeJoint(JointSpot spot);
+
+    // The animate layer, where bending a part makes a key at the current time.
+    ClipEditor clips;
+    void animate(bool on);
+    [[nodiscard]] bool animating() const { return animating_; }
+    [[nodiscard]] bool playing() const { return playing_; }
+    void play(bool on);
+    [[nodiscard]] double time() const { return clipTime_; }
+    void goTo(double seconds);
+    [[nodiscard]] Pose poseNow() const; // of the parts that this model has
     void playClip(std::optional<Clip> clip); // or empty to stop
     void tryFacing(const Facing& facing);    // turns only what is seen, and not the model
     [[nodiscard]] const Facing& triedFacing() const { return trying_; }
-    [[nodiscard]] bool previewing() const { return rigging_ && (clip_ || trying_ != Facing{}); }
+    // Moving by itself or turned, so that nothing can be changed with the mouse.
+    [[nodiscard]] bool previewing() const { return rigging_ && (animating_ ? playing_ : clip_ || trying_ != Facing{}); }
     void advance(double seconds); // call every frame
     // The active part's joint, measured in the model, and the part it goes along with.
     [[nodiscard]] std::optional<Vec3> activeJoint() const;
@@ -250,7 +283,13 @@ private:
 
     // The rig layer.
     bool pressRig(const MouseButtonChanged& button);
+    void enterPosing(bool rig, bool animating);
     void dragJoint(int x, int y);
+    void dragBend(int x, int y);
+    void attachAt(int x, int y);
+    void note(std::string text);
+    // The model as it is seen, with its parts bent.
+    [[nodiscard]] Model shownModel() const;
     void drawJoints(Look& marks) const;
     void showPreview();
     [[nodiscard]] Vec3 onPlane(int x, int y, const Vec3& through) const;
@@ -298,6 +337,19 @@ private:
         int x = 0, y = 0;
     };
     std::optional<JointDrag> jointDrag_;
+    struct BendDrag {
+        std::size_t part = 0;
+        double x = 0, y = 0; // the joint in the picture
+        double angle = 0, turned = 0;
+        geometry::Rotation parent, start; // how both were turned at first
+        JointPose before;
+    };
+    std::optional<BendDrag> bendDrag_;
+    std::optional<std::size_t> attachDrag_;
+    RigTool rigTool_ = RigTool::bend;
+    Pose bend_; // in the rig layer, only to see it
+    bool animating_ = false, playing_ = false;
+    std::string note_; // what just happened, until the next click
     std::optional<Clip> clip_;
     double clipTime_ = 0;
     Facing trying_;

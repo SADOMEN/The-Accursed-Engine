@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/controls/player_settings.hpp"
 
 #include <algorithm>

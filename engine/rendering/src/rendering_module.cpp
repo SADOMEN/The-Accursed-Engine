@@ -1,3 +1,4 @@
+// Made by AI
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -64,7 +65,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 9}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 9}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

@@ -3,6 +3,10 @@ Using AI to make a custom game engine as a tool for personal use. Highly modifia
 
 ![The demo's 2D, 2.5D and 3D scenes](docs/images/worlds.png)
 
+## What AI made
+
+This engine is made with AI. The models, blocks, items, animations and structures that AI made have `AI_` in front of their names, and so do the engine's modules in the list that the console command `modules` shows. Code and text files that AI made begin with "Made by AI". What you make yourself has none of this, so you can always tell them apart. In `engine/ai`, "ai" is about something else: how NPCs think.
+
 ## Where things are
 
 - `engine/kernel`: the small core that loads modules, starts them in order and carries their messages

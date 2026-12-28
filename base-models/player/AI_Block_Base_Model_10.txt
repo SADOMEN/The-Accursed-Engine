@@ -1,0 +1,54 @@
+# Made by AI
+# A base model to start from. Add your own files here to offer more.
+
+base = AI_Block_Base_Model_10
+
+[part head]
+position = 0, 1.75, 0
+size = 0.5, 0.5, 0.5
+color = #D8A47F
+
+[part torso]
+position = 0, 1.125, 0
+size = 0.5, 0.75, 0.25
+color = #3F8FB5
+
+[part left upper arm]
+position = -0.375, 1.3125, 0
+size = 0.25, 0.375, 0.25
+color = #3F8FB5
+
+[part left lower arm]
+position = -0.375, 0.9375, 0
+size = 0.25, 0.375, 0.25
+color = #D8A47F
+
+[part right upper arm]
+position = 0.375, 1.3125, 0
+size = 0.25, 0.375, 0.25
+color = #3F8FB5
+
+[part right lower arm]
+position = 0.375, 0.9375, 0
+size = 0.25, 0.375, 0.25
+color = #D8A47F
+
+[part left upper leg]
+position = -0.125, 0.5625, 0
+size = 0.25, 0.375, 0.25
+color = #3B4A7A
+
+[part left lower leg]
+position = -0.125, 0.1875, 0
+size = 0.25, 0.375, 0.25
+color = #3B4A7A
+
+[part right upper leg]
+position = 0.125, 0.5625, 0
+size = 0.25, 0.375, 0.25
+color = #3B4A7A
+
+[part right lower leg]
+position = 0.125, 0.1875, 0
+size = 0.25, 0.375, 0.25
+color = #3B4A7A

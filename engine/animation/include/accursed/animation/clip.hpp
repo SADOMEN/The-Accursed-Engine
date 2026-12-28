@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // A clip is one movement, such as walking: how joints turn as time goes by.

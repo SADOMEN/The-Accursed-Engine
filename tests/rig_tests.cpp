@@ -1,3 +1,4 @@
+// Made by AI
 // Turning blocks, turning players and NPCs, joints and animations.
 
 #include <algorithm>
@@ -60,7 +61,7 @@ struct Game {
         fs::create_directories(folder / "scenes");
         fs::create_directories(folder / "models");
         fs::create_directories(folder / "animations");
-        fs::copy_file(root / "base-models/player/Block_Base_Model_6.txt", folder / "models/six.txt");
+        fs::copy_file(root / "base-models/player/AI_Block_Base_Model_6.txt", folder / "models/six.txt");
         std::ofstream(folder / "game.txt") << "title = x\n" << top;
         std::ofstream(folder / "scenes/a.txt") << scene;
     }
@@ -214,19 +215,19 @@ int main(int count, char** arguments) {
                 CHECK(roots == 1 && problemOf(rigOf(model, {})).empty());
             }
         }
-        const Model six = withJoints(base("player/Block_Base_Model_6"));
+        const Model six = withJoints(base("player/AI_Block_Base_Model_6"));
         CHECK(close(jointOf(partOf(six, "left arm")), {-0.375, 1.375, 0}) && partOf(six, "left arm").attachedTo == "torso");
         CHECK(close(jointOf(partOf(six, "head")), {0, 1.5, 0}) && close(jointOf(partOf(six, "right leg")), {0.125, 0.625, 0}));
-        const Model many = withJoints(base("player/Block_Base_Model_14"));
+        const Model many = withJoints(base("player/AI_Block_Base_Model_14"));
         CHECK(partOf(many, "left hand").attachedTo == "left lower arm" && partOf(many, "left lower arm").attachedTo == "left upper arm");
         CHECK(partOf(many, "right foot").attachedTo == "right lower leg" && close(jointOf(partOf(many, "right foot")), {0.125, 0.125, 0}));
-        Model hat = base("player/Block_Base_Model_6");
+        Model hat = base("player/AI_Block_Base_Model_6");
         hat.parts.push_back({.name = "hat", .position = {0, 2.1, 0}, .size = {0.6, 0.2, 0.6}});
         CHECK(partOf(withJoints(hat), "hat").attachedTo == "head");
     });
 
     test("a rig moves the pieces around their joints, and children go along", [] {
-        const Model model = base("player/Block_Base_Model_14");
+        const Model model = base("player/AI_Block_Base_Model_14");
         const Rig rig = rigOf(model, {});
         const auto at = [&](const std::string& name) { return *rig.find(name); };
         // Nothing moves without a pose.
@@ -260,17 +261,17 @@ int main(int count, char** arguments) {
     });
 
     test("joints are saved with the model, and mistakes are found", [] {
-        Model model = withJoints(base("player/Block_Base_Model_10"));
+        Model model = withJoints(base("player/AI_Block_Base_Model_10"));
         model.parts[2].joint = Vec3{0.1, 0.2, 0.3};
         const Model again = parseModel(writeModel(model), "x");
         for (std::size_t i = 0; i < model.parts.size(); ++i) CHECK(close(*again.parts[i].joint, *model.parts[i].joint, 1e-4) && again.parts[i].attachedTo == model.parts[i].attachedTo);
-        CHECK(writeModel(base("player/Block_Base_Model_6")).find("joint") == std::string::npos);
+        CHECK(writeModel(base("player/AI_Block_Base_Model_6")).find("joint") == std::string::npos);
         CHECK_FAILS((void)parseModel("[part a]\nattached to = b\n", "x"), "not another part");
         CHECK_FAILS((void)parseModel("[part a]\nattached to = b\n[part b]\nattached to = a\n", "x"), "attached to itself");
 
         // Renaming, copying, mirroring and deleting keep everything attached.
         ModelEditor editor;
-        editor.start(withJoints(base("player/Block_Base_Model_10")));
+        editor.start(withJoints(base("player/AI_Block_Base_Model_10")));
         const auto number = [&](const std::string& name) { return static_cast<std::size_t>(&partOf(editor.model(), name) - editor.model().parts.data()); };
         editor.select(number("left upper arm"));
         ModelPart renamed = *editor.selectedPart();

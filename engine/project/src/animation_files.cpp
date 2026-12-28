@@ -1,8 +1,11 @@
-// Reads the text files in a game's animations folder.
+// Made by AI
+// Reads and writes the text files in a game's animations folder.
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 
 #include "accursed/project/game_files.hpp"
 
@@ -47,6 +50,42 @@ Clip parseClip(const std::string& text, const std::string& name, const std::stri
     if (!ownLength) clip.length = last > 0 ? last : 1;
     if (const std::string problem = problemOf(clip); !problem.empty()) throw ProjectError(file, 1, problem);
     return clip;
+}
+
+std::string writeClip(const Clip& clip) {
+    const auto number = [](double value) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.3f", value);
+        std::string result = text;
+        result.erase(result.find_last_not_of('0') + 1);
+        if (result.back() == '.') result.pop_back();
+        return result == "-0" ? std::string("0") : result;
+    };
+    const auto three = [&](double a, double b, double c) { return number(a) + ", " + number(b) + ", " + number(c) + "\n"; };
+    std::string text = "# An animation. Each line is a time in seconds, and how far the joint is turned then, in degrees.\n\n";
+    text += "length = " + number(clip.length) + "\nrepeat = " + (clip.repeat ? "yes" : "no") + "\n";
+    for (const auto& [joint, keys] : clip.joints) {
+        text += "\n[joint " + joint + "]\n";
+        for (const auto& [time, pose] : keys) {
+            text += number(time) + " = " + three(pose.turn.x, pose.turn.y, pose.turn.z);
+            if (pose.move != Vec3{}) text += number(time) + " move = " + three(pose.move.x, pose.move.y, pose.move.z);
+        }
+    }
+    return text;
+}
+
+void saveClip(const Clip& clip, const std::filesystem::path& path) {
+    if (const std::string problem = problemOf(clip); !problem.empty()) throw ProjectError(problem);
+    std::filesystem::create_directories(path.parent_path());
+    auto unfinished = path;
+    unfinished += ".saving";
+    {
+        std::ofstream stream(unfinished, std::ios::binary);
+        stream << writeClip(clip);
+        stream.flush();
+        if (!stream) throw ProjectError("Could not save " + toText(path));
+    }
+    std::filesystem::rename(unfinished, path);
 }
 
 std::vector<Clip> loadClips(const Assets& assets) {

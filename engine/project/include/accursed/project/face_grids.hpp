@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Grids: sharp pixels, such as 16 x 16 or 8 x 24, put on chosen faces of a

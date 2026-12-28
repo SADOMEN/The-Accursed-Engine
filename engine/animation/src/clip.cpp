@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/animation/clip.hpp"
 
 #include <algorithm>

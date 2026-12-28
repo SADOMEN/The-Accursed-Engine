@@ -1,3 +1,4 @@
+// Made by AI
 // What is said between computers, and what it means for the game.
 //
 // A message is a few lines of text. The first line is its kind:
@@ -115,7 +116,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-network", {0, 1}, {{"network", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
+        return {"AI_accursed-network", {0, 1}, {{"network", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {

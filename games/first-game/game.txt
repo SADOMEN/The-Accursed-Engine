@@ -1,3 +1,4 @@
+# Made by AI
 # The whole game. Lines that start with # are notes.
 # Run accursed.exe and choose this file to play.
 
@@ -8,7 +9,7 @@ window = 1280, 720
 # A template is something you can reuse in every scene.
 
 [template player]
-model = player/hero
+model = player/AI_hero
 controls = player
 speed = 6
 jump = 11
@@ -18,7 +19,7 @@ color = yellow
 body = moving
 
 [template coin]
-model = item/gem
+model = item/AI_gem
 when touched = disappear
 
 [template spike]

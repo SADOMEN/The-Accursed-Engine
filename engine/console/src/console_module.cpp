@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/console/console.hpp"
 
 #include <algorithm>
@@ -44,7 +45,7 @@ std::string placeText(const Vec3& v) { return rounded(v.x) + ", " + rounded(v.y)
 class ConsoleModule final : public Module, public Console, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"accursed-console", {0, 1}, {{"console", {1, 0}}}, {{"platform", {1, 4}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 1}}}};
+        return {"AI_accursed-console", {0, 1}, {{"console", {1, 0}}}, {{"platform", {1, 4}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {

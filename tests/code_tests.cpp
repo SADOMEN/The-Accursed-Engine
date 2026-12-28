@@ -1,3 +1,4 @@
+// Made by AI
 // What the Code window lists, where it goes, and what it says about mistakes.
 
 #include <algorithm>
@@ -60,7 +61,7 @@ int main(int count, char** arguments) {
         CHECK(find(items, CodeKind::player, "player (player)") != nullptr);
         CHECK(find(items, CodeKind::object, "door") != nullptr);
         CHECK(find(items, CodeKind::shared, "wendigo") != nullptr);
-        CHECK(find(items, CodeKind::block, "grass") != nullptr);
+        CHECK(find(items, CodeKind::block, "AI_grass") != nullptr);
         CHECK(find(items, CodeKind::engine, "Landscapes") != nullptr);
         for (const auto& item : items) {
             if (item.kind == CodeKind::group) continue;
@@ -94,7 +95,7 @@ int main(int count, char** arguments) {
     test("rules, menus, scripts, structures and mods are listed too", [&] {
         const fs::path village = root / "games" / "village";
         const auto items = codeOf(village);
-        for (const char* name : {"value hearts", "talk hello", "rule heal", "menu bag", "effect fire", "plant tree", "network", "house", "welcome", "golden-gems"}) CHECK(find(items, CodeKind::game, name) != nullptr);
+        for (const char* name : {"value hearts", "talk hello", "rule heal", "menu bag", "effect fire", "plant AI_tree", "network", "AI_house", "welcome", "golden-gems"}) CHECK(find(items, CodeKind::game, name) != nullptr);
         const auto* hearts = find(items, CodeKind::game, "value hearts");
         CHECK(hearts && lineOf(hearts->file, hearts->line) == "[value hearts]");
         checkEverything(village);
@@ -138,7 +139,7 @@ int main(int count, char** arguments) {
         CHECK(!lineOfProblem(problem(), copy.folder / "game.txt"));
         copy.write("scenes/blocks.txt", "environment = 9D\n");
         CHECK(lineOfProblem(problem(), scene) == 1);
-        copy.write("scenes/blocks.txt", "environment = 3D\n[object a]\nmodel = player/explorer\nanimation = moonwalk\n");
+        copy.write("scenes/blocks.txt", "environment = 3D\n[object a]\nmodel = player/AI_explorer\nanimation = moonwalk\n");
         CHECK(problem().find("moonwalk") != std::string::npos);
         copy.write("scenes/blocks.txt", "environment = 3D\n");
         CHECK(problem().empty());

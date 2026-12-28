@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/modding/native.hpp"
 
 #include <windows.h>

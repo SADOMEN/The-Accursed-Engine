@@ -1,3 +1,4 @@
+# Made by AI
 add_library(accursed_game STATIC src/engine_modules.cpp src/packing.cpp)
 target_include_directories(accursed_game PUBLIC include)
 target_link_libraries(accursed_game PUBLIC accursed_captions accursed_controls accursed_project accursed_ai accursed_building accursed_console accursed_effects accursed_gameplay accursed_interface accursed_modding accursed_network accursed_music accursed_saves accursed_work)

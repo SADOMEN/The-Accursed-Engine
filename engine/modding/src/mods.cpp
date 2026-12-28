@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/modding/modding.hpp"
 
 #include <algorithm>
@@ -178,7 +179,7 @@ namespace {
 class ModsModule final : public Module, public Mods {
 public:
     ModuleInfo info() const override {
-        return {"accursed-mods", {0, 1}, {{"mods", {1, 0}}}, {{"assets", {1, 1}}, {"commands", {1, 0}}, {"interface", {1, 0}}}};
+        return {"AI_accursed-mods", {0, 1}, {{"mods", {1, 0}}}, {{"assets", {1, 1}}, {"commands", {1, 0}}, {"interface", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

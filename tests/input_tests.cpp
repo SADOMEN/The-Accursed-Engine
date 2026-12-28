@@ -1,3 +1,4 @@
+// Made by AI
 // Input: actions and their keys, telling keyboards apart, controllers, and the menu for changing keys.
 
 #include <cmath>

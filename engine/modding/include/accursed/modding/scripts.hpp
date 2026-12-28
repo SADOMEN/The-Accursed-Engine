@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Longer lists of commands in the folder scripts, and rules that start them.

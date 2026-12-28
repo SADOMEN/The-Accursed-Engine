@@ -1,3 +1,4 @@
+// Made by AI
 // The console, the times of modules, and packing a game.
 
 #include "accursed/console/console.hpp"
@@ -41,7 +42,7 @@ int main() {
         CHECK(wrote(playing, "scenes/a.txt, line ") && wrote(playing, "position = 0.00"));
         type(playing, "inspect");
         type(playing, "modules");
-        CHECK(wrote(playing, "2 objects in a") && wrote(playing, "accursed-physics"));
+        CHECK(wrote(playing, "2 objects in a") && wrote(playing, "AI_accursed-physics"));
         // The one before the last one again.
         playing.press("up");
         playing.press("up");

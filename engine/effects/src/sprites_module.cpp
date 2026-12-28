@@ -1,3 +1,4 @@
+// Made by AI
 // Objects that are a flat picture instead of a model, which can move by showing one frame after another.
 
 #include "accursed/effects/sprites.hpp"
@@ -45,7 +46,7 @@ struct Shown {
 class SpritesModule final : public Module, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"accursed-sprites", {0, 1}, {{"sprites", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 9}}, {"assets", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-sprites", {0, 1}, {{"sprites", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 9}}, {"assets", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

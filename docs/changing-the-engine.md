@@ -1,3 +1,4 @@
+| Which names a part can have in the Rig layer | `partRoles` in `engine/editor/src/rig_layer.cpp` |
 # Changing the engine
 
 Each module has an `include` folder with its contract, which is what other modules may use, and a `src` folder with the code behind it. You can change anything in `src` without touching another module, as long as the contract stays the same.

@@ -1,3 +1,4 @@
+// Made by AI
 // Texts, bars, buttons, menus, themes and languages.
 
 #include <array>

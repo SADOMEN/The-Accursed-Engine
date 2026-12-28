@@ -1,3 +1,4 @@
+// Made by AI
 // Shows a 2D, a 2.5D and a 3D scene in a window.
 //
 //   1, 2, 3      switch between the scenes

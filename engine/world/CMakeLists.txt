@@ -1,3 +1,4 @@
+# Made by AI
 add_library(accursed_world STATIC
     src/default_environments.cpp
     src/environment.cpp

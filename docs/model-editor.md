@@ -15,7 +15,7 @@ Run `accursed_editor.exe`. It opens with an empty scene.
 **To make something new:**
 
 1. Under **Make a**, choose Player, Enemy, Item, Block or Tile.
-2. Under **Start from**, double-click a base model. The number at the end of its name is how many parts it has. `Block_Base_Model_6` has a head, a torso, two arms and two legs.
+2. Under **Start from**, double-click a base model. The number at the end of its name is how many parts it has. `AI_` in front means that it was made by AI. What you save gets the name you give it. `AI_Block_Base_Model_6` has a head, a torso, two arms and two legs.
 3. Change it, type a name at the top right and press **Save**.
 
 Models are saved in the `models` folder of the game chosen under **Game**. The list has the games in the nearest `games` folder, and **Another game...** opens any other `game.txt`. The editor remembers your choice for next time, in `editor-settings.txt` next to the program.
@@ -47,9 +47,11 @@ Right-click the picture for a menu, as in Blender. It selects what you clicked, 
 
 - **On a part:** edit its shape, paint its skin, move, rotate, scale, duplicate, mirror, rename, delete and more.
 - **While editing a shape:** the tools for the selected points, edges or faces.
-- **In the skin layer:** pick the color or fill right where you clicked, or insert a grid on that face.
+- **In the texture layer:** pick the color or fill right where you clicked, or insert a grid on that face.
+- **In the rig and animate layers:** their tools, and what can be done with the pose.
 - **With nothing selected:** add a shape or change the view.
 - **On the lists:** the names under **Parts** have the same menu. Those under **Saved models** can be opened, shown next to the open model, or found on your computer.
+- **Layer** goes to another layer.
 - **See its code** shows the text behind a part, a model or the game. See [the code of anything](#the-code-of-anything).
 
 Holding the right button and dragging still turns the view. The menu key on the keyboard opens the menu too.
@@ -96,7 +98,7 @@ For example, to put a spike on a box: select its top face, press I and click, pr
 
 ## Painting skins
 
-Choose **Skin** under **Layer** on the left. The tools for shapes make way for a brush, and dragging on the model now paints.
+Press **Texture** under **Layer** on the left. The tools for shapes make way for a brush, and dragging on the model now paints.
 
 ![Painting a skin](images/skins.png)
 
@@ -119,8 +121,8 @@ A grid gives one face of a shape its own pixels, just like the side of a block.
 
 ![Grids on the faces of a shape](images/face-grids.png)
 
-- **In the skin layer:** press **Insert grid** (or T) and click a face. Hold Shift and click to give every face one.
-- **While editing a shape:** select one or more faces and press **Insert grid**. Faces that lie flat next to each other share one grid. You are then in the skin layer, ready to paint.
+- **In the texture layer:** press **Insert grid** (or T) and click a face. Hold Shift and click to give every face one.
+- **While editing a shape:** select one or more faces and press **Insert grid**. Faces that lie flat next to each other share one grid. You are then in the texture layer, ready to paint.
 - Grids start at 16 x 16, or 8 x 8 for tiles. Pick another size from **Pixels**, or type any **Width** and **Height** from 1 to 256, such as 8 and 24. Press Enter, or click a face, to use what you typed.
 - A new size is for the grid with the yellow border, which is the last one you clicked. When there is none, it is for the next grid you insert.
 - Each grid is stretched to fit its face. On a face that is not a rectangle, the grid covers the smallest rectangle around it.
@@ -170,22 +172,43 @@ A skin stays in place when you change the shape later. When you edit the shape o
 
 ## Rigging
 
-Choose **Rig** under **Layer** to set how a model moves. Every part turns around its **joint**, which is a blue dot. The lines show which part goes along with which: when an upper arm moves, the hand goes along.
+Rigging decides how a model bends. Press **Rig** under **Layer** on the left.
 
-![The joints of a model, and the same model walking](images/rigging.png)
+![An arm that is bent to try its joint](images/rigging.png)
 
-Models get their joints from the names of their parts, so the base models work right away. To change them:
+1. Open a model and press **Rig it for me**. Every part gets a **joint**, which is a blue dot where it bends. A line shows which part carries it.
+2. Drag an arm or a leg. It bends around its joint, and everything it carries goes along. This is only to try it. **Stand straight** puts it back.
+3. If something bends in the wrong place, press **Move joints** and drag its blue dot. **Top**, **Middle** and **Bottom** put the joint of the chosen part there, and **Usual** puts it where the engine would.
 
-- **Drag a blue dot** to move a joint. **Step** sets how far it jumps. The three boxes take exact numbers, in meters.
-- **Goes along with** sets which part the selected part follows.
-- **Make joints from the names** starts over. Names such as `head`, `torso`, `left arm`, `left lower arm` and `right foot` are understood.
+Press **Save** when you like it. The joints are saved with the model.
 
-Then try it out:
+Animations find parts by their names. If you made your own model, its parts may be called something like `box 3`. Click the part and choose what it is under **This part is**, such as `left arm`. That gives it the right name and joint.
 
-- **See it move** plays an animation: standing, walking, jumping, falling, waving, or one [of your own](making-a-game.md#animations).
+- **Attach:** drag a part onto the one that carries it, such as a hat onto the head. **Goes along with** does the same with a list.
+- **Step** sets how far a joint jumps while you drag it. The three boxes under **Joint** take exact numbers, in meters.
+- **See it move** plays an animation, and says how many parts of the model it moves.
 - **See it turn** faces the model up or down, around and leaning, in the steps of 1.5 degrees that players and NPCs use. Up stops at 90 and down stops at 270.
+- **Undo** works for all of this, apart from bending, which changes nothing.
 
-This changes only what you see. The joints are saved with the model. Choose **Nothing** and set the three turns to 0 to go back to them.
+## Animating
+
+Press **Animate** under **Layer** to make a model move.
+
+![Making a wave with keys](images/animating.png)
+
+1. Drag an arm or a leg to bend it. That makes a **key**: a time when something is bent.
+2. Move the slider above the picture to a later time, and bend it another way.
+3. Press **Play**, or Space. The model moves smoothly from key to key.
+4. Give the animation a name and press the **Save** next to it. Use it in a scene with `animation = ` and that name.
+
+- **Animation** opens one that is there already. When you change `walk`, `stand`, `jump`, `fall` or `wave` and save it with the same name, your game uses yours instead of the one that comes with the engine.
+- **Keys** lists the times when something is bent. Click one to go there. The buttons **<** and **>** go to the one before and after.
+- **Copy pose** and **Paste pose** bend everything the same way at another time. **Stand straight** makes a key where nothing is bent, and **Delete key** removes one.
+- **Seconds** is how long it takes. A shorter time squeezes the keys when they would not fit.
+- **Repeat** starts it over at the end. Then the start and the end are always the same pose, so it goes around without a jump.
+- **Undo** and **Redo** work for the animation here, and Ctrl+S saves it.
+
+One animation works for every model with parts of the same names. Bending turns a part the way you look at it, so turn the view to the **Side** to swing an arm forwards. Animations are text files, and [can be written by hand](making-a-game.md#animations) as well. Moving a part away from its joint can only be done there.
 
 ## Comparing sizes
 
@@ -264,6 +287,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Glow in model files:** `skin glow = 32` means that the glow of the part's skin is in the same picture, 32 pixels below its colors. `grid glow` does the same for grids. Each kind of glow has its own color there: white is all around, yellow is straight out, green is up, magenta is down, red is left, cyan is right, blue is front and orange is back. `glow strength` and `glow reach` set the light. How it is made from the pixels is in [glow.cpp](../engine/project/src/glow.cpp).
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
+- **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 - **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.
 - **Colors of dark mode:** change `darkColors` in [theme.cpp](../engine/editor/app/theme.cpp).

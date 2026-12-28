@@ -1,0 +1,62 @@
+# Made by AI
+# A base model to start from. Add your own files here to offer more.
+
+base = AI_Block_Base_Crawler_10
+
+[part head]
+position = 0, 0.375, -0.5
+size = 0.375, 0.375, 0.375
+color = #4A4F5C
+
+[part body]
+position = 0, 0.4375, 0.0625
+size = 0.625, 0.5, 0.75
+color = #4A4F5C
+
+[part left leg 1]
+position = -0.5625, 0.25, -0.25
+size = 0.625, 0.125, 0.125
+turn = 0, 20, 25
+color = #4B6B45
+
+[part left leg 2]
+position = -0.5625, 0.25, -0.0625
+size = 0.625, 0.125, 0.125
+turn = 0, 7, 25
+color = #4B6B45
+
+[part left leg 3]
+position = -0.5625, 0.25, 0.125
+size = 0.625, 0.125, 0.125
+turn = 0, -7, 25
+color = #4B6B45
+
+[part left leg 4]
+position = -0.5625, 0.25, 0.3125
+size = 0.625, 0.125, 0.125
+turn = 0, -20, 25
+color = #4B6B45
+
+[part right leg 1]
+position = 0.5625, 0.25, -0.25
+size = 0.625, 0.125, 0.125
+turn = 0, -20, -25
+color = #4B6B45
+
+[part right leg 2]
+position = 0.5625, 0.25, -0.0625
+size = 0.625, 0.125, 0.125
+turn = 0, -7, -25
+color = #4B6B45
+
+[part right leg 3]
+position = 0.5625, 0.25, 0.125
+size = 0.625, 0.125, 0.125
+turn = 0, 7, -25
+color = #4B6B45
+
+[part right leg 4]
+position = 0.5625, 0.25, 0.3125
+size = 0.625, 0.125, 0.125
+turn = 0, 20, -25
+color = #4B6B45

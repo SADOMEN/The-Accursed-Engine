@@ -1,3 +1,4 @@
+// Made by AI
 // Turns keys, mouse buttons and controllers into actions such as "jump".
 
 #include "accursed/input/input.hpp"
@@ -21,7 +22,7 @@ class InputModule final : public Module, public Input {
 public:
     InputModule() { readers_.add("xinput", makeXInput); }
 
-    ModuleInfo info() const override { return {"accursed-input", {0, 1}, {{"input", {1, 0}}}, {{"platform", {1, 3}}}}; }
+    ModuleInfo info() const override { return {"AI_accursed-input", {0, 1}, {{"input", {1, 0}}}, {{"platform", {1, 3}}}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;

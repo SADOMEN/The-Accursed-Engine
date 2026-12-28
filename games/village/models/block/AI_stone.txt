@@ -1,0 +1,10 @@
+# Made by AI
+# A model. Edit it with the model editor, or by hand.
+
+base = AI_Block_Base_Cube_1
+
+[part cube]
+position = 0, 0.5, 0
+size = 1, 1, 1
+color = #7D828C
+skin = 0, 0, 16

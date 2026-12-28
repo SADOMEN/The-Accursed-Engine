@@ -1,3 +1,4 @@
+// Made by AI
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -106,19 +107,19 @@ int main(int count, char** arguments) {
         }
         CHECK(found >= 20);
         CHECK((modelNames(root / "base-models/player") ==
-               std::vector<std::string>{"Block_Base_Model_2", "Block_Base_Model_4", "Block_Base_Model_6", "Block_Base_Model_10", "Block_Base_Model_14"}));
-        const Model six = base("player/Block_Base_Model_6");
+               std::vector<std::string>{"AI_Block_Base_Model_2", "AI_Block_Base_Model_4", "AI_Block_Base_Model_6", "AI_Block_Base_Model_10", "AI_Block_Base_Model_14"}));
+        const Model six = base("player/AI_Block_Base_Model_6");
         CHECK(six.parts.at(0).name == "head" && six.parts.at(1).name == "torso");
         CHECK(close(boundsOf(six).size(), {1, 2, 0.5}));
         // One unit is one meter. Players are 2 meters tall, blocks are 1 x 1 x 1 and tiles are 1 x 1.
         for (const auto& name : modelNames(root / "base-models/player")) CHECK(close(boundsOf(base("player/" + name)).size().y, 2));
-        CHECK(close(boundsOf(base("block/Block_Base_Cube_1")).size(), {1, 1, 1}));
-        CHECK(close(boundsOf(base("tile/Tile_Base_Full_1")).size(), {1, 1, 1}));
+        CHECK(close(boundsOf(base("block/AI_Block_Base_Cube_1")).size(), {1, 1, 1}));
+        CHECK(close(boundsOf(base("tile/AI_Tile_Base_Full_1")).size(), {1, 1, 1}));
     });
 
     test("a model is the same after saving and opening", [] {
         const fs::path folder = fs::temp_directory_path() / ("accursed-editor-test-" + std::to_string(std::hash<std::string>{}(root.string())));
-        for (const std::string name : {"enemy/Block_Base_Crawler_10", "item/Item_Base_Gem_1", "player/Block_Base_Model_14"}) {
+        for (const std::string name : {"enemy/AI_Block_Base_Crawler_10", "item/AI_Item_Base_Gem_1", "player/AI_Block_Base_Model_14"}) {
             const Model before = base(name);
             const fs::path file = folder / "models" / toPath("caf\xC3\xA9.txt");
             saveModel(before, file);
@@ -144,7 +145,7 @@ int main(int count, char** arguments) {
 
     test("changes can be undone, and saving is noticed", [] {
         ModelEditor editor;
-        editor.start(base("player/Block_Base_Model_6"));
+        editor.start(base("player/AI_Block_Base_Model_6"));
         CHECK(!editor.changed() && !editor.canUndo() && !editor.selectedPart());
         editor.copy();
         editor.remove();
@@ -164,7 +165,7 @@ int main(int count, char** arguments) {
         CHECK(!editor.canRedo() && editor.selectedPart()->position.y > 2);
         editor.undo();
         CHECK(editor.changed()); // the saved version is gone for good
-        editor.start(base("block/Block_Base_Cube_1"));
+        editor.start(base("block/AI_Block_Base_Cube_1"));
         editor.select(0);
         editor.remove();
         CHECK(editor.model().parts.size() == 1);
@@ -177,7 +178,7 @@ int main(int count, char** arguments) {
     test("names that Windows cannot use are refused", [] {
         // Every saved model of a game, and the games around a program.
         const auto saved = savedModels(root / "games/block-worlds");
-        CHECK(saved.size() == 10 && saved.front().name == "explorer" && saved.front().kind == 0 && saved.back().name == "stone" && modelKinds()[saved.back().kind].folder == "block");
+        CHECK(saved.size() == 10 && saved.front().name == "AI_explorer" && saved.front().kind == 0 && saved.back().name == "AI_stone" && modelKinds()[saved.back().kind].folder == "block");
         for (const auto& one : saved) CHECK(!loadModel(one.file, one.name).parts.empty());
         CHECK(savedModels({}).empty() && savedModels(root / "no such game").empty());
         const auto games = gamesNear(root / "engine/editor/app");
@@ -188,7 +189,7 @@ int main(int count, char** arguments) {
     });
 
     test("dragging a part moves it and leaves the rest", [] {
-        Editing e("player/Block_Base_Model_6");
+        Editing e("player/AI_Block_Base_Model_6");
         e.view->turnTo(0, 0);
         const Vec3 grab{0, 1.75, -0.25};
         e.drag(e.view->onScreen(grab), e.view->onScreen({0.5, 2.0, -0.25}));
@@ -216,7 +217,7 @@ int main(int count, char** arguments) {
     });
 
     test("dragging a side stretches only that side", [] {
-        Editing e("block/Block_Base_Cube_1");
+        Editing e("block/AI_Block_Base_Cube_1");
         e.view->setTool(Tool::resize);
         e.view->turnTo(30, 20);
         e.drag(e.view->onScreen({0, 1, 0}), e.view->onScreen({0, 1.5, 0}));
@@ -231,7 +232,7 @@ int main(int count, char** arguments) {
     });
 
     test("G, R and S move, rotate and scale, with axis locks and typed numbers", [] {
-        Editing e("player/Block_Base_Model_6");
+        Editing e("player/AI_Block_Base_Model_6");
         e.editor.select(0); // the head: position 0, 1.75, 0 and size 0.5
         e.view->refresh();
         e.keys("g x 1 period 5 enter");
@@ -265,7 +266,7 @@ int main(int count, char** arguments) {
     });
 
     test("several parts are selected and changed together", [] {
-        Editing e("player/Block_Base_Model_6");
+        Editing e("player/AI_Block_Base_Model_6");
         e.view->turnTo(0, 0);
         e.click(e.view->onScreen({0, 1.75, -0.25}));
         e.click(e.view->onScreen({0, 1.1, -0.125}), true);
@@ -296,7 +297,7 @@ int main(int count, char** arguments) {
     });
 
     test("the colored handles move and turn along one direction", [] {
-        Editing e("block/Block_Base_Cube_1");
+        Editing e("block/AI_Block_Base_Cube_1");
         e.view->turnTo(30, 20);
         e.editor.select(0);
         e.view->refresh();
@@ -321,7 +322,7 @@ int main(int count, char** arguments) {
     });
 
     test("a shape is edited by its faces, edges and points", [] {
-        Editing e("block/Block_Base_Cube_1");
+        Editing e("block/AI_Block_Base_Cube_1");
         e.view->turnTo(30, 30);
         e.keys("tab 3");
         CHECK(e.view->editingShape());
@@ -379,7 +380,7 @@ int main(int count, char** arguments) {
     });
 
     test("Blender's view keys look straight at a model without perspective", [] {
-        Editing e("player/Block_Base_Model_6");
+        Editing e("player/AI_Block_Base_Model_6");
         e.keys("num1");
         CHECK(e.view->orbit().flat && close(e.view->orbit().across, 0));
         // Things at different distances line up, and can still be clicked and moved.
@@ -398,7 +399,7 @@ int main(int count, char** arguments) {
     });
 
     test("other shapes and marks are drawn", [] {
-        Editing e("block/Block_Base_Cube_1");
+        Editing e("block/AI_Block_Base_Cube_1");
         e.view->turnTo(0, 0);
         const int box = e.drawn();
         ModelPart part = e.part("cube");
@@ -423,7 +424,7 @@ int main(int count, char** arguments) {
     });
 
     test("painting colors the part that was clicked", [] {
-        Editing e("player/Block_Base_Model_6");
+        Editing e("player/AI_Block_Base_Model_6");
         e.view->setTool(Tool::paint);
         e.view->paint = {0, 1, 0};
         e.view->turnTo(0, 0);
@@ -433,7 +434,7 @@ int main(int count, char** arguments) {
     });
 
     test("the view turns and zooms without changing the model", [] {
-        Editing e("player/Block_Base_Model_6");
+        Editing e("player/AI_Block_Base_Model_6");
         const double before = e.view->orbit().across, distance = e.view->orbit().distance;
         e.drag({5, 5, 0}, {55, 5, 0});
         e.drag({200, 150, 0}, {200, 170, 0}, MouseButton::right);
@@ -443,10 +444,10 @@ int main(int count, char** arguments) {
     });
 
     test("a model is seen alone, next to a block, or in the terrain", [] {
-        Editing e("player/Block_Base_Model_6");
+        Editing e("player/AI_Block_Base_Model_6");
         const int alone = e.drawn();
         CHECK(alone > 2000);
-        e.view->showBeside(base("block/Block_Base_Cube_1"));
+        e.view->showBeside(base("block/AI_Block_Base_Cube_1"));
         // The block is there, and both fit in the picture.
         const Vec3 middle = e.view->onScreen({1.5, 0.5, 0}), head = e.view->onScreen({0, 1.75, 0});
         const Image image = e.kernel.get<Rendering>().capture();

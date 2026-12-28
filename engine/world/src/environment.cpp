@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/world/environment.hpp"
 
 namespace accursed {

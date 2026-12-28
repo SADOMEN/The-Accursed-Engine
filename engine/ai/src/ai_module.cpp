@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/ai/ai.hpp"
 
 #include <algorithm>
@@ -129,7 +130,7 @@ public:
         minds_.add("coward", [] { return std::make_unique<Coward>(); });
     }
 
-    ModuleInfo info() const override { return {"accursed-ai", {0, 1}, {{"ai", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-ai", {0, 1}, {{"ai", {1, 0}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Ai>(*this); }
     PartShelf<Mind>& minds() override { return minds_; }
 

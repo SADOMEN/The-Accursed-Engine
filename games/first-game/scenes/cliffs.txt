@@ -1,3 +1,4 @@
+# Made by AI
 # A 2.5D level seen from the side. The third number is depth: bigger is further away.
 
 environment = 2.5D

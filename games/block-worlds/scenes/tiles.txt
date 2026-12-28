@@ -1,3 +1,4 @@
+# Made by AI
 # A 2D world of tiles. The purple door goes to the 3D world at night.
 
 environment = 2D
@@ -10,9 +11,9 @@ seed = 3
 hills = 8
 hill width = 50
 depth = 60
-surface = grass
-under = dirt
-deep = stone
+surface = AI_grass
+under = AI_dirt
+deep = AI_stone
 
 [object door]
 template = door

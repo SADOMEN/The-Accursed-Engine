@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Blocks turn in steps of 90 degrees, around any direction. That gives 24 ways to put one down.

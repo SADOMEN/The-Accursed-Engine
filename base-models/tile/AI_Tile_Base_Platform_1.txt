@@ -1,0 +1,9 @@
+# Made by AI
+# A base model to start from. Add your own files here to offer more.
+
+base = AI_Tile_Base_Platform_1
+
+[part platform]
+position = 0, 0.875, 0
+size = 1, 0.25, 1
+color = #8A5A34

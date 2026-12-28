@@ -1,3 +1,4 @@
+// Made by AI
 // Moves bodies one direction at a time and stops them at the first thing in the
 // way. This is simple, never lets fast bodies skip through walls, and suits
 // box-shaped worlds.
@@ -72,7 +73,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-physics", {0, 1}, {{"physics", {1, 4}}}, {{"world", {1, 0}}}};
+        return {"AI_accursed-physics", {0, 1}, {{"physics", {1, 4}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

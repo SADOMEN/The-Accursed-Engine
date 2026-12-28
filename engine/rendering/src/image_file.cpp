@@ -1,3 +1,4 @@
+// Made by AI
 // Picture files, using the reader and writer that come with Windows.
 
 #include "accursed/rendering/image_file.hpp"

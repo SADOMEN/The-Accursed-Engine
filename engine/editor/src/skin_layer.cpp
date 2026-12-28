@@ -1,3 +1,4 @@
+// Made by AI
 // The skin layer: painting on the model with the mouse. How a brush changes a
 // skin is in skin_tools.cpp.
 

@@ -1,3 +1,4 @@
+// Made by AI
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -13,6 +14,8 @@
 #include "accursed/project/project.hpp"
 #include "accursed/animation/animation.hpp"
 #include "accursed/rigging/rigging.hpp"
+#include "accursed/saves/saves.hpp"
+#include "accursed/work/work.hpp"
 #include "accursed/world/world_module.hpp"
 #include "check.hpp"
 
@@ -57,6 +60,8 @@ struct Playing {
         kernel.add(makeAssets());
         kernel.add(makeCommands());
         kernel.add(makeGameParts());
+        kernel.add(makeWork());
+        kernel.add(makeSaves());
         kernel.add(makeProject(root / "games/block-worlds"));
         kernel.start();
         kernel.get<Project>().goTo(scene);

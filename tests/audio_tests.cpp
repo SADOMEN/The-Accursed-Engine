@@ -1,3 +1,4 @@
+// Made by AI
 // Sounds: how far they reach, reading files, captions, and sounds in a game's text files.
 
 #include <cmath>

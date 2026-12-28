@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/project/game_part.hpp"
 
 #include <algorithm>
@@ -10,7 +11,7 @@ namespace {
 
 class GamePartsModule final : public Module, public GameParts {
 public:
-    ModuleInfo info() const override { return {"accursed-game-parts", {0, 1}, {{"game parts", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-game-parts", {0, 1}, {{"game parts", {1, 0}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<GameParts>(*this); }
     void stop() noexcept override { parts_.clear(); }
 

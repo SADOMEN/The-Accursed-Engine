@@ -1,3 +1,4 @@
+// Made by AI
 #include "theme.hpp"
 
 #include <commctrl.h>

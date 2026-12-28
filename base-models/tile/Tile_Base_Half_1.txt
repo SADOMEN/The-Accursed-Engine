@@ -1,8 +1,0 @@
-# A base model to start from. Add your own files here to offer more.
-
-base = Tile_Base_Half_1
-
-[part tile]
-position = 0, 0.25, 0
-size = 1, 0.5, 1
-color = #8B909C

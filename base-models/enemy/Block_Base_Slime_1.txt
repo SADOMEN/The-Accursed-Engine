@@ -1,8 +1,0 @@
-# A base model to start from. Add your own files here to offer more.
-
-base = Block_Base_Slime_1
-
-[part body]
-position = 0, 0.375, 0
-size = 0.875, 0.75, 0.875
-color = #6FA45A

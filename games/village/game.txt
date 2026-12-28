@@ -1,3 +1,4 @@
+# Made by AI
 # A small game that uses most of the engine: trees, houses and biomes, things to
 # collect and make, somebody to talk to, a quest, wolves, a night, and a mod.
 # Walk with WASD, jump with Space, E uses what is near, Tab opens your bag,
@@ -25,20 +26,24 @@ when least = say You wake up in the village; set hearts to 5; send back
 
 # ---- Things to carry and to make ----
 
-[item gem]
+[item AI_gem]
+title = AI Gem
 text = It shines in the dark
 
-[item wood]
+[item AI_wood]
+title = AI Wood
 
-[item torch]
+[item AI_torch]
+title = AI Torch
 text = Light for the night. Use it to place one
 when used = make torch here
 
-[recipe torch]
-needs = 1 wood, 1 gem
-makes = 2 torch
+[recipe AI_torch]
+needs = 1 AI_wood, 1 AI_gem
+makes = 2 AI_torch
 
-[item apple]
+[item AI_apple]
+title = AI Apple
 text = Gives back a heart
 when used = add 1 hearts; effect hearts
 
@@ -63,12 +68,12 @@ then = talk hello
 
 [talk waiting]
 who = Ada
-text = You have {gem} of the 3 gems. Look for the sparkles!
+text = You have {AI_gem} of the 3 gems. Look for the sparkles!
 
 [talk thanks]
 who = Ada
 text = All of them! Take these apples. You can also make torches from a gem and some wood.
-then = take 3 gem; give 3 apple; give 2 wood; give 1 gem; finish quest gems; effect party
+then = take 3 AI_gem; give 3 AI_apple; give 2 AI_wood; give 1 AI_gem; finish quest gems; effect party
 
 [talk done]
 who = Ada
@@ -88,11 +93,11 @@ place = top left
 color = #E0506A
 
 [text gems]
-text = Gems: {gem}   Wood: {wood}
+text = Gems: {AI_gem}   Wood: {AI_wood}
 place = top left
 
 [text quest]
-text = Bring 3 gems to Ada ({gem}/3)
+text = Bring 3 gems to Ada ({AI_gem}/3)
 place = top right
 shown when = quest gems = open
 
@@ -200,37 +205,37 @@ players = 4
 
 # ---- Blocks ----
 
-[block grass]
-model = block/grass
+[block AI_grass]
+model = block/AI_grass
 
-[block dirt]
-model = block/dirt
+[block AI_dirt]
+model = block/AI_dirt
 
-[block stone]
-model = block/stone
+[block AI_stone]
+model = block/AI_stone
 
-[block planks]
-model = block/planks
+[block AI_planks]
+model = block/AI_planks
 
-[block lantern]
-model = block/lantern
+[block AI_lantern]
+model = block/AI_lantern
 
-[block log]
+[block AI_log]
 color = #6B4A2C
 
-[block leaves]
+[block AI_leaves]
 color = #3E7D34
 
-[block pine]
+[block AI_pine]
 color = #24563A
 
-[block roof]
+[block AI_roof]
 color = #9C4B3A
 
-[block sand]
+[block AI_sand]
 color = #DCC98A
 
-[block flower]
+[block AI_flower]
 color = #E86FA0
 
 # ---- Things that happen by themselves. The scripts are in the folder scripts ----
@@ -252,17 +257,17 @@ material = shiny
 effect = sparkle
 body = sensor
 on ground = yes
-when touched = give 1 gem; effect party; disappear
+when touched = give 1 AI_gem; effect party; disappear
 
 [template wood]
 size = 0.8, 0.3, 0.3
 color = #8A6238
 on ground = yes
-when touched = give 1 wood; disappear
+when touched = give 1 AI_wood; disappear
 
 [template wolf]
 controls = npc
-model = enemy/wolf
+model = enemy/AI_wolf
 speed = 4
 jump = 8
 wanders = 8
@@ -270,3 +275,24 @@ chases = 12
 needs to see = yes
 group = wolves
 when touched = if safe <= 0: set safe to 1.5; add -1 hearts; effect hearts; push 0, 6, 6
+
+# The names of what AI made have AI in front since version 2. This lets older saves find them.
+[saves]
+version = 2
+
+[save upgrade 1]
+item gem = AI_gem
+item wood = AI_wood
+item torch = AI_torch
+item apple = AI_apple
+block grass = AI_grass
+block dirt = AI_dirt
+block stone = AI_stone
+block planks = AI_planks
+block lantern = AI_lantern
+block log = AI_log
+block leaves = AI_leaves
+block pine = AI_pine
+block roof = AI_roof
+block sand = AI_sand
+block flower = AI_flower

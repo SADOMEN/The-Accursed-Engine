@@ -127,7 +127,7 @@ A player faces the way they walk, and their head follows the mouse. An NPC stand
 
 ```
 [object villager]
-model = player/villager
+model = player/AI_villager
 controls = npc
 position = 4, 0
 turn = 0, 90, 0
@@ -154,20 +154,20 @@ An enemy is an NPC that chases. This one roams the `night` scene of `block-world
 
 ```
 [template wendigo]
-model = enemy/wendigo
+model = enemy/AI_wendigo
 controls = npc
 size = 0.8, 2.4, 0.8
 speed = 4.5
 jump = 9
 wanders = 12
 chases = 11
-animation = lurk
+animation = AI_lurk
 when touched = send back
 ```
 
 ![A wendigo with dim glowing eyes](images/wendigo.png)
 
-It wanders at half its `speed` and chases at full speed. It gives up when the player is one and a half times as far away as `chases`. Its eyes are [glowing paint](model-editor.md#glowing-paint) with a low light strength, and `lurk` is an animation of the game. Players have no health yet, so touching it can only do one of the things under `when touched`.
+It wanders at half its `speed` and chases at full speed. It gives up when the player is one and a half times as far away as `chases`. Its eyes are [glowing paint](model-editor.md#glowing-paint) with a low light strength, and `AI_lurk` is an animation of the game. Players have no health yet, so touching it can only do one of the things under `when touched`.
 
 ### Animations
 
@@ -175,7 +175,7 @@ Players and NPCs with a model move on their own. They play `stand`, `walk`, `jum
 
 This works for any model with parts named like those of the base models, such as `left arm` and `right leg`. To choose what turns around what, use the [Rig layer](model-editor.md#rigging) of the model editor.
 
-To make your own, put a text file in the `animations` folder. This is `animations/nod.txt`:
+To make your own with the mouse, use the [Animate layer](model-editor.md#animating) of the model editor. It saves a text file in the `animations` folder, which you can also write by hand. This is `animations/nod.txt`:
 
 ```
 length = 1

@@ -1,3 +1,4 @@
+// Made by AI
 // Reads .wav files. To support another kind of file, turn it into a SoundClip like this.
 
 #include <algorithm>

@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Skins: the pixels painted on models.

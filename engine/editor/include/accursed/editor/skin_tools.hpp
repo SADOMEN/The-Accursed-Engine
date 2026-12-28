@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Painting on skins. This knows nothing about windows or the mouse.

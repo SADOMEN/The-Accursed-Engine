@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/controls/controls.hpp"
 
 #include <algorithm>
@@ -21,7 +22,7 @@ constexpr const char* pictureName = "controls menu";
 class ControlsMenuModule final : public Module, public ControlsMenu {
 public:
     ModuleInfo info() const override {
-        return {"accursed-controls", {0, 1}, {{"controls", {1, 0}}}, {{"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
+        return {"AI_accursed-controls", {0, 1}, {{"controls", {1, 0}}}, {{"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
     }
 
     void start(Kernel& kernel) override {

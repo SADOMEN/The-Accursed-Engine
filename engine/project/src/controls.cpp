@@ -1,3 +1,4 @@
+// Made by AI
 // What players can do in a game made of text files, and the keys for it at first.
 
 #include "accursed/project/game_files.hpp"

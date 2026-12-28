@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/effects/effects.hpp"
 
 #include <algorithm>
@@ -37,7 +38,7 @@ struct Source {
 class EffectsModule final : public Module, public Effects, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"accursed-effects", {0, 1}, {{"effects", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 9}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-effects", {0, 1}, {{"effects", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 9}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

@@ -1,3 +1,4 @@
+# Made by AI
 add_library(accursed_network STATIC src/network_module.cpp src/tcp_transport.cpp)
 target_include_directories(accursed_network PUBLIC include)
 target_link_libraries(accursed_network PUBLIC accursed_gameplay accursed_interface accursed_project PRIVATE ws2_32)

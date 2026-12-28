@@ -1,3 +1,4 @@
+// Made by AI
 #include <algorithm>
 
 #include "accursed/input/input.hpp"

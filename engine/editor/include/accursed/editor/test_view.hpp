@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Tries a game inside the editor: a test world with everything in it, or one of

@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/building/building.hpp"
 
 #include <algorithm>
@@ -208,7 +209,7 @@ Structure readStructure(const std::vector<Section>& sections, const std::string&
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"accursed-world-building", {0, 1}, {{"world building", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 2}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 2}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -217,7 +218,7 @@ public:
         assets_ = &kernel.get<Assets>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
-        blocks_->addLayer("accursed-world-building", [this](std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, const BlockKinds& kinds) { return grown(std::move(base), settings, kinds); });
+        blocks_->addLayer("AI_accursed-world-building", [this](std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, const BlockKinds& kinds) { return grown(std::move(base), settings, kinds); });
         auto& commands = kernel.get<Commands>();
         commands.add({"build", "build <structure>: puts a structure where the command is done. Add 'at <x>, <y>, <z>' for another place", [this](const std::string& rest, const Doer& doer) {
             const auto [name, at] = nameAndPlace(rest);

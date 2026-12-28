@@ -1,3 +1,4 @@
+// Made by AI
 // Turns a game's text files into data. To add a new setting, read it in
 // readObject, readScene or loadGame, and describe it in docs/making-a-game.md.
 

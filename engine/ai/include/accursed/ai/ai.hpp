@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // How NPCs decide where to go, and how they find a way there.

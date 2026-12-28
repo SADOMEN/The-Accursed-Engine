@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/work/work.hpp"
 
 #include <algorithm>
@@ -20,7 +21,7 @@ public:
     explicit WorkModule(unsigned cores) : cores_(cores > 0 ? cores : std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1) {}
     ~WorkModule() override { stop(); }
 
-    ModuleInfo info() const override { return {"accursed-work", {0, 1}, {{"work", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-work", {0, 1}, {{"work", {1, 0}}}, {}}; }
 
     void start(Kernel& kernel) override {
         messages_ = &kernel.messages();

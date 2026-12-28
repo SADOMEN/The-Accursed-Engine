@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // How a module adds something of its own to games made of text files: new [sections], new

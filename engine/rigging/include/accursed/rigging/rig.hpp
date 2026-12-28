@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // A rig is what makes a model able to move: joints that its pieces turn around.

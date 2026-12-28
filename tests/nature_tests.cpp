@@ -1,3 +1,4 @@
+// Made by AI
 // How NPCs think and find their way, and what grows in landscapes.
 
 #include "accursed/ai/ai.hpp"

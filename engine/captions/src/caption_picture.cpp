@@ -1,3 +1,4 @@
+// Made by AI
 // What captions look like: white text on a dark box, dimmer for quieter sounds.
 
 #include <windows.h>

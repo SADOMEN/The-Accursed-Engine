@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Mods for finished games. A mod is a folder in the folder mods of a game:

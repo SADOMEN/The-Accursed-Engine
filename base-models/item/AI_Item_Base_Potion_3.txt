@@ -1,0 +1,19 @@
+# Made by AI
+# A base model to start from. Add your own files here to offer more.
+
+base = AI_Item_Base_Potion_3
+
+[part bottle]
+position = 0, 0.1875, 0
+size = 0.375, 0.375, 0.375
+color = #C24B6E
+
+[part neck]
+position = 0, 0.4375, 0
+size = 0.125, 0.125, 0.125
+color = #C24B6E
+
+[part cork]
+position = 0, 0.53125, 0
+size = 0.1875, 0.0625, 0.1875
+color = #8A5A34

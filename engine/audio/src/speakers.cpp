@@ -1,3 +1,4 @@
+// Made by AI
 // Plays sounds with XAudio2, which is part of Windows.
 
 #include <windows.h>

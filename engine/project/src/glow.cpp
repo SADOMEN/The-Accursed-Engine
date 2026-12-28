@@ -1,3 +1,4 @@
+// Made by AI
 // Light from painted pixels. Pixels of about the same color that glow the same
 // way share one light, in the middle of them, so a painted lamp costs no more
 // than any other light. Every other color gets a light of its own.

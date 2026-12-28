@@ -1,3 +1,4 @@
+// Made by AI
 // Values, items, recipes, quests, conversations and abilities.
 
 #include "accursed/gameplay/gameplay.hpp"

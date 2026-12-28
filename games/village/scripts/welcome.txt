@@ -1,3 +1,4 @@
+# Made by AI
 # What the player reads at the start.
 
 wait 1

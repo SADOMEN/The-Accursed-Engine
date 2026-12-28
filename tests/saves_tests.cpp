@@ -1,3 +1,4 @@
+// Made by AI
 // Background work, assets and saved games.
 
 #include <atomic>
@@ -155,6 +156,33 @@ int main() {
         CHECK(refused("[saves]\nversion = 1.5\n", "whole number"));
         CHECK(refused("[saves]\nstorage = moon\n", "no storage named 'moon'"));
         CHECK(refused("[save upgrade]\n", "[save upgrade <version>]"));
+    });
+
+    test("an upgrade can give items and blocks new names, and leave objects with the old one alone", [] {
+        TestFolder game;
+        const std::string scene = flatScene + "[object gem]\nposition = 5, 0\n";
+        game.write("game.txt", "[item gem]\n").write("scenes/a.txt", scene);
+        {
+            Playing playing(game.folder);
+            playing.say("give 2 gem; remove gem; save old");
+            playing.run(0.1);
+        }
+        game.write("game.txt", "[item AI_gem]\n[saves]\nversion = 3\n[save upgrade 2]\nitem gem = AI_gem\nblock stone = AI_stone\n");
+        Playing playing(game.folder);
+        playing.kernel.get<Saves>().addUpgrade(1, [](SaveData& data) {
+            data["blocks"] = {{"1 2 3", "4|stone"}, {"stone", "0|dirt"}};
+            data["kept b/blocks"] = {{"1 2 3", "0|stone"}};
+        });
+        bool seen = false;
+        playing.kernel.get<Saves>().addUpgrade(2, [&](SaveData& data) {
+            seen = data.at("blocks").at("1 2 3") == "4|AI_stone" && data.at("blocks").at("stone") == "0|dirt" && data.at("kept b/blocks").at("1 2 3") == "0|AI_stone";
+            CHECK(data.at("gone").contains("gem"));
+            data.erase("blocks");
+            data.erase("kept b/blocks");
+        });
+        CHECK(playing.say("open save old"));
+        playing.run(0.1);
+        CHECK(seen && playing.value("AI_gem") == "2" && !playing.project().find("gem"));
     });
 
     return failures == 0 ? 0 : 1;

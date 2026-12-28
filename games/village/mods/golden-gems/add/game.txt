@@ -1,3 +1,4 @@
+# Made by AI
 # These only change the settings that are here. Everything else stays as it is in the game.
 
 [template gem]

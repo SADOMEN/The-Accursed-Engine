@@ -1,3 +1,4 @@
+// Made by AI
 // Viewing a game in the editor: the test world, and the game that really runs there.
 
 #include <algorithm>
@@ -44,7 +45,7 @@ int main(int count, char** arguments) {
         const GameData game = loadGame(sample, extrasFor(sample, {}));
         CHECK(game.start == name);
         const SceneData& scene = game.scenes.at(name);
-        for (const char* each : {"player", "villager", "wendigo", "door", "stairs", "lamp", "ball", "coin", "crate 1", "shows walk", "shows lurk"}) CHECK(has(scene, each));
+        for (const char* each : {"player", "villager", "wendigo", "door", "AI_stairs", "AI_lamp", "ball", "coin", "crate 1", "shows walk", "shows AI_lurk"}) CHECK(has(scene, each));
         CHECK(!has(scene, "red light"));
         CHECK(std::count_if(scene.objects.begin(), scene.objects.end(), [](const ObjectData& each) { return each.player; }) == 1);
         CHECK(!fs::exists(sample / "scenes" / (name + ".txt")));
@@ -61,12 +62,12 @@ int main(int count, char** arguments) {
         }
     });
     test("the open model is used without saving it", [&] {
-        auto model = std::make_shared<Model>(loadModel(root / "base-models" / "player" / "Block_Base_Model_2.txt", "base"));
+        auto model = std::make_shared<Model>(loadModel(root / "base-models" / "player" / "AI_Block_Base_Model_2.txt", "base"));
         const GameData played = loadGame(sample, extrasFor(sample, {}, "player/new model", model));
         CHECK(playerOf(played.scenes.at(name)).model == model);
-        const GameData changed = loadGame(sample, extrasFor(sample, {}, "enemy/wendigo", model));
+        const GameData changed = loadGame(sample, extrasFor(sample, {}, "enemy/AI_wendigo", model));
         const SceneData& scene = changed.scenes.at(name);
-        CHECK(has(scene, "wendigo to look at"));
+        CHECK(has(scene, "AI_wendigo to look at"));
         for (const auto& each : scene.objects) {
             if (each.name == "wendigo") CHECK(each.model == model);
         }

@@ -1,3 +1,4 @@
+// Made by AI
 // The program that plays a game made of text files.
 //
 //   accursed.exe                    asks for a game.txt

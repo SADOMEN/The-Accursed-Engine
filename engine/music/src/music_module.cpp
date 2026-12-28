@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/music/music.hpp"
 
 #include <algorithm>
@@ -19,7 +20,7 @@ struct Track {
 
 class MusicModule final : public Module, public Music, public GamePart {
 public:
-    ModuleInfo info() const override { return {"accursed-music", {0, 1}, {{"music", {1, 0}}}, {{"audio", {1, 1}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}}; }
+    ModuleInfo info() const override { return {"AI_accursed-music", {0, 1}, {{"music", {1, 0}}}, {{"audio", {1, 1}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}}; }
 
     void start(Kernel& kernel) override {
         audio_ = &kernel.get<Audio>();

@@ -1,3 +1,4 @@
+// Made by AI
 // The cameras that come with the engine. To change how an environment looks,
 // change the numbers in addDefaultCameras at the bottom.
 

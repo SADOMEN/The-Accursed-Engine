@@ -1,3 +1,4 @@
+// Made by AI
 #include <windows.h>
 
 #include <initguid.h>
@@ -103,7 +104,7 @@ public:
     explicit WindowsPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~WindowsPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 4}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_windows-platform", {0, 1}, {{"platform", {1, 4}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;

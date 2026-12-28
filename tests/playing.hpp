@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // A small game in a folder of its own, and the whole engine playing it.

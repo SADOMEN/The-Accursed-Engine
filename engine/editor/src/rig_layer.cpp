@@ -1,7 +1,11 @@
-// The rig layer: the joints of a model, and seeing it move. How a rig works is
-// in engine/rigging, and guessing joints from names is in engine/project.
+// Made by AI
+// The rig layer: the joints of a model, and seeing it move. The animate layer uses
+// the same way of bending parts. How a rig works is in engine/rigging, and guessing
+// joints from names is in engine/project.
 
+#include <algorithm>
 #include <cmath>
+#include <numbers>
 
 #include "accursed/editor/viewport.hpp"
 #include "accursed/project/joints.hpp"
@@ -16,21 +20,117 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr Color jointColor{0.45f, 0.85f, 1.0f}, activeColor{1.0f, 0.85f, 0.2f}, boneColor{0.75f, 0.90f, 1.0f};
 constexpr double jointSize = 9, jointReach = 10; // pixels
+constexpr double closestBend = 8;                // pixels. Closer to the joint, a small move would turn too far
+
+// The same turn, written with the numbers closest to another one, so that an animation goes the short way.
+Turn nearestTo(const Turn& turn, const Turn& other) {
+    const auto close = [](double angle, double to) { return angle + std::round((to - angle) / 360) * 360; };
+    const auto near_ = [&](const Turn& t) { return Turn{close(t.x, other.x), close(t.y, other.y), close(t.z, other.z)}; };
+    const auto apart = [&](const Turn& t) { return std::abs(t.x - other.x) + std::abs(t.y - other.y) + std::abs(t.z - other.z); };
+    const Turn one = near_(turn), two = near_({turn.x + 180, 180 - turn.y, turn.z + 180});
+    return apart(one) <= apart(two) ? one : two;
+}
+
+std::string shortNumber(double value) { return std::to_string(static_cast<int>(std::lround(value))); }
 
 } // namespace
 
-void Viewport::editRig(bool on) {
+const std::vector<std::string>& partRoles() {
+    static const std::vector<std::string> roles{
+        "head", "neck", "torso", "body",
+        "left arm", "right arm", "left upper arm", "right upper arm", "left lower arm", "right lower arm", "left hand", "right hand",
+        "left leg", "right leg", "left upper leg", "right upper leg", "left lower leg", "right lower leg", "left foot", "right foot",
+        "front left leg", "front right leg", "back left leg", "back right leg",
+        "left leg 1", "right leg 1", "left leg 2", "right leg 2", "left leg 3", "right leg 3", "left leg 4", "right leg 4",
+        "left wing", "right wing", "tail"};
+    return roles;
+}
+
+void Viewport::enterPosing(bool rig, bool animating) {
     cancel();
-    if (on) editing_ = false;
-    rigging_ = on;
-    jointDrag_.reset();
+    if (rig) editing_ = false;
+    rigging_ = rig;
+    animating_ = animating;
+    playing_ = false;
+    clipTime_ = 0;
     clip_.reset();
     trying_ = {};
+    bend_.clear();
+    note_.clear();
     refresh();
     tell();
 }
 
+void Viewport::editRig(bool on) { enterPosing(on, false); }
+void Viewport::animate(bool on) { enterPosing(on, on); }
+
+void Viewport::note(std::string text) {
+    note_ = std::move(text);
+    tell();
+}
+
+void Viewport::setRigTool(RigTool tool) {
+    rigTool_ = tool;
+    straighten();
+}
+
+void Viewport::straighten() {
+    cancel();
+    clip_.reset();
+    trying_ = {};
+    bend_.clear();
+    note_.clear();
+    refresh();
+    tell();
+}
+
+void Viewport::play(bool on) {
+    if (!animating_) return;
+    cancel();
+    if (on && !clips.clip().repeat && clipTime_ >= clips.clip().length - 1e-6) clipTime_ = 0;
+    playing_ = on;
+    note_.clear();
+    refresh();
+    tell();
+}
+
+void Viewport::goTo(double seconds) {
+    playing_ = false;
+    clipTime_ = std::clamp(seconds, 0.0, clips.clip().length);
+    note_.clear();
+    refresh();
+    tell();
+}
+
+Pose Viewport::poseNow() const {
+    Pose pose = animating_ ? poseAt(clips.clip(), clipTime_) : clip_ ? poseAt(*clip_, clipTime_) : bend_;
+    std::erase_if(pose, [&](const auto& each) {
+        return std::none_of(editor_.model().parts.begin(), editor_.model().parts.end(), [&](const ModelPart& part) { return part.name == each.first; });
+    });
+    return pose;
+}
+
+std::size_t Viewport::movedBy(const Clip& clip) const {
+    const auto& parts = editor_.model().parts;
+    return static_cast<std::size_t>(std::count_if(parts.begin(), parts.end(), [&](const ModelPart& part) { return clip.joints.contains(part.name); }));
+}
+
+Model Viewport::shownModel() const {
+    const Pose pose = rigging_ && !previewing() ? poseNow() : Pose{};
+    if (pose.empty()) return editor_.model();
+    Model model = withJoints(editor_.model());
+    const auto places = placesOf(rigOf(model, {}), pose);
+    for (std::size_t i = 0; i < model.parts.size(); ++i) {
+        ModelPart& part = model.parts[i];
+        part.turn = turnOf(combine(places[i].turn, rotation(part.turn)));
+        part.position = places[i].of(part.position);
+    }
+    return model;
+}
+
 void Viewport::playClip(std::optional<Clip> clip) {
+    bend_.clear();
+    note_.clear();
     clip_ = std::move(clip);
     clipTime_ = 0;
     refresh();
@@ -38,10 +138,24 @@ void Viewport::playClip(std::optional<Clip> clip) {
 
 void Viewport::tryFacing(const Facing& facing) {
     trying_ = allowed(facing);
+    bend_.clear();
     refresh();
 }
 
 void Viewport::advance(double seconds) {
+    if (animating_) {
+        if (!playing_) return;
+        const Clip& clip = clips.clip();
+        clipTime_ += seconds;
+        if (clip.repeat) clipTime_ = std::fmod(clipTime_, clip.length);
+        else if (clipTime_ >= clip.length) {
+            clipTime_ = clip.length;
+            play(false);
+            return;
+        }
+        showPreview();
+        return;
+    }
     if (!rigging_ || !clip_) return;
     clipTime_ += seconds;
     if (!clip_->repeat && clipTime_ > clip_->length + 0.5) clipTime_ = 0; // seen again and again
@@ -50,7 +164,7 @@ void Viewport::advance(double seconds) {
 
 void Viewport::showPreview() {
     if (!previewRig_) return;
-    Posed now = posed(*previewRig_, clip_ ? poseAt(*clip_, clipTime_) : Pose{}, trying_);
+    Posed now = posed(*previewRig_, poseNow(), trying_);
     rendering_.setLook(previewScene_, modelObject_, {.size = {}, .parts = std::move(now.parts)});
     rendering_.setLights(previewScene_, modelObject_, dark_ ? std::move(now.lights) : std::vector<Light>{});
 }
@@ -76,6 +190,7 @@ std::vector<std::string> Viewport::possibleParents() const {
 
 void Viewport::setJoint(const Vec3& place) {
     if (!editor_.selected()) return;
+    straighten();
     Model model = withJoints(editor_.model());
     ModelPart& part = model.parts.at(*editor_.selected());
     part.joint = asJoint(part, place);
@@ -85,13 +200,56 @@ void Viewport::setJoint(const Vec3& place) {
 
 void Viewport::setParent(const std::string& name) {
     if (!editor_.selected()) return;
+    straighten();
     Model model = withJoints(editor_.model());
     model.parts.at(*editor_.selected()).attachedTo = name;
     editor_.change(std::move(model));
     refresh();
 }
 
+void Viewport::placeJoint(JointSpot spot) {
+    if (!editor_.selected()) return;
+    straighten();
+    Model model = withJoints(editor_.model());
+    ModelPart& part = model.parts.at(*editor_.selected());
+    if (spot == JointSpot::usual) {
+        part.joint.reset(); // worked out again from its name and what it belongs to
+        model = withJoints(std::move(model));
+    } else {
+        const Bounds box = boundsOf(Model{"", {part}});
+        Vec3 at = box.middle();
+        if (spot != JointSpot::middle) at.y = spot == JointSpot::top ? box.high.y : box.low.y;
+        part.joint = asJoint(part, at);
+    }
+    editor_.change(std::move(model));
+    refresh();
+    tell();
+}
+
+std::string Viewport::setRole(const std::string& name) {
+    if (!editor_.selected()) return "Choose a part first.";
+    const std::size_t chosen = *editor_.selected();
+    Model model = editor_.model();
+    const std::string before = model.parts.at(chosen).name;
+    if (before == name) return "";
+    if (std::any_of(model.parts.begin(), model.parts.end(), [&](const ModelPart& part) { return part.name == name; })) {
+        return "There is already a part named " + name + ". Give that one another name first.";
+    }
+    straighten();
+    for (auto& part : model.parts) {
+        if (part.attachedTo == before) part.attachedTo = name;
+    }
+    model.parts[chosen].name = name;
+    model.parts[chosen].joint.reset();
+    model.parts[chosen].attachedTo.clear();
+    editor_.change(withJoints(std::move(model)));
+    refresh();
+    tell();
+    return "";
+}
+
 void Viewport::guessJoints() {
+    straighten();
     Model model = editor_.model();
     for (auto& part : model.parts) part.joint.reset(), part.attachedTo.clear();
     editor_.change(withJoints(std::move(model)));
@@ -100,7 +258,15 @@ void Viewport::guessJoints() {
 
 // A line from each joint to the one it goes along with, and a dot on it.
 void Viewport::drawJoints(Look& marks) const {
-    const Model model = withJoints(editor_.model());
+    const Model model = withJoints(shownModel());
+    if (attachDrag_) {
+        const Vec3 from = jointOf(model.parts.at(*attachDrag_)), to = onPlane(lastX_, lastY_, from);
+        for (int i = 1; i <= 12; ++i) {
+            const Vec3 at = plus(from, times(minus(to, from), i / 12.0));
+            const double size = unitsPerPixel(at) * 5;
+            marks.parts.push_back({.position = at, .size = {size, size, size}, .color = activeColor, .light = false});
+        }
+    }
     for (std::size_t i = 0; i < model.parts.size(); ++i) {
         const int parent = parentOf(model, i);
         if (parent < 0) continue;
@@ -130,8 +296,19 @@ Vec3 Viewport::onPlane(int x, int y, const Vec3& through) const {
 
 // True when it was used here. The rest, such as turning the view, works as in the other layers.
 bool Viewport::pressRig(const MouseButtonChanged& button) {
-    if (button.button != MouseButton::left) return jointDrag_.has_value();
+    if (button.button != MouseButton::left) return jointDrag_ || bendDrag_ || attachDrag_;
     if (!button.down) {
+        if (bendDrag_) {
+            bendDrag_.reset();
+            if (animating_) clips.endDrag();
+            refresh();
+            tell();
+            return true;
+        }
+        if (attachDrag_) {
+            attachAt(button.x, button.y);
+            return true;
+        }
         if (!jointDrag_) return false;
         jointDrag_.reset();
         editor_.endDrag();
@@ -139,8 +316,11 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
         tell();
         return true;
     }
+    note_.clear();
+    if (animating_ && playing_ && hitBy(rayAt(button.x + 0.5, button.y + 0.5))) play(false);
     if (!previewing()) {
-        const Model model = withJoints(editor_.model());
+        const RigTool tool = animating_ ? RigTool::bend : rigTool_;
+        const Model model = withJoints(shownModel());
         std::optional<std::size_t> nearest;
         double least = jointReach;
         for (std::size_t i = 0; i < model.parts.size(); ++i) {
@@ -151,15 +331,33 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
         }
         if (nearest) {
             editor_.select(*nearest);
-            const Vec3 joint = jointOf(model.parts[*nearest]);
-            jointDrag_ = {joint, minus(joint, onPlane(button.x, button.y, joint)), false, button.x, button.y};
-            editor_.beginDrag();
+            if (tool == RigTool::joint) {
+                const Vec3 joint = jointOf(model.parts[*nearest]);
+                jointDrag_ = {joint, minus(joint, onPlane(button.x, button.y, joint)), false, button.x, button.y};
+                editor_.beginDrag();
+            }
         } else if (const auto hit = hitBy(rayAt(button.x + 0.5, button.y + 0.5))) {
             editor_.select(hit->part);
         } else {
             editor_.select(std::nullopt);
         }
-        if (editor_.selected()) {
+        if (const auto chosen = editor_.selected()) {
+            lastX_ = button.x;
+            lastY_ = button.y;
+            if (tool == RigTool::attach) attachDrag_ = chosen;
+            if (tool == RigTool::bend) {
+                const Rig rig = rigOf(editor_.model(), {});
+                const Pose pose = poseNow();
+                const auto places = placesOf(rig, pose);
+                const int parent = rig.joints.at(*chosen).parent;
+                const Vec3 at = onScreen(jointOf(model.parts.at(*chosen)));
+                BendDrag drag{.part = *chosen, .x = at.x, .y = at.y, .start = places[*chosen].turn};
+                drag.angle = std::atan2(at.y - button.y, button.x - at.x);
+                if (parent >= 0) drag.parent = places[static_cast<std::size_t>(parent)].turn;
+                if (const auto found = pose.find(rig.joints[*chosen].name); found != pose.end()) drag.before = found->second;
+                bendDrag_ = drag;
+                if (animating_) clips.beginDrag();
+            }
             refresh();
             tell();
             return true;
@@ -170,6 +368,56 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
     looking_ = button.shift ? Looking::sliding : Looking::turning;
     lookButton_ = MouseButton::left;
     return true;
+}
+
+// Turns the part around its joint, as if it was a clock hand in the picture.
+void Viewport::dragBend(int x, int y) {
+    BendDrag& drag = *bendDrag_;
+    if (std::hypot(x - drag.x, y - drag.y) < closestBend) return;
+    const double angle = std::atan2(drag.y - y, x - drag.x);
+    const double step = std::remainder(angle - std::exchange(drag.angle, angle), 2 * std::numbers::pi);
+    if (step == 0) return;
+    drag.turned += step;
+
+    const CameraView view = viewFrom(*orbit_);
+    const double c = std::cos(drag.turned), s = std::sin(drag.turned);
+    const auto around = [&](const Vec3& v) {
+        const double right = dot(v, view.right), up = dot(v, view.up);
+        return plus(v, plus(times(view.right, right * c - up * s - right), times(view.up, right * s + up * c - up)));
+    };
+    const Rotation turned{around(drag.start.x), around(drag.start.y), around(drag.start.z)};
+    const Rotation own{undo(drag.parent, turned.x), undo(drag.parent, turned.y), undo(drag.parent, turned.z)};
+    Turn turn = nearestTo(turnOf(own), drag.before.turn);
+    for (double* each : {&turn.x, &turn.y, &turn.z}) *each = std::round(*each * 10) / 10;
+
+    const std::string name = editor_.model().parts.at(drag.part).name;
+    const JointPose pose{turn, drag.before.move};
+    if (animating_) clips.setPose(name, pose, clipTime_);
+    else bend_[name] = pose;
+    refresh();
+    note(name + " is turned " + shortNumber(turn.x) + ", " + shortNumber(turn.y) + ", " + shortNumber(turn.z) + " degrees." +
+         (animating_ ? "" : " This is only to try it. Stand straight puts it back."));
+}
+
+// The mouse was let go over the part that the dragged one should go along with.
+void Viewport::attachAt(int x, int y) {
+    const std::size_t child = *std::exchange(attachDrag_, std::nullopt);
+    const auto hit = hitBy(rayAt(x + 0.5, y + 0.5));
+    const auto& parts = editor_.model().parts;
+    if (!hit || hit->part == child) {
+        refresh();
+        note(parts.at(child).name + " is chosen. Drag it onto the part that it should go along with.");
+        return;
+    }
+    const std::string name = parts.at(child).name, parent = parts.at(hit->part).name;
+    if (wouldLoop(withJoints(editor_.model()), child, hit->part)) {
+        refresh();
+        note(parent + " already goes along with " + name + ", so it cannot be the other way around as well.");
+        return;
+    }
+    editor_.select(child);
+    setParent(parent);
+    note(name + " now goes along with " + parent + ".");
 }
 
 void Viewport::dragJoint(int x, int y) {

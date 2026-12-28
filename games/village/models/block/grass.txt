@@ -1,9 +1,0 @@
-# A model. Edit it with the model editor, or by hand.
-
-base = Block_Base_Cube_1
-
-[part cube]
-position = 0, 0.5, 0
-size = 1, 1, 1
-color = #5CA647
-skin = 0, 0, 16

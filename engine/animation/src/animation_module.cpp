@@ -1,3 +1,4 @@
+// Made by AI
 #include <cmath>
 #include <map>
 #include <utility>
@@ -23,7 +24,7 @@ struct Playing {
 class AnimationModule final : public Module, public Animation {
 public:
     ModuleInfo info() const override {
-        return {"accursed-animation", {0, 1}, {{"animation", {1, 0}}}, {{"world", {1, 0}}, {"rigging", {1, 0}}}};
+        return {"AI_accursed-animation", {0, 1}, {{"animation", {1, 0}}}, {{"world", {1, 0}}, {"rigging", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {

@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/captions/captions.hpp"
 
 #include <algorithm>
@@ -25,7 +26,7 @@ public:
     explicit CaptionsModule(bool shown) : shown_(shown) {}
 
     ModuleInfo info() const override {
-        return {"accursed-captions", {0, 1}, {{"captions", {1, 0}}}, {{"audio", {1, 0}}, {"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
+        return {"AI_accursed-captions", {0, 1}, {{"captions", {1, 0}}}, {{"audio", {1, 0}}, {"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
     }
 
     void start(Kernel& kernel) override {

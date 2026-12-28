@@ -1,0 +1,34 @@
+# Made by AI
+# A base model to start from. Add your own files here to offer more.
+
+base = AI_Block_Base_Beast_6
+
+[part head]
+position = 0, 0.875, -0.6875
+size = 0.5, 0.5, 0.375
+color = #A9825A
+
+[part body]
+position = 0, 0.75, 0
+size = 0.625, 0.5, 1
+color = #A9825A
+
+[part front left leg]
+position = -0.1875, 0.25, -0.375
+size = 0.25, 0.5, 0.25
+color = #7A5236
+
+[part front right leg]
+position = 0.1875, 0.25, -0.375
+size = 0.25, 0.5, 0.25
+color = #7A5236
+
+[part back left leg]
+position = -0.1875, 0.25, 0.375
+size = 0.25, 0.5, 0.25
+color = #7A5236
+
+[part back right leg]
+position = 0.1875, 0.25, 0.375
+size = 0.25, 0.5, 0.25
+color = #7A5236

@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/saves/saves.hpp"
 
 #include <algorithm>
@@ -37,7 +38,7 @@ public:
     SavesModule() { storages_.add("files", makeFileStorage); }
 
     ModuleInfo info() const override {
-        return {"accursed-saves", {0, 1}, {{"saves", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"work", {1, 0}}}};
+        return {"AI_accursed-saves", {0, 1}, {{"saves", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"work", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -199,6 +200,23 @@ private:
         for (auto& [group, values] : data) {
             if (group == "saved game") continue;
             for (const auto& [before, after] : names) {
+                // "item gem" only means the item, and "block stone" the blocks that were built.
+                if (before.starts_with("item ")) {
+                    if (group != "items") continue;
+                    if (auto found = values.extract(before.substr(5))) {
+                        found.key() = after;
+                        values.insert(std::move(found));
+                    }
+                    continue;
+                }
+                if (before.starts_with("block ")) {
+                    if (group != "blocks" && !group.ends_with("/blocks")) continue;
+                    for (auto& [place, built] : values) {
+                        const auto line = built.find('|');
+                        if (line != std::string::npos && built.substr(line + 1) == before.substr(6)) built = built.substr(0, line + 1) + after;
+                    }
+                    continue;
+                }
                 if (auto found = values.extract(before)) {
                     found.key() = after;
                     values.insert(std::move(found));

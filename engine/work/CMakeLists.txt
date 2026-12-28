@@ -1,3 +1,4 @@
+# Made by AI
 find_package(Threads REQUIRED)
 add_library(accursed_work STATIC src/work_module.cpp)
 target_include_directories(accursed_work PUBLIC include)

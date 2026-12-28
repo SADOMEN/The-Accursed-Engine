@@ -1,3 +1,4 @@
+// Made by AI
 #pragma once
 
 // Worlds made of blocks or tiles. One block is 1 x 1 x 1 meters, and one tile

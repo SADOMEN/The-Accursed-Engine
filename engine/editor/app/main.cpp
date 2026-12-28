@@ -1,3 +1,4 @@
+// Made by AI
 // The model editor's window: lists and buttons around the picture.
 //
 //   accursed_editor.exe                 works on the game it had open last
@@ -68,6 +69,9 @@ enum Id : int {
     idFacing = 384, // three boxes
     idCode = 390, idTest, idSound, idVolume, idCaptions, idRange,
     idNumbers = 400, // nine boxes: position, size and turn
+    idAnimateLayer = 420, idBend, idMoveJoints, idAttach, idStraight, idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual, idPoseHelp, idClipNote,
+    idAnimation = 440, idAnimationName, idAnimationSave, idLength, idRepeat, idKeys, idKeyCopy, idKeyPaste, idKeyDelete, idKeyStraight,
+    idPlayClip, idTimeline, idKeyBefore, idKeyAfter, idTime,
     idColors = 500,  // the palette
     idMoreColors = 600,
     // Only in menus, or on keys.
@@ -83,6 +87,8 @@ constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
 
 // The slider for the volume of a sound, which is how many meters away it can be heard.
 constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
+
+constexpr double timeStep = 0.05; // seconds between two places of the slider in the animate layer
 
 constexpr int glowKinds = static_cast<int>(Glow::back) + 1;
 constexpr std::array<int, 7> brushSizes{1, 2, 3, 4, 8, 16, 32};
@@ -179,6 +185,8 @@ fs::path askForGame(HWND window) {
 }
 
 class EditorWindow {
+    static constexpr std::array<std::pair<int, const char*>, 4> layerNames{{{idShapeLayer, "Model"}, {idSkinLayer, "Texture"}, {idRigLayer, "Rig"}, {idAnimateLayer, "Animate"}}};
+
 public:
     // The game may be empty. Then one is asked for when it is needed.
     explicit EditorWindow(fs::path game, Settings settings) : game_(std::move(game)), settings_(std::move(settings)) {
@@ -240,6 +248,7 @@ public:
                 kernel_.update(1.0 / 60);
                 const double now = kernel_.get<Platform>().secondsSinceStart();
                 view_->advance(std::min(now - std::exchange(shownAt_, now), 0.1));
+                if (view_->playing()) showTime();
             }
             if (const auto at = std::exchange(menuAt_, std::nullopt); at && !test_) {
                 POINT point{at->first, at->second};
@@ -335,7 +344,8 @@ private:
         clicked_ = inPicture;
         const auto* part = editor_.selectedPart();
         const std::size_t count = editor_.selection().size(), all = editor_.model().parts.size();
-        Menu menu, add, look;
+        Menu menu, add, look, layers;
+        for (const auto& [id, name] : layerNames) layers.line(id, name, "", true, id == layer());
         std::string used; // the letters that already choose a shape
         for (std::size_t i = 0; i < shapeKinds().size(); ++i) {
             std::string name = shapeKinds()[i].name;
@@ -363,11 +373,20 @@ private:
             menu.line(idRemoveGrid, "&Remove this grid", "", grid).gap();
             menu.line(idBothSides, "Paint both &sides", "", true, view_->bothSides).line(idGuides, "&Guides", "", true, view_->guidesShown());
             menu.line(idClearSkin, "&Clear skin", "", part && (part->skin || part->gridSkin)).gap();
-            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().line(idShapeLayer, "Go to the S&hape layer");
+            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().more("La&yer", layers);
         } else if (view_->editingRig()) {
-            menu.title(part ? "Joint of " + part->name : "Joints");
-            menu.line(idGuess, "&Make joints from the names", "", all > 0).gap();
-            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().line(idShapeLayer, "Go to the S&hape layer").line(idPartCode, "See its c&ode", "", part);
+            const RigTool tool = view_->rigTool();
+            menu.title(part ? "Rig of " + part->name : "Rig");
+            menu.line(idGuess, "&Rig it for me", "", all > 0).line(idStraight, "&Stand straight", "", view_->bent() || view_->previewing()).gap();
+            menu.line(idBend, "&Bend parts", "", true, tool == RigTool::bend).line(idMoveJoints, "&Move joints", "", true, tool == RigTool::joint).line(idAttach, "&Attach", "", true, tool == RigTool::attach).gap();
+            menu.line(idJointUsual, "&Usual place for its joint", "", part).line(idPartCode, "See its c&ode", "", part).gap();
+            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().more("La&yer", layers);
+        } else if (view_->animating()) {
+            menu.title("Animation at " + number(view_->time()) + " seconds");
+            menu.line(idPlayClip, view_->playing() ? "&Stop" : "&Play", "Space", all > 0).gap();
+            menu.line(idKeyCopy, "&Copy pose", "", all > 0).line(idKeyPaste, "Paste p&ose", "", !copied_.empty()).line(idKeyStraight, "Stand s&traight here", "", !view_->clips.clip().joints.empty()).gap();
+            menu.line(idKeyDelete, "&Delete key", "Delete", keyHere()).gap();
+            menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().more("La&yer", layers);
         } else if (view_->editingShape()) {
             const Element element = view_->element();
             const bool chosen = view_->elementsSelected() > 0, face = element == Element::face;
@@ -385,17 +404,17 @@ private:
             menu.line(idEditShape, "&Done editing", "Tab").line(idDelete, "Delete", "X", chosen);
         } else if (part) {
             menu.title(count == 1 ? part->name : std::to_string(count) + " parts");
-            menu.line(idEditShape, "&Edit shape", "Tab").line(idSkinLayer, "&Paint its skin").line(idMenuColor, "Use the &color").gap();
+            menu.line(idEditShape, "&Edit shape", "Tab").line(idSkinLayer, "&Paint its skin").line(idRigLayer, "Ri&g it").line(idMenuColor, "Use the &color").gap();
             menu.line(idMenuMove, "&Move", "G").line(idMenuRotate, "&Rotate", "R").line(idMenuScale, "&Scale", "S").gap();
             menu.line(idMenuDuplicate, "&Duplicate", "Shift+D").line(idMirror, "M&irror", "Ctrl+M").line(idRename, "Re&name", "F2").more("&Add", add).gap();
             menu.line(idMenuAll, "Select a&ll", "A").line(idMenuFrame, "Loo&k at it", ".").more("&View", look).gap();
-            menu.line(idPartCode, "See its c&ode").gap();
+            menu.line(idPartCode, "See its c&ode").more("La&yer", layers).gap();
             menu.line(idDelete, "Delete", "X", count < all);
         } else {
             menu.title(all == 0 ? "Empty scene" : "Nothing selected");
             menu.more("&Add", add).gap();
             menu.line(idMenuAll, "Select a&ll", "A", all > 0).line(idMenuBox, "&Box select", "B", all > 0).gap();
-            menu.line(idMenuFrameAll, "Loo&k at everything", "Home").more("&View", look).gap();
+            menu.line(idMenuFrameAll, "Loo&k at everything", "Home").more("&View", look).more("La&yer", layers).gap();
             menu.line(idTest, "View in ed&itor", "F5").line(idCode, all == 0 ? "See the game's c&ode" : "See the c&ode", "Shift+F11");
         }
         choose(menu, at);
@@ -468,10 +487,8 @@ private:
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
             control(L"BUTTON", modelKinds()[static_cast<std::size_t>(i)].title, BS_AUTORADIOBUTTON | BS_PUSHLIKE | (i == 0 ? group : 0), idKind + i);
         }
-        label("Layer");
-        control(L"BUTTON", "Shape", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idShapeLayer);
-        control(L"BUTTON", "Skin", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idSkinLayer);
-        control(L"BUTTON", "Rig", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idRigLayer);
+        label("Layer: what to work on");
+        for (const auto& [id, name] : layerNames) control(L"BUTTON", name, BS_AUTORADIOBUTTON | BS_PUSHLIKE | (id == idShapeLayer ? group : 0), id);
         label("Start from");
         list(idBases);
         button("New from this", idNew);
@@ -516,9 +533,41 @@ private:
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idParent);
         label("Joint: left / right, up / down, front / back");
         for (int i = 0; i < 3; ++i) edit(idJoint + i);
-        button("Make joints from the names", idGuess);
+        button("Rig it for me", idGuess);
+        control(L"STATIC", "", SS_LEFT | SS_NOPREFIX | WS_GROUP, idPoseHelp);
+        label("This part is");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idRole);
+        button("Top", idJointTop);
+        button("Middle", idJointMiddle);
+        button("Bottom", idJointBottom);
+        button("Usual", idJointUsual);
+        control(L"BUTTON", "Bend parts", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idBend);
+        control(L"BUTTON", "Move joints", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idMoveJoints);
+        control(L"BUTTON", "Attach", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idAttach);
+        button("Stand straight", idStraight);
         label("See it move");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idClip);
+        control(L"STATIC", "", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS | WS_GROUP, idClipNote);
+        label("Animation");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idAnimation);
+        label("Animation name");
+        edit(idAnimationName);
+        button("Save", idAnimationSave);
+        label("Seconds");
+        edit(idLength);
+        control(L"BUTTON", "Repeat", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idRepeat);
+        label("Keys: when something is bent");
+        list(idKeys);
+        button("Copy pose", idKeyCopy);
+        button("Paste pose", idKeyPaste);
+        button("Delete key", idKeyDelete);
+        button("Stand straight", idKeyStraight);
+        button("Play", idPlayClip);
+        button("<", idKeyBefore);
+        control(TRACKBAR_CLASSW, "", TBS_HORZ | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, idTimeline);
+        SendMessageW(item(idTimeline), TBM_SETTHUMBLENGTH, static_cast<WPARAM>(MulDiv(18, static_cast<int>(GetDpiForWindow(window_)), 96)), 0);
+        button(">", idKeyAfter);
+        control(L"STATIC", "", SS_LEFT | SS_CENTERIMAGE | WS_GROUP, idTime);
         label("See it turn: up / down, around, lean");
         for (int i = 0; i < 3; ++i) edit(idFacing + i);
         label("Color");
@@ -651,10 +700,14 @@ private:
             put(item(idKind + i), gap + (i % 3) * (third + 4), y + (i / 3) * (row + 4), third, row);
         }
         y += (static_cast<int>(modelKinds().size() + 2) / 3) * (row + 4) + 6;
-        put(labels_["Layer"], gap, y, 200, 20);
-        int layer = 0;
-        for (const int id : {idShapeLayer, idSkinLayer, idRigLayer}) put(item(id), gap + layer++ * (third + 4), y + 22, third, row);
-        y += 22 + row + 10;
+        put(labels_["Layer: what to work on"], gap, y, 200, 20);
+        const int two = (left - 2 * gap - 4) / 2;
+        int place = 0;
+        for (const auto& [id, name] : layerNames) {
+            put(item(id), gap + place % 2 * (two + 4), y + 22 + place / 2 * (row + 4), two, row);
+            ++place;
+        }
+        y += 22 + 2 * (row + 4) + 6;
         const int lists = height - y - 2 * (22 + row + 14), bases = lists * 35 / 100, saved = lists - bases;
         put(labels_["Start from"], gap, y, 200, 20);
         put(item(idBases), gap, y + 22, left - 2 * gap, bases);
@@ -708,24 +761,54 @@ private:
         put(labels_["Height"], x + 112, sizeTop, 44, row);
         put(item(idGridHeight), x + 160, sizeTop, 50, row);
         put(item(idSheet), x, sizeTop + row + 8, across, y - sizeTop - row - 14);
-        int rigTop = skinTop;
+        // The rig and animate layers begin with what to do.
+        const int helpHeight = 82;
+        put(item(idPoseHelp), x, skinTop, across, helpHeight);
+        int rigTop = skinTop + helpHeight + 4;
         const auto rigRow = [&](const char* text) {
             put(labels_[text], x, rigTop, across, 20);
-            rigTop += 22;
+            rigTop += 20;
         };
+        put(item(idGuess), x, rigTop, across, row);
+        rigTop += row + 6;
+        rigRow("This part is");
+        put(item(idRole), x, rigTop, across, 400);
+        rigTop += row + 4;
         rigRow("Goes along with");
         put(item(idParent), x, rigTop, across, 300);
-        rigTop += row + 8;
+        rigTop += row + 4;
         rigRow("Joint: left / right, up / down, front / back");
         for (int i = 0; i < 3; ++i) put(item(idJoint + i), x + i * (cell + 4), rigTop, cell, row);
-        rigTop += row + 6;
-        put(item(idGuess), x, rigTop, across, row);
-        rigTop += row + 14;
+        rigTop += row + 4;
+        const int quarter = (across - 12) / 4;
+        for (int i = 0; i < 4; ++i) put(item(idJointTop + i), x + i * (quarter + 4), rigTop, quarter, row);
+        rigTop += row + 8;
         rigRow("See it move");
         put(item(idClip), x, rigTop, across, 300);
-        rigTop += row + 8;
+        rigTop += row + 2;
+        put(item(idClipNote), x, rigTop, across, 18);
+        rigTop += 22;
         rigRow("See it turn: up / down, around, lean");
         for (int i = 0; i < 3; ++i) put(item(idFacing + i), x + i * (cell + 4), rigTop, cell, row);
+        rigTop = skinTop + helpHeight + 4;
+        rigRow("Animation");
+        put(item(idAnimation), x, rigTop, across, 400);
+        rigTop += row + 4;
+        rigRow("Animation name");
+        put(item(idAnimationName), x, rigTop, across - 64, row);
+        put(item(idAnimationSave), x + across - 60, rigTop, 60, row);
+        rigTop += row + 8;
+        put(labels_["Seconds"], x, rigTop, 54, row);
+        put(item(idLength), x + 58, rigTop, 50, row);
+        put(item(idRepeat), x + half + 4, rigTop, half, row);
+        rigTop += row + 4;
+        rigRow("Keys: when something is bent");
+        const int keyButtons = height - gap - 2 * row - 4;
+        put(item(idKeys), x, rigTop, across, keyButtons - 6 - rigTop);
+        put(item(idKeyCopy), x, keyButtons, half, row);
+        put(item(idKeyPaste), x + half + 4, keyButtons, half, row);
+        put(item(idKeyDelete), x, keyButtons + row + 4, half, row);
+        put(item(idKeyStraight), x + half + 4, keyButtons + row + 4, half, row);
         put(labels_["Color"], x, y, across, 20);
         y += 22;
         const int swatch = (across - 7 * 4) / 8;
@@ -758,7 +841,7 @@ private:
         for (const int id : {idCorner, idFront, idSide, idTop}) next(item(id), 54, gap + row + 6);
         at += 12;
         next(labels_["Next to"], 48, gap + row + 6);
-        next(item(idCompare), std::min(200, width - left - right - 494), gap + row + 6, 400); // what the others leave
+        next(item(idCompare), std::min(200, width - left - right - 594), gap + row + 6, 400); // what the others leave
         at += 8;
         next(item(idPlay), 84, gap + row + 6);
         next(item(idCode), 54, gap + row + 6);
@@ -778,6 +861,17 @@ private:
         for (const int id : {idPoints, idEdges, idFaces}) next(item(id), 54, third_);
         at += 12;
         for (const auto& [id, size] : {std::pair{idExtrude, 62}, {idInset, 50}, {idLoopCut, 66}, {idSubdivide, 72}, {idGridFaces, 74}}) next(item(id), size, third_);
+        at = left;
+        for (const auto& [id, size] : {std::pair{idBend, 84}, {idMoveJoints, 84}, {idAttach, 84}}) next(item(id), size, third_);
+        at += 12;
+        next(item(idStraight), 96, third_);
+        at = left;
+        next(item(idPlayClip), 60, third_);
+        at += 8;
+        next(item(idKeyBefore), 28, third_);
+        next(item(idTimeline), width - left - right - 60 - 2 * 28 - 100 - 8 - 5 * 4, third_);
+        next(item(idKeyAfter), 28, third_);
+        next(item(idTime), 100, third_);
         // Viewing a world has its own tools there, for sounds.
         at = left;
         next(labels_["Sound"], 40, third_);
@@ -812,20 +906,23 @@ private:
 
     // Each layer has its own tools, in the same places.
     void showLayer() {
-        const bool skin = view_->paintingSkins(), rig = view_->editingRig(), shape = !skin && !rig;
+        const bool skin = view_->paintingSkins(), rig = view_->editingRig(), animate = view_->animating(), shape = !skin && !rig && !animate;
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
         for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idEditShape,
                              idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape);
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), shape);
         for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn"}) show(labels_[text], shape);
-        for (const int id : {idParent, idGuess, idClip}) show(item(id), rig);
+        for (const int id : {idParent, idGuess, idClip, idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual, idClipNote}) show(item(id), rig);
+        for (const int id : {idAnimation, idAnimationName, idAnimationSave, idLength, idRepeat, idKeys, idKeyCopy, idKeyPaste, idKeyDelete, idKeyStraight}) show(item(id), animate);
+        for (const char* text : {"Animation", "Animation name", "Seconds", "Keys: when something is bent"}) show(labels_[text], animate);
+        show(item(idPoseHelp), rig || animate);
         for (int i = 0; i < 3; ++i) show(item(idJoint + i), rig), show(item(idFacing + i), rig);
-        for (const char* text : {"Goes along with", "Joint: left / right, up / down, front / back", "See it move", "See it turn: up / down, around, lean"}) show(labels_[text], rig);
-        show(item(idStep), !skin); // joints move in steps as well
-        show(labels_["Step"], !skin);
-        for (int i = 0; i < static_cast<int>(palette.size()); ++i) show(item(idColors + i), !rig);
-        show(item(idMoreColors), !rig);
-        show(labels_["Color"], !rig);
+        for (const char* text : {"This part is", "Goes along with", "Joint: left / right, up / down, front / back", "See it move", "See it turn: up / down, around, lean"}) show(labels_[text], rig);
+        show(item(idStep), shape || rig); // joints move in steps as well
+        show(labels_["Step"], shape || rig);
+        for (int i = 0; i < static_cast<int>(palette.size()); ++i) show(item(idColors + i), shape || skin);
+        show(item(idMoreColors), shape || skin);
+        show(labels_["Color"], shape || skin);
         for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
                              idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
         for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
@@ -833,22 +930,27 @@ private:
         for (const int id : {idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape && !testing);
         for (const int id : {idBrushSize, idStrength, idSoft, idBothSides, idGuides}) show(item(id), skin && !testing);
         for (const char* text : {"Brush size", "Strength"}) show(labels_[text], skin && !testing);
+        for (const int id : {idBend, idMoveJoints, idAttach, idStraight}) show(item(id), rig && !testing);
+        for (const int id : {idPlayClip, idKeyBefore, idTimeline, idKeyAfter, idTime}) show(item(id), animate && !testing);
         for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), testing);
         for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], testing);
         layOut(); // the picture is less high while painting
-        check(idShapeLayer, shape);
-        check(idSkinLayer, skin);
-        check(idRigLayer, rig);
+        for (const auto& [id, name] : layerNames) check(id, id == layer());
         SetFocus(window_);
         InvalidateRect(window_, nullptr, TRUE);
+    }
+
+    [[nodiscard]] int layer() const {
+        return view_->paintingSkins() ? idSkinLayer : view_->editingRig() ? idRigLayer : view_->animating() ? idAnimateLayer : idShapeLayer;
     }
 
     void chooseLayer(int id) {
         const bool skin = id == idSkinLayer;
         applyBoxes();
-        view_->editRig(id == idRigLayer);
+        if (id == idAnimateLayer) view_->animate(true);
+        else view_->editRig(id == idRigLayer);
         view_->paintSkins(skin);
-        if (id == idRigLayer) showClips();
+        if (id == idRigLayer || id == idAnimateLayer) showClips();
         if (skin && view_->tiles) {
             view_->turnTo(0, 0);
             view_->frame();
@@ -876,7 +978,194 @@ private:
         SendMessageW(item(idClip), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Nothing"));
         for (const auto& clip : clips_) SendMessageW(item(idClip), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(clip.name).c_str()));
         SendMessageW(item(idClip), CB_SETCURSEL, 0, 0);
+        SendMessageW(item(idAnimation), CB_RESETCONTENT, 0, 0);
+        SendMessageW(item(idAnimation), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"New animation"));
+        for (const auto& clip : clips_) SendMessageW(item(idAnimation), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(clip.name).c_str()));
+        showChosenAnimation();
         if (!problem.empty()) say(problem);
+    }
+
+    // What to do now, in the rig and animate layers.
+    void showPoseHelp() {
+        const auto* part = editor_.selectedPart();
+        std::string text;
+        if (editor_.model().parts.empty()) {
+            text = "Open a model first: double-click one under Start from or Saved models, at the left.";
+        } else if (view_->animating()) {
+            text = view_->clips.clip().joints.empty()
+                       ? "1. Drag an arm or a leg to bend it.\n2. Move the slider above the picture to a later time.\n3. Bend it another way, and press Play."
+                       : "Each key is a time when something is bent. Move the slider and drag a part to make one, or click a key below to change it. The model moves smoothly between them.";
+        } else if (view_->previewing()) {
+            text = "This only shows how the model moves. Press Stand straight, above the picture, to work on the rig again.";
+        } else if (view_->rigTool() == RigTool::joint) {
+            text = part ? "Drag the blue dot of " + part->name + " to the place where it should bend, such as the shoulder of an arm." : "A blue dot is where a part bends. Drag one to move it.";
+        } else if (view_->rigTool() == RigTool::attach) {
+            text = "Drag a part onto the one that carries it. Drag a hand onto an arm, for example, and the hand goes along when the arm moves.";
+        } else {
+            text = "1. Press Rig it for me.\n2. Drag an arm or a leg to try it.\n3. If it bends in the wrong place, press Move joints and drag its blue dot.";
+        }
+        if (text != shownPoseHelp_) SetWindowTextW(item(idPoseHelp), wide(shownPoseHelp_ = text).c_str());
+    }
+
+    void showRigTools() {
+        const auto* part = editor_.selectedPart();
+        const bool ready = part && !view_->previewing();
+        const std::array<int, 3> tools{idBend, idMoveJoints, idAttach};
+        for (std::size_t i = 0; i < tools.size(); ++i) check(tools[i], static_cast<std::size_t>(view_->rigTool()) == i);
+        enable(idStraight, view_->previewing() || view_->bent());
+        for (const int id : {idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual}) enable(id, ready);
+        if (!view_->previewing() && SendMessageW(item(idClip), CB_GETCURSEL, 0, 0) != 0) SendMessageW(item(idClip), CB_SETCURSEL, 0, 0);
+
+        // The names that animations know, after its own when that is another one.
+        const std::string name = part ? part->name : "";
+        if (name != shownRole_ || roles_.empty()) {
+            shownRole_ = name;
+            roles_ = partRoles();
+            if (std::find(roles_.begin(), roles_.end(), name) == roles_.end()) roles_.insert(roles_.begin(), name);
+            SendMessageW(item(idRole), CB_RESETCONTENT, 0, 0);
+            for (const auto& role : roles_) SendMessageW(item(idRole), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(role).c_str()));
+            SendMessageW(item(idRole), CB_SETCURSEL, static_cast<WPARAM>(std::find(roles_.begin(), roles_.end(), name) - roles_.begin()), 0);
+        }
+
+        const auto line = SendMessageW(item(idClip), CB_GETCURSEL, 0, 0);
+        std::string note;
+        if (line > 0 && !editor_.model().parts.empty()) {
+            const std::size_t moved = view_->movedBy(clips_.at(static_cast<std::size_t>(line - 1)));
+            note = moved == 0 ? "Moves nothing. Set This part is first." : "Moves " + std::to_string(moved) + " of the " + std::to_string(editor_.model().parts.size()) + " parts.";
+        }
+        if (textOf(item(idClipNote)) != note) SetWindowTextW(item(idClipNote), wide(note).c_str());
+    }
+
+    // ---- Making animations ----
+
+    void showChosenAnimation() {
+        const std::string& name = view_->clips.clip().name;
+        const auto found = std::find_if(clips_.begin(), clips_.end(), [&](const Clip& each) { return each.name == name; });
+        SendMessageW(item(idAnimation), CB_SETCURSEL, found == clips_.end() ? 0 : static_cast<WPARAM>(found - clips_.begin() + 1), 0);
+    }
+
+    // The key at the time that is shown.
+    [[nodiscard]] bool keyHere() const {
+        const auto times = view_->clips.times();
+        return std::any_of(times.begin(), times.end(), [&](double time) { return std::abs(time - view_->time()) < 0.002; });
+    }
+
+    void showTime() {
+        const double length = view_->clips.clip().length;
+        const int most = std::max(static_cast<int>(std::ceil(length / timeStep - 1e-6)), 1);
+        if (SendMessageW(item(idTimeline), TBM_GETRANGEMAX, 0, 0) != most) SendMessageW(item(idTimeline), TBM_SETRANGE, TRUE, MAKELPARAM(0, std::min(most, 32767)));
+        const int at = view_->time() >= length ? most : static_cast<int>(std::lround(view_->time() / timeStep));
+        if (SendMessageW(item(idTimeline), TBM_GETPOS, 0, 0) != at) SendMessageW(item(idTimeline), TBM_SETPOS, TRUE, at);
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.2f of %.2f s", view_->time(), length);
+        if (textOf(item(idTime)) != text) SetWindowTextW(item(idTime), wide(text).c_str());
+    }
+
+    void showAnimation() {
+        const Clip& clip = view_->clips.clip();
+        const bool any = !editor_.model().parts.empty(), keys = !clip.joints.empty();
+        if (!typedIn(idLength)) setText(idLength, number(clip.length));
+        check(idRepeat, clip.repeat);
+        std::vector<std::string> lines;
+        const auto times = view_->clips.times();
+        for (const double time : times) {
+            std::string line = number(time) + " s:  ", names;
+            for (const auto& [joint, each] : clip.joints) {
+                if (std::none_of(editor_.model().parts.begin(), editor_.model().parts.end(), [&](const ModelPart& part) { return part.name == joint; })) continue; // for other models
+                if (std::any_of(each.begin(), each.end(), [&](const ClipKey& key) { return std::abs(key.time - time) < 0.002; })) names += (names.empty() ? "" : ", ") + joint;
+            }
+            lines.push_back(line + names);
+        }
+        if (lines != shownKeys_) {
+            fill(idKeys, lines);
+            shownKeys_ = lines;
+        }
+        LRESULT here = -1;
+        for (std::size_t i = 0; i < times.size(); ++i) {
+            if (std::abs(times[i] - view_->time()) < 0.002) here = static_cast<LRESULT>(i);
+        }
+        if (SendMessageW(item(idKeys), LB_GETCURSEL, 0, 0) != here) SendMessageW(item(idKeys), LB_SETCURSEL, static_cast<WPARAM>(here), 0);
+        for (const int id : {idPlayClip, idKeyCopy}) enable(id, any);
+        enable(idKeyPaste, !copied_.empty());
+        enable(idKeyDelete, here >= 0);
+        enable(idKeyStraight, keys);
+        enable(idAnimationSave, keys);
+        for (const int id : {idKeyBefore, idKeyAfter}) enable(id, keys);
+        const std::string play = view_->playing() ? "Stop" : "Play";
+        if (textOf(item(idPlayClip)) != play) SetWindowTextW(item(idPlayClip), wide(play).c_str());
+        showTime();
+    }
+
+    void applyLength() {
+        if (!typedIn(idLength)) return;
+        SendMessageW(item(idLength), EM_SETMODIFY, FALSE, 0);
+        const std::string text = textOf(item(idLength));
+        double value = 0;
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+        const bool good = result.ec == std::errc{} && result.ptr == text.data() + text.size() && value >= timeStep && value <= 600;
+        if (good) view_->clips.setLength(value);
+        view_->goTo(view_->time());
+        if (!good) say("An animation can take from " + number(timeStep) + " to 600 seconds.");
+    }
+
+    void startAnimation(Clip clip) {
+        view_->clips.start(std::move(clip));
+        SetWindowTextW(item(idAnimationName), wide(view_->clips.clip().name).c_str());
+        SendMessageW(item(idLength), EM_SETMODIFY, FALSE, 0);
+        showChosenAnimation();
+        view_->goTo(0);
+        sayHelp();
+    }
+
+    // False when the person wants to stay with the animation that is not saved.
+    bool mayLeaveAnimation() {
+        if (!view_->clips.changed() || view_->clips.clip().joints.empty()) return true;
+        const std::string& name = view_->clips.clip().name;
+        const std::wstring question = L"Save the changes to " + (name.empty() ? std::wstring(L"the new animation") : L"the animation \"" + wide(name) + L"\"") + L"?";
+        const int answer = MessageBoxW(window_, question.c_str(), L"Model Editor", MB_YESNOCANCEL | MB_ICONQUESTION);
+        return answer == IDNO || (answer == IDYES && saveAnimation());
+    }
+
+    bool saveAnimation() {
+        applyLength();
+        const std::string name = textOf(item(idAnimationName));
+        if (const std::string problem = nameProblem(name); !problem.empty()) {
+            MessageBoxW(window_, wide(name.empty() ? "Give the animation a name first." : problem).c_str(), L"Model Editor", MB_OK | MB_ICONINFORMATION);
+            if (view_->animating()) SetFocus(item(idAnimationName));
+            return false;
+        }
+        if (game_.empty()) {
+            const fs::path game = askForGame(window_);
+            if (game.empty()) return false;
+            useGame(game);
+            showFiles();
+        }
+        const fs::path path = game_ / "animations" / toPath(name + ".txt");
+        if (name != view_->clips.clip().name && fs::exists(path) &&
+            MessageBoxW(window_, (L"There is already an animation named \"" + wide(name) + L"\". Replace it?").c_str(), L"Model Editor", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+            return false;
+        }
+        if (code_ && !code_->mayLeave()) return false; // it may be this file that was changed there
+        view_->clips.rename(name);
+        saveClip(view_->clips.clip(), path);
+        view_->clips.markSaved();
+        showClips();
+        showModel();
+        if (code_) code_->refresh();
+        const auto& usual = usualClips();
+        const bool replaces = std::any_of(usual.begin(), usual.end(), [&](const Clip& each) { return each.name == name; });
+        say(replaces ? "Saved. This game now uses your " + name + " instead of the one that comes with the engine." : "Saved. Use it in a scene with: animation = " + name);
+        return true;
+    }
+
+    // To the key before or after the time that is shown.
+    void stepKey(bool later) {
+        std::optional<double> found;
+        for (const double time : view_->clips.times()) {
+            if (later && time > view_->time() + 0.002 && !found) found = time;
+            if (!later && time < view_->time() - 0.002) found = time;
+        }
+        if (found) view_->goTo(*found);
     }
 
     void showRig() {
@@ -1151,8 +1440,13 @@ private:
             return;
         }
         if (view_->editingRig()) {
-            say(view_->previewing() ? "This only shows how it moves. Choose Nothing under See it move to change the joints again."
-                                    : "Each part turns around its joint. Drag a blue dot to move a joint, or click a part to choose it.");
+            const char* tools[] = {"Drag a part to bend it around its blue dot. This is only to try it, and Stand straight puts it back.",
+                                   "Drag a blue dot to move the joint of a part. Click a part to choose it.", "Drag a part onto the one that it should go along with."};
+            say(view_->previewing() ? "This only shows how it moves. Stand straight goes back to the rig." : tools[static_cast<int>(view_->rigTool())]);
+            return;
+        }
+        if (view_->animating()) {
+            say("Move the slider to a time, then drag a part to bend it. Space plays and stops. Drag the background to turn the view.");
             return;
         }
         if (view_->editingShape()) {
@@ -1241,7 +1535,9 @@ private:
             shownSheet_ = std::move(now);
         }
 
-        if (view_->editingRig()) showRig();
+        if (view_->editingRig()) showRig(), showRigTools();
+        if (view_->animating()) showAnimation();
+        if (view_->editingRig() || view_->animating()) showPoseHelp();
 
         // While something follows the mouse, the line below tells what it is doing.
         const std::string doing = view_->status();
@@ -1250,8 +1546,8 @@ private:
         shownEmpty_ = parts.empty();
         shownDoing_ = doing;
         shownShaping_ = shaping;
-        enable(idUndo, editor_.canUndo());
-        enable(idRedo, editor_.canRedo());
+        enable(idUndo, view_->animating() ? view_->clips.canUndo() : editor_.canUndo());
+        enable(idRedo, view_->animating() ? view_->clips.canRedo() : editor_.canRedo());
         enable(idSave, !parts.empty());
         enable(idEmpty, !parts.empty());
         enable(idPlay, !game_.empty());
@@ -1449,9 +1745,11 @@ private:
     // A game was chosen from the list.
     void chooseGame(std::size_t line) {
         fs::path game = line < games_.size() ? games_[line] : askForGame(window_);
-        if (!game.empty() && game != game_ && mayLeave() && (!code_ || code_->mayLeave())) {
+        if (!game.empty() && game != game_ && mayLeave() && mayLeaveAnimation() && (!code_ || code_->mayLeave())) {
             view_->showAlone(); // the terrain belongs to the other game
             useGame(game);
+            startAnimation({}); // as do the animations
+            showClips();
             chooseKind(kind_);
         } else {
             showGames(); // back to the one that is open
@@ -1527,7 +1825,7 @@ private:
         // The simplest useful start: the usual six-part model for players, or the first in the list.
         std::size_t first = 0;
         for (std::size_t i = 0; i < bases_.size(); ++i) {
-            if (toText(bases_[i].stem()) == "Block_Base_Model_6") first = i;
+            if (toText(bases_[i].stem()) == "AI_Block_Base_Model_6") first = i;
         }
         SendMessageW(item(idBases), LB_SETCURSEL, first, 0);
     }
@@ -1565,6 +1863,7 @@ private:
         setText(idName, name_);
         markOpen();
         shownSheet_.clear();
+        view_->straighten();
         if (view_->paintingSkins()) view_->paintSkins(true); // chooses a part
         if (view_->paintingSkins() && view_->tiles) view_->turnTo(0, 0); // only the front of a tile is seen in a 2D world
         view_->refresh();
@@ -1632,6 +1931,7 @@ private:
     void applyBoxes() {
         applySize();
         applyRig();
+        applyLength();
         const auto* chosen = editor_.selectedPart();
         if (!chosen) return;
         ModelPart part = *chosen;
@@ -1923,6 +2223,13 @@ private:
     // A file was changed in the Code window, so what is shown here follows.
     void codeSaved(const fs::path& file) {
         showFiles();
+        if (const Clip& clip = view_->clips.clip(); !clip.name.empty() && !view_->clips.changed() && file == game_ / "animations" / toPath(clip.name + ".txt")) {
+            try {
+                startAnimation(parseClip(readTextFile(file, clip.name), clip.name, clip.name + ".txt"));
+            } catch (const std::exception&) {
+                return; // the Code window tells what is wrong with it
+            }
+        }
         if (comparisonName().starts_with("Terrain: ")) comparisons_.at(static_cast<std::size_t>(SendMessageW(item(idCompare), CB_GETCURSEL, 0, 0))).second();
         if (name_.empty() || file != savedFolder(kind()) / toPath(name_ + ".txt")) return;
         if (editor_.changed()) {
@@ -1941,7 +2248,7 @@ private:
     }
 
     void play() {
-        if (!mayLeave() || (code_ && !code_->mayLeave())) return;
+        if (!mayLeave() || !mayLeaveAnimation() || (code_ && !code_->mayLeave())) return;
         const fs::path program = programFolder() / "accursed.exe";
         const std::wstring argument = L"\"" + game_.wstring() + L"\"";
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, nullptr, program.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
@@ -1966,6 +2273,10 @@ private:
             if (notice == EN_KILLFOCUS) applyBoxes();
             return;
         }
+        if (id == idLength) {
+            if (notice == EN_KILLFOCUS) applyLength();
+            return;
+        }
         if (test_ && notice <= 2 && !goesWithTest(id)) stopTest();
         // Pressing something else ends whatever follows the mouse. Higher notices only tell about the keyboard.
         if (notice <= 2 && view_->busy()) view_->cancel();
@@ -1980,7 +2291,8 @@ private:
             return;
         }
         const auto edited = [&] { view_->refresh(); showModel(); };
-        if ((view_->paintingSkins() || view_->editingRig()) && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
+        if (view_->animating() && notice == 1 && (id == idDelete || (id == idSave && view_->clips.changed()))) id = id == idSave ? idAnimationSave : idKeyDelete; // pressed as keys
+        if (layer() != idShapeLayer && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
         if (id >= idMenuTest) {
             startTest(static_cast<std::size_t>(id - idMenuTest));
             return;
@@ -1998,6 +2310,7 @@ private:
         switch (id) {
         case IDOK: // Enter was pressed
             if (GetFocus() == item(idName)) save();
+            else if (GetFocus() == item(idAnimationName)) saveAnimation();
             else if (GetFocus() == item(idModels)) openChosen();
             else applyBoxes();
             break;
@@ -2037,8 +2350,18 @@ private:
         case idCopy: editor_.copy(); edited(); break;
         case idMirror: editor_.mirror(); edited(); break;
         case idDelete: view_->removeSelected(); break;
-        case idUndo: editor_.undo(); edited(); break;
-        case idRedo: editor_.redo(); edited(); break;
+        case idUndo:
+        case idRedo:
+            if (view_->animating()) {
+                if (id == idUndo) view_->clips.undo();
+                else view_->clips.redo();
+                view_->goTo(view_->time());
+                break;
+            }
+            if (id == idUndo) editor_.undo();
+            else editor_.redo();
+            edited();
+            break;
         case idMove: view_->setTool(Tool::move); sayHelp(); break;
         case idRotate: view_->setTool(Tool::rotate); sayHelp(); break;
         case idResize: view_->setTool(Tool::resize); sayHelp(); break;
@@ -2049,9 +2372,79 @@ private:
         case idShapeLayer:
         case idSkinLayer:
         case idRigLayer:
-            if (view_->paintingSkins() != (id == idSkinLayer) || view_->editingRig() != (id == idRigLayer)) chooseLayer(id);
+        case idAnimateLayer:
+            if (id != layer()) chooseLayer(id);
             break;
-        case idGuess: view_->guessJoints(); showModel(); break;
+        case idGuess:
+            view_->guessJoints();
+            showModel();
+            say("Every part now has a joint, guessed from its name. Drag an arm or a leg to try it.");
+            break;
+        case idBend:
+        case idMoveJoints:
+        case idAttach:
+            view_->setRigTool(static_cast<RigTool>(id - idBend));
+            sayHelp();
+            break;
+        case idStraight:
+            view_->straighten();
+            sayHelp();
+            break;
+        case idRole:
+            if (notice == CBN_SELCHANGE) {
+                const std::string role = roles_.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
+                roles_.clear(); // shown again, whether it worked or not
+                const std::string problem = view_->setRole(role);
+                showModel();
+                say(problem.empty() ? "This part is now the " + role + ", and has the joint that goes with it." : problem);
+            }
+            break;
+        case idJointTop:
+        case idJointMiddle:
+        case idJointBottom:
+        case idJointUsual: view_->placeJoint(static_cast<JointSpot>(id - idJointTop)); break;
+        case idAnimation:
+            if (notice == CBN_SELCHANGE) {
+                const auto line = static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+                const Clip wanted = line == 0 ? Clip{} : clips_.at(line - 1); // saving may change the list
+                if (mayLeaveAnimation()) startAnimation(wanted);
+                else showChosenAnimation();
+            }
+            break;
+        case idAnimationSave: saveAnimation(); break;
+        case idRepeat:
+            view_->clips.setRepeat(!view_->clips.clip().repeat);
+            showModel();
+            break;
+        case idKeys:
+            if (notice == LBN_SELCHANGE) {
+                const auto times = view_->clips.times();
+                if (const auto line = chosenIn(idKeys); line >= 0 && static_cast<std::size_t>(line) < times.size()) view_->goTo(times[static_cast<std::size_t>(line)]);
+            }
+            break;
+        case idKeyCopy:
+            copied_ = view_->poseNow();
+            showModel();
+            say(copied_.empty() ? "Nothing is bent here yet." : "Copied. Move the slider to another time and press Paste pose.");
+            break;
+        case idKeyPaste:
+            view_->clips.setPoses(copied_, view_->time());
+            view_->goTo(view_->time());
+            break;
+        case idKeyDelete:
+            view_->clips.removeKeys(view_->time());
+            view_->goTo(view_->time());
+            break;
+        case idKeyStraight: {
+            Pose straight;
+            for (const auto& [joint, keys] : view_->clips.clip().joints) straight[joint] = {};
+            view_->clips.setPoses(straight, view_->time());
+            view_->goTo(view_->time());
+            break;
+        }
+        case idPlayClip: view_->play(!view_->playing()); break;
+        case idKeyBefore: stepKey(false); break;
+        case idKeyAfter: stepKey(true); break;
         case idParent:
             if (notice == CBN_SELCHANGE) {
                 const auto line = static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
@@ -2131,7 +2524,7 @@ private:
         case idPerspective: view_->key("num5", false, false, false); break;
         case idMenuColor: useColor(toWindows(view_->paint)); break;
         case idRename:
-            if (view_->paintingSkins() || view_->editingRig() || !editor_.selectedPart()) break;
+            if (layer() != idShapeLayer || !editor_.selectedPart()) break;
             SetFocus(item(idPartName));
             SendMessageW(item(idPartName), EM_SETSEL, 0, -1);
             break;
@@ -2214,6 +2607,10 @@ private:
         case WM_COMMAND: command(LOWORD(first), HIWORD(first)); return 0;
         case WM_HSCROLL:
             if (test_ && reinterpret_cast<HWND>(second) == item(idVolume)) useVolume(LOWORD(first) == TB_ENDTRACK);
+            if (view_ && !test_ && reinterpret_cast<HWND>(second) == item(idTimeline) && LOWORD(first) != TB_ENDTRACK) {
+                const auto at = SendMessageW(item(idTimeline), TBM_GETPOS, 0, 0);
+                view_->goTo(at >= SendMessageW(item(idTimeline), TBM_GETRANGEMAX, 0, 0) ? view_->clips.clip().length : static_cast<double>(at) * timeStep);
+            }
             return 0;
         case WM_ERASEBKGND: {
             RECT area{};
@@ -2237,7 +2634,7 @@ private:
             if (const auto* news = reinterpret_cast<const NMHDR*>(second); view_ && news->idFrom == idModels && news->code == NM_DBLCLK && reinterpret_cast<const NMITEMACTIVATE*>(second)->iItem >= 0) openChosen();
             return 0;
         case WM_CLOSE:
-            if (mayLeave() && (!code_ || code_->mayLeave())) done_ = true;
+            if (mayLeave() && mayLeaveAnimation() && (!code_ || code_->mayLeave())) done_ = true;
             return 0;
         case WM_SIZE:
             if (view_ && first != SIZE_MINIMIZED) layOut();
@@ -2317,7 +2714,9 @@ private:
     std::vector<const void*> shownSheet_;
     std::vector<int> details_;
     std::vector<Clip> clips_; // to choose from
-    std::vector<std::string> parents_;
+    std::vector<std::string> parents_, roles_, shownKeys_;
+    std::string shownRole_, shownPoseHelp_;
+    Pose copied_;
     std::string shownParent_;
     GridSize shownDetail_;
     std::vector<std::pair<std::string, std::function<void()>>> comparisons_;

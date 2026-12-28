@@ -1,3 +1,4 @@
+// Made by AI
 // Builds scenes from a game's data and runs the simple behaviours that need no
 // code: player controls, and what happens when a player touches something.
 
@@ -90,7 +91,7 @@ public:
     ProjectModule(std::filesystem::path folder, std::function<GameExtras()> extras) : folder_(std::move(folder)), extras_(std::move(extras)) {}
 
     ModuleInfo info() const override {
-        return {"accursed-project",
+        return {"AI_accursed-project",
                 {0, 1},
                 {{"project", {1, 2}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};

@@ -1,3 +1,4 @@
+// Made by AI
 #include <cmath>
 #include <map>
 #include <utility>
@@ -23,7 +24,7 @@ struct Rigged {
 class RiggingModule final : public Module, public Rigging {
 public:
     ModuleInfo info() const override {
-        return {"accursed-rigging", {0, 1}, {{"rigging", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {

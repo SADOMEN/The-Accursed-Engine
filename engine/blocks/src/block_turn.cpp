@@ -1,3 +1,4 @@
+// Made by AI
 #include "accursed/blocks/block_turn.hpp"
 
 #include <cmath>

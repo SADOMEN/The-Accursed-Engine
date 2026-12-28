@@ -1,3 +1,4 @@
+# Made by AI
 add_library(accursed_project STATIC
     src/animation_files.cpp
     src/assets.cpp
