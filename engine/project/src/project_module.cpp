@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "accursed/animation/animation.hpp"
+#include "accursed/audio/audio.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/rigging/rigging.hpp"
@@ -35,6 +36,7 @@ constexpr double deepestDrop = 3;            // meters an NPC dares to go down a
 constexpr double givesUp = 1.5;              // times how near a player had to come, before an NPC stops chasing
 constexpr double eyeHeight = 0.375;          // above the middle, as a part of the whole height
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
+constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
 
 // A player or an NPC.
 struct Character {
@@ -45,6 +47,8 @@ struct Character {
     Facing facing;         // at first
     bool rigged = false;
     double wanders = 0, chases = 0;
+    std::string stepSound, jumpSound, chaseSound; // or empty
+    double walked = 0; // meters since the last footstep
 
     // What an NPC is doing now. Directions are the model's own: y is up.
     enum class Doing { resting, wandering, chasing } doing = Doing::resting;
@@ -52,10 +56,20 @@ struct Character {
     Vec3 goal;                  // where it is walking to
 };
 
+// An object that makes a sound by itself.
+struct Noise {
+    ObjectId id = 0;
+    std::string sound;
+    double every = 0; // seconds, or 0 for all the time
+    double left = 0;  // until the next time
+};
+
 // The parts of a running scene that the text files gave a behaviour.
 struct Behaviours {
     std::vector<Character> players, npcs;
     std::map<ObjectId, TouchAction> touched;
+    std::map<ObjectId, std::string> touchSounds;
+    std::vector<Noise> noises;
 };
 
 class ProjectModule final : public Module, public Project {
@@ -66,7 +80,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -77,6 +91,7 @@ public:
         rigging_ = &kernel.get<Rigging>();
         animation_ = &kernel.get<Animation>();
         blocks_ = &kernel.get<Blocks>();
+        audio_ = &kernel.get<Audio>();
         mouse_ = kernel.messages().subscribe<MouseMoved>([this](const MouseMoved& moved) {
             pointer_ = {moved.x + 0.5, moved.y + 0.5};
             pointed_ = true;
@@ -94,6 +109,7 @@ public:
         GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
         checkScenes(game);
         game_ = std::move(game);
+        audio_->setSounds(game_.sounds);
         enter(game_.start);
         kernel.provide<Project>(*this);
     }
@@ -108,9 +124,14 @@ public:
         control();
         roam(seconds);
         watch();
-        for (const auto* all : {&running_.players, &running_.npcs}) {
-            for (const auto& one : *all) animate(one);
+        for (auto* all : {&running_.players, &running_.npcs}) {
+            for (auto& one : *all) {
+                animate(one);
+                step(one, seconds);
+            }
         }
+        makeNoises(seconds);
+        hear();
         showSample();
     }
 
@@ -207,9 +228,11 @@ private:
         }
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
         if (object.player || object.npc) {
-            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases});
+            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound});
         }
         if (object.touched.kind != TouchAction::Kind::nothing) made.touched[id] = object.touched;
+        if (!object.touchSound.empty()) made.touchSounds[id] = object.touchSound;
+        if (!object.sound.empty()) made.noises.push_back({id, object.sound, object.soundEvery});
     }
 
     // Always starts the scene from the beginning.
@@ -311,6 +334,12 @@ private:
         if (!change.down || (!digging && change.button != MouseButton::right)) return;
         const auto place = placeAt(change.x + 0.5, change.y + 0.5, digging);
         if (!place) return;
+        const BlockGrid& grid = *blocks_->find(current_);
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        if (const auto made = sounds.find(grid.kinds().kind(digging ? grid.at(*place) : nextBlock()).name); made != sounds.end()) {
+            const std::string& sound = digging ? made->second.dig : made->second.build;
+            if (!sound.empty()) audio_->playAt(sound, current_, middleOf(*place));
+        }
         if (digging) blocks_->setBlock(current_, *place, air);
         else blocks_->setBlock(current_, *place, nextBlock(), blockTurn_);
     }
@@ -347,6 +376,7 @@ private:
             GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
             checkScenes(game);
             game_ = std::move(game);
+            audio_->setSounds(game_.sounds);
             problem_.clear();
             // Stay in the scene being worked on, if it still exists.
             next_ = game_.scenes.contains(current_) ? current_ : game_.start;
@@ -368,7 +398,9 @@ private:
         const auto action = running_.touched.find(object);
         const bool isPlayer = std::any_of(running_.players.begin(), running_.players.end(),
                                           [&](const Character& other) { return other.id == player; });
-        if (!isPlayer || action == running_.touched.end()) return;
+        if (!isPlayer) return;
+        if (const auto sound = running_.touchSounds.find(object); sound != running_.touchSounds.end()) play(object, sound->second);
+        if (action == running_.touched.end()) return;
         switch (action->second.kind) {
         case TouchAction::Kind::disappear:
             world_->findScene(current_)->remove(object);
@@ -416,6 +448,7 @@ private:
             if (walksDeep) velocity.z = walking.z * player.speed;
             if (held_.contains("space") && physics_->onGround(current_, player.id)) {
                 (zIsHeight ? velocity.z : velocity.y) = player.jump;
+                play(player.id, player.jumpSound);
             }
             const Vec3 position = scene.placement(player.id).position;
             if ((zIsHeight ? position.z : position.y) < fallLimit) {
@@ -516,6 +549,7 @@ private:
                 npc.goal = there;
                 npc.doing = Character::Doing::chasing;
             }
+            if (!wasChasing && npc.doing == Character::Doing::chasing) play(npc.id, npc.chaseSound);
             if (wasChasing && npc.doing != Character::Doing::chasing) npc.left = shortestRest;
             if (npc.doing == Character::Doing::resting && npc.left <= 0 && npc.wanders > 0) {
                 const double angle = chance(0, 2 * 3.14159265358979), far_ = npc.wanders * std::sqrt(chance(0, 1));
@@ -536,7 +570,10 @@ private:
                     const double speed = npc.speed * (wanders ? wanderPart : 1);
                     velocity.x = step.x * speed;
                     velocity.z = step.z * speed;
-                    if (going == Going::jump) velocity.y = npc.jump;
+                    if (going == Going::jump) {
+                        velocity.y = npc.jump;
+                        play(npc.id, npc.jumpSound);
+                    }
                 }
                 if (wanders && (going == Going::arrived || going == Going::stuck || npc.left <= 0)) {
                     npc.doing = Character::Doing::resting;
@@ -601,6 +638,49 @@ private:
         else if (ground) animation_->play(current_, one.id, one.animation);
     }
 
+    // ---- Sounds ----
+
+    void play(ObjectId object, const std::string& sound) {
+        if (!sound.empty() && world_->findScene(current_)->has(object)) audio_->play(sound, current_, object);
+    }
+
+    // A footstep for every so many meters on the ground.
+    void step(Character& one, double seconds) {
+        if (one.stepSound.empty() || !world_->findScene(current_)->has(one.id)) return;
+        const Vec3 velocity = upright(physics_->body(current_, one.id).velocity);
+        const double speed = std::hypot(velocity.x, velocity.z);
+        if (speed < 0.3 || !physics_->onGround(current_, one.id)) return;
+        one.walked += speed * seconds;
+        if (one.walked < stepLength) return;
+        one.walked = std::fmod(one.walked, stepLength);
+        play(one.id, one.stepSound);
+    }
+
+    void makeNoises(double seconds) {
+        std::erase_if(running_.noises, [&](Noise& noise) {
+            if (!world_->findScene(current_)->has(noise.id)) return true;
+            if (noise.every <= 0) {
+                audio_->play(noise.sound, current_, noise.id, true); // goes on by itself from now on
+                return true;
+            }
+            noise.left -= seconds;
+            if (noise.left <= 0) {
+                play(noise.id, noise.sound);
+                noise.left = noise.every;
+            }
+            return false;
+        });
+    }
+
+    // The first player hears everything, and left and right are those of the picture.
+    void hear() {
+        const Scene& scene = *world_->findScene(current_);
+        const bool deep = !scene.environment().style && scene.environment().space->limit(Vec3{0, 0, 1}).z == 1;
+        const Vec3 away = deep ? awayFromCamera() : Vec3{0, 0, 1};
+        const bool player = !running_.players.empty() && scene.has(running_.players.front().id);
+        audio_->setListener({current_, player ? scene.placement(running_.players.front().id).position : game_.scenes.at(current_).lookAt, {away.z, 0, -away.x}});
+    }
+
     std::filesystem::path folder_;
     std::function<GameExtras()> extras_;
     GameData game_;
@@ -617,6 +697,7 @@ private:
     Rigging* rigging_ = nullptr;
     Animation* animation_ = nullptr;
     Blocks* blocks_ = nullptr;
+    Audio* audio_ = nullptr;
     BlockId chosen_ = 1;
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0

@@ -14,6 +14,8 @@ my-game/
             hero.png  its skins
     animations/
         dance.txt     only if you make your own
+    sounds/
+        bell.wav      only if you have sound files
 ```
 
 ## Playing it
@@ -22,7 +24,7 @@ Run `accursed.exe` and choose the game's `game.txt`. You can also drop the game'
 
 Leave the game open while you edit. Each time you save a file, the scene starts again with your changes. If there is a mistake, the window's title says which file and line, and the last good version keeps playing.
 
-Arrow keys or WASD walk, Space jumps and Escape quits.
+Arrow keys or WASD walk, Space jumps, C turns captions on or off and Escape quits.
 
 ## A whole game
 
@@ -274,8 +276,55 @@ shade = 0.4
 
 ![Colored lights in a 2D world of tiles](images/lights-2d.png)
 
-## Worlds of blocks and tiles
+## Sounds
 
+Give each sound a name, in `game.txt` or in a scene. It can be used everywhere in the game:
+
+```
+[sound bell]
+caption = A bell rings
+volume = 16
+
+[object tower]
+position = 10, 2, 0
+sound = bell
+sound every = 5
+```
+
+| Setting of a sound | What it does |
+| --- | --- |
+| `volume` | How many meters away it can be heard, from 0 to 200. It is 16 if you leave it out |
+| `caption` | The words that captions show. The sound's name if you leave it out |
+| `file` | A `.wav` file in the `sounds` folder. If you leave it out, the file with the sound's own name is used, such as `sounds/bell.wav` |
+| `seconds` | How long it lasts while it has no file. It is 1.5 if you leave it out |
+
+A sound is at its loudest at its source and fades evenly to nothing at the edge of its volume. With `volume = 16`, it is half as loud 8 meters away and cannot be heard from 16 meters on. The distance is measured from the player. Sounds also come from the left or the right, as you see them.
+
+**A sound does not need a file.** Without one it is silent, but it still counts as playing and captions show it. So you can set up and test every sound first, and put the files in the `sounds` folder later. A running game picks them up by itself.
+
+These settings say what makes a sound:
+
+| Setting | Where | When it plays |
+| --- | --- | --- |
+| `sound` | objects, players and NPCs | All the time, over and over |
+| `sound every` | together with `sound` | Once every so many seconds instead |
+| `touch sound` | objects | When a player touches it |
+| `step sound` | players and NPCs | With each step on the ground |
+| `jump sound` | players and NPCs | When they jump |
+| `chase sound` | NPCs | When they start to chase the player |
+| `dig sound`, `build sound` | blocks and tiles | When one is dug out or placed |
+
+An object with a `touch sound` can be walked through, unless you give it another `body`.
+
+Only `.wav` files work so far, and walls do not make sounds quieter. A `touch sound` is cut off when the same touch goes to another scene.
+
+### Captions
+
+Captions show each sound that can be heard, for players who cannot hear well. An arrow points to the side it comes from, and quieter sounds are dimmer. They are on at first. C turns them on and off, and the choice is remembered.
+
+To see how far each sound reaches, use [View in editor](model-editor.md#testing-sounds).
+
+## Worlds of blocks and tiles
 A `[landscape]` gives a scene a world that goes on forever, made of blocks in 3D or tiles in 2D. Each block is 1 x 1 x 1 meters, each tile is 1 x 1 meters, and the base player models are 2 meters tall. The sample in [games/block-worlds](../games/block-worlds) has one of each.
 
 ![A 3D world of blocks and a 2D world of tiles](images/block-worlds.png)

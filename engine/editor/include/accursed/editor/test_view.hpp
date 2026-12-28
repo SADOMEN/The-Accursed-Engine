@@ -10,6 +10,8 @@
 #include <memory>
 #include <string>
 
+#include "accursed/audio/audio.hpp"
+#include "accursed/captions/captions.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
@@ -22,6 +24,9 @@ struct TestWorld {
     bool night = false; // with colored lights
 };
 
+// The name of the sound that a small box near the player makes there, for testing how far sounds reach.
+inline constexpr const char* testSound = "test sound";
+
 // The text of a scene with every block, character, animation and item of a game,
 // and things to push, climb and pick up. open is the model being worked on, such
 // as player/hero, or empty. It gets the best place, and a player model is played.
@@ -31,7 +36,7 @@ struct TestWorld {
 class TestView {
 public:
     // Opens in another window, such as the editor's. Fails when the game has a mistake.
-    TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible = true);
+    TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible = true, bool captions = true);
     ~TestView();
     TestView(const TestView&) = delete;
     TestView& operator=(const TestView&) = delete;
@@ -44,6 +49,11 @@ public:
     void turnCamera(double across, double down);
     void zoomCamera(double times);
 
+    // Draws a ring as wide as a sound can be heard, around everything that makes it. Empty for none.
+    void showRange(const std::string& sound);
+
+    [[nodiscard]] Audio& audio() { return kernel_.get<Audio>(); }
+    [[nodiscard]] Captions& captions() { return kernel_.get<Captions>(); }
     [[nodiscard]] void* nativeWindow() const { return kernel_.get<Platform>().nativeWindow(); }
     [[nodiscard]] const Project& project() const { return kernel_.get<Project>(); }
     [[nodiscard]] Kernel& kernel() { return kernel_; }
@@ -53,12 +63,20 @@ public:
     };
 
 private:
+    struct Ring {
+        ObjectId mark = 0;   // the ring itself
+        double volume = -1;  // that it was made for
+        double left = 0;     // seconds until it goes away
+    };
     void useCamera();
+    void showRings(double seconds);
 
     Kernel kernel_;
     std::shared_ptr<Turned> turned_ = std::make_shared<Turned>();
     std::map<std::string, std::string> environments_; // of each scene
     std::map<std::string, bool> held_;
+    std::string range_;
+    std::map<ObjectId, Ring> rings_; // by what makes the sound
     bool finished_ = false, own_ = false, dragging_ = false;
     int x_ = 0, y_ = 0;
     double before_ = 0;

@@ -78,6 +78,7 @@ struct Game {
         kernel->add(makeBlocks());
         kernel->add(makeRigging());
         kernel->add(makeAnimation());
+        kernel->add(makeAudio("silent"));
         kernel->add(makeProject(folder));
         kernel->start();
         return *this;

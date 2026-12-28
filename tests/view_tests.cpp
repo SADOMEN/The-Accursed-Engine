@@ -73,6 +73,27 @@ int main(int count, char** arguments) {
         const GameData shown = loadGame(sample, extrasFor(sample, {.flat = true}, "item/new model", model));
         CHECK(has(shown.scenes.at(name), "new model to look at"));
     });
+    test("the test sound can be heard near its box, and its range is drawn", [&] {
+        TestView view(sample, nullptr, [&] { return extrasFor(sample, {}); }, false);
+        for (int i = 0; i < 3; ++i) view.update(0.02);
+        const auto loudness = [&] {
+            for (const auto& heard : view.audio().heard()) {
+                if (heard.sound == testSound) return heard.loudness;
+            }
+            return -1.0;
+        };
+        CHECK(loudness() > 0.2 && loudness() < 0.5);
+        Scene& scene = *view.kernel().get<World>().findScene(name);
+        const std::size_t before = scene.objectCount();
+        view.showRange(testSound);
+        view.audio().setVolume(testSound, 4);
+        view.update(0.02);
+        CHECK(loudness() == 0);
+        CHECK(scene.objectCount() == before + 1);
+        view.showRange("");
+        view.update(0.02);
+        CHECK(scene.objectCount() == before);
+    });
     test("a missing scene is a mistake, and an extra scene replaces one with its name", [&] {
         CHECK_FAILS((void)loadGame(sample, {.models = {}, .scenes = {}, .start = "nowhere"}), "nowhere");
         const GameData game = loadGame(sample, {.models = {}, .scenes = {{"tiles", "environment = 3D\n"}}, .start = "tiles"});

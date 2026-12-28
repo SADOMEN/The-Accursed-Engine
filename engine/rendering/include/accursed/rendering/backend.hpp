@@ -72,6 +72,12 @@ struct FrameLight {
     float clear = 0.05f; // nothing closer than this along x, y or z blocks it
 };
 
+// Drawn over everything else, pixel for pixel. It never changes either.
+struct FlatPicture {
+    std::shared_ptr<const Image> image;
+    int left = 0, top = 0;
+};
+
 // Everything a backend needs to draw one picture.
 struct Frame {
     int width = 0, height = 0;
@@ -92,6 +98,7 @@ struct Frame {
     Matrix toDaylight{};
     std::vector<FrameLight> lights; // on top of the daylight
     std::vector<Box> boxes;
+    std::vector<FlatPicture> pictures;
 };
 
 // Talks to the graphics card. Swap this to support another graphics system.

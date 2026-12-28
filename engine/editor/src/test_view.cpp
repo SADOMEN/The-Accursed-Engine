@@ -48,9 +48,33 @@ private:
     std::shared_ptr<const TestView::Turned> turned_;
 };
 
+// A flat ring, 1 meter across. thick is a part of that.
+std::shared_ptr<const Mesh> ringMesh(double thick, bool lying, bool towardsLow) {
+    constexpr std::uint32_t pieces = 96;
+    auto mesh = std::make_shared<Mesh>();
+    for (std::uint32_t i = 0; i < pieces; ++i) {
+        const double angle = 2 * std::numbers::pi * i / pieces;
+        for (const double far_ : {0.5, 0.5 - thick}) {
+            const double x = std::cos(angle) * far_, y = std::sin(angle) * far_;
+            mesh->points.push_back(lying ? Vec3{x, 0, y} : Vec3{x, y, 0});
+        }
+        const std::uint32_t a = i * 2, b = (i + 1) % pieces * 2;
+        mesh->faces.push_back({a, b, b + 1, a + 1});
+    }
+    // Flat pictures only show faces that look at the camera.
+    for (auto& face : mesh->faces) {
+        const Vec3 normal = faceNormal(*mesh, face);
+        if (((lying ? normal.y : normal.z) < 0) != towardsLow) std::reverse(face.begin(), face.end());
+    }
+    return mesh;
+}
+
+constexpr double ringWidth = 0.08; // meters
+constexpr double ringStays = 8;    // seconds after a sound, so it does not flicker
+
 } // namespace
 
-TestView::TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible) {
+TestView::TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible, bool captions) {
     const GameData data = loadGame(game, extras ? extras() : GameExtras{});
     // The same modules as in engine/launcher/main.cpp.
     kernel_.add(makeWindowsPlatform({.title = data.title, .width = 400, .height = 300, .visible = visible, .inside = inside}));
@@ -60,11 +84,14 @@ TestView::TestView(const std::filesystem::path& game, void* inside, std::functio
     kernel_.add(makeRigging());
     kernel_.add(makeAnimation());
     kernel_.add(makeBlocks());
+    kernel_.add(makeAudio());
+    kernel_.add(makeCaptions(captions));
     kernel_.add(makeProject(game, std::move(extras)));
     for (const auto& [contract, module] : data.modules) kernel_.choose(contract, module);
 
     scenes_ = kernel_.messages().subscribe<SceneCreated>([this](const SceneCreated& made) {
         environments_[made.scene] = made.environment;
+        rings_.clear();
         own_ = false; // a scene starts with its usual camera
     });
     keys_ = kernel_.messages().subscribe<KeyChanged>([this](const KeyChanged& change) {
@@ -84,6 +111,7 @@ TestView::TestView(const std::filesystem::path& game, void* inside, std::functio
     wheel_ = kernel_.messages().subscribe<MouseWheelTurned>([this](const MouseWheelTurned& wheel) { zoomCamera(std::pow(0.88, wheel.steps)); });
 
     kernel_.start();
+    this->captions().showDistances(true);
     auto& cameras = kernel_.get<Rendering>().cameras();
     for (const std::string usual : {"flat-camera", "perspective-camera"}) {
         cameras.add("test " + usual, [&cameras, usual, turned = turned_] { return std::make_unique<TestCamera>(cameras.make(usual), turned); });
@@ -101,6 +129,45 @@ void TestView::update(double seconds) {
     if (const double way = (held_["e"] ? 1 : 0) - (held_["q"] ? 1 : 0); way != 0) turnCamera(way * turnSpeed * seconds, 0);
     kernel_.update(seconds);
     useCamera();
+    showRings(seconds);
+}
+
+void TestView::showRange(const std::string& sound) {
+    if (sound == range_) return;
+    range_ = sound;
+    for (auto& [object, ring] : rings_) ring.left = 0;
+}
+
+void TestView::showRings(double seconds) {
+    Scene* scene = kernel_.get<World>().findScene(project().currentScene());
+    if (!scene) return;
+    for (const auto& heard : audio().heard()) {
+        if (!range_.empty() && heard.sound == range_ && heard.object != 0) rings_[heard.object].left = ringStays;
+    }
+    std::erase_if(rings_, [&](auto& entry) {
+        auto& [object, ring] = entry;
+        ring.left -= seconds;
+        if (ring.left > 0 && scene->has(object) && audio().sounds().contains(range_)) return false;
+        if (scene->has(ring.mark)) scene->remove(ring.mark);
+        return true;
+    });
+    const auto& style = scene->environment().style;
+    const bool lying = environments_[project().currentScene()] == "3D";
+    for (auto& [object, ring] : rings_) {
+        const Placement place{scene->placement(object).position, {}};
+        if (!scene->has(ring.mark)) {
+            ring.mark = scene->add(place);
+            ring.volume = -1;
+        } else scene->place(ring.mark, place);
+        const double volume = std::max(audio().sounds().at(range_).volume, 0.1);
+        if (volume == ring.volume) continue;
+        ring.volume = volume;
+        const double across = 2 * volume;
+        Look look{.color = {1.0f, 0.85f, 0.2f}, .size = {across, lying ? 1 : across, lying ? across : 1}, .layer = 1000000, .parts = {}, .onTop = true, .glow = true};
+        const bool towardsLow = !lying && !(style && style->thirdDirection == "height");
+        look.parts.push_back({.size = look.size, .color = look.color, .mesh = ringMesh(std::min(ringWidth / across, 0.4), lying, towardsLow), .light = false});
+        kernel_.get<Rendering>().setLook(project().currentScene(), ring.mark, look);
+    }
 }
 
 // The usual camera stays until it is moved, also when that one comes from a mod.

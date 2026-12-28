@@ -64,7 +64,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 7}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 8}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -88,6 +88,7 @@ public:
         camera_.reset();
         looks_.clear();
         lights_.clear();
+        pictures_.clear();
         shown_.clear();
         world_ = nullptr;
         platform_ = nullptr;
@@ -135,6 +136,16 @@ public:
     }
     void lookAt(Vec3 focus) override { focus_ = focus; }
     void setBackground(Color color) override { background_ = color; }
+    void setPicture(const std::string& name, std::shared_ptr<const Image> picture, int left, int top) override {
+        if (!picture) {
+            pictures_.erase(name);
+            return;
+        }
+        if (picture->width <= 0 || picture->height <= 0 || picture->pixels.size() != static_cast<std::size_t>(picture->width) * static_cast<std::size_t>(picture->height) * 4) {
+            throw RenderingError("The picture '" + name + "' needs 4 numbers for each pixel");
+        }
+        pictures_[name] = {std::move(picture), left, top};
+    }
     Sight sightAt(double x, double y) const override {
         if (!camera_) return {{}, {0, 0, 1}};
         const CameraView view = camera_->look(focus_);
@@ -159,6 +170,7 @@ private:
         if (size.width <= 0 || size.height <= 0) return {};
         Frame frame{.width = size.width, .height = size.height, .background = background_};
         if (const auto* scene = world_->findScene(shown_); scene && camera_) fill(frame, *scene);
+        for (const auto& [name, picture] : pictures_) frame.pictures.push_back(picture);
         return backend_->draw(frame, capture);
     }
 
@@ -288,6 +300,7 @@ private:
     std::string shown_;
     std::map<std::string, std::map<ObjectId, Look>> looks_;
     std::map<std::string, std::map<ObjectId, std::vector<Light>>> lights_;
+    std::map<std::string, FlatPicture> pictures_;
     Vec3 focus_;
     Daylight daylight_;
     Color background_{0.09f, 0.10f, 0.14f};

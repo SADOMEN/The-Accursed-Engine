@@ -179,6 +179,27 @@ float4 meshShadow(float3 position : POSITION, float3 normal : NORMAL, float3 tin
 }
 )";
 
+// Draws a picture as it is, over everything else.
+constexpr char pictureShader[] = R"(
+cbuffer PictureData : register(b0) {
+    float4 area; // left, top, right and bottom on the screen
+};
+Texture2D picture : register(t0);
+SamplerState reading : register(s0);
+struct Corner {
+    float4 position : SV_Position;
+    float2 inPicture : TEXCOORD;
+};
+static const float2 corners[6] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1)};
+Corner vertexPicture(uint id : SV_VertexID) {
+    Corner result;
+    result.inPicture = corners[id];
+    result.position = float4(lerp(area.xy, area.zw, corners[id]), 0, 1);
+    return result;
+}
+float4 pixelPicture(Corner corner) : SV_Target { return picture.Sample(reading, corner.inPicture); }
+)";
+
 Matrix multiply(const Matrix& a, const Matrix& b) {
     Matrix result{};
     for (std::size_t row = 0; row < 4; ++row) {
@@ -374,6 +395,8 @@ public:
             context_->Draw(shape ? shape->corners : 36, 0);
         }
 
+        if (!frame.pictures.empty()) drawPictures(frame);
+
         Image image = capture ? read(frame.width, frame.height) : Image{};
         check(swapChain_->Present(1, 0), "showing the picture"); // waits for the screen, so games do not run too fast
         return image;
@@ -390,6 +413,47 @@ private:
         std::weak_ptr<const Image> image;
         ComPtr<ID3D11ShaderResourceView> view, glow; // glow is empty when nothing glows
     };
+
+    // Made the first time there is a picture.
+    void preparePictures() {
+        if (pictureData_) return;
+        const auto code = compile("vertexPicture", "vs_5_0", pictureShader), pixels = compile("pixelPicture", "ps_5_0", pictureShader);
+        check(device_->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &pictureVertices_), "loading the picture shader");
+        check(device_->CreatePixelShader(pixels->GetBufferPointer(), pixels->GetBufferSize(), nullptr, &picturePixels_), "loading the picture shader");
+        CD3D11_BLEND_DESC mixing{CD3D11_DEFAULT{}};
+        auto& mix = mixing.RenderTarget[0];
+        mix.BlendEnable = TRUE;
+        mix.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        mix.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        mix.SrcBlendAlpha = D3D11_BLEND_ONE;
+        mix.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        check(device_->CreateBlendState(&mixing, &mixed_), "setting up pictures");
+        const CD3D11_BUFFER_DESC data(4 * sizeof(float), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+        check(device_->CreateBuffer(&data, nullptr, &pictureData_), "making the picture buffer");
+    }
+
+    void drawPictures(const Frame& frame) {
+        preparePictures();
+        context_->OMSetDepthStencilState(laterWins_.Get(), 0);
+        context_->OMSetBlendState(mixed_.Get(), nullptr, 0xFFFFFFFF);
+        context_->IASetInputLayout(nullptr);
+        context_->VSSetShader(pictureVertices_.Get(), nullptr, 0);
+        context_->PSSetShader(picturePixels_.Get(), nullptr, 0);
+        context_->VSSetConstantBuffers(0, 1, pictureData_.GetAddressOf());
+        context_->PSSetSamplers(0, 1, sharp_.GetAddressOf());
+        for (const auto& [image, left, top] : frame.pictures) {
+            const auto across = [&](int x) { return 2.0f * static_cast<float>(x) / static_cast<float>(frame.width) - 1; };
+            const auto down = [&](int y) { return 1 - 2.0f * static_cast<float>(y) / static_cast<float>(frame.height); };
+            const std::array<float, 4> area{across(left), down(top), across(left + image->width), down(top + image->height)};
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            check(context_->Map(pictureData_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "sending a picture");
+            std::memcpy(mapped.pData, area.data(), sizeof(area));
+            context_->Unmap(pictureData_.Get(), 0);
+            context_->PSSetShaderResources(0, 1, loadSkin(image).view.GetAddressOf());
+            context_->Draw(6, 0);
+        }
+        context_->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    }
 
     static std::size_t lampsWithShadows(const Frame& frame) {
         return frame.shadows ? std::min(frame.lights.size(), Frame::lightsWithShadows) : 0;
@@ -645,6 +709,10 @@ private:
     ComPtr<ID3D11RenderTargetView> target_;
     ComPtr<ID3D11DepthStencilView> depth_;
     ComPtr<ID3D11VertexShader> vertexShader_, meshShader_, shadowVertices_, shadowMesh_;
+    ComPtr<ID3D11VertexShader> pictureVertices_;
+    ComPtr<ID3D11PixelShader> picturePixels_;
+    ComPtr<ID3D11Buffer> pictureData_;
+    ComPtr<ID3D11BlendState> mixed_;
     ComPtr<ID3D11Buffer> shadowData_;
     ComPtr<ID3D11DepthStencilView> daylightDepth_;
     std::array<ComPtr<ID3D11DepthStencilView>, Frame::lightsWithShadows * 6> lampDepth_;

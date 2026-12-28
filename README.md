@@ -13,6 +13,8 @@ Using AI to make a custom game engine as a tool for personal use. Highly modifia
 - `engine/blocks`: worlds made of blocks or tiles, and the landscapes in them
 - `engine/rigging`: joints for models, and which way players and NPCs face
 - `engine/animation`: moves the joints, with standing, walking, jumping and falling to start with
+- `engine/audio`: sounds that fade with distance, from `.wav` files or silent ones for testing
+- `engine/captions`: shows sounds as text, for players who cannot hear well
 - `engine/project`: plays a game made of text files
 - `engine/launcher`: the program that opens a game
 - `engine/editor`: the model editor, a window with the code of everything in a game, and a test world to try it all in

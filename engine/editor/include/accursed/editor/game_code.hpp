@@ -15,7 +15,7 @@
 
 namespace accursed {
 
-enum class CodeKind { group, game, environment, landscape, object, player, npc, light, shared, block, model, part, animation, joint, engine };
+enum class CodeKind { group, game, environment, landscape, object, player, npc, light, shared, block, sound, model, part, animation, joint, engine };
 
 struct CodeItem {
     CodeKind kind = CodeKind::group;

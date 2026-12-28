@@ -89,7 +89,7 @@ int main(int count, char** arguments) {
             CHECK(file.empty() || fs::exists(root / file));
         }
         const auto items = codeOf(sample, root);
-        CHECK(std::count_if(items.begin(), items.end(), [](const CodeItem& item) { return item.kind == CodeKind::engine && !item.link; }) == 16);
+        CHECK(std::count_if(items.begin(), items.end(), [](const CodeItem& item) { return item.kind == CodeKind::engine && !item.link; }) == 18);
     });
     test("a line belongs to the smallest thing around it", [&] {
         const auto items = codeOf(sample);

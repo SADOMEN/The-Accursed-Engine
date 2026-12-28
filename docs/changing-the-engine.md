@@ -29,6 +29,13 @@ Each module has an `include` folder with its contract, which is what other modul
 | How joints are made from the names of parts | `engine/project/src/joints.cpp` |
 | How standing, walking, jumping and falling look | `engine/animation/src/usual_clips.cpp` |
 | When each animation plays | `animate` in `engine/project/src/project_module.cpp` |
+| How a sound fades with distance | `loudnessAt` in `engine/audio/src/audio_module.cpp` |
+| How sounds are played on the speakers | `engine/audio/src/speakers.cpp`, or add your own way to `Audio::outputs()` and name it in `makeAudio` |
+| Which sound files can be read | `engine/audio/src/wav.cpp` |
+| How many captions there are and how long they stay | the numbers at the top of `engine/captions/src/captions_module.cpp` |
+| What captions look like | `engine/captions/src/caption_picture.cpp` |
+| When footsteps and other sounds play | the part named Sounds in `engine/project/src/project_module.cpp` |
+| Flat pictures over the game, such as text | `Rendering::setPicture` |
 | How blocks turn | `engine/blocks/src/block_turn.cpp` |
 | How hills and caves are shaped | `engine/blocks/src/landscapes.cpp` |
 | How much of a world is drawn at once, and how fast new land appears | the numbers at the top of `engine/blocks/src/blocks_module.cpp` |
@@ -65,7 +72,7 @@ Rigging and Animation are modules of their own. `rigging.setRig(scene, object, r
 
 A new kind of landscape works the same way. Write a class based on `Landscape`, which says what block is where, and add it with `blocks.addShape("islands", ...)` before the game starts. Scenes can then use `shape = islands`. The model editor does not know about shapes from mods yet.
 
-To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes and other shapes.
+To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes and other shapes, with flat pictures over them.
 
 ## Swapping a whole module
 
@@ -89,4 +96,5 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 - The 3D camera does not turn or move out of the way, so hills and tunnels can hide the player.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.
 - Every solid object is a box that does not turn, so a player who leans over still takes up the same room, and all moving objects weigh the same.
-- Platform and Rendering only run on Windows.
+- Only `.wav` files can be played, there is no music yet, and walls do not make sounds quieter.
+- Platform, Rendering, Captions and the speakers only run on Windows.

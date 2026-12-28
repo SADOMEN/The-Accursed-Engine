@@ -1,0 +1,4 @@
+add_library(accursed_captions STATIC src/caption_picture.cpp src/captions_module.cpp)
+target_include_directories(accursed_captions PUBLIC include)
+target_link_libraries(accursed_captions PUBLIC accursed_audio accursed_platform accursed_rendering PRIVATE gdi32)
+target_compile_definitions(accursed_captions PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

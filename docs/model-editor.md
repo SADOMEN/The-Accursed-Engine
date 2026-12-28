@@ -208,12 +208,25 @@ The model you are working on is in it too, also when you have not saved it. A pl
 | Mouse, 1 to 9, R, T, F | Dig, build, choose a block and turn it |
 | Q and E, or drag with the middle button | Turn the camera in 3D |
 | Wheel | Zoom |
+| C | Turn captions on or off |
 | Escape or F5 | Stop |
 
 Everything really runs, so what works here works in the game. When a file of the game is saved, such as in the Code window, the world starts again with the change. Using a tool of the editor stops it. There is no test world for 2.5D, but the 2.5D scenes of a game can be viewed.
 
-## The code of anything
+### Testing sounds
 
+While you view a world, the third row of buttons is for sounds:
+
+- **Sound** chooses one of the game's sounds.
+- **Volume** sets how many meters away it can be heard, right while the game runs. To keep it, write the number in the game's text, as the line at the bottom says.
+- **Captions** turns captions on or off, also for the next time. It is in the Settings menu as well.
+- **Show range** draws a yellow ring around everything that makes the chosen sound, for a few seconds after each time it plays. Past the ring it cannot be heard. Sounds of digging and building have no ring.
+
+![Testing how far a sound reaches](images/sounds.png)
+
+Captions tell more here than in a game: how far away each sound is, how far it reaches, and how loud it is for you. Sounds that are too far away are listed in gray. The test world has a yellow box to the right of the player that makes a test sound all the time. None of this needs sound files. [Sounds](making-a-game.md#sounds) explains how to add your own.
+
+## The code of anything
 Everything in a level is made of text, and the **Code** button shows it. Shift+F11 does the same, and so does **See its code** in the right-click menus.
 
 ![The Code window](images/code-window.png)

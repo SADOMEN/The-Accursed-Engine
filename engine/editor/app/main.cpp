@@ -66,7 +66,7 @@ enum Id : int {
     idRigLayer, idParent, idGuess, idClip,
     idJoint = 380, // three boxes
     idFacing = 384, // three boxes
-    idCode = 390, idTest,
+    idCode = 390, idTest, idSound, idVolume, idCaptions, idRange,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600,
@@ -80,6 +80,9 @@ enum Id : int {
 
 constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
     {{L"1/16 block", 1.0 / 16}, {L"1/8 block", 1.0 / 8}, {L"1/4 block", 1.0 / 4}, {L"1/2 block", 1.0 / 2}, {L"Free", 0}}};
+
+// The slider for the volume of a sound, which is how many meters away it can be heard.
+constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
 
 constexpr int glowKinds = static_cast<int>(Glow::back) + 1;
 constexpr std::array<int, 7> brushSizes{1, 2, 3, 4, 8, 16, 32};
@@ -134,7 +137,7 @@ bool isGame(const fs::path& folder) {
 // What the editor remembers, in a small file next to the program.
 struct Settings {
     fs::path game; // the one that was open last
-    bool dark = true;
+    bool dark = true, captions = true;
 
     static fs::path file() { return programFolder() / "editor-settings.txt"; }
 
@@ -147,6 +150,7 @@ struct Settings {
             const std::string name = trimmed(line.substr(0, equals)), value = trimmed(line.substr(equals + 1));
             if (name == "game" && isGame(toPath(value))) settings.game = toPath(value);
             if (name == "dark") settings.dark = value != "no";
+            if (name == "captions") settings.captions = value != "no";
         }
         return settings;
     }
@@ -156,6 +160,7 @@ struct Settings {
         std::ofstream to(file());
         if (!game.empty()) to << "game = " << toText(game) << "\n";
         to << "dark = " << (dark ? "yes" : "no") << "\n";
+        to << "captions = " << (captions ? "yes" : "no") << "\n";
     }
 };
 
@@ -436,7 +441,7 @@ private:
 
     void open() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
+        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES};
         InitCommonControlsEx(&controls);
 
         const HINSTANCE program = GetModuleHandleW(nullptr);
@@ -570,6 +575,17 @@ private:
         button("Play game", idPlay);
         button("Code", idCode);
         button("View in editor", idTest);
+        label("Sound");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idSound);
+        label("Volume");
+        control(TRACKBAR_CLASSW, "", TBS_HORZ | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, idVolume);
+        SendMessageW(item(idVolume), TBM_SETRANGE, TRUE, MAKELPARAM(0, volumeSteps * mostVolume));
+        SendMessageW(item(idVolume), TBM_SETPAGESIZE, 0, volumeSteps * 4);
+        SendMessageW(item(idVolume), TBM_SETTHUMBLENGTH, static_cast<WPARAM>(MulDiv(18, static_cast<int>(GetDpiForWindow(window_)), 96)), 0);
+        label("Meters");
+        control(L"BUTTON", "Captions", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idCaptions);
+        control(L"BUTTON", "Show range", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idRange);
+        SendMessageW(item(idRange), BM_SETCHECK, BST_CHECKED, 0);
         status_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX, 0, 0, 0, 0, window_, nullptr, program, nullptr);
         SendMessageW(status_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
 
@@ -762,6 +778,17 @@ private:
         for (const int id : {idPoints, idEdges, idFaces}) next(item(id), 54, third_);
         at += 12;
         for (const auto& [id, size] : {std::pair{idExtrude, 62}, {idInset, 50}, {idLoopCut, 66}, {idSubdivide, 72}, {idGridFaces, 74}}) next(item(id), size, third_);
+        // Viewing a world has its own tools there, for sounds.
+        at = left;
+        next(labels_["Sound"], 40, third_);
+        next(item(idSound), 160, third_, 300);
+        at += 8;
+        next(labels_["Volume"], 46, third_);
+        next(item(idVolume), 150, third_);
+        next(labels_["Meters"], 70, third_);
+        at += 4;
+        next(item(idCaptions), 64, third_);
+        next(item(idRange), 80, third_);
         // Painting has a fourth row, for glowing paint.
         const int fourth = third_ + row + 6;
         at = left;
@@ -802,6 +829,12 @@ private:
         for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
                              idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
         for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
+        const bool testing = test_ != nullptr;
+        for (const int id : {idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape && !testing);
+        for (const int id : {idBrushSize, idStrength, idSoft, idBothSides, idGuides}) show(item(id), skin && !testing);
+        for (const char* text : {"Brush size", "Strength"}) show(labels_[text], skin && !testing);
+        for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), testing);
+        for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], testing);
         layOut(); // the picture is less high while painting
         check(idShapeLayer, shape);
         check(idSkinLayer, skin);
@@ -1736,11 +1769,14 @@ private:
             if (world) result.scenes[scene] = testWorldText(game_, *world, open, result);
             return result;
         };
-        test_ = std::make_unique<TestView>(game_, window_, extras);
+        test_ = std::make_unique<TestView>(game_, window_, extras, true, settings_.captions);
         shownTest_.clear();
+        shownSounds_.clear();
+        SendMessageW(item(idSound), CB_RESETCONTENT, 0, 0);
         ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), SW_HIDE);
         SetWindowTextW(item(idTest), L"Stop viewing");
-        layOut();
+        showLayer();
+        showSounds();
         SetFocus(static_cast<HWND>(test_->nativeWindow()));
     }
 
@@ -1749,15 +1785,69 @@ private:
         test_.reset();
         ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), SW_SHOWNA);
         SetWindowTextW(item(idTest), L"View in editor");
-        SetFocus(window_);
+        showLayer();
         shownAt_ = kernel_.get<Platform>().secondsSinceStart();
         sayHelp();
+    }
+
+    // The game has the keyboard again after a sound tool was used.
+    void backToTest() {
+        if (test_) SetFocus(static_cast<HWND>(test_->nativeWindow()));
+    }
+
+    // The sound that is chosen, or empty.
+    [[nodiscard]] std::string chosenSound() const {
+        const auto line = SendMessageW(item(idSound), CB_GETCURSEL, 0, 0);
+        return line >= 0 && static_cast<std::size_t>(line) < shownSounds_.size() ? shownSounds_[static_cast<std::size_t>(line)] : "";
+    }
+
+    // Brings the sound tools up to date with the game that runs.
+    void showSounds() {
+        const auto& sounds = test_->audio().sounds();
+        std::vector<std::string> names;
+        for (const auto& [name, sound] : sounds) names.push_back(name);
+        if (names != shownSounds_) {
+            const std::string before = chosenSound().empty() ? testSound : chosenSound();
+            shownSounds_ = names;
+            SendMessageW(item(idSound), CB_RESETCONTENT, 0, 0);
+            for (const auto& name : names) SendMessageW(item(idSound), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+            const auto same = std::find(names.begin(), names.end(), before);
+            SendMessageW(item(idSound), CB_SETCURSEL, same == names.end() ? 0 : static_cast<WPARAM>(same - names.begin()), 0);
+        }
+        const std::string sound = chosenSound();
+        for (const int id : {idSound, idVolume, idRange}) enable(id, !sound.empty());
+        const double volume = sound.empty() ? 0 : sounds.at(sound).volume;
+        const int at = static_cast<int>(std::lround(std::min<double>(volume, mostVolume) * volumeSteps));
+        if (SendMessageW(item(idVolume), TBM_GETPOS, 0, 0) != at) SendMessageW(item(idVolume), TBM_SETPOS, TRUE, at);
+        const std::string meters = sound.empty() ? "No sounds" : number(volume) + " meters";
+        if (textOf(labels_["Meters"]) != meters) SetWindowTextW(labels_["Meters"], wide(meters).c_str());
+        test_->showRange(SendMessageW(item(idRange), BM_GETCHECK, 0, 0) == BST_CHECKED ? sound : "");
+        // The C key turns them on and off as well.
+        if (test_->captions().shown() != settings_.captions) {
+            settings_.captions = test_->captions().shown();
+            remember();
+        }
+        check(idCaptions, settings_.captions);
+    }
+
+    // The slider was moved.
+    void useVolume(bool done) {
+        const std::string sound = test_ ? chosenSound() : "";
+        if (sound.empty()) return;
+        const double meters = static_cast<double>(SendMessageW(item(idVolume), TBM_GETPOS, 0, 0)) / volumeSteps;
+        test_->audio().setVolume(sound, meters);
+        showSounds();
+        if (!done) return;
+        say(sound == testSound ? "The test sound can now be heard " + number(meters) + " meters away. It is only in the test world."
+                               : "To keep this, write volume = " + number(meters) + " under [sound " + sound + "] in the Code window.");
+        backToTest();
     }
 
     // One step of the game that is being viewed.
     void runTest() {
         try {
             test_->update();
+            showSounds();
         } catch (const std::exception& error) {
             const std::string problem = error.what();
             stopTest();
@@ -1792,7 +1882,7 @@ private:
 
     // Working on the model again ends it. These go along with it.
     [[nodiscard]] static bool goesWithTest(int id) {
-        return id == idTest || id == idCode || id == idSave || id == idSettings || id == idDark || id == idName || id == idModels || id == idSavedCode || id == idShowFile;
+        return id == idTest || id == idCode || id == idSave || id == idSettings || id == idDark || id == idName || id == idModels || id == idSavedCode || id == idShowFile || id == idSound || id == idCaptions || id == idRange;
     }
 
     // ---- The Code window ----
@@ -2072,7 +2162,7 @@ private:
             RECT place{};
             GetWindowRect(item(idSettings), &place);
             Menu menu;
-            menu.line(idDark, "&Dark mode", "", true, theme_.dark());
+            menu.line(idDark, "&Dark mode", "", true, theme_.dark()).line(idCaptions, "&Captions for sounds", "C", true, settings_.captions);
             choose(menu, {place.left, place.bottom});
             break;
         }
@@ -2086,6 +2176,17 @@ private:
         case idPlay: play(); break;
         case idCode: showCode(); break;
         case idTest: askForTest(); break;
+        case idSound:
+            if (notice == CBN_SELCHANGE && test_) showSounds();
+            if (notice == CBN_CLOSEUP) backToTest();
+            break;
+        case idCaptions:
+            settings_.captions = !settings_.captions;
+            if (test_) test_->captions().show(settings_.captions);
+            remember();
+            backToTest();
+            break;
+        case idRange: backToTest(); break;
         case idPartCode:
             if (const auto* part = editor_.selectedPart()) showModelCode("part " + part->name);
             break;
@@ -2106,6 +2207,9 @@ private:
     LRESULT receive(UINT message, WPARAM first, LPARAM second) {
         switch (message) {
         case WM_COMMAND: command(LOWORD(first), HIWORD(first)); return 0;
+        case WM_HSCROLL:
+            if (test_ && reinterpret_cast<HWND>(second) == item(idVolume)) useVolume(LOWORD(first) == TB_ENDTRACK);
+            return 0;
         case WM_ERASEBKGND: {
             RECT area{};
             GetClientRect(window_, &area);
@@ -2193,6 +2297,7 @@ private:
     std::unique_ptr<CodeWindow> code_; // once it was opened
     std::unique_ptr<TestView> test_;   // while a game is viewed in place of the picture
     std::string shownTest_;
+    std::vector<std::string> shownSounds_; // to choose from, by name
 
     int kind_ = 0;
     std::string name_; // of the open model, or empty while it has never been saved

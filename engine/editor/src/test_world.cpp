@@ -97,6 +97,10 @@ std::string testWorldText(const fs::path& game, const TestWorld& world, const st
     if (ground.size() > 1) to.add("under = " + ground[1] + "\n");
     if (ground.size() > 2) to.add("deep = " + ground[2] + "\n");
 
+    // Without a file it is only seen in the captions.
+    to.add(std::string("\n[sound ") + testSound + "]\ncaption = Test sound\nvolume = 8\n");
+    to.place({"speaker", std::string("size = 0.6, 0.6, 0.6\ncolor = #E8B23A\nbody = still\nsound = ") + testSound + "\n"}, world.flat ? -2 : 5, 1);
+
     // The player: the open model, or else the game's own.
     Thing player{"player", "controls = player\n"};
     std::string body = openKind == "player" ? open : "";

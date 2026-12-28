@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "accursed/animation/clip.hpp"
+#include "accursed/audio/audio.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/project/model.hpp"
@@ -45,6 +46,10 @@ struct ObjectData {
     double wanders = 0;          // NPCs walk around, up to this many meters from where they start, or 0 for never
     double chases = 0;           // NPCs come after a player this many meters away, or 0 for never
     std::string animation;       // to play while standing still, or empty for the usual one
+    // Names of sounds, or empty for none.
+    std::string sound;           // plays all the time, or again every so many seconds
+    double soundEvery = 0;       // seconds, or 0 for all the time
+    std::string touchSound, stepSound, jumpSound, chaseSound;
     Facing facing;               // the way a player or NPC with a model faces at first
     std::shared_ptr<const Rig> rig; // for models that move. Filled in by fitted
     [[nodiscard]] bool moves() const { return model && look && (player || npc || !animation.empty()); }
@@ -58,10 +63,16 @@ struct ObjectData {
 // that belong on the ground stand on it.
 [[nodiscard]] std::vector<Placement> placesOf(const ObjectData& object, const Landscape* landscape = nullptr);
 
+// The names of the sounds a kind of block makes, or empty for none.
+struct BlockSounds {
+    std::string dig, build;
+};
+
 // The [landscape] of a scene, made of blocks or tiles.
 struct LandscapeData {
     LandscapeSettings settings;
     std::shared_ptr<const BlockKinds> kinds;
+    std::map<std::string, BlockSounds> sounds; // by the name of the block
     double view = 64;  // meters
     bool build = true; // whether the player can dig and place blocks
     std::string file;
@@ -91,6 +102,7 @@ struct GameData {
     std::map<std::string, std::string> modules; // contract to module name
     std::map<std::string, SceneData> scenes;
     std::vector<Clip> clips; // from the animations folder
+    std::vector<Sound> sounds; // from every [sound], wherever it is
 };
 
 // Things to use as if they were in the game's folder, without saving them

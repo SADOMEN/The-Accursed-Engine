@@ -15,12 +15,15 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "accursed/animation/animation.hpp"
+#include "accursed/audio/audio.hpp"
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/captions/captions.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/platform/platform.hpp"
@@ -32,6 +35,21 @@
 using namespace accursed;
 
 namespace {
+
+// Whether the player wants captions, for every game, in a small file next to the program.
+std::filesystem::path settingsFile() {
+    std::vector<wchar_t> file(32768);
+    GetModuleFileNameW(nullptr, file.data(), static_cast<DWORD>(file.size()));
+    return std::filesystem::path(file.data()).parent_path() / "player-settings.txt";
+}
+bool wantsCaptions() {
+    std::ifstream from(settingsFile());
+    for (std::string line; std::getline(from, line);) {
+        if (line.starts_with("captions") && line.find("no") != std::string::npos) return false;
+    }
+    return true;
+}
+void rememberCaptions(bool shown) { std::ofstream(settingsFile()) << "captions = " << (shown ? "yes" : "no") << "\n"; }
 
 void run(const std::filesystem::path& folder, bool onlyCheck) {
     const GameData game = loadGame(folder);
@@ -45,6 +63,8 @@ void run(const std::filesystem::path& folder, bool onlyCheck) {
     kernel.add(makeRigging());
     kernel.add(makeAnimation());
     kernel.add(makeBlocks());
+    kernel.add(makeAudio());
+    kernel.add(makeCaptions(wantsCaptions()));
     kernel.add(makeProject(folder));
     for (const auto& [contract, module] : game.modules) kernel.choose(contract, module);
     kernel.start();
@@ -54,11 +74,14 @@ void run(const std::filesystem::path& folder, bool onlyCheck) {
     const auto keys = kernel.messages().subscribe<KeyChanged>(
         [&](const KeyChanged& change) { quit = quit || (change.down && change.key == "escape"); });
     const auto& platform = kernel.get<Platform>();
+    const auto& captions = kernel.get<Captions>();
+    bool shown = captions.shown();
     double before = platform.secondsSinceStart();
     while (!quit && !platform.closeRequested()) {
         const double now = platform.secondsSinceStart();
         kernel.update(std::min(now - before, 0.1));
         before = now;
+        if (captions.shown() != shown) rememberCaptions(shown = captions.shown());
     }
 }
 

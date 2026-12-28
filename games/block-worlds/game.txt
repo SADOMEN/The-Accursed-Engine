@@ -6,20 +6,61 @@
 title = Block Worlds
 start = blocks
 
+# Sounds. Volume is how many meters away they can be heard. There are no sound
+# files yet, so only captions show them. To hear one, put a file such as
+# footsteps.wav in a folder named sounds. C turns the captions on and off.
+
+[sound footsteps]
+caption = Footsteps
+volume = 10
+seconds = 0.3
+
+[sound digging]
+caption = Digging
+volume = 14
+seconds = 0.4
+
+[sound building]
+caption = Block placed
+volume = 14
+seconds = 0.3
+
+[sound mumbling]
+caption = Villager mumbles
+volume = 8
+
+[sound growl]
+caption = Something growls
+volume = 24
+seconds = 2.5
+
+[sound screech]
+caption = Wendigo screeches!
+volume = 40
+seconds = 2
+
 # Every block is 1 x 1 x 1 meters, and every tile is 1 x 1 meters.
 # Their skins are the .png files next to their models.
 
 [block grass]
 model = block/grass
+dig sound = digging
+build sound = building
 
 [block dirt]
 model = block/dirt
+dig sound = digging
+build sound = building
 
 [block stone]
 model = block/stone
+dig sound = digging
+build sound = building
 
 [block planks]
 model = block/planks
+dig sound = digging
+build sound = building
 
 # Gives light. Try it at night, or deep in a cave.
 [block lamp]
@@ -42,6 +83,7 @@ model = player/explorer
 controls = player
 speed = 6
 jump = 9.5
+step sound = footsteps
 
 # Walks around, and turns to a player who comes near.
 [template villager]
@@ -50,6 +92,9 @@ controls = npc
 watches = 8
 wanders = 5
 animation = greet
+step sound = footsteps
+sound = mumbling
+sound every = 7
 
 # Roams at night, and comes after a player it notices.
 [template wendigo]
@@ -61,6 +106,10 @@ jump = 9
 wanders = 12
 chases = 11
 animation = lurk
+step sound = footsteps
+sound = growl
+sound every = 9
+chase sound = screech
 when touched = send back
 
 [template door]

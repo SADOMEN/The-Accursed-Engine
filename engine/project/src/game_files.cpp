@@ -41,6 +41,35 @@ private:
     std::map<std::string, std::shared_ptr<const Model>> loaded_;
 };
 
+// Every [sound] of the game. They can be used in any scene, wherever they are written.
+class Sounds {
+public:
+    explicit Sounds(fs::path folder) : folder_(std::move(folder)) {}
+
+    void read(const std::vector<Section>& sections) {
+        for (const auto& section : sections) {
+            if (section.kind == "sound") add(section);
+        }
+    }
+
+    // The name in a setting, or empty when it is not there.
+    std::string named(Fields& fields, const std::string& key) const {
+        const auto* setting = fields.find(key);
+        if (!setting) return "";
+        if (std::none_of(all.begin(), all.end(), [&](const Sound& sound) { return sound.name == setting->value; })) {
+            throw ProjectError(setting->file, setting->line, "There is no sound named '" + setting->value + "'. Add a [sound " + setting->value + "]");
+        }
+        return setting->value;
+    }
+
+    std::vector<Sound> all;
+
+private:
+    void add(const Section& section);
+
+    fs::path folder_;
+};
+
 // Settings on the object win over the ones from its template.
 Section withTemplate(const Section& object, const Templates& templates) {
     const auto chosen = std::find_if(object.settings.begin(), object.settings.end(),
@@ -113,6 +142,36 @@ double numberWithin(Fields& fields, const std::string& key, double usual, double
     return value;
 }
 
+// The file is optional, so that a sound can be tested with captions before there is one.
+void Sounds::add(const Section& section) {
+    if (section.name.empty()) throw ProjectError(section.file, section.line, "A sound needs a name");
+    if (std::any_of(all.begin(), all.end(), [&](const Sound& sound) { return sound.name == section.name; })) {
+        throw ProjectError(section.file, section.line, "There is already a sound named '" + section.name + "'");
+    }
+    Fields fields(section);
+    Sound sound{.name = section.name};
+    sound.caption = fields.text("caption", "");
+    sound.volume = numberWithin(fields, "volume", sound.volume, 0, Sound::mostVolume);
+    sound.seconds = numberWithin(fields, "seconds", sound.seconds, 0, 3600);
+    if (sound.seconds <= 0) throw ProjectError(section.file, section.line, "'seconds' should be more than 0");
+    const auto* given = fields.find("file");
+    const std::string name = given ? given->value : section.name + ".wav";
+    const fs::path path = folder_ / "sounds" / toPath(name);
+    std::error_code problem;
+    const bool there = name.find("..") == std::string::npos && fs::is_regular_file(path, problem);
+    const int line = given ? given->line : section.line;
+    if (given && !there) throw ProjectError(section.file, line, "There is no file named sounds/" + name);
+    if (there) {
+        try {
+            sound.clip = std::make_shared<const SoundClip>(readWav(readTextFile(path, "sounds/" + name)));
+        } catch (const AudioError& error) {
+            throw ProjectError(section.file, line, "sounds/" + name + ": " + error.what());
+        }
+    }
+    fields.finish();
+    all.push_back(std::move(sound));
+}
+
 // The natural light, at the top of a scene.
 Daylight readDaylight(Fields& fields) {
     Daylight daylight;
@@ -182,7 +241,23 @@ Facing readFacing(Fields& fields) {
     return allowed(facing);
 }
 
-ObjectData readObject(const Section& section, Models& models, bool isTemplate = false) {
+// What an object or a character can be heard doing.
+void readSounds(Fields& fields, const Section& section, ObjectData& object, const Sounds& sounds, bool isTemplate) {
+    object.sound = sounds.named(fields, "sound");
+    object.soundEvery = numberWithin(fields, "sound every", 0, 0, 3600);
+    if (object.soundEvery > 0 && object.soundEvery < 0.1) object.soundEvery = 0.1;
+    if (object.soundEvery > 0 && object.sound.empty() && !isTemplate) throw ProjectError(section.file, section.line, "'sound every' also needs a 'sound'");
+    object.touchSound = sounds.named(fields, "touch sound");
+    object.stepSound = sounds.named(fields, "step sound");
+    object.jumpSound = sounds.named(fields, "jump sound");
+    object.chaseSound = sounds.named(fields, "chase sound");
+    if ((!object.stepSound.empty() || !object.jumpSound.empty()) && !object.player && !object.npc && !isTemplate) {
+        throw ProjectError(section.file, section.line, "Only a player or an NPC can have a 'step sound' or a 'jump sound'");
+    }
+    if (!object.chaseSound.empty() && !object.npc && !isTemplate) throw ProjectError(section.file, section.line, "Only an NPC can have a 'chase sound'");
+}
+
+ObjectData readObject(const Section& section, Models& models, const Sounds& sounds, bool isTemplate = false) {
     Fields fields(section);
     ObjectData object{.name = section.name, .file = section.file, .line = section.line};
     (void)fields.find("template"); // already used by withTemplate
@@ -216,7 +291,9 @@ ObjectData readObject(const Section& section, Models& models, bool isTemplate = 
     look.glow = fields.yes("glows", object.light.has_value());
     if (fields.yes("visible", true)) object.look = look;
 
+    readSounds(fields, section, object, sounds, isTemplate);
     object.touched = readTouch(fields);
+    const bool touchable = object.touched.kind != TouchAction::Kind::nothing || !object.touchSound.empty();
     object.wanders = numberWithin(fields, "wanders", 0, 0, 1000);
     object.chases = numberWithin(fields, "chases", 0, 0, 1000);
     if ((object.wanders > 0 || object.chases > 0) && !object.npc && !isTemplate) {
@@ -228,7 +305,7 @@ ObjectData readObject(const Section& section, Models& models, bool isTemplate = 
 
     // Players move and touchable things can be touched, unless told otherwise.
     const std::string usual = object.player || object.npc ? "moving"
-                              : object.touched.kind != TouchAction::Kind::nothing ? "sensor" : "none";
+                              : touchable ? "sensor" : "none";
     const std::string kind = lowercase(fields.text("body", usual));
     Body body{.size = size};
     body.velocity = fields.vector("velocity", {});
@@ -247,8 +324,8 @@ ObjectData readObject(const Section& section, Models& models, bool isTemplate = 
     if (object.player && kind != "moving") {
         throw ProjectError(section.file, section.line, "A player needs 'body = moving'");
     }
-    if (object.touched.kind != TouchAction::Kind::nothing && kind == "none") {
-        throw ProjectError(section.file, section.line, "An object with 'when touched' cannot have 'body = none'");
+    if (touchable && kind == "none") {
+        throw ProjectError(section.file, section.line, std::string("An object with '") + (object.touchSound.empty() ? "when touched" : "touch sound") + "' cannot have 'body = none'");
     }
 
     readCopies(fields, object, size);
@@ -256,14 +333,14 @@ ObjectData readObject(const Section& section, Models& models, bool isTemplate = 
     return object;
 }
 
-void addTemplate(Templates& templates, const Section& section, Models& models) {
+void addTemplate(Templates& templates, const Section& section, Models& models, const Sounds& sounds) {
     if (section.name.empty()) throw ProjectError(section.file, section.line, "A template needs a name");
     for (const auto& setting : section.settings) {
         if (setting.key == "template") {
             throw ProjectError(setting.file, setting.line, "A template cannot use another template");
         }
     }
-    (void)readObject(section, models, true); // so mistakes show even before it is used
+    (void)readObject(section, models, sounds, true); // so mistakes show even before it is used
     if (!templates.emplace(section.name, section).second) {
         throw ProjectError(section.file, section.line, "There is already a template named '" + section.name + "'");
     }
@@ -272,7 +349,7 @@ void addTemplate(Templates& templates, const Section& section, Models& models) {
 bool isBlock(const Section& section) { return section.kind == "block" || section.kind == "tile"; }
 
 // A [block name] or [tile name]: one kind of block, one meter wide.
-void addKind(BlockKinds& kinds, const Section& section, Models& models) {
+void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, const Section& section, Models& models, const Sounds& sounds) {
     if (section.name.empty()) throw ProjectError(section.file, section.line, "A " + section.kind + " needs a name");
     if (kinds.find(section.name)) {
         throw ProjectError(section.file, section.line, "There is already a block or tile named '" + section.name + "'");
@@ -294,6 +371,7 @@ void addKind(BlockKinds& kinds, const Section& section, Models& models) {
     kind.solid = fields.yes("solid", true);
     kind.light = readOwnLight(fields);
     kind = turned(std::move(kind), readBlockTurn(fields));
+    kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound")};
     fields.finish();
     kinds.add(std::move(kind));
 }
@@ -338,7 +416,7 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
 }
 
 SceneData readScene(const std::vector<Section>& sections, const std::string& name, Templates templates,
-                    BlockKinds kinds, Models& models) {
+                    BlockKinds kinds, std::map<std::string, BlockSounds> kindSounds, Models& models, const Sounds& sounds) {
     const Section& top = sections.front();
     Fields fields(top);
     SceneData scene{.name = name, .file = top.file};
@@ -365,15 +443,16 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     fields.finish();
 
     for (const auto& section : sections) {
-        if (section.kind == "template") addTemplate(templates, section, models);
-        if (isBlock(section)) addKind(kinds, section, models);
+        if (section.kind == "template") addTemplate(templates, section, models, sounds);
+        if (isBlock(section)) addKind(kinds, kindSounds, section, models, sounds);
     }
     const auto allKinds = std::make_shared<const BlockKinds>(std::move(kinds));
     for (const auto& section : sections) {
-        if (section.kind.empty() || section.kind == "template" || isBlock(section)) continue;
+        if (section.kind.empty() || section.kind == "template" || section.kind == "sound" || isBlock(section)) continue;
         if (section.kind == "landscape") {
             if (scene.landscape) throw ProjectError(section.file, section.line, "A scene can only have one [landscape]");
             scene.landscape = readLandscape(section, allKinds);
+            scene.landscape->sounds = kindSounds;
             continue;
         }
         if (section.kind == "light") {
@@ -382,9 +461,9 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
         }
         if (section.kind != "object") {
             throw ProjectError(section.file, section.line,
-                               "A scene can only have [object ...], [light ...], [template ...], [block ...], [tile ...] and [landscape]");
+                               "A scene can only have [object ...], [light ...], [sound ...], [template ...], [block ...], [tile ...] and [landscape]");
         }
-        scene.objects.push_back(readObject(withTemplate(section, templates), models));
+        scene.objects.push_back(readObject(withTemplate(section, templates), models, sounds));
     }
     for (auto& object : scene.objects) {
         if (!scene.landscape && object.onGround.value_or(false)) {
@@ -510,31 +589,42 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
         game.height = static_cast<int>(window.y);
     }
 
+    // Every file first, because sounds can be used before the place where they are written.
+    struct SceneText {
+        std::string name;
+        std::vector<Section> sections;
+    };
+    std::vector<SceneText> scenes;
+    for (const auto& path : sceneFiles(folder)) {
+        const std::string file = "scenes/" + toText(path.filename()), name = toText(path.stem());
+        if (!extras.scenes.contains(name)) scenes.push_back({name, parseText(readTextFile(path, file), file)});
+    }
+    for (const auto& [name, text] : extras.scenes) scenes.push_back({name, parseText(text, name)});
+    Sounds sounds(folder);
+    sounds.read(sections);
+    for (const auto& scene : scenes) sounds.read(scene.sections);
+
     Templates templates;
     Models models(folder, extras);
     BlockKinds kinds;
+    std::map<std::string, BlockSounds> kindSounds;
     for (const auto& section : sections) {
-        if (section.kind.empty()) continue;
+        if (section.kind.empty() || section.kind == "sound") continue;
         if (section.kind == "template") {
-            addTemplate(templates, section, models);
+            addTemplate(templates, section, models, sounds);
         } else if (isBlock(section)) {
-            addKind(kinds, section, models);
+            addKind(kinds, kindSounds, section, models, sounds);
         } else if (section.kind == "modules") {
             for (const auto& setting : section.settings) game.modules[setting.key] = setting.value;
         } else {
-            throw ProjectError(section.file, section.line, "game.txt can only have [modules], [template ...], [block ...] and [tile ...]");
+            throw ProjectError(section.file, section.line, "game.txt can only have [modules], [sound ...], [template ...], [block ...] and [tile ...]");
         }
     }
 
-    for (const auto& path : sceneFiles(folder)) {
-        const std::string file = "scenes/" + toText(path.filename());
-        const std::string name = toText(path.stem());
-        if (extras.scenes.contains(name)) continue;
-        game.scenes.emplace(name, readScene(parseText(readTextFile(path, file), file), name, templates, kinds, models));
+    for (const auto& scene : scenes) {
+        game.scenes.emplace(scene.name, readScene(scene.sections, scene.name, templates, kinds, kindSounds, models, sounds));
     }
-    for (const auto& [name, text] : extras.scenes) {
-        game.scenes.emplace(name, readScene(parseText(text, name), name, templates, kinds, models));
-    }
+    game.sounds = std::move(sounds.all);
     game.clips = loadClips(folder);
     if (game.scenes.empty()) throw ProjectError("There are no scenes. Add a .txt file to the scenes folder");
 
@@ -569,10 +659,11 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
 SaveTimes saveTimes(const fs::path& folder) {
     auto files = sceneFiles(folder);
     files.push_back(folder / "game.txt");
-    for (const char* within : {"models", "animations"}) {
+    for (const char* within : {"models", "animations", "sounds"}) {
         std::error_code problem;
         for (fs::recursive_directory_iterator entry(folder / within, problem), end; !problem && entry != end; entry.increment(problem)) {
-            if (lowercase(toText(entry->path().extension())) == ".txt") files.push_back(entry->path());
+            const std::string ending = lowercase(toText(entry->path().extension()));
+            if (ending == ".txt" || ending == ".wav") files.push_back(entry->path());
         }
     }
     SaveTimes times;

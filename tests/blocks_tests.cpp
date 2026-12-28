@@ -49,6 +49,7 @@ struct Playing {
         kernel.add(makeBlocks());
         kernel.add(makeRigging());
         kernel.add(makeAnimation());
+        kernel.add(makeAudio("silent"));
         kernel.add(makeProject(root / "games/block-worlds"));
         kernel.start();
         kernel.get<Project>().goTo(scene);

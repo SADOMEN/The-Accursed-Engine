@@ -79,6 +79,9 @@ public:
     virtual void setDaylight(const Daylight& daylight) = 0;
     virtual void lookAt(Vec3 focus) = 0;
     virtual void setBackground(Color color) = 0;
+    // A flat picture over everything else, such as text, by a name of your own. left and top
+    // are in pixels, and so is its size. Those with later names are drawn last. Null takes it away.
+    virtual void setPicture(const std::string& name, std::shared_ptr<const Image> picture, int left, int top) = 0;
     // What is behind a pixel of the picture, counted from the top left.
     [[nodiscard]] virtual Sight sightAt(double x, double y) const = 0;
     // Draws the current picture and returns it.
