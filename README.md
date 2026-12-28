@@ -8,6 +8,7 @@ Using AI to make a custom game engine as a tool for personal use. Highly modifia
 - `engine/kernel`: the small core that loads modules, starts them in order and carries their messages
 - `engine/platform`: the window, clock and key presses (Windows only)
 - `engine/world`: the World module, with 2D, 2.5D and 3D environments
+- `engine/physics`: falling, landing, pushing and touching
 - `engine/rendering`: basic drawing, with swappable cameras and graphics backend (Direct3D 11)
 - `examples`: small demos
 - `tests`: automatic checks
@@ -29,4 +30,4 @@ To see the demo:
 .\build\examples\Release\window_demo.exe
 ```
 
-Press 1, 2 or 3 to switch between 2D, 2.5D and 3D, use the arrow keys to move, and press Escape to quit.
+Press 1, 2 or 3 to switch between 2D, 2.5D and 3D, use the arrow keys to move and push the yellow crates, press Space to jump, and press Escape to quit.

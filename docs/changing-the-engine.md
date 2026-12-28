@@ -9,6 +9,10 @@ Each module has an `include` folder with its contract, which is what other modul
 | How close or how high a camera sits, and where the light comes from | `addDefaultCameras` in `engine/rendering/src/cameras.cpp` |
 | How boxes are shaded | the shader at the top of `engine/rendering/src/direct3d11_backend.cpp` |
 | What an object can look like | `Look` in `engine/rendering/include/accursed/rendering/rendering.hpp` |
+| Gravity, and which directions things move in, for each environment | the `PhysicsModule` constructor in `engine/physics/src/physics_module.cpp` |
+| Top speed and how small a bounce still counts | the numbers at the top of the same file |
+| What a solid object can do | `Body` in `engine/physics/include/accursed/physics/physics.hpp` |
+| How fast the demo's player walks and jumps | `DemoGame::update` in `examples/window_demo.cpp` |
 | Which keys are reported | `keyName` in `engine/platform/src/windows_platform.cpp` |
 | The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
 | Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |
@@ -24,6 +28,8 @@ class CloseCamera final : public accursed::Camera { /* implement look() */ };
 rendering.cameras().add("close-camera", [] { return std::make_unique<CloseCamera>(); });
 rendering.show("my scene", "close-camera");
 ```
+
+A new environment can bring its own physics too. Add its rules with `physics.addRules(name, ...)` and use that name in the environment's `physics` setting.
 
 To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes.
 
@@ -47,4 +53,5 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 - Every object is drawn as a coloured box. There are no pictures, models or shadows yet.
 - Each box is sent to the graphics card on its own, which is simple but will be slow with many thousands of boxes.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.
+- Every solid object is a box that does not turn, and all moving objects weigh the same.
 - Platform and Rendering only run on Windows.

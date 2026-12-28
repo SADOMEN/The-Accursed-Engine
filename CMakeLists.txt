@@ -13,6 +13,7 @@ endif()
 
 add_subdirectory(engine/kernel)
 add_subdirectory(engine/world)
+add_subdirectory(engine/physics)
 if(WIN32)
     add_subdirectory(engine/platform)
     add_subdirectory(engine/rendering)

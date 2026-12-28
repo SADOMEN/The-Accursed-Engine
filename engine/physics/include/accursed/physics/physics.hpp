@@ -1,0 +1,75 @@
+#pragma once
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+#include "accursed/kernel/module.hpp"
+#include "accursed/world/scene.hpp"
+
+namespace accursed {
+
+class PhysicsError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+enum class BodyKind {
+    still,  // blocks others and never moves by itself: floors and walls
+    moving, // falls, lands and bumps into things
+    sensor  // blocks nothing, but reports what touches it: pickups and doorways
+};
+
+// How an object takes up space. Every body is a box that does not turn, for now.
+struct Body {
+    BodyKind kind = BodyKind::still;
+    Vec3 size{1, 1, 1};
+    Vec3 velocity;         // units per second
+    double bounce = 0;     // 0 stops dead, 1 bounces back just as fast
+    double friction = 10;  // how quickly it stops sliding on the ground
+    double gravity = 1;    // 0 floats, 1 is normal
+};
+
+// Sent when two bodies start or stop touching. first is always the older object.
+struct Touched {
+    std::string scene;
+    ObjectId first = 0, second = 0;
+};
+struct Parted {
+    std::string scene;
+    ObjectId first = 0, second = 0;
+};
+
+// What an environment allows, as x, y and z.
+struct PhysicsRules {
+    std::array<bool, 3> collides{true, true, true}; // directions that matter when checking for a hit
+    std::array<bool, 3> moves{true, true, true};    // directions bodies may move in
+    Vec3 gravity{0, -25, 0};
+};
+
+// The "physics" contract. Objects pass through each other until they are given a body.
+class Physics {
+public:
+    virtual ~Physics() = default;
+
+    virtual void setBody(const std::string& scene, ObjectId object, const Body& body) = 0;
+    virtual void removeBody(const std::string& scene, ObjectId object) = 0;
+    [[nodiscard]] virtual const Body& body(const std::string& scene, ObjectId object) const = 0;
+    virtual void setVelocity(const std::string& scene, ObjectId object, Vec3 velocity) = 0;
+    // True when the body is resting on something, so it may jump.
+    [[nodiscard]] virtual bool onGround(const std::string& scene, ObjectId object) const = 0;
+
+    virtual void setGravity(const std::string& scene, Vec3 gravity) = 0;
+    virtual void setPaused(const std::string& scene, bool paused) = 0;
+
+    // Mods add rules for their own environments here. An environment names the rules it wants.
+    using RulesMaker = std::function<PhysicsRules(const Environment&)>;
+    virtual void addRules(const std::string& name, RulesMaker maker) = 0;
+};
+
+// The Physics module that comes with the engine.
+[[nodiscard]] std::unique_ptr<Module> makePhysics();
+
+} // namespace accursed

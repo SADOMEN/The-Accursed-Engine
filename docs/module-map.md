@@ -2,7 +2,7 @@
 
 The engine splits into 16 modules that sit on one small core, called the kernel. Each module does one job and is built from smaller sub-modules. You can replace a whole module, change one sub-module inside it, or add a new one beside it.
 
-The kernel, World, Platform and Rendering have a first version in C++. The rest is a proposed design. For the plain list of modules and sub-modules, see [module-list.md](module-list.md).
+The kernel, World, Platform, Rendering and Physics have a first version in C++. The rest is a proposed design. For the plain list of modules and sub-modules, see [module-list.md](module-list.md).
 
 ## Every aspect of a game engine
 

@@ -1,6 +1,6 @@
-foreach(name kernel_tests world_tests)
+foreach(name kernel_tests world_tests physics_tests)
     add_executable(${name} ${name}.cpp)
-    target_link_libraries(${name} PRIVATE accursed_world)
+    target_link_libraries(${name} PRIVATE accursed_physics)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
 
