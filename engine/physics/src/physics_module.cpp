@@ -43,6 +43,7 @@ struct SceneBodies {
     std::set<Pair> touching;
     std::shared_ptr<const Terrain> terrain;
     bool paused = false;
+    double widest = 0; // the reach of the largest body
 };
 
 // How far two boxes overlap in one direction. Negative is the gap between them.
@@ -69,7 +70,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-physics", {0, 1}, {{"physics", {1, 2}}}, {{"world", {1, 0}}}};
+        return {"accursed-physics", {0, 1}, {{"physics", {1, 3}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -115,7 +116,9 @@ public:
         if (!(body.friction >= 0) || !std::isfinite(body.gravity) || !isNumber(body.velocity)) {
             throw PhysicsError("A body's friction, gravity or velocity is not usable");
         }
-        bodiesOf(scene).bodies[object] = {body, false};
+        SceneBodies& bodies = bodiesOf(scene);
+        bodies.bodies[object] = {body, false};
+        bodies.widest = std::max(bodies.widest, reach(body.size));
     }
 
     void removeBody(const std::string& scene, ObjectId object) override {
@@ -130,6 +133,27 @@ public:
     }
 
     bool onGround(const std::string& scene, ObjectId object) const override { return find(scene, object).onGround; }
+
+    bool solidIn(const std::string& name, const Vec3& low, const Vec3& high) const override {
+        const Scene& scene = findScene(name);
+        const auto found = scenes_.find(name);
+        if (found == scenes_.end()) return false; // nothing in it has a body
+        const SceneBodies& state = found->second;
+        const Vec3 middle{(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2}, size{high.x - low.x, high.y - low.y, high.z - low.z};
+        const auto inside = [&](const Vec3& other, const Vec3& otherSize) {
+            for (std::size_t direction = 0; direction < 3; ++direction) {
+                if (state.rules.collides.at(direction) && overlap(middle, size, other, otherSize, direction) <= touchGap) return false;
+            }
+            return true;
+        };
+        for (const ObjectId other : scene.nearby(middle, reach(size) + state.widest)) {
+            const auto body = state.bodies.find(other);
+            if (body != state.bodies.end() && body->second.body.kind == BodyKind::still && inside(scene.placement(other).position, body->second.body.size)) return true;
+        }
+        bool solid = false;
+        if (state.terrain) state.terrain->boxes(low, high, [&](const Vec3& other, const Vec3& otherSize) { solid = solid || inside(other, otherSize); });
+        return solid;
+    }
 
     void setGravity(const std::string& scene, Vec3 gravity) override {
         if (!isNumber(gravity)) throw PhysicsError("Gravity is not a number");
@@ -185,6 +209,8 @@ private:
         std::erase_if(state.bodies, [&](const auto& entry) { return !scene.has(entry.first); });
         double widest = 0;
         for (const auto& [id, moving] : state.bodies) widest = std::max(widest, reach(moving.body.size));
+
+        state.widest = widest;
 
         for (auto& [id, moving] : state.bodies) {
             if (moving.body.kind == BodyKind::moving) move(scene, state, id, moving, widest);

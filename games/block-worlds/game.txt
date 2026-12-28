@@ -43,12 +43,25 @@ controls = player
 speed = 6
 jump = 9.5
 
-# Turns to a player who comes near.
+# Walks around, and turns to a player who comes near.
 [template villager]
 model = player/villager
 controls = npc
 watches = 8
+wanders = 5
 animation = greet
+
+# Roams at night, and comes after a player it notices.
+[template wendigo]
+model = enemy/wendigo
+controls = npc
+size = 0.8, 2.4, 0.8
+speed = 4.5
+jump = 9
+wanders = 12
+chases = 11
+animation = lurk
+when touched = send back
 
 [template door]
 color = purple

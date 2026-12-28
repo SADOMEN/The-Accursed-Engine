@@ -70,6 +70,15 @@ int main() {
         }
     });
 
+    test("solid things can be looked for", [] {
+        Running engine({.environment = "3D"});
+        CHECK(!engine.physics().solidIn("a", {-1, -1, -1}, {1, 1, 1}));
+        engine.add({0, 0, 0}, {.size = {40, 1, 40}});
+        engine.add({0, 3, 0}, mover);
+        CHECK(engine.physics().solidIn("a", {18, -1, 18}, {19, 0, 19}) && !engine.physics().solidIn("a", {18, 0.5, 18}, {19, 2, 19}));
+        CHECK(!engine.physics().solidIn("a", {-0.2, 2.8, -0.2}, {0.2, 3.2, 0.2})); // that one moves
+    });
+
     test("the angled view falls along height and lands on the ground", [] {
         Running engine({.environment = "2.5D", .style = "angled-view"});
         const auto id = engine.add({0, 5, 8}, mover);

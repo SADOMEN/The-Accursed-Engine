@@ -24,6 +24,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | What inventory pictures look like | `inventoryPicture` in the same file |
 | How grids on single faces are stored and drawn | `engine/project/src/face_grids.cpp` |
 | The steps players and NPCs turn in, and how far they can look up and down | `facingStep` and `furthestLook` in `engine/rigging/include/accursed/rigging/rig.hpp` |
+| How NPCs rest, wander, chase and give up | the numbers at the top of `engine/project/src/project_module.cpp`, and `roam` in the same file |
 | How fast an NPC turns | `npcTurnSpeed` in `engine/project/src/project_module.cpp` |
 | How joints are made from the names of parts | `engine/project/src/joints.cpp` |
 | How standing, walking, jumping and falling look | `engine/animation/src/usual_clips.cpp` |

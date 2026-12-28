@@ -177,7 +177,7 @@ int main(int count, char** arguments) {
     test("names that Windows cannot use are refused", [] {
         // Every saved model of a game, and the games around a program.
         const auto saved = savedModels(root / "games/block-worlds");
-        CHECK(saved.size() == 9 && saved.front().name == "explorer" && saved.front().kind == 0 && saved.back().name == "stone" && modelKinds()[saved.back().kind].folder == "block");
+        CHECK(saved.size() == 10 && saved.front().name == "explorer" && saved.front().kind == 0 && saved.back().name == "stone" && modelKinds()[saved.back().kind].folder == "block");
         for (const auto& one : saved) CHECK(!loadModel(one.file, one.name).parts.empty());
         CHECK(savedModels({}).empty() && savedModels(root / "no such game").empty());
         const auto games = gamesNear(root / "engine/editor/app");

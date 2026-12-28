@@ -104,8 +104,8 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `gravity` | 0 floats, 1 is normal | `1` |
 | `controls` | `player` lets the keyboard move it, and `npc` makes it a [character](#players-and-npcs) that watches the player | Nothing moves it |
 | `animation` | An [animation](#animations) that it plays all the time | None, or what a player or NPC is doing |
-| `speed`, `jump` | How fast a player walks and jumps | `6` and `11` |
-| `when touched` | What happens when a player touches it: `disappear`, `restart` or `go to <scene>` | Nothing |
+| `speed`, `jump` | How fast a player or NPC walks and jumps | `6` and `11`. `3` and `11` for NPCs |
+| `when touched` | What happens when a player touches it: `disappear`, `restart`, `send back` or `go to <scene>`. `send back` puts the player where they started and keeps the world as it is | Nothing |
 | `copies` | How many to make in each direction | `1, 1, 1` |
 | `spacing` | The distance between copies | Its size |
 | `on ground` | `yes` measures the height in `position` from the top of the landscape | `yes` for players in a scene with a landscape |
@@ -132,12 +132,36 @@ watches = 8
 | --- | --- | --- |
 | `turn` | Which way it faces at first: **up or down**, **around** and **leaning over**, in degrees | `0, 0, 0` |
 | `watches` | How near a player has to be, in meters, before an NPC looks at them. `0` is never | `8` |
+| `wanders` | NPCs: how many meters it walks around from where it starts. `0` is never | `0` |
+| `chases` | NPCs: how near a player has to be, in meters, before it comes after them. `0` is never | `0` |
 | `tilts` | What tilts when it looks up or down: `head` or `body` | `head` |
 
 - They turn in steps of 1.5 degrees, in any direction. Other numbers become the nearest step.
 - Looking up and down stops at straight up and straight down. `0` is straight ahead, `90` is straight up and `270` is straight down. Anything between 90 and 270 is a mistake that the window's title tells you about.
 - With `turn = 0, 0, 0` they face the way the model does in the editor's **Front** view, which is towards you. `turn = 0, 90, 0` faces left, and `turn = 0, 270, 0` faces right.
-- Players and NPCs walk through each other, so nobody can block the way. NPCs do not walk around yet.
+- Players and NPCs walk through each other, so nobody can block the way.
+- NPCs jump onto blocks one meter high. They stop at higher walls and at drops of more than 3 meters. They do not look for a way around things.
+
+### Enemies
+
+An enemy is an NPC that chases. This one roams the `night` scene of `block-worlds`:
+
+```
+[template wendigo]
+model = enemy/wendigo
+controls = npc
+size = 0.8, 2.4, 0.8
+speed = 4.5
+jump = 9
+wanders = 12
+chases = 11
+animation = lurk
+when touched = send back
+```
+
+![A wendigo with dim glowing eyes](images/wendigo.png)
+
+It wanders at half its `speed` and chases at full speed. It gives up when the player is one and a half times as far away as `chases`. Its eyes are [glowing paint](model-editor.md#glowing-paint) with a low light strength, and `lurk` is an animation of the game. Players have no health yet, so touching it can only do one of the things under `when touched`.
 
 ### Animations
 

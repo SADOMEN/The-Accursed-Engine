@@ -373,6 +373,52 @@ int main(int count, char** arguments) {
         CHECK(!game.kernel->get<Rigging>().rig("a", 2));
     });
 
+    test("NPCs walk around where they started, and stay off cliffs", [] {
+        for (const std::string world : {"environment = 2D", "environment = 2.5D\nstyle = angled-view", "environment = 3D", "environment = 3D\n[block dirt]\n[landscape]\nseed = 7"}) {
+            const bool angled = world.find("angled") != std::string::npos, land = world.find("landscape") != std::string::npos;
+            // Without a landscape, the floor ends before the place it may walk to does.
+            Game game(world + "\n" + (angled || land ? "" : "[object floor]\nposition = 0, -1\nsize = 8, 1, 8\nbody = still\n") +
+                      "[object n]\nmodel = six\ncontrols = npc\nwanders = 6\nspeed = 6\n" + (land ? "" : "position = 0, " + std::string(angled ? "0" : "0.6") + "\n"));
+            game.start();
+            const Scene& scene = *game.kernel->get<World>().findScene("a");
+            const ObjectId npc = angled || land ? 1 : 2;
+            const Vec3 start = scene.placement(npc).position;
+            double furthest = 0;
+            bool walked = false, rested = false;
+            for (int i = 0; i < 80; ++i) {
+                for (int k = 0; k < 8; ++k) game.kernel->update(1.0 / 20);
+                const Vec3 at = scene.placement(npc).position;
+                furthest = std::max(furthest, std::hypot(at.x - start.x, angled ? at.y - start.y : at.z - start.z));
+                walked = walked || game.playing(npc) == "walk";
+                rested = rested || game.playing(npc) == "stand";
+                CHECK((angled ? at.z : at.y) > -1 || land);
+            }
+            CHECK(furthest > 1.5 && furthest < 7 && walked && rested);
+        }
+    });
+
+    test("enemies chase a player who comes near, climb a block, and send them back", [] {
+        Game game("environment = 3D\n" + ground + "[object step]\nposition = 4, 0, 0\nsize = 1, 1, 20\nbody = still\n"
+                  "[object e]\nmodel = six\ncontrols = npc\nposition = 9, 0.5, 0\nchases = 7\nspeed = 5\nwhen touched = send back\n"
+                  "[object p]\nmodel = six\ncontrols = player\nposition = 0, 0.5, 0\n");
+        game.start().run(1);
+        const Scene& scene = *game.kernel->get<World>().findScene("a");
+        const auto x = [&](ObjectId id) { return scene.placement(id).position.x; };
+        CHECK(close(x(3), 9)); // too far away to notice
+        game.key("right", true);
+        game.run(0.45);
+        game.key("right", false);
+        game.run(0.3);
+        CHECK(x(4) > 2 && x(3) < 9 && game.facing(3).across == 90);
+        double least = 9;
+        for (int i = 0; i < 180; ++i) {
+            game.run(1.0 / 60);
+            least = std::min(least, x(3));
+        }
+        CHECK(least < 3.5 && x(4) < 0.01 && x(4) > -0.01); // over the step, and the player is back at the start
+        CHECK(game.kernel->get<Project>().currentScene() == "a");
+    });
+
     test("game files say what is wrong with a turn, an NPC or an animation", [] {
         const auto refused = [](const std::string& object, const std::string& words, const std::string& top = "") {
             Game game("environment = 3D\n[object x]\n" + object, top);
@@ -381,6 +427,8 @@ int main(int count, char** arguments) {
         CHECK(refused("model = six\ncontrols = npc\nturn = 91, 0, 0\n", "line 5: Players and NPCs can look up to 90"));
         CHECK(refused("model = six\ncontrols = player\nturn = 269, 0, 0\n", "down to 270"));
         CHECK(refused("controls = npc\n", "An NPC needs a model"));
+        CHECK(refused("wanders = 4\n", "Only an object with 'controls = npc'"));
+        CHECK(refused("model = six\ncontrols = npc\nchases = -1\n", "'chases' should be"));
         CHECK(refused("controls = cat\n", "'controls' should be player or npc"));
         CHECK(refused("model = six\nanimation = dance\n", "There is no animation named 'dance'"));
         CHECK(refused("animation = walk\n", "Only an object with a model"));

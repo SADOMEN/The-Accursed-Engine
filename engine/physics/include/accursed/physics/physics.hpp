@@ -71,6 +71,9 @@ public:
     // True when the body is resting on something, so it may jump.
     [[nodiscard]] virtual bool onGround(const std::string& scene, ObjectId object) const = 0;
 
+    // Whether anything that never moves, such as a wall or the ground, reaches into the space from low to high.
+    [[nodiscard]] virtual bool solidIn(const std::string& scene, const Vec3& low, const Vec3& high) const = 0;
+
     virtual void setGravity(const std::string& scene, Vec3 gravity) = 0;
     // Moving bodies land on it and bump into it. Null takes it away.
     virtual void setTerrain(const std::string& scene, std::shared_ptr<const Terrain> terrain) = 0;

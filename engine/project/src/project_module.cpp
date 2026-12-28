@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
+#include <random>
 #include <set>
 #include <utility>
 #include <vector>
@@ -25,6 +27,11 @@ constexpr double secondsBetweenChecks = 0.5; // how often to look for saved file
 constexpr double buildReach = 6;             // meters from the player to a block they can change
 constexpr double walkSpeed = 4;              // meters per second at which the walk animation has its own speed
 constexpr double npcTurnSpeed = 270;         // degrees per second
+constexpr double wanderPart = 0.5;           // of its speed, when an NPC is only walking around
+constexpr double shortestRest = 1, longestRest = 4; // seconds between two walks
+constexpr double longestWalk = 12;           // seconds before an NPC picks another place
+constexpr double deepestDrop = 3;            // meters an NPC dares to go down at once
+constexpr double givesUp = 1.5;              // times how near a player had to come, before an NPC stops chasing
 constexpr double eyeHeight = 0.375;          // above the middle, as a part of the whole height
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 
@@ -36,6 +43,12 @@ struct Character {
     std::string animation; // while standing still
     Facing facing;         // at first
     bool rigged = false;
+    double wanders = 0, chases = 0;
+
+    // What an NPC is doing now. Directions are the model's own: y is up.
+    enum class Doing { resting, wandering, chasing } doing = Doing::resting;
+    double left = shortestRest; // seconds until it does something else
+    Vec3 goal;                  // where it is walking to
 };
 
 // The parts of a running scene that the text files gave a behaviour.
@@ -52,7 +65,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 2}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -92,6 +105,7 @@ public:
         }
         if (!next_.empty()) enter(std::exchange(next_, {}));
         control();
+        roam(seconds);
         watch();
         for (const auto* all : {&running_.players, &running_.npcs}) {
             for (const auto& one : *all) animate(one);
@@ -192,7 +206,7 @@ private:
         }
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
         if (object.player || object.npc) {
-            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr});
+            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases});
         }
         if (object.touched.kind != TouchAction::Kind::nothing) made.touched[id] = object.touched;
     }
@@ -360,9 +374,19 @@ private:
             running_.touched.erase(action);
             break;
         case TouchAction::Kind::restart: next_ = current_; break;
+        case TouchAction::Kind::sendBack:
+            for (const auto& one : running_.players) {
+                if (one.id == player) toStart(one);
+            }
+            break;
         case TouchAction::Kind::goTo: next_ = action->second.scene; break;
         case TouchAction::Kind::nothing: break;
         }
+    }
+
+    void toStart(const Character& one) {
+        world_->findScene(current_)->place(one.id, one.start);
+        physics_->setVelocity(current_, one.id, {});
     }
 
     [[nodiscard]] double held(const char* key, const char* other) const {
@@ -447,14 +471,100 @@ private:
         return upright(geometry::plus(sight.from, geometry::times(sight.direction, distance)));
     }
 
-    // NPCs turn to a player who is near, and back again afterwards.
+    // ---- NPCs that walk ----
+
+    double chance(double from, double to) { return std::uniform_real_distribution<double>(from, to)(random_); }
+
+    // NPCs walk to places around where they started, and some come after a player.
+    void roam(double seconds) {
+        Scene& scene = *world_->findScene(current_);
+        const Environment& environment = scene.environment();
+        const bool deep = zIsHeight_ || (!environment.style && environment.space->limit(Vec3{0, 0, 1}).z == 1);
+        for (auto& npc : running_.npcs) {
+            if (!scene.has(npc.id) || (npc.wanders <= 0 && npc.chases <= 0)) continue;
+            const Body& body = physics_->body(current_, npc.id);
+            if (body.kind != BodyKind::moving) continue;
+            const Vec3 at = upright(scene.placement(npc.id).position), home = upright(npc.start.position);
+            if (at.y < game_.scenes.at(current_).fallLimit) {
+                toStart(npc);
+                npc.doing = Character::Doing::resting;
+                continue;
+            }
+            npc.left -= seconds;
+
+            const bool wasChasing = npc.doing == Character::Doing::chasing;
+            double nearest = npc.chases * (wasChasing ? givesUp : 1);
+            if (wasChasing) npc.doing = Character::Doing::resting; // unless a player is still near
+            for (const auto& player : running_.players) {
+                if (!scene.has(player.id)) continue;
+                const Vec3 there = upright(scene.placement(player.id).position), way = geometry::minus(there, at);
+                const double distance = std::sqrt(geometry::dot(way, way));
+                if (distance >= nearest) continue;
+                nearest = distance;
+                npc.goal = there;
+                npc.doing = Character::Doing::chasing;
+            }
+            if (wasChasing && npc.doing != Character::Doing::chasing) npc.left = shortestRest;
+            if (npc.doing == Character::Doing::resting && npc.left <= 0 && npc.wanders > 0) {
+                const double angle = chance(0, 2 * 3.14159265358979), far_ = npc.wanders * std::sqrt(chance(0, 1));
+                npc.goal = deep ? geometry::plus(home, {std::cos(angle) * far_, 0, std::sin(angle) * far_}) : geometry::plus(home, {chance(-npc.wanders, npc.wanders), 0, 0});
+                npc.doing = Character::Doing::wandering;
+                npc.left = longestWalk;
+            }
+
+            Vec3 velocity = upright(body.velocity);
+            velocity.x = velocity.z = 0;
+            if (npc.doing != Character::Doing::resting) {
+                const bool wanders = npc.doing == Character::Doing::wandering;
+                const Vec3 way{npc.goal.x - at.x, 0, deep ? npc.goal.z - at.z : 0};
+                const double distance = std::hypot(way.x, way.z);
+                const Vec3 step = distance > 0.25 ? geometry::times(way, 1 / distance) : Vec3{};
+                const Going going = distance > 0.25 ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
+                if (going == Going::walk || going == Going::jump) {
+                    const double speed = npc.speed * (wanders ? wanderPart : 1);
+                    velocity.x = step.x * speed;
+                    velocity.z = step.z * speed;
+                    if (going == Going::jump) velocity.y = npc.jump;
+                }
+                if (wanders && (going == Going::arrived || going == Going::stuck || npc.left <= 0)) {
+                    npc.doing = Character::Doing::resting;
+                    npc.left = chance(shortestRest, longestRest);
+                }
+            }
+            physics_->setVelocity(current_, npc.id, upright(velocity));
+        }
+    }
+
+    enum class Going { walk, jump, stuck, arrived };
+
+    // Whether an NPC can take its next step. It jumps onto a block, and stops at walls and deep drops.
+    [[nodiscard]] Going goingTo(const Character& npc, const Vec3& at, const Vec3& size, const Vec3& step) const {
+        if (!physics_->onGround(current_, npc.id)) return Going::walk; // in the air, so it is too late to choose
+        const Vec3 ahead = geometry::plus(at, geometry::times(step, std::max(size.x, size.z) / 2 + 0.25));
+        const double feet = at.y - size.y / 2;
+        const auto solid = [&](double from, double to) {
+            return physics_->solidIn(current_, upright({ahead.x - 0.1, from, ahead.z - 0.1}), upright({ahead.x + 0.1, to, ahead.z + 0.1}));
+        };
+        if (solid(feet + 0.05, feet + size.y - 0.05)) return solid(feet + 1.05, feet + 1 + size.y) ? Going::stuck : Going::jump;
+        if (solid(feet - deepestDrop - 0.1, feet + 0.05)) return Going::walk;
+        // Some environments have a floor of their own.
+        const Vec3 below{ahead.x, feet - deepestDrop, ahead.z};
+        return upright(world_->findScene(current_)->environment().space->limit(upright(below))).y > below.y ? Going::walk : Going::stuck;
+    }
+
+    // NPCs face the way they walk. Otherwise they turn to a player who is near, and back again afterwards.
     void watch() {
         const Scene& scene = *world_->findScene(current_);
         for (const auto& npc : running_.npcs) {
             if (!scene.has(npc.id) || !npc.rigged) continue;
             const Vec3 eyes = eyesOf(npc);
+            const Vec3 velocity = upright(physics_->body(current_, npc.id).velocity);
+            const bool walks = std::hypot(velocity.x, velocity.z) > 0.1;
+            // One that has walked keeps facing the way it went.
             Facing wanted = npc.facing;
-            double nearest = npc.watches;
+            if (npc.wanders > 0 || npc.chases > 0) wanted.across = rigging_->facing(current_, npc.id).across;
+            if (walks) wanted = towards({velocity.x, 0, velocity.z}, wanted);
+            double nearest = npc.doing == Character::Doing::chasing ? npc.chases * givesUp : walks ? 0 : npc.watches;
             for (const auto& player : running_.players) {
                 if (!scene.has(player.id)) continue;
                 const Vec3 way = geometry::minus(eyesOf(player), eyes);
@@ -502,6 +612,7 @@ private:
     std::optional<std::pair<double, double>> pointer_; // the mouse, once it has moved
     bool pointed_ = false;                             // whether it moved since the player last walked
     std::map<ObjectId, double> goal_;                  // the way each player was last turning to
+    std::minstd_rand random_{7}; // the same every time, so a game can be tested
     Subscription keys_, touches_, buttons_, mouse_;
 };
 

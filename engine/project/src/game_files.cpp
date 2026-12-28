@@ -65,11 +65,12 @@ TouchAction readTouch(Fields& fields) {
     const std::string value = lowercase(setting->value);
     if (value == "disappear") return {TouchAction::Kind::disappear, {}};
     if (value == "restart") return {TouchAction::Kind::restart, {}};
+    if (value == "send back") return {TouchAction::Kind::sendBack, {}};
     if (value.starts_with("go to ")) {
         const auto name = setting->value.find_first_not_of(" \t", 6);
         return {TouchAction::Kind::goTo, setting->value.substr(name)};
     }
-    throw ProjectError(setting->file, setting->line, "'when touched' should be disappear, restart or go to <scene>");
+    throw ProjectError(setting->file, setting->line, "'when touched' should be disappear, restart, send back or go to <scene>");
 }
 
 // The other settings are named start + reach and start + strength.
@@ -216,6 +217,12 @@ ObjectData readObject(const Section& section, Models& models, bool isTemplate = 
     if (fields.yes("visible", true)) object.look = look;
 
     object.touched = readTouch(fields);
+    object.wanders = numberWithin(fields, "wanders", 0, 0, 1000);
+    object.chases = numberWithin(fields, "chases", 0, 0, 1000);
+    if ((object.wanders > 0 || object.chases > 0) && !object.npc && !isTemplate) {
+        throw ProjectError(section.file, section.line, "Only an object with 'controls = npc' can have 'wanders' or 'chases'");
+    }
+    if (object.npc) object.speed = 3;
     object.speed = fields.number("speed", object.speed);
     object.jump = fields.number("jump", object.jump);
 

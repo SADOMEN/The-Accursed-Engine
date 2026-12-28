@@ -19,7 +19,7 @@ namespace accursed {
 
 // What happens when a player touches an object.
 struct TouchAction {
-    enum class Kind { nothing, disappear, restart, goTo } kind = Kind::nothing;
+    enum class Kind { nothing, disappear, restart, sendBack, goTo } kind = Kind::nothing;
     std::string scene; // for goTo
 };
 
@@ -42,6 +42,8 @@ struct ObjectData {
     bool player = false, npc = false;
     double speed = 6, jump = 11; // for players
     double watches = 8;          // NPCs turn to a player this many meters away, or 0 for never
+    double wanders = 0;          // NPCs walk around, up to this many meters from where they start, or 0 for never
+    double chases = 0;           // NPCs come after a player this many meters away, or 0 for never
     std::string animation;       // to play while standing still, or empty for the usual one
     Facing facing;               // the way a player or NPC with a model faces at first
     std::shared_ptr<const Rig> rig; // for models that move. Filled in by fitted

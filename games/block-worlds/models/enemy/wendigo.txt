@@ -1,0 +1,247 @@
+# A model. Edit it with the model editor, or by hand.
+
+base = Block_Base_Model_14
+
+[part torso]
+position = 0, 1.42, 0.02
+size = 0.3, 0.44, 0.2
+turn = -6, 0, 0
+color = #35302F
+skin = 0, 0, 16
+
+[part chest]
+position = 0, 1.82, -0.06
+size = 0.56, 0.52, 0.32
+turn = -14, 0, 0
+color = #35302F
+skin = 0, 32, 16
+attached to = torso
+
+[part neck]
+position = 0, 2.13, -0.2
+size = 0.16, 0.28, 0.16
+turn = -35, 0, 0
+color = #35302F
+skin = 0, 0, 16
+attached to = chest
+
+[part head]
+position = 0, 2.3, -0.38
+size = 0.32, 0.34, 0.3
+color = #C9BFA8
+skin = 96, 0, 16
+skin glow = 64
+glow strength = 0.6
+glow reach = 3
+attached to = neck
+
+[part snout]
+position = 0, 2.21, -0.63
+size = 0.16, 0.16, 0.26
+color = #C9BFA8
+skin = 48, 32, 16
+attached to = head
+
+[part jaw]
+position = 0, 2.09, -0.58
+size = 0.14, 0.05, 0.3
+turn = -12, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = head
+
+[part left antler]
+position = -0.22, 2.62, -0.3
+size = 0.06, 0.46, 0.06
+turn = 0, 0, 28
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = head
+
+[part left antler tip]
+position = -0.36, 2.94, -0.3
+size = 0.045, 0.32, 0.045
+turn = 0, 0, -8
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = left antler
+
+[part left antler branch]
+position = -0.27, 2.76, -0.42
+size = 0.04, 0.28, 0.04
+turn = -50, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = left antler
+
+[part left antler side]
+position = -0.42, 2.72, -0.3
+size = 0.04, 0.26, 0.04
+turn = 0, 0, 68
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = left antler
+
+[part left upper arm]
+position = -0.36, 1.68, -0.1
+size = 0.13, 0.66, 0.14
+color = #35302F
+skin = 0, 0, 16
+attached to = chest
+
+[part left lower arm]
+position = -0.37, 1.07, -0.12
+size = 0.11, 0.66, 0.11
+color = #35302F
+skin = 0, 0, 16
+attached to = left upper arm
+
+[part left hand]
+position = -0.37, 0.69, -0.13
+size = 0.15, 0.14, 0.16
+color = #35302F
+skin = 0, 0, 16
+attached to = left lower arm
+
+[part left claw 1]
+position = -0.42, 0.51, -0.17
+size = 0.03, 0.24, 0.03
+turn = 12, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = left hand
+
+[part left claw 2]
+position = -0.37, 0.51, -0.17
+size = 0.03, 0.24, 0.03
+turn = 12, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = left hand
+
+[part left claw 3]
+position = -0.32, 0.51, -0.17
+size = 0.03, 0.24, 0.03
+turn = 12, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = left hand
+
+[part left upper leg]
+position = -0.15, 0.93, 0.03
+size = 0.18, 0.66, 0.2
+color = #35302F
+skin = 0, 0, 16
+attached to = torso
+
+[part left lower leg]
+position = -0.15, 0.35, 0.05
+size = 0.12, 0.56, 0.12
+color = #35302F
+skin = 0, 0, 16
+attached to = left upper leg
+
+[part left foot]
+position = -0.15, 0.05, -0.05
+size = 0.15, 0.1, 0.34
+color = #35302F
+skin = 0, 0, 16
+attached to = left lower leg
+
+[part right antler]
+position = 0.22, 2.62, -0.3
+size = 0.06, 0.46, 0.06
+turn = 0, 0, -28
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = head
+
+[part right antler tip]
+position = 0.36, 2.94, -0.3
+size = 0.045, 0.32, 0.045
+turn = 0, 0, 8
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = right antler
+
+[part right antler branch]
+position = 0.27, 2.76, -0.42
+size = 0.04, 0.28, 0.04
+turn = -50, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = right antler
+
+[part right antler side]
+position = 0.42, 2.72, -0.3
+size = 0.04, 0.26, 0.04
+turn = 0, 0, -68
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = right antler
+
+[part right upper arm]
+position = 0.36, 1.68, -0.1
+size = 0.13, 0.66, 0.14
+color = #35302F
+skin = 0, 0, 16
+attached to = chest
+
+[part right lower arm]
+position = 0.37, 1.07, -0.12
+size = 0.11, 0.66, 0.11
+color = #35302F
+skin = 0, 0, 16
+attached to = right upper arm
+
+[part right hand]
+position = 0.37, 0.69, -0.13
+size = 0.15, 0.14, 0.16
+color = #35302F
+skin = 0, 0, 16
+attached to = right lower arm
+
+[part right claw 1]
+position = 0.32, 0.51, -0.17
+size = 0.03, 0.24, 0.03
+turn = 12, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = right hand
+
+[part right claw 2]
+position = 0.37, 0.51, -0.17
+size = 0.03, 0.24, 0.03
+turn = 12, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = right hand
+
+[part right claw 3]
+position = 0.42, 0.51, -0.17
+size = 0.03, 0.24, 0.03
+turn = 12, 0, 0
+color = #C9BFA8
+skin = 48, 0, 16
+attached to = right hand
+
+[part right upper leg]
+position = 0.15, 0.93, 0.03
+size = 0.18, 0.66, 0.2
+color = #35302F
+skin = 0, 0, 16
+attached to = torso
+
+[part right lower leg]
+position = 0.15, 0.35, 0.05
+size = 0.12, 0.56, 0.12
+color = #35302F
+skin = 0, 0, 16
+attached to = right upper leg
+
+[part right foot]
+position = 0.15, 0.05, -0.05
+size = 0.15, 0.1, 0.34
+color = #35302F
+skin = 0, 0, 16
+attached to = right lower leg

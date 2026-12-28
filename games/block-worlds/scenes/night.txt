@@ -55,6 +55,11 @@ when touched = go to blocks
 light = purple
 light reach = 5
 
+# Look for two dim eyes in the dark.
+[object wendigo]
+template = wendigo
+position = 13, 0, 14
+
 [object player]
 template = player
 light = #FFE0B0

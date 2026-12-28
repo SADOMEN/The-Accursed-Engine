@@ -1,0 +1,33 @@
+# How the wendigo stands: hunched, with its arms hanging, and its head twitching now and then.
+
+length = 5
+repeat = yes
+
+[joint chest]
+0 = -8, 0, 0
+2.5 = -12, 0, 0
+5 = -8, 0, 0
+
+[joint left upper arm]
+0 = 14, 0, -6
+2.5 = 20, 0, -9
+5 = 14, 0, -6
+
+[joint right upper arm]
+0 = 18, 0, 6
+2.5 = 12, 0, 9
+5 = 18, 0, 6
+
+[joint left lower arm]
+0 = 22, 0, 0
+
+[joint right lower arm]
+0 = 26, 0, 0
+
+[joint neck]
+0 = 0, 0, 0
+3 = 0, 0, 0
+3.1 = 0, 8, 22
+3.7 = 0, 8, 22
+3.8 = 0, 0, 0
+5 = 0, 0, 0
