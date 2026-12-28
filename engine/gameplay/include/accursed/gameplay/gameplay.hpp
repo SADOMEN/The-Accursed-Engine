@@ -67,6 +67,8 @@ public:
     // A value of the game, or of one object by its name. Throws CommandError when there is no such value.
     [[nodiscard]] virtual double value(const std::string& name, const std::string& object = "") const = 0;
     virtual void setValue(const std::string& name, double number, const std::string& object = "") = 0;
+    // The same without doing any commands, for a value that was changed on another computer.
+    virtual void putValue(const std::string& name, double number, const std::string& object = "") = 0;
     [[nodiscard]] virtual const std::map<std::string, ValueKind>& values() const = 0;
 
     [[nodiscard]] virtual int count(const std::string& item) const = 0;

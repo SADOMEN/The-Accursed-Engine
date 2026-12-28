@@ -92,7 +92,7 @@ public:
     ModuleInfo info() const override {
         return {"accursed-project",
                 {0, 1},
-                {{"project", {1, 1}}},
+                {{"project", {1, 2}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
@@ -142,8 +142,10 @@ public:
         }
         point(seconds);
         control();
-        roam(seconds);
-        watch();
+        if (!guided_) {
+            roam(seconds);
+            watch();
+        }
         for (auto* all : {&running_.players, &running_.npcs}) {
             for (auto& one : *all) {
                 animate(one);
@@ -165,7 +167,8 @@ public:
         failures_.reset();
         kept_.clear();
         restoring_.reset();
-        paused_ = false;
+        paused_ = guided_ = false;
+        others_.clear();
         pointer_.reset();
         sample_ = 0;
         running_ = {};
@@ -209,6 +212,17 @@ public:
         for (auto* part : parts_->all()) part->added(made);
         return id;
     }
+
+    ObjectId makeFigure(const Vec3& at) override {
+        const auto like = std::find_if(running_.objects.begin(), running_.objects.end(), [](const PlacedObject& object) { return object.data->player; });
+        if (like == running_.objects.end()) return 0;
+        Scene& scene = *world_->findScene(current_);
+        const ObjectId id = scene.add({at, {}});
+        dress(scene, id, *like->data);
+        return id;
+    }
+    void setOthers(std::vector<ObjectId> objects) override { others_ = std::move(objects); }
+    void setGuided(bool guided) override { guided_ = guided; }
 
     void pause(bool paused) override {
         paused_ = paused;
@@ -552,20 +566,27 @@ private:
         return made;
     }
 
-    ObjectId add(Scene& scene, const std::shared_ptr<const ObjectData>& data, const Placement& placement, Behaviours& made) {
-        const ObjectData& object = *data;
-        const ObjectId id = scene.add(placement);
-        const std::string animation = object.animation.empty() ? "stand" : object.animation;
+    static std::string usualAnimation(const ObjectData& object) { return object.animation.empty() ? "stand" : object.animation; }
+
+    // How it looks, without anything it does.
+    void dress(const Scene& scene, ObjectId id, const ObjectData& object) {
         if (object.rig) {
             rigging_->setRig(scene.name(), id, *object.rig, *object.look);
             rigging_->face(scene.name(), id, object.facing);
-            animation_->play(scene.name(), id, animation);
+            animation_->play(scene.name(), id, usualAnimation(object));
         } else {
             if (object.look) rendering_->setLook(scene.name(), id, *object.look);
             std::vector<Light> lights = object.glow;
             if (object.light) lights.push_back(*object.light);
             if (!lights.empty()) rendering_->setLights(scene.name(), id, std::move(lights));
         }
+    }
+
+    ObjectId add(Scene& scene, const std::shared_ptr<const ObjectData>& data, const Placement& placement, Behaviours& made) {
+        const ObjectData& object = *data;
+        const ObjectId id = scene.add(placement);
+        const std::string animation = usualAnimation(object);
+        dress(scene, id, object);
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
         if (object.player || object.npc) {
             (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound, 0,
@@ -606,6 +627,7 @@ private:
         sample_ = 0;
         const SceneData& data = game_.scenes.at(name);
         goal_.clear();
+        others_.clear();
         running_ = build(data, name);
         current_ = name;
         if (data.camera.empty()) rendering_->show(name);
@@ -979,6 +1001,12 @@ private:
                 const Vec3 there = upright(scene.placement(player.id).position), way = geometry::minus(there, at);
                 view.players.push_back({player.id, there, std::sqrt(geometry::dot(way, way))});
             }
+            for (const ObjectId other : others_) {
+                if (!scene.has(other)) continue;
+                const Vec3 there = upright(scene.placement(other).position), way = geometry::minus(there, at);
+                if (npc.needsToSee && !sees(npc, geometry::plus(there, {0, upright(body.size).y * eyeHeight, 0}), other)) continue;
+                view.players.push_back({other, there, std::sqrt(geometry::dot(way, way))});
+            }
             std::sort(view.players.begin(), view.players.end(), [](const SeenCharacter& a, const SeenCharacter& b) { return a.distance < b.distance; });
             for (const auto& other : running_.npcs) {
                 if (npc.group.empty() || &other == &npc || other.group != npc.group || !other.hunting || !scene.has(other.id)) continue;
@@ -1026,12 +1054,13 @@ private:
     }
 
     // Whether nothing solid stands between their eyes.
-    [[nodiscard]] bool sees(const Character& one, const Character& other) const {
-        const Vec3 from = eyesOf(one), way = geometry::minus(eyesOf(other), from);
+    [[nodiscard]] bool sees(const Character& one, const Character& other) const { return sees(one, eyesOf(other), other.id); }
+    [[nodiscard]] bool sees(const Character& one, const Vec3& eyes, ObjectId other) const {
+        const Vec3 from = eyesOf(one), way = geometry::minus(eyes, from);
         const double distance = std::sqrt(geometry::dot(way, way));
         if (distance < 0.01) return true;
         const auto hit = physics_->firstHit(current_, upright(from), upright(way), distance, one.id);
-        return !hit || hit->object == other.id;
+        return !hit || hit->object == other;
     }
 
     // Straight to the goal, or to the next place on the way around what is in between.
@@ -1183,6 +1212,8 @@ private:
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0
     std::pair<BlockId, BlockTurn> shownSample_;
+    std::vector<ObjectId> others_; // that NPCs notice as well
+    bool guided_ = false;
     bool zIsHeight_ = false;
     std::optional<std::pair<double, double>> pointer_; // the mouse or the cross, once it has moved
     bool pointed_ = false;                             // whether it moved since the player last walked

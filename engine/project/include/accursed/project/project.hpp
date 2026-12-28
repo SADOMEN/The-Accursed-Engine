@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "accursed/kernel/module.hpp"
 #include "accursed/project/game_files.hpp"
@@ -38,6 +39,14 @@ public:
     // Adds one more of an [object] of this scene, also one with 'starts = no'. Without a place, it
     // goes where the file says.
     virtual ObjectId make(const std::string& name, const Vec3* at = nullptr) = 0;
+
+    // ---- For playing together ----
+    // Something that looks like the player and does nothing by itself. 0 when there is no player.
+    virtual ObjectId makeFigure(const Vec3& at) = 0;
+    // Objects that NPCs notice as if they were players too.
+    virtual void setOthers(std::vector<ObjectId> objects) = 0;
+    // While this is on NPCs do nothing by themselves, because another computer moves them.
+    virtual void setGuided(bool guided) = 0;
 
     // While this is on nothing moves and players cannot do anything, such as behind a menu.
     virtual void pause(bool paused) = 0;

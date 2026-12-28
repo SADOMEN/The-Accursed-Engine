@@ -16,6 +16,7 @@
 #include "accursed/input/input.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/music/music.hpp"
+#include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
@@ -76,6 +77,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeInterface());
     kernel.add(makeWorldBuilding());
     kernel.add(makeGameplay());
+    kernel.add(makeNetwork());
     if (options.mods) options.mods(kernel);
     // The game comes last, so that everything it can use has started before its files are read.
     kernel.add(makeProject(options.game, options.extras));

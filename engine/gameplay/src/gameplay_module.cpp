@@ -48,7 +48,7 @@ std::string titleOf(Fields& fields, const Section& section) {
 class GameplayModule final : public Module, public Gameplay, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"accursed-gameplay", {0, 1}, {{"gameplay", {1, 0}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
+        return {"accursed-gameplay", {0, 1}, {{"gameplay", {1, 1}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -87,15 +87,11 @@ public:
         return found == own_.end() ? kind.start : found->second;
     }
 
+    void putValue(const std::string& name, double number, const std::string& object) override { (void)change(valueKind(name), name, number, object); }
     void setValue(const std::string& name, double number, const std::string& object) override {
         const ValueKind kind = valueKind(name); // a copy, because commands can change everything
-        if (kind.least) number = std::max(number, *kind.least);
-        if (kind.most) number = std::min(number, *kind.most);
-        const double before = value(name, object);
-        if (object.empty()) values_[name] = number;
-        else own_[{object, name}] = number;
-        if (number == before) return;
-        messages_->publish(ValueChanged{name, object, before, number});
+        if (!change(kind, name, number, object)) return;
+        number = value(name, object);
         const PlacedObject* owner = object.empty() || !project_ ? nullptr : project_->find(object);
         const Doer who{scene_, project_ ? project_->player() : 0, owner ? owner->id : 0};
         if (!kind.whenChanged.empty()) (void)commands_->run(kind.whenChanged, who);
@@ -329,6 +325,18 @@ public:
     }
 
 private:
+    // Whether it is another number now.
+    bool change(const ValueKind& kind, const std::string& name, double number, const std::string& object) {
+        if (kind.least) number = std::max(number, *kind.least);
+        if (kind.most) number = std::min(number, *kind.most);
+        const double before = value(name, object);
+        if (object.empty()) values_[name] = number;
+        else own_[{object, name}] = number;
+        if (number == before) return false;
+        messages_->publish(ValueChanged{name, object, before, number});
+        return true;
+    }
+
     struct Kinds {
         std::map<std::string, ValueKind> values;
         std::map<std::string, ItemKind> items;
