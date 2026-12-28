@@ -71,6 +71,40 @@ Vec3 BlockGrid::chunkMiddle(const BlockPlace& at) const {
     return {at.x * chunkSize + half, at.y * chunkSize + chunkSize / 2.0, flat_ ? 0 : at.z * chunkSize + half};
 }
 
+int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const {
+    int hidden = 0;
+    for (int side = 0; side < 6; ++side) {
+        const int way = side % 2 == 0 ? -1 : 1;
+        const int nx = x + (side / 2 == 0 ? way : 0), ny = y + (side / 2 == 1 ? way : 0), nz = z + (side / 2 == 2 ? way : 0);
+        const bool here = nx >= 0 && ny >= 0 && nz >= 0 && nx < chunkSize && ny < chunkSize && nz < chunkSize;
+        const BlockId other = here ? own.blocks[slot(nx, ny, nz)]
+                                   : this->at({at.x * chunkSize + nx, at.y * chunkSize + ny, at.z * chunkSize + nz});
+        if (other != air && kinds_->covers(other, side ^ 1)) hidden |= 1 << side;
+    }
+    return hidden;
+}
+
+std::vector<Light> BlockGrid::chunkLights(const BlockPlace& at) const {
+    std::vector<Light> lights;
+    if (!kinds_->anyLight()) return lights;
+    const Chunk& own = chunk(at);
+    if (own.empty) return lights;
+    const Vec3 middle = chunkMiddle(at);
+    for (int z = 0; z < (flat_ ? 1 : chunkSize); ++z) {
+        for (int x = 0; x < chunkSize; ++x) {
+            for (int y = 0; y < chunkSize; ++y) {
+                const BlockId id = own.blocks[slot(x, y, z)];
+                if (id == air || !kinds_->kind(id).light || hiddenSides(own, at, x, y, z) == 63) continue;
+                Light light = *kinds_->kind(id).light;
+                const Vec3 inWorld{static_cast<double>(at.x * chunkSize + x), at.y * chunkSize + y + 0.5, static_cast<double>(at.z * chunkSize + z)};
+                light.position = plus(light.position, minus(inWorld, middle));
+                lights.push_back(light);
+            }
+        }
+    }
+    return lights;
+}
+
 std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool onlyFronts) const {
     const Chunk& own = chunk(at); // stays where it is, even if a neighbour is made
     if (own.empty) return nullptr;
@@ -82,16 +116,7 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                 const BlockId id = own.blocks[slot(x, y, z)];
                 if (id == air) continue;
                 const BlockPlace place{at.x * chunkSize + x, at.y * chunkSize + y, at.z * chunkSize + z};
-                // Which sides are hidden behind a neighbour.
-                int hidden = 0;
-                for (int side = 0; side < 6; ++side) {
-                    const int way = side % 2 == 0 ? -1 : 1;
-                    const int nx = x + (side / 2 == 0 ? way : 0), ny = y + (side / 2 == 1 ? way : 0), nz = z + (side / 2 == 2 ? way : 0);
-                    const bool here = nx >= 0 && ny >= 0 && nz >= 0 && nx < chunkSize && ny < chunkSize && nz < chunkSize;
-                    const BlockId other = here ? own.blocks[slot(nx, ny, nz)]
-                                               : this->at({at.x * chunkSize + nx, at.y * chunkSize + ny, at.z * chunkSize + nz});
-                    if (other != air && kinds_->covers(other, side ^ 1)) hidden |= 1 << side;
-                }
+                const int hidden = hiddenSides(own, at, x, y, z);
                 if (hidden == 63) continue;
                 for (const auto& face : kinds_->faces(id)) {
                     if (face.side >= 0 && (hidden >> face.side & 1) != 0) continue;
@@ -111,6 +136,7 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                         }
                         mesh.facePicture.push_back(std::move(inSkin));
                     }
+                    if (kinds_->anyLight()) mesh.faceGlows.push_back(kinds_->kind(id).light.has_value());
                     mesh.faceColors.push_back({face.color.red * shade, face.color.green * shade, face.color.blue * shade});
                 }
             }

@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include <array>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -133,6 +134,78 @@ int main() {
         engine.kernel.get<World>().removeScene("a");
         CHECK(look(engine.rendering().capture(), true).pixels == 0);
         CHECK_FAILS(engine.rendering().show("a"), "no scene named 'a'");
+    });
+
+    test("lights of several colors mix, fade with distance and move with their object", [] {
+        for (const std::string world : {"2D", "3D"}) {
+            Running engine({.environment = world});
+            Rendering& rendering = engine.rendering();
+            const auto wall = engine.scene().add({});
+            rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {40, 40, 1}});
+            // The color at a place on the front of the wall.
+            const auto at = [&](double x, double y) {
+                const Image image = rendering.capture();
+                for (int py = 0; py < image.height; ++py) {
+                    for (int px = 0; px < image.width; ++px) {
+                        const Sight sight = rendering.sightAt(px + 0.5, py + 0.5);
+                        const double ahead = (-0.5 - sight.from.z) / sight.direction.z;
+                        if (std::abs(sight.from.x + sight.direction.x * ahead - x) > 0.05 || std::abs(sight.from.y + sight.direction.y * ahead - y) > 0.05) continue;
+                        const auto* p = &image.pixels[static_cast<std::size_t>(py * image.width + px) * 4];
+                        return std::array<int, 3>{p[0], p[1], p[2]};
+                    }
+                }
+                throw std::runtime_error("not in the picture");
+            };
+            rendering.setDaylight(black);
+            CHECK((at(0, 0) == std::array<int, 3>{0, 0, 0}));
+            const auto lamp = [&](double x, Color color, double reach) {
+                const auto id = engine.scene().add({{x, 0, -2}, {}});
+                rendering.setLights("a", id, {{.color = color, .reach = reach}});
+                return id;
+            };
+            const auto one = lamp(-1.5, red, 4), two = lamp(1.5, green, 4);
+            const auto left = at(-1.5, 0), middle = at(0, 0), right = at(1.5, 0);
+            CHECK(left[0] > 100 && left[0] > left[1] * 2 && left[2] == 0);
+            CHECK(right[1] > 100 && right[1] > right[0] * 2);
+            CHECK(middle[0] > 30 && std::abs(middle[0] - middle[1]) < 6 && middle[2] == 0); // both, so yellow
+            CHECK(at(-3, 0)[0] < left[0] && at(-3, 0)[0] > 0);
+            CHECK((at(1.5, 4.2) == std::array<int, 3>{0, 0, 0})); // too far from both
+            // It moves with its object, and is stretched by nothing else.
+            engine.scene().place(one, {{1.5, 0, -2}, {}});
+            CHECK(at(-3, 0)[0] == 0 && at(1.5, 0)[0] > 100);
+            // Two lights in one object, one of them to the side.
+            rendering.setLights("a", one, {{.color = red, .reach = 4}, {.color = {0, 0, 1}, .reach = 4, .position = {-3, 0, 0}}});
+            CHECK(at(-1.5, 0)[2] > 100 && at(-1.5, 0)[0] < 60);
+            // Gone with their objects, or with an empty list.
+            rendering.setLights("a", one, {});
+            CHECK(at(1.5, 0)[0] == 0);
+            engine.scene().remove(two);
+            CHECK((at(1.5, 0) == std::array<int, 3>{0, 0, 0}));
+            // Something that glows does not need any light, and daylight has a color.
+            rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {40, 40, 1}, .glow = true});
+            CHECK((at(0, 0) == std::array<int, 3>{255, 255, 255}));
+            rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {40, 40, 1}});
+            rendering.setDaylight({0, 0, 1});
+            CHECK(at(0, 0)[2] > 100 && at(0, 0)[0] == 0);
+            CHECK_FAILS(rendering.setLights("a", two, {{}}), "has no object");
+            CHECK_FAILS(rendering.setLights("a", one, {{.reach = 0}}), "has to reach more than 0");
+            CHECK_FAILS(rendering.setLights("a", one, {{.strength = -1}}), "strength has to be");
+        }
+    });
+
+    test("hundreds of lights still draw, and the nearest ones win", [] {
+        Running engine({.environment = "3D"});
+        const auto floor = engine.scene().add({{0, -1, 0}, {}});
+        engine.rendering().setLook("a", floor, {.color = {1, 1, 1}, .size = {400, 1, 400}});
+        engine.rendering().setDaylight(black);
+        for (int i = 0; i < 600; ++i) {
+            const auto id = engine.scene().add({{i % 30 * 10.0 + 60, 1, i / 30 * 10.0 + 60}, {}});
+            engine.rendering().setLights("a", id, {{.color = green, .reach = 6}});
+        }
+        CHECK(look(engine.rendering().capture(), true).pixels == 0);
+        const auto near_ = engine.scene().add({{0, 1, 0}, {}});
+        engine.rendering().setLights("a", near_, {{.color = red, .reach = 6}});
+        CHECK(look(engine.rendering().capture(), true).pixels > 100);
     });
 
     test("a camera can be swapped or added", [] {

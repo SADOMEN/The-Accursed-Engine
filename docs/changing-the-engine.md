@@ -6,7 +6,9 @@ Each module has an `include` folder with its contract, which is what other modul
 
 | To change | Open |
 | --- | --- |
-| How close or how high a camera sits, and where the light comes from | `addDefaultCameras` in `engine/rendering/src/cameras.cpp` |
+| How close or how high a camera sits, and where the daylight comes from | `addDefaultCameras` in `engine/rendering/src/cameras.cpp` |
+| How lights fade, mix and shine on things | `lightAt` in the shader at the top of `engine/rendering/src/direct3d11_backend.cpp` |
+| How many lights can be drawn | `mostLights` and `mostLightsOnBox` in `engine/rendering/include/accursed/rendering/backend.hpp`, and the same numbers in that shader |
 | How boxes are shaded | the shader at the top of `engine/rendering/src/direct3d11_backend.cpp` |
 | What an object can look like | `Look` in `engine/rendering/include/accursed/rendering/rendering.hpp` |
 | Gravity, and which directions things move in, for each environment | the `PhysicsModule` constructor in `engine/physics/src/physics_module.cpp` |
@@ -41,6 +43,8 @@ rendering.show("my scene", "close-camera");
 
 A new environment can bring its own physics too. Add its rules with `physics.addRules(name, ...)` and use that name in the environment's `physics` setting.
 
+Any object can carry lights. Call `rendering.setLights(scene, object, {light, light})` again to change them, for a lamp that flickers for example. `rendering.setDaylight(color)` can turn day into night while playing.
+
 A new kind of landscape works the same way. Write a class based on `Landscape`, which says what block is where, and add it with `blocks.addShape("islands", ...)` before the game starts. Scenes can then use `shape = islands`. The model editor does not know about shapes from mods yet.
 
 To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes and other shapes.
@@ -62,7 +66,7 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 
 ## What is basic on purpose
 
-- Everything is drawn as boxes and other shapes with flat sides, each in one color or with a skin. There are no shadows yet.
+- Everything is drawn as boxes and other shapes with flat sides, each in one color or with a skin. Lights can have any color, but there are no shadows yet, so they shine through walls.
 - Each box or shape is drawn on its own, which is simple but will be slow with many thousands of them. Worlds of blocks avoid this by drawing 16 x 16 x 16 blocks as one shape.
 - The 3D camera does not turn or move out of the way, so hills and tunnels can hide the player.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.

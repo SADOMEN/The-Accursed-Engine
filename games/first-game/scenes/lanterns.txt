@@ -1,0 +1,82 @@
+# A 3D level at night, lit by lamps of different colors.
+# Each lamp is an object with a light. The player carries one too.
+
+environment = 3D
+background = #05060C
+daylight = #1C2030
+
+[object floor]
+position = 0, -1, 0
+size = 40, 1, 40
+color = #B8B8C0
+body = still
+
+[object pillars]
+position = -9, 1.5, 6
+size = 1, 4, 1
+color = white
+body = still
+copies = 7, 1, 1
+spacing = 3, 0, 0
+
+[template lamp]
+size = 0.4, 0.4, 0.4
+light reach = 8
+light strength = 1.2
+
+[object red lamp]
+template = lamp
+position = -7, 1.5, 2
+color = red
+light = red
+
+[object green lamp]
+template = lamp
+position = -2.5, 1.5, 4
+color = green
+light = #30FF50
+
+[object blue lamp]
+template = lamp
+position = 2.5, 1.5, 4
+color = blue
+light = #3060FF
+
+[object orange lamp]
+template = lamp
+position = 7, 1.5, 2
+color = orange
+light = orange
+
+# A light with nothing to see. It shines on the door.
+[light door light]
+position = 0, 3, 9
+color = purple
+reach = 9
+strength = 2
+
+[object bouncing lamp]
+template = lamp
+position = 0, 5, 0
+color = yellow
+light = yellow
+body = moving
+bounce = 0.9
+
+[object crates]
+template = crate
+position = -5, 0, -1
+copies = 5, 1, 1
+spacing = 2.5, 0, 0
+
+[object door]
+template = door
+position = 0, 0.5, 12
+when touched = go to meadow
+
+[object player]
+template = player
+position = 0, 0.5, -4
+light = #FFE0B0
+light reach = 5
+light strength = 0.6

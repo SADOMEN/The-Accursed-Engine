@@ -37,6 +37,7 @@ struct BlockKind {
     std::string name;
     std::vector<LookPart> parts;
     bool solid = true;
+    std::optional<Light> light; // shines from the middle, and then the block itself is always bright
 };
 [[nodiscard]] BlockKind plainBlock(const std::string& name, const Color& color);
 
@@ -47,6 +48,7 @@ public:
     [[nodiscard]] std::size_t count() const { return kinds_.size(); }
     [[nodiscard]] const BlockKind& kind(BlockId id) const { return kinds_.at(id - 1u).kind; }
     [[nodiscard]] std::optional<BlockId> find(const std::string& name) const;
+    [[nodiscard]] bool anyLight() const { return anyLight_; }
 
     // Worked out once when a kind is added.
     struct Face {
@@ -74,6 +76,7 @@ private:
         int covered = 0;
     };
     std::vector<Known> kinds_;
+    bool anyLight_ = false;
     std::shared_ptr<const Image> picture_;
     std::vector<std::pair<std::weak_ptr<const Image>, PicturePoint>> placed_;
     int rowX_ = 0, rowY_ = 0, rowHeight_ = 0; // where the next skin goes
@@ -133,6 +136,8 @@ public:
     // only need the fronts.
     [[nodiscard]] Vec3 chunkMiddle(const BlockPlace& chunk) const;
     [[nodiscard]] std::shared_ptr<const Mesh> chunkMesh(const BlockPlace& chunk, bool onlyFronts) const;
+    // The lights of the blocks in a chunk, compared with its middle. Buried blocks give none.
+    [[nodiscard]] std::vector<Light> chunkLights(const BlockPlace& chunk) const;
     // Frees chunks further than this many chunks away. Changed ones are kept.
     void forget(const BlockPlace& chunk, int further);
     [[nodiscard]] std::size_t chunksKept() const { return chunks_.size(); }
@@ -149,6 +154,8 @@ private:
         }
     };
     [[nodiscard]] Chunk& chunk(const BlockPlace& chunk) const;
+    // Which sides of a block in this chunk are hidden behind a neighbour, one bit for each.
+    [[nodiscard]] int hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const;
 
     std::shared_ptr<const BlockKinds> kinds_;
     std::shared_ptr<const Landscape> landscape_;

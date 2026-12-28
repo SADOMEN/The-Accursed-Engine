@@ -1,4 +1,4 @@
-# A 2D world of tiles. The purple door goes to the 3D world.
+# A 2D world of tiles. The purple door goes to the 3D world at night.
 
 environment = 2D
 background = #8FC1E8
@@ -15,7 +15,7 @@ deep = stone
 [object door]
 template = door
 position = -5, 0
-when touched = go to blocks
+when touched = go to night
 
 [object player]
 template = player

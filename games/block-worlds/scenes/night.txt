@@ -1,0 +1,50 @@
+# The 3D world at night. Press 5 and the right mouse button to place lamps.
+# The purple door goes back to the day.
+
+environment = 3D
+background = #070A16
+daylight = #20263C
+
+[landscape]
+seed = 7
+hills = 5
+hill width = 60
+depth = 24
+surface = grass
+under = dirt
+deep = stone
+view = 64
+
+# Lights with nothing to see, a little above the ground.
+[light red light]
+position = -7, 1.5, 5
+color = red
+reach = 9
+strength = 3
+on ground = yes
+
+[light blue light]
+position = 7, 1.5, 5
+color = #3060FF
+reach = 9
+strength = 1.5
+on ground = yes
+
+[light green light]
+position = 0, 1.5, 10
+color = #30FF50
+reach = 9
+strength = 1.5
+on ground = yes
+
+[object door]
+template = door
+position = -5, 0, 4
+when touched = go to blocks
+light = purple
+light reach = 5
+
+[object player]
+template = player
+light = #FFE0B0
+light reach = 7

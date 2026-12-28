@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -30,6 +31,7 @@ using Matrix = std::array<float, 16>;
 struct Box {
     Matrix toScreen{}; // from the box's own corners (-0.5 to 0.5) to the screen
     Matrix turn{};     // from the way a side faces to the way it faces in the world, for light
+    Matrix place{};    // from the box's own corners to the world, measured from the camera's eye
     Color color;
     // Another shape to draw in place of the box. It never changes, so a
     // backend can keep it on the graphics card.
@@ -37,16 +39,28 @@ struct Box {
     // Painted over the color, where the mesh says. Never changes either.
     std::shared_ptr<const Image> skin;
     bool onTop = false; // drawn over everything before it, however near that is
+    std::vector<std::uint32_t> lights; // which of the frame's lights reach it, mostLightsOnBox at most
+};
+
+// A light that shines in every direction, and fades away until nothing is left at its reach.
+struct FrameLight {
+    std::array<float, 3> place{}; // measured from the camera's eye
+    float reach = 0;
+    std::array<float, 3> color{}; // already multiplied by its strength, so it can be more than 1
 };
 
 // Everything a backend needs to draw one picture.
 struct Frame {
     int width = 0, height = 0;
     Color background;
-    // Flat pictures have no light, and later boxes cover earlier ones.
+    // In flat pictures all sides are equally bright, and later boxes cover earlier ones.
     // Otherwise nearer boxes cover further ones, and boxes on top come last.
     bool flat = false;
+    static constexpr std::size_t mostLights = 256, mostLightsOnBox = 64;
     std::array<float, 3> towardsLight{0, 1, 0};
+    std::array<float, 3> forward{0, 0, 1}; // the way the camera looks. Flat pictures ignore how deep a light is
+    Color daylight; // shines everywhere
+    std::vector<FrameLight> lights; // on top of the daylight
     std::vector<Box> boxes;
 };
 

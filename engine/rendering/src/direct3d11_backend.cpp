@@ -6,6 +6,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <array>
 #include <cstddef>
@@ -28,9 +29,21 @@ constexpr char shader[] = R"(
 cbuffer BoxData : register(b0) {
     row_major float4x4 toScreen;
     row_major float4x4 turn;
+    row_major float4x4 place; // measured from the camera's eye
     float4 color;
-    float4 light; // xyz points towards the light, w is 0 for no light
-    float4 skinned; // x is 1 when there is a skin
+    uint4 use;          // x is 1 when there is a skin, y is how many lights reach it
+    uint4 which[16];    // those lights, by number
+};
+struct Lamp {
+    float3 place;
+    float reach;
+    float4 color;
+};
+cbuffer FrameData : register(b1) {
+    float4 towardsLight; // where the daylight comes from. w is 1 for a flat picture
+    float4 daylight;
+    float4 forward;
+    Lamp lamps[256];
 };
 Texture2D skin : register(t0);
 SamplerState reading : register(s0);
@@ -39,7 +52,8 @@ struct Corner {
     float4 position : SV_Position;
     float3 normal : NORMAL;
     float3 tint : COLOR;
-    float2 inSkin : TEXCOORD; // less than 0 is no skin here
+    float2 inSkin : TEXCOORD0; // less than 0 is no skin here
+    float3 place : TEXCOORD1;
 };
 
 static const float3 sides[6] = {
@@ -58,6 +72,7 @@ Corner vertexMain(uint id : SV_VertexID) {
     result.normal = mul((float3x3)turn, side);
     result.tint = 1;
     result.inSkin = -1;
+    result.place = mul(place, float4(position, 1)).xyz;
     return result;
 }
 
@@ -68,25 +83,52 @@ Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint 
     result.normal = mul((float3x3)turn, normal);
     result.tint = tint;
     result.inSkin = inSkin;
+    result.place = mul(place, float4(position, 1)).xyz;
     return result;
 }
 
+// How much light falls on a place, in each color.
+float3 lightAt(float3 place, float3 normal) {
+    bool flat = towardsLight.w > 0;
+    float3 light = daylight.rgb * (flat ? 1 : 0.4 + 0.6 * saturate(dot(normal, towardsLight.xyz)));
+    for (uint i = 0; i < use.y; ++i) {
+        Lamp lamp = lamps[which[i / 4][i % 4]];
+        float3 away = lamp.place - place;
+        if (flat) away -= forward.xyz * dot(away, forward.xyz);
+        float far = length(away);
+        float left = saturate(1 - (far * far) / (lamp.reach * lamp.reach));
+        float facing = flat ? 1 : saturate(dot(normal, away / max(far, 0.0001)));
+        light += lamp.color.rgb * left * left * facing;
+    }
+    return light;
+}
+
 float4 pixelMain(Corner corner) : SV_Target {
-    float size = length(corner.normal); // zero for something that wants no light
-    float brightness = size > 0 ? 0.4 + 0.6 * saturate(dot(corner.normal / size, light.xyz)) : 1;
+    float size = length(corner.normal); // zero for something that is always fully bright
+    float3 light = size > 0 ? lightAt(corner.place, corner.normal / size) : 1;
     float4 painted = skin.Sample(reading, corner.inSkin);
-    float amount = skinned.x > 0 && corner.inSkin.x >= 0 ? painted.a : 0;
-    return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * lerp(1, brightness, light.w), 1);
+    float amount = use.x > 0 && corner.inSkin.x >= 0 ? painted.a : 0;
+    return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * light, 1);
 }
 )";
 
 struct BoxData {
     Matrix toScreen;
     Matrix turn;
+    Matrix place;
     float color[4];
-    float light[4];
-    float skinned[4];
+    std::uint32_t use[4];
+    std::uint32_t which[Frame::mostLightsOnBox];
 };
+struct FrameData {
+    float towardsLight[4];
+    float daylight[4];
+    float forward[4];
+    struct Lamp {
+        float place[3], reach, color[4];
+    } lamps[Frame::mostLights];
+};
+static_assert(Frame::mostLightsOnBox == 16 * 4 && Frame::mostLights == 256, "The shader above counts on these numbers");
 
 void check(HRESULT result, const char* doing) {
     if (SUCCEEDED(result)) return;
@@ -150,6 +192,9 @@ public:
         const CD3D11_BUFFER_DESC data(sizeof(BoxData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC,
                                       D3D11_CPU_ACCESS_WRITE);
         check(device_->CreateBuffer(&data, nullptr, &boxData_), "making the box buffer");
+        const CD3D11_BUFFER_DESC frameData(sizeof(FrameData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC,
+                                           D3D11_CPU_ACCESS_WRITE);
+        check(device_->CreateBuffer(&frameData, nullptr, &frameData_), "making the light buffer");
 
         CD3D11_SAMPLER_DESC reading{CD3D11_DEFAULT{}};
         reading.Filter = D3D11_FILTER_MIN_MAG_POINT_MIP_LINEAR; // sharp squares up close
@@ -181,8 +226,10 @@ public:
         context_->RSSetState(rasterizer_.Get());
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->PSSetShader(pixelShader_.Get(), nullptr, 0);
-        context_->VSSetConstantBuffers(0, 1, boxData_.GetAddressOf());
-        context_->PSSetConstantBuffers(0, 1, boxData_.GetAddressOf());
+        ID3D11Buffer* const buffers[] = {boxData_.Get(), frameData_.Get()};
+        context_->VSSetConstantBuffers(0, 2, buffers);
+        context_->PSSetConstantBuffers(0, 2, buffers);
+        sendLights(frame);
 
         std::erase_if(loaded_, [](const auto& entry) { return entry.second.mesh.expired(); });
         std::erase_if(skins_, [](const auto& entry) { return entry.second.image.expired(); });
@@ -200,10 +247,10 @@ public:
                 wasMesh = shape != nullptr;
                 first = false;
             }
-            const BoxData data{box.toScreen, box.turn, {box.color.red, box.color.green, box.color.blue, 1},
-                               {frame.towardsLight[0], frame.towardsLight[1], frame.towardsLight[2],
-                                frame.flat ? 0.0f : 1.0f},
-                               {box.skin ? 1.0f : 0.0f}};
+            const std::size_t lights = std::min(box.lights.size(), Frame::mostLightsOnBox);
+            BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1},
+                         {box.skin ? 1u : 0u, static_cast<std::uint32_t>(lights), 0, 0}, {}};
+            std::copy_n(box.lights.begin(), lights, data.which);
             if (box.skin && box.skin.get() != skinNow) {
                 skinNow = box.skin.get();
                 context_->PSSetShaderResources(0, 1, loadSkin(box.skin).GetAddressOf());
@@ -237,6 +284,20 @@ private:
         std::weak_ptr<const Image> image;
         ComPtr<ID3D11ShaderResourceView> view;
     };
+
+    void sendLights(const Frame& frame) {
+        FrameData data{{frame.towardsLight[0], frame.towardsLight[1], frame.towardsLight[2], frame.flat ? 1.0f : 0.0f},
+                       {frame.daylight.red, frame.daylight.green, frame.daylight.blue, 1},
+                       {frame.forward[0], frame.forward[1], frame.forward[2], 0}, {}};
+        for (std::size_t i = 0; i < std::min(frame.lights.size(), Frame::mostLights); ++i) {
+            const FrameLight& light = frame.lights[i];
+            data.lamps[i] = {{light.place[0], light.place[1], light.place[2]}, light.reach, {light.color[0], light.color[1], light.color[2], 1}};
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(context_->Map(frameData_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "sending the lights");
+        std::memcpy(mapped.pData, &data, sizeof(data));
+        context_->Unmap(frameData_.Get(), 0);
+    }
 
     // Half as wide and high. Clear pixels do not darken the ones next to them.
     static Image smaller(const Image& image) {
@@ -285,7 +346,8 @@ private:
         for (std::size_t f = 0; f < mesh->faces.size(); ++f) {
             const auto& face = mesh->faces[f];
             const Color tint = mesh->faceColors.empty() ? Color{} : mesh->faceColors.at(f);
-            const Vec3 normal = faceNormal(*mesh, face);
+            const bool glows = !mesh->faceGlows.empty() && mesh->faceGlows.at(f);
+            const Vec3 normal = glows ? Vec3{} : faceNormal(*mesh, face);
             const auto add = [&](std::size_t i) {
                 const PicturePoint at = mesh->facePicture.empty() ? PicturePoint{} : mesh->facePicture.at(f).at(i);
                 const Vec3& p = mesh->points.at(face[i]);
@@ -358,7 +420,7 @@ private:
     std::map<const Image*, LoadedSkin> skins_;
     ComPtr<ID3D11SamplerState> sharp_, smooth_;
     ComPtr<ID3D11PixelShader> pixelShader_;
-    ComPtr<ID3D11Buffer> boxData_;
+    ComPtr<ID3D11Buffer> boxData_, frameData_;
     ComPtr<ID3D11RasterizerState> rasterizer_;
     ComPtr<ID3D11DepthStencilState> nearerWins_, laterWins_;
     int width_ = 0, height_ = 0;

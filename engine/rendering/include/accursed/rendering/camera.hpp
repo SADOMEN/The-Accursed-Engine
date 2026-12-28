@@ -14,8 +14,8 @@ struct CameraView {
     double heightShown = 0;
     double angleShown = 50; // degrees from top to bottom, for a perspective camera
     double nearest = 0.1, furthest = 500;
-    bool flat = false;      // no light, drawn in layer order
-    Vec3 towardsLight{0, 1, 0};
+    bool flat = false;      // every side is equally bright, drawn in layer order
+    Vec3 towardsLight{0, 1, 0}; // where the daylight comes from
 };
 
 class Camera {

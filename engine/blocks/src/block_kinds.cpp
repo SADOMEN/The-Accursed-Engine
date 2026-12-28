@@ -114,6 +114,7 @@ BlockId BlockKinds::add(BlockKind kind) {
     }
     // A block that is full on every side is one solid box, however many parts it has.
     if (kind.solid && known.covered == 63) known.boxes = {{{0, 0.5, 0}, {1, 1, 1}}};
+    anyLight_ = anyLight_ || kind.light;
     known.kind = std::move(kind);
     kinds_.push_back(std::move(known));
     return static_cast<BlockId>(kinds_.size());

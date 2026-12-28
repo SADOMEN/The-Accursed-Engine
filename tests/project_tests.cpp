@@ -9,6 +9,7 @@
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
 #include "check.hpp"
 
@@ -100,6 +101,11 @@ int main() {
         CHECK(refused("environment = 2D\nhello\n", "line 2: Expected 'name = value'"));
         CHECK(refused("environment = 2D\nstyle =\n", "line 2: 'style' has no value"));
         CHECK(refused("environment = 2D\nenvironment = 3D\n", "already set on line 1"));
+        CHECK(refused("environment = 2D\n[object x]\nlight = orang\n", "line 3: 'orang' is not a colour"));
+        CHECK(refused("environment = 2D\n[object x]\nlight reach = 5\n", "line 3: 'light reach' also needs a color"));
+        CHECK(refused("environment = 2D\n[light x]\nreach = 0\n", "line 3: 'reach' should be more than 0 and at most 200"));
+        CHECK(refused("environment = 2D\n[light x]\nstrength = 101\n", "line 3: 'strength' should be from 0 to 100"));
+        CHECK(refused("environment = 2D\n[light x]\nbody = still\n", "There is no setting named 'body'"));
         CHECK(refused("environment = 5D\n", "There is no environment named '5D'. The choices are: 2.5D, 2D, 3D"));
         CHECK(refused("[object x]\n", "needs a line such as 'environment = 2D'"));
         CHECK(refused("environment = 2D\ncamera = nope\n", "no camera named 'nope'"));
@@ -118,6 +124,39 @@ int main() {
         CHECK_FAILS((void)loadGame(empty.folder), "needs a line such as 'start = a'");
         empty.write("game.txt", "start = c\n");
         CHECK_FAILS((void)loadGame(empty.folder), "The choices are: a, b");
+    });
+
+    test("lights are read from objects, blocks and [light]", [] {
+        TestGame game;
+        game.write("game.txt", "[block lamp]\nlight = red\nlight reach = 3\n[block rock]\n[template torch]\nlight = orange\nlight strength = 2\n[template any]\nlight reach = 4\n")
+            .write("scenes/a.txt", "environment = 3D\ndaylight = #000000\n[landscape]\nshape = level\nsurface = rock\n"
+                "[object t]\ntemplate = torch\n[object dim]\ntemplate = torch\nglows = no\n[object plain]\n[object own]\ntemplate = any\nlight = green\n"
+                "[light sky]\nposition = 1, 2, 3\ncolor = #0000FF\nreach = 20\ncopies = 3, 1\nspacing = 5, 0\non ground = yes\n");
+        const SceneData scene = loadGame(game.folder).scenes.at("a");
+        CHECK(scene.daylight.red == 0 && scene.objects.size() == 5);
+        CHECK(scene.objects[0].light->strength == 2 && scene.objects[0].light->reach == 8 && scene.objects[0].look->glow);
+        CHECK(scene.objects[1].light && !scene.objects[1].look->glow);
+        CHECK(!scene.objects[2].light && !scene.objects[2].look->glow);
+        CHECK(scene.objects[3].light->reach == 4);
+        const ObjectData& sky = scene.objects[4];
+        CHECK(!sky.look && !sky.body && sky.light->color.blue == 1 && sky.light->color.red == 0 && sky.light->reach == 20);
+        const auto places = placesOf(sky, nullptr);
+        CHECK(places.size() == 3 && places[2].position.x == 11);
+        CHECK(scene.landscape->kinds->kind(1).light->reach == 3 && !scene.landscape->kinds->kind(2).light);
+
+        // A block's light sits in its middle, and goes out once the block is buried.
+        BlockGrid grid(scene.landscape->kinds, makeLandscape(scene.landscape->settings), false);
+        grid.set({3, 0, 0}, 1);
+        const auto lights = grid.chunkLights({0, 0, 0});
+        CHECK(lights.size() == 1);
+        const Vec3 at = geometry::plus(grid.chunkMiddle({0, 0, 0}), lights[0].position);
+        CHECK(at.x == 3 && at.y == 0.5 && at.z == 0);
+        const auto mesh = grid.chunkMesh({0, 0, 0}, false);
+        CHECK(mesh->faceGlows.size() == mesh->faces.size() && mesh->faceGlows[0]);
+        for (const BlockPlace& p : {BlockPlace{2, 0, 0}, {4, 0, 0}, {3, 1, 0}, {3, 0, 1}, {3, 0, -1}}) grid.set(p, 2);
+        CHECK(grid.chunkLights({0, 0, 0}).empty());
+        Running engine(game.folder);
+        engine.run(0.1);
     });
 
     test("players walk and jump in every kind of world", [] {

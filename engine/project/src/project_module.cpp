@@ -41,7 +41,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 3}}, {"blocks", {1, 0}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 5}}, {"blocks", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -153,6 +153,7 @@ private:
     void add(Scene& scene, const ObjectData& object, const Placement& placement, Behaviours& made) {
         const ObjectId id = scene.add(placement);
         if (object.look) rendering_->setLook(scene.name(), id, *object.look);
+        if (object.light) rendering_->setLights(scene.name(), id, {*object.light});
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
         if (object.player) made.players.push_back({id, scene.placement(id), object.speed, object.jump});
         if (object.touched.kind != TouchAction::Kind::nothing) made.touched[id] = object.touched;
@@ -168,6 +169,7 @@ private:
         if (data.camera.empty()) rendering_->show(name);
         else rendering_->show(name, data.camera);
         rendering_->setBackground(data.background);
+        rendering_->setDaylight(data.daylight);
         look(data.lookAt);
         if (!running_.players.empty()) look(running_.players.front().start.position);
         showTitle();

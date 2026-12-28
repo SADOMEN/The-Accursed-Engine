@@ -22,7 +22,7 @@ struct TouchAction {
     std::string scene; // for goTo
 };
 
-// One [object] in a scene file.
+// One [object] in a scene file, or one [light], which is an object that only gives light.
 struct ObjectData {
     std::string name;
     std::string file;
@@ -30,6 +30,7 @@ struct ObjectData {
     Placement placement;
     std::optional<Look> look; // empty when it is invisible
     std::optional<Body> body; // empty when nothing bumps into it
+    std::optional<Light> light; // from its middle
     std::shared_ptr<const Model> model; // empty when it is one plain box
     bool ownSize = false, ownSpacing = false; // false when they come from the model
     std::array<int, 3> copies{1, 1, 1};
@@ -65,6 +66,7 @@ struct SceneData {
     EnvironmentChoice environment;
     std::string camera; // empty means the environment's own
     Color background{0.09f, 0.10f, 0.14f};
+    Color daylight; // shines everywhere
     std::optional<Vec3> gravity;
     Vec3 lookAt;            // only used when there is no player
     double fallLimit = -30; // players below this start again

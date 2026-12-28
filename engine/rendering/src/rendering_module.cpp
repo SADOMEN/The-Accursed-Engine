@@ -59,7 +59,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 4}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 5}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -68,7 +68,10 @@ public:
         backend_ = makeBackend_();
         backend_->start(platform_->nativeWindow());
         sceneRemoved_ = kernel.messages().subscribe<SceneRemoved>(
-            [this](const SceneRemoved& message) { looks_.erase(message.scene); });
+            [this](const SceneRemoved& message) {
+                looks_.erase(message.scene);
+                lights_.erase(message.scene);
+            });
         kernel.provide<Rendering>(*this);
     }
 
@@ -79,6 +82,7 @@ public:
         backend_.reset();
         camera_.reset();
         looks_.clear();
+        lights_.clear();
         shown_.clear();
         world_ = nullptr;
         platform_ = nullptr;
@@ -103,6 +107,19 @@ public:
         looks_[scene][object] = look;
     }
 
+    void setLights(const std::string& scene, ObjectId object, std::vector<Light> lights) override {
+        if (!find(scene).has(object)) {
+            throw RenderingError("Scene '" + scene + "' has no object " + std::to_string(object));
+        }
+        for (const auto& light : lights) {
+            if (!(light.reach > 0 && light.reach <= Light::furthest)) throw RenderingError("A light has to reach more than 0 and at most 200 meters");
+            if (!(light.strength >= 0 && light.strength <= 100)) throw RenderingError("A light's strength has to be from 0 to 100");
+        }
+        if (lights.empty()) lights_[scene].erase(object);
+        else lights_[scene][object] = std::move(lights);
+    }
+
+    void setDaylight(Color color) override { daylight_ = color; }
     void lookAt(Vec3 focus) override { focus_ = focus; }
     void setBackground(Color color) override { background_ = color; }
     Sight sightAt(double x, double y) const override {
@@ -137,6 +154,9 @@ private:
         frame.flat = view.flat;
         frame.towardsLight = {static_cast<float>(view.towardsLight.x), static_cast<float>(view.towardsLight.y),
                               static_cast<float>(view.towardsLight.z)};
+        frame.forward = {static_cast<float>(view.forward.x), static_cast<float>(view.forward.y), static_cast<float>(view.forward.z)};
+        frame.daylight = daylight_;
+        addLights(frame, scene, view);
         const Wide toScreen = projection(view, static_cast<double>(frame.width) / frame.height);
 
         auto& looks = looks_[scene.name()];
@@ -154,14 +174,36 @@ private:
             const Rotation turn = rotation(placement.turn);
             // Measured from the eye before losing precision, so distant places stay steady.
             const Vec3 from = minus(placement.position, view.eye);
-            if (look->parts.empty()) drawBox(frame, view, toScreen, from, turn, look->size, look->color);
+            if (look->parts.empty()) drawBox(frame, view, toScreen, from, turn, look->size, look->color, nullptr, !look->glow);
             for (const auto& part : look->parts) {
                 drawBox(frame, view, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
-                        part.size, part.color, part.mesh, part.light, part.skin);
+                        part.size, part.color, part.mesh, part.light && !look->glow, part.skin);
             }
             for (std::size_t i = first; i < frame.boxes.size(); ++i) frame.boxes[i].onTop = look->onTop;
         }
         std::stable_partition(frame.boxes.begin(), frame.boxes.end(), [](const Box& box) { return !box.onTop; });
+    }
+
+    // The lights nearest to what the camera looks at, the nearest one first.
+    void addLights(Frame& frame, const Scene& scene, const CameraView& view) {
+        const auto found = lights_.find(scene.name());
+        if (found == lights_.end()) return;
+        std::erase_if(found->second, [&](const auto& entry) { return !scene.has(entry.first); });
+        std::vector<std::pair<double, FrameLight>> all;
+        for (const auto& [id, lights] : found->second) {
+            const Placement& placement = scene.placement(id);
+            const Rotation turn = rotation(placement.turn);
+            for (const auto& light : lights) {
+                const Vec3 at = plus(placement.position, apply(turn, light.position)), from = minus(at, view.eye), away = minus(at, focus_);
+                const auto strength = static_cast<float>(light.strength);
+                all.push_back({std::sqrt(dot(away, away)) - light.reach,
+                               {{static_cast<float>(from.x), static_cast<float>(from.y), static_cast<float>(from.z)}, static_cast<float>(light.reach),
+                                {light.color.red * strength, light.color.green * strength, light.color.blue * strength}}});
+            }
+        }
+        const auto kept = all.begin() + static_cast<std::ptrdiff_t>(std::min(all.size(), Frame::mostLights));
+        std::partial_sort(all.begin(), kept, all.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (auto light = all.begin(); light != kept; ++light) frame.lights.push_back(light->second);
     }
 
     static void drawBox(Frame& frame, const CameraView& view, const Wide& toScreen, const Vec3& from,
@@ -178,8 +220,18 @@ private:
         };
         // Stretching a shape tilts its slopes the opposite way. No turn at all means no light.
         const Vec3 facing = !light ? Vec3{} : mesh ? Vec3{1 / size.x, 1 / size.y, 1 / size.z} : Vec3{1, 1, 1};
-        frame.boxes.push_back({narrow(multiply(toScreen, placed(size, from))), narrow(placed(facing, {})), color, mesh, skin});
+        const Wide place = placed(size, from);
+        Box box{.toScreen = narrow(multiply(toScreen, place)), .turn = narrow(placed(facing, {})), .place = narrow(place), .color = color, .mesh = mesh, .skin = skin};
+        for (std::uint32_t i = 0; light && i < frame.lights.size() && box.lights.size() < Frame::mostLightsOnBox; ++i) {
+            const FrameLight& one = frame.lights[i];
+            Vec3 away = minus({one.place[0], one.place[1], one.place[2]}, from);
+            if (frame.flat) away = minus(away, times(view.forward, dot(away, view.forward)));
+            const double touching = one.reach + reach;
+            if (dot(away, away) < touching * touching) box.lights.push_back(i);
+        }
+        frame.boxes.push_back(std::move(box));
     }
+
     PartShelf<GraphicsBackend>::Factory makeBackend_;
     PartShelf<Camera> cameras_{"camera"};
     Platform* platform_ = nullptr;
@@ -188,7 +240,9 @@ private:
     std::unique_ptr<Camera> camera_;
     std::string shown_;
     std::map<std::string, std::map<ObjectId, Look>> looks_;
+    std::map<std::string, std::map<ObjectId, std::vector<Light>>> lights_;
     Vec3 focus_;
+    Color daylight_;
     Color background_{0.09f, 0.10f, 0.14f};
     Subscription sceneRemoved_;
 };

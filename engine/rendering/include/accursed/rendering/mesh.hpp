@@ -26,6 +26,8 @@ struct Mesh {
     std::vector<Face> faces;
     // Empty, or a color for each face, which is mixed with the color of the whole shape.
     std::vector<Color> faceColors;
+    // Empty, or whether each face gives light itself, so that it is never dark.
+    std::vector<bool> faceGlows;
     // Empty, or where each corner of each face is in the shape's skin.
     std::vector<std::vector<PicturePoint>> facePicture;
 };

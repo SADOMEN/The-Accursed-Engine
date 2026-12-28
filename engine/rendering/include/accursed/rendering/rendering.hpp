@@ -32,6 +32,16 @@ struct Look {
     // draw them in this order.
     std::vector<LookPart> parts;
     bool onTop = false; // can be seen through everything else, for marks and handles
+    bool glow = false;  // always fully bright, for things that give light themselves
+};
+
+// A lamp, a torch or anything else that shines in every direction.
+struct Light {
+    static constexpr double furthest = 200;
+    Color color;
+    double reach = 8;    // meters. It fades away until nothing is left there
+    double strength = 1; // 2 is twice as bright
+    Vec3 position;       // compared with the object it belongs to
 };
 
 // A straight line into the scene. direction has length 1.
@@ -49,6 +59,11 @@ public:
     // The same, with a different camera.
     virtual void show(const std::string& scene, const std::string& camera) = 0;
     virtual void setLook(const std::string& scene, ObjectId object, const Look& look) = 0;
+    // The lights an object carries. They move with it, also when it has no look.
+    // An empty list takes them away. They do not cast shadows.
+    virtual void setLights(const std::string& scene, ObjectId object, std::vector<Light> lights) = 0;
+    // The color of the light that shines everywhere. White is a normal day, and black is no light at all.
+    virtual void setDaylight(Color color) = 0;
     virtual void lookAt(Vec3 focus) = 0;
     virtual void setBackground(Color color) = 0;
     // What is behind a pixel of the picture, counted from the top left.

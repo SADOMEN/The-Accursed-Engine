@@ -1,6 +1,6 @@
 # Two worlds that go on forever: one made of blocks and one made of tiles.
 # Walk with the arrow keys or WASD, and jump with Space.
-# The left mouse button digs, the right one builds, and 1 to 4 choose the block.
+# The left mouse button digs, the right one builds, and 1 to 5 choose the block.
 
 title = Block Worlds
 start = blocks
@@ -19,6 +19,12 @@ model = block/stone
 
 [block planks]
 model = block/planks
+
+# Gives light. Try it at night, or deep in a cave.
+[block lamp]
+color = #FFD27A
+light = #FFB050
+light reach = 9
 
 [template player]
 model = player/explorer

@@ -77,7 +77,64 @@ TouchAction readTouch(Fields& fields) {
     throw ProjectError(setting->file, setting->line, "'when touched' should be disappear, restart or go to <scene>");
 }
 
-ObjectData readObject(const Section& section, Models& models) {
+// The other settings are named start + reach and start + strength.
+Light readLight(Fields& fields, const std::string& colorKey, const std::string& start) {
+    Light light{.color = fields.color(colorKey, {})};
+    const auto number = [&](const std::string& key, double usual, bool zero, double most) {
+        const double value = fields.number(key, usual);
+        if (value < 0 || (value == 0 && !zero) || value > most) {
+            const auto* setting = fields.find(key);
+            throw ProjectError(setting->file, setting->line, "'" + key + (zero ? "' should be from 0 to " : "' should be more than 0 and at most ") +
+                                                                 std::to_string(static_cast<int>(most)));
+        }
+        return value;
+    };
+    light.reach = number(start + "reach", light.reach, false, Light::furthest);
+    light.strength = number(start + "strength", light.strength, true, 100);
+    return light;
+}
+
+// The light of an object or a block, when it has one. A template can leave the
+// color to whatever uses it.
+std::optional<Light> readOwnLight(Fields& fields, bool isTemplate = false) {
+    if (fields.find("light") || isTemplate) return readLight(fields, "light", "light ");
+    for (const std::string key : {"light reach", "light strength"}) {
+        if (const auto* setting = fields.find(key)) {
+            throw ProjectError(setting->file, setting->line, "'" + key + "' also needs a color, such as 'light = orange'");
+        }
+    }
+    return std::nullopt;
+}
+
+void readCopies(Fields& fields, ObjectData& object, const Vec3& usualSpacing) {
+    if (const auto* setting = fields.find("copies")) {
+        const Vec3 copies = fields.vector("copies", {1, 1, 1});
+        double total = 1;
+        for (const double count : {copies.x, copies.y, copies.z}) {
+            if (count < 1 || count != std::floor(count)) {
+                throw ProjectError(setting->file, setting->line, "'copies' should be whole numbers of 1 or more");
+            }
+            total *= count;
+        }
+        if (total > 100000) throw ProjectError(setting->file, setting->line, "That is more than 100000 copies");
+        object.copies = {static_cast<int>(copies.x), static_cast<int>(copies.y), static_cast<int>(copies.z)};
+    }
+    object.spacing = fields.vector("spacing", usualSpacing);
+    if (fields.find("on ground")) object.onGround = fields.yes("on ground", true);
+}
+
+// A [light name]: nothing to see, only light.
+ObjectData readLamp(const Section& section) {
+    Fields fields(section);
+    ObjectData object{.name = section.name, .file = section.file, .line = section.line};
+    object.placement.position = fields.vector("position", {});
+    object.light = readLight(fields, "color", "");
+    readCopies(fields, object, {1, 1, 1});
+    fields.finish();
+    return object;
+}
+
+ObjectData readObject(const Section& section, Models& models, bool isTemplate = false) {
     Fields fields(section);
     ObjectData object{.name = section.name, .file = section.file, .line = section.line};
     (void)fields.find("template"); // already used by withTemplate
@@ -92,6 +149,8 @@ ObjectData readObject(const Section& section, Models& models) {
 
     Look look{.color = fields.color("color", {0.8f, 0.8f, 0.8f}), .size = size};
     look.layer = static_cast<int>(std::clamp(fields.number("layer", 0), -1e6, 1e6));
+    object.light = readOwnLight(fields, isTemplate);
+    look.glow = fields.yes("glows", object.light.has_value());
     if (fields.yes("visible", true)) object.look = look;
 
     object.touched = readTouch(fields);
@@ -128,20 +187,7 @@ ObjectData readObject(const Section& section, Models& models) {
         throw ProjectError(section.file, section.line, "An object with 'when touched' cannot have 'body = none'");
     }
 
-    if (const auto* setting = fields.find("copies")) {
-        const Vec3 copies = fields.vector("copies", {1, 1, 1});
-        double total = 1;
-        for (const double count : {copies.x, copies.y, copies.z}) {
-            if (count < 1 || count != std::floor(count)) {
-                throw ProjectError(setting->file, setting->line, "'copies' should be whole numbers of 1 or more");
-            }
-            total *= count;
-        }
-        if (total > 100000) throw ProjectError(setting->file, setting->line, "That is more than 100000 copies");
-        object.copies = {static_cast<int>(copies.x), static_cast<int>(copies.y), static_cast<int>(copies.z)};
-    }
-    object.spacing = fields.vector("spacing", size);
-    if (fields.find("on ground")) object.onGround = fields.yes("on ground", true);
+    readCopies(fields, object, size);
     fields.finish();
     return object;
 }
@@ -153,7 +199,7 @@ void addTemplate(Templates& templates, const Section& section, Models& models) {
             throw ProjectError(setting.file, setting.line, "A template cannot use another template");
         }
     }
-    (void)readObject(section, models); // so mistakes show even before it is used
+    (void)readObject(section, models, true); // so mistakes show even before it is used
     if (!templates.emplace(section.name, section).second) {
         throw ProjectError(section.file, section.line, "There is already a template named '" + section.name + "'");
     }
@@ -181,6 +227,7 @@ void addKind(BlockKinds& kinds, const Section& section, Models& models) {
         kind.parts = lookOf(*model, {}).parts;
     }
     kind.solid = fields.yes("solid", true);
+    kind.light = readOwnLight(fields);
     fields.finish();
     kinds.add(std::move(kind));
 }
@@ -243,6 +290,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     scene.environment.lookup = optional("lookup");
     scene.camera = fields.text("camera", "");
     scene.background = fields.color("background", scene.background);
+    scene.daylight = fields.color("daylight", scene.daylight);
     if (fields.find("gravity")) scene.gravity = fields.vector("gravity", {});
     scene.lookAt = fields.vector("look at", {});
     const bool hasFallLimit = fields.find("fall limit") != nullptr;
@@ -261,9 +309,13 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
             scene.landscape = readLandscape(section, allKinds);
             continue;
         }
+        if (section.kind == "light") {
+            scene.objects.push_back(readLamp(section));
+            continue;
+        }
         if (section.kind != "object") {
             throw ProjectError(section.file, section.line,
-                               "A scene can only have [object ...], [template ...], [block ...], [tile ...] and [landscape]");
+                               "A scene can only have [object ...], [light ...], [template ...], [block ...], [tile ...] and [landscape]");
         }
         scene.objects.push_back(readObject(withTemplate(section, templates), models));
     }

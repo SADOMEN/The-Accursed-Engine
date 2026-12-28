@@ -67,6 +67,7 @@ These go at the top of a scene file, before any `[object]`.
 | `environment` | `2D`, `2.5D` or `3D` | Must be there |
 | `style` | For 2.5D: `side-view-with-depth` or `angled-view` | `side-view-with-depth` |
 | `background` | The colour behind everything | Dark blue |
+| `daylight` | The color of the light that shines everywhere. A dark color makes it night | White |
 | `gravity` | Which way things fall, and how fast | `0, -25` (`0, 0, -25` in the angled view) |
 | `camera` | `flat-camera`, `side-camera`, `angled-camera` or `perspective-camera` | The environment's own |
 | `look at` | Where the camera points when there is no player | `0, 0, 0` |
@@ -86,6 +87,9 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `turn` | Degrees around each direction, for looks only | `0, 0, 0` |
 | `color` | A name such as `red`, or a code such as `#FF8800`. Models use their own colors | Light gray |
 | `visible` | `yes` or `no` | `yes` |
+| `light` | The color of the light it gives. See [lights](#lights) | No light |
+| `light reach`, `light strength` | How many meters the light goes, and how bright it is | `8` and `1` |
+| `glows` | `yes` keeps it fully bright in the dark | `yes` if it gives light |
 | `layer` | In 2D, higher numbers are drawn in front | `0` |
 | `body` | `none` is only for show, `still` blocks, `moving` falls and can be pushed, `sensor` only notices touches | `none`, or what `controls` and `when touched` need |
 | `velocity` | Starting speed in each direction | `0, 0, 0` |
@@ -117,6 +121,53 @@ template = coin
 position = 4, 0
 ```
 
+## Lights
+
+A scene can have many lights, each in its own color. Where they overlap, their colors mix. They work in 2D, 2.5D and 3D.
+
+![Lamps of different colors in a dark hall](images/lights.png)
+
+First make the scene darker, because lights hardly show in full daylight:
+
+```
+daylight = #1C2030
+background = #05060C
+```
+
+Then give an object a light. It moves along with the object, so this also works for a player or a falling crate:
+
+```
+[object lantern]
+position = 4, 2, 0
+size = 0.4, 0.4, 0.4
+color = orange
+light = orange
+light reach = 8
+```
+
+Or add a light with nothing to see:
+
+```
+[light moonbeam]
+position = 0, 3, 9
+color = #3060FF
+```
+
+| Setting of a `[light]` | What it does | If left out |
+| --- | --- | --- |
+| `position` | Where it is | `0, 0, 0` |
+| `color` | Its color | White |
+| `reach` | How many meters it goes, up to 200. It fades away until nothing is left there | `8` |
+| `strength` | 2 is twice as bright. Up to 100 | `1` |
+| `copies`, `spacing`, `on ground` | The same as for objects | One light |
+
+- The sample scenes `lanterns` in `first-game` and `night` in `block-worlds` show all of this. To start there, set `start` in `game.txt`.
+- Things keep their own color under a light. Green grass has little red in it, so a red light looks brown there.
+- Lights do not cast shadows yet, so they also shine through walls.
+- The 256 lights nearest to the player are drawn, and at most 64 on one object or on one piece of land of 16 x 16 x 16 blocks.
+
+![Colored lights in a 2D world of tiles](images/lights-2d.png)
+
 ## Worlds of blocks and tiles
 
 A `[landscape]` gives a scene a world that goes on forever, made of blocks in 3D or tiles in 2D. Each block is 1 x 1 x 1 meters, each tile is 1 x 1 meters, and the base player models are 2 meters tall. The sample in [games/block-worlds](../games/block-worlds) has one of each.
@@ -138,6 +189,7 @@ color = #7D818C
 | `model` | A model from the `models` folder. It has to fit in one meter each way | A plain block |
 | `color` | The color of a plain block | Gray |
 | `solid` | `no` lets everything pass through it | `yes` |
+| `light`, `light reach`, `light strength` | Makes the block a lamp, as for objects | No light |
 
 In a 2D world, each tile shows the front side of its skin. In a 3D world, every side of a block shows its own. The four blocks of the sample have skins of 16 x 16 pixels, which you can open in the model editor.
 
@@ -168,7 +220,7 @@ deep = stone
 | `view` | How far away you can see, in meters | `64` |
 | `build` | Whether the player can dig and build | `yes` |
 
-While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
+While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp. Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
 
 ## For modders
 
