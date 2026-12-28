@@ -8,6 +8,17 @@
 title = Village
 start = village
 
+# ---- What players see first: a main menu, and making a world ----
+
+[main menu]
+text = Ada is waiting for you
+
+[world choice bag]
+title = Start with
+choice 1 = Nothing
+choice 2 = Three torches: give 3 AI_torch
+choice 3 = Torches and wood: give 3 AI_torch; give 5 AI_wood
+
 # ---- Numbers the game remembers ----
 
 # After a bite the player is safe for a moment. It counts down to 0 by itself.
@@ -279,6 +290,7 @@ when touched = if safe <= 0: set safe to 1.5; add -1 hearts; effect hearts; push
 # The names of what AI made have AI in front since version 2. This lets older saves find them.
 [saves]
 version = 2
+autosave = 60
 
 [save upgrade 1]
 item gem = AI_gem

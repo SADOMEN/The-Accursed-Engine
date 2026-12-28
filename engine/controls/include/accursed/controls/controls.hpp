@@ -1,6 +1,7 @@
 // Made by AI
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,6 +21,8 @@ public:
     [[nodiscard]] virtual bool isOpen() const = 0;
     // Asks for a key on the keyboard that should be number 1.
     virtual void askForKeyboard() = 0;
+    // One more line above Quit, such as to go to the main menu. An empty title takes it away.
+    virtual void setMore(std::string title, std::function<void()> chosen) = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makeControlsMenu();

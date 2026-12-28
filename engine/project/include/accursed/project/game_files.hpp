@@ -117,6 +117,7 @@ struct GameData {
     std::filesystem::path folder;
     std::string title;
     std::string start; // the first scene
+    bool startsElsewhere = false; // because someone wants to try that scene, and not the whole game
     int width = 1280, height = 720;
     std::map<std::string, std::string> modules; // contract to module name
     std::map<std::string, SceneData> scenes;

@@ -17,6 +17,7 @@
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/interface/interface.hpp"
+#include "accursed/mainmenu/main_menu.hpp"
 #include "accursed/modding/modding.hpp"
 #include "accursed/modding/scripts.hpp"
 #include "accursed/music/music.hpp"
@@ -79,15 +80,16 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeSprites());
     kernel.add(makeMusic());
     kernel.add(makeInterface());
+    kernel.add(makeMainMenu());
     if (options.usesMods) kernel.add(makeMods());
     kernel.add(makeScripts());
     kernel.add(makeWorldBuilding());
     kernel.add(makeGameplay());
     kernel.add(makeNetwork());
-    kernel.add(makeConsole());
+    if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);
     // The game comes last, so that everything it can use has started before its files are read.
-    kernel.add(makeProject(options.game, options.extras));
+    kernel.add(makeProject(options.game, options.extras, options.still));
 }
 
 void chooseModules(Kernel& kernel, const GameInfo& game) {

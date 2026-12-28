@@ -149,6 +149,44 @@ void putOver(Image& picture, const PixelArea& area, const Image& paint) {
     }
 }
 
+Image quarterTurned(const Image& picture) {
+    Image result{.width = picture.height, .height = picture.width};
+    result.pixels.resize(picture.pixels.size());
+    for (int y = 0; y < result.height; ++y) {
+        for (int x = 0; x < result.width; ++x) result.take(indexOf(result, {x, y}), picture, indexOf(picture, {y, picture.height - 1 - x}));
+    }
+    return result;
+}
+
+Image flipped(const Image& picture, bool upsideDown) {
+    Image result{.width = picture.width, .height = picture.height};
+    result.pixels.resize(picture.pixels.size());
+    for (int y = 0; y < result.height; ++y) {
+        for (int x = 0; x < result.width; ++x) result.take(indexOf(result, {x, y}), picture, indexOf(picture, upsideDown ? Pixel{x, picture.height - 1 - y} : Pixel{picture.width - 1 - x, y}));
+    }
+    return result;
+}
+
+std::vector<Pixel> pixelsOf(PaintShape shape, Pixel from, Pixel to) {
+    std::vector<Pixel> result;
+    if (shape == PaintShape::free || shape == PaintShape::line) {
+        const int steps = std::max(std::abs(to.x - from.x), std::abs(to.y - from.y));
+        for (int i = 0; i <= steps; ++i) {
+            const double part = steps == 0 ? 0 : static_cast<double>(i) / steps;
+            result.push_back({from.x + static_cast<int>(std::lround((to.x - from.x) * part)), from.y + static_cast<int>(std::lround((to.y - from.y) * part))});
+        }
+        return result;
+    }
+    const auto [left, right] = std::minmax({from.x, to.x});
+    const auto [top, bottom] = std::minmax({from.y, to.y});
+    for (int y = top; y <= bottom; ++y) {
+        for (int x = left; x <= right; ++x) {
+            if (shape == PaintShape::filledBox || x == left || x == right || y == top || y == bottom) result.push_back({x, y});
+        }
+    }
+    return result;
+}
+
 const char* glowName(Glow glow) {
     constexpr std::array<const char*, 9> names{"No glow", "Glowing light", "Directional light, straight out", "Directional light, up", "Directional light, down",
                                                "Directional light, left", "Directional light, right", "Directional light, front", "Directional light, back"};

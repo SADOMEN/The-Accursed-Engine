@@ -799,6 +799,49 @@ int main(int count, char** arguments) {
         CHECK(at(half, 8, 0) == (Rgba{255, 255, 255, 255}) && at(half, 9, 1) == (Rgba{255, 255, 255, 255}) && at(half, 10, 2) == (Rgba{20, 100, 200, 255}) && at(half, 0, 0)[3] == 0);
     });
 
+    test("lines and boxes can be painted, and faces turned and flipped", [] {
+        Editing e({"", {cube()}});
+        e.view->paintSkins(true);
+        const auto drawn = [&](PaintShape shape, Pixel from, Pixel over, Pixel to) {
+            e.view->paintShape = shape;
+            e.view->paintFlat(from);
+            e.view->paintFlat(over); // which leaves nothing behind
+            e.view->paintFlat(to);
+            e.view->endStroke();
+            const std::size_t count = painted(*e.first().skin);
+            e.editor.undo();
+            CHECK(!e.first().skin);
+            return count;
+        };
+        CHECK(drawn(PaintShape::line, {1, 1}, {9, 15}, {8, 1}) == 8);
+        CHECK(drawn(PaintShape::box, {1, 1}, {15, 15}, {5, 4}) == 14);
+        CHECK(drawn(PaintShape::filledBox, {5, 4}, {0, 0}, {1, 1}) == 20);
+        CHECK(drawn(PaintShape::line, {1, 1}, {1, 2}, {40, 1}) == 15); // stays on its face
+        // On the model, and on both sides of it.
+        e.view->paintShape = PaintShape::filledBox;
+        e.view->bothSides = true;
+        const Vec3 a = e.view->onScreen({-0.47, 0.97, -0.5}), b = e.view->onScreen({-0.35, 0.91, -0.5});
+        e.kernel.messages().publish(MouseButtonChanged{MouseButton::left, true, static_cast<int>(a.x), static_cast<int>(a.y)});
+        e.kernel.messages().publish(MouseButtonChanged{MouseButton::left, false, static_cast<int>(b.x), static_cast<int>(b.y)});
+        CHECK(painted(*e.first().skin) == 12);
+        e.view->bothSides = false;
+        // A quarter turn four times is the same again.
+        e.view->paintFlat({2, 5});
+        e.view->paintFlat({6, 5});
+        e.view->endStroke();
+        const auto front = [&] { return cutOut(*e.first().skin, {0, 0, 16, 16}).pixels; };
+        const auto before = front();
+        e.view->pointAtFlat({3, 3});
+        CHECK(e.view->key("r", false, false, false) && front() != before);
+        CHECK(front() == quarterTurned({16, 16, before}).pixels);
+        for (int i = 0; i < 3; ++i) CHECK(e.view->turnFace());
+        CHECK(front() == before);
+        CHECK(e.view->flipFace(false) && front() != before && e.view->flipFace(false) && front() == before);
+        CHECK(e.view->flipFace(true) && front() != before);
+        const Image two{2, 1, {1, 1, 1, 1, 2, 2, 2, 2}};
+        CHECK(quarterTurned(two).height == 2 && quarterTurned(two).pixels == two.pixels && flipped(two, false).pixels[0] == 2);
+    });
+
     test("painting both sides turns left and right around", [] {
         Editing e({"", {cube()}});
         e.view->paintSkins(true);

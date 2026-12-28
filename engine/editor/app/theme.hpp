@@ -36,6 +36,8 @@ public:
     [[nodiscard]] HBRUSH paint(UINT message, HDC to) const;
     // Draws the name of a group in a list, and gives the answer to its NM_CUSTOMDRAW. Empty leaves it to Windows.
     [[nodiscard]] std::optional<LRESULT> paintHeading(const NMLVCUSTOMDRAW& draw) const;
+    // The same for a box to check, whose words Windows would draw in black.
+    [[nodiscard]] std::optional<LRESULT> paintCheck(const NMHDR& news) const;
 
 private:
     void setBrushes();

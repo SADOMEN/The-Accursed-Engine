@@ -118,6 +118,7 @@ struct LandscapeSettings {
     bool flat = false;  // a 2D world
     double daylightReach = 0; // 2D: how many meters into the ground the daylight goes, or 0 for everywhere
     BlockId surface = 1, under = 1, deep = 1;
+    bool operator==(const LandscapeSettings&) const = default;
 };
 // "hills" or "level". Null for any other shape.
 [[nodiscard]] std::shared_ptr<const Landscape> makeLandscape(const LandscapeSettings& settings);

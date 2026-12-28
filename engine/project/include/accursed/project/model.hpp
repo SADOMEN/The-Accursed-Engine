@@ -55,6 +55,8 @@ struct Bounds {
     [[nodiscard]] Vec3 middle() const { return {(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2}; }
 };
 [[nodiscard]] Bounds boundsOf(const Model& model);
+// Larger or smaller in every direction, measured from the middle of its bottom.
+[[nodiscard]] Model scaled(Model model, double times);
 
 // Models are text files, with one [part name] for each piece. Their skins are
 // together in one picture with the same name, ending in .png.

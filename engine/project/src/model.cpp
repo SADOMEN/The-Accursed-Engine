@@ -222,6 +222,15 @@ std::string toText(const std::filesystem::path& path) {
 
 std::filesystem::path toPath(const std::string& text) { return std::u8string(text.begin(), text.end()); }
 
+Model scaled(Model model, double amount) {
+    for (auto& piece : model.parts) {
+        piece.position = times(piece.position, amount);
+        piece.size = times(piece.size, amount);
+        if (piece.joint) piece.joint = times(*piece.joint, amount);
+    }
+    return model;
+}
+
 Bounds boundsOf(const Model& model) {
     Bounds bounds;
     bool first = true;

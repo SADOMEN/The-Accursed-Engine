@@ -256,6 +256,12 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
 
     object.placement.position = fields.vector("position", {});
     if (const auto* model = fields.find("model")) object.model = models.get(*model);
+    if (const auto* scale = fields.find("scale")) {
+        const double times = numberWithin(fields, "scale", 1, 0, 100);
+        if (times < 0.01) throw ProjectError(scale->file, scale->line, "'scale' should be at least 0.01");
+        if (object.model) object.model = std::make_shared<const Model>(scaled(*object.model, times));
+        else if (!isTemplate) throw ProjectError(scale->file, scale->line, "'scale' is for objects with a model. Use 'size' for a box");
+    }
     if (const auto* controls = fields.find("controls")) {
         const std::string by = lowercase(controls->value);
         if (by != "player" && by != "npc") throw ProjectError(controls->file, controls->line, "'controls' should be player or npc");
@@ -709,6 +715,7 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     if (!extras.start.empty()) {
         if (!game.scenes.contains(extras.start)) throw ProjectError("There is no scene named '" + extras.start + "'. The choices are: " + sceneNames(game));
         game.start = extras.start;
+        game.startsElsewhere = true;
     } else if (start) {
         if (!game.scenes.contains(start->value)) {
             throw ProjectError(start->file, start->line, "There is no scene named '" + start->value +

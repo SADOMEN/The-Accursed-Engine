@@ -19,6 +19,7 @@ struct EngineOptions {
     std::function<GameExtras()> extras = {};
     bool draws = true; // false to only try things out, without a window
     bool usesMods = true; // from the folder mods of the game
+    bool still = false;   // only shows the first scene, without playing it, for the scene editor
     std::function<void(Kernel&)> mods = {}; // adds modules right before the game, so they can use all the others
 };
 

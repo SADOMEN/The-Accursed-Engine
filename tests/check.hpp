@@ -48,5 +48,5 @@ inline void test(const char* name, const std::function<void()>& body) {
         ++failures;
         std::cerr << "unexpected error: " << error.what() << "\n";
     }
-    std::cout << (failures == before ? "pass  " : "FAIL  ") << name << "\n";
+    std::cout << (failures == before ? "pass  " : "FAIL  ") << name << std::endl;
 }

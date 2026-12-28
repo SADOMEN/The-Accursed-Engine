@@ -292,6 +292,7 @@ public:
         sizes_ = std::move(sizes);
     }
 
+    [[nodiscard]] bool shows() const override { return true; }
     void enter(Project&, const RunningScene& scene) override { scene_ = scene.name; }
     void leave() override { scene_.clear(); }
 

@@ -25,6 +25,7 @@ This engine is made with AI. The models, blocks, items, animations and structure
 - `engine/commands`: short lines such as `add 1 coins`, which every other module can use and add to
 - `engine/gameplay`: values, items, recipes, quests, conversations and abilities
 - `engine/interface`: texts, bars, buttons, menus, themes and translation
+- `engine/mainmenu`: the main menu of a game, and making and choosing worlds
 - `engine/effects` and `engine/music`: particles, materials, moving pictures, screen effects and music
 - `engine/ai`: how NPCs decide and find their way
 - `engine/building`: trees, structures and biomes
@@ -35,7 +36,7 @@ This engine is made with AI. The models, blocks, items, animations and structure
 - `engine/work`: jobs on other processor cores
 - `engine/game`: the list of all these modules, and packing a game for players
 - `engine/launcher`: the program that plays a game
-- `engine/editor`: the engine's own window, which opens on a blank scene and goes to the model editor, the code of everything in a game, and a test world to try it all in
+- `engine/editor`: the engine's own window, which opens on a blank scene. It builds scenes and models, shows the code of everything in a game, tries it out, and exports it for players
 - `base-models`: the models the editor offers to start from
 - `games`: three sample games with no code
 - `examples`: small demos
@@ -58,9 +59,9 @@ To play the sample game, which is made only of text files:
 .\build\engine\launcher\Release\accursed.exe games\first-game
 ```
 
-Reach the purple door in each scene. For a 3D world of blocks and a 2D world of tiles to walk, dig and build in, open `games\block-worlds` instead. `games\village` has a bit of everything: somebody to talk to, a quest, things to make, wolves, menus and a mod. To make your own, see [making a game without code](docs/making-a-game.md).
+Reach the purple door in each scene. For a 3D world of blocks and a 2D world of tiles to walk, dig and build in, open `games\block-worlds` instead. `games\village` has a bit of everything: somebody to talk to, a quest, things to make, wolves, a main menu, and a mod. To make your own, see [making a game without code](docs/making-a-game.md).
 
-To make things, open [the engine's window](docs/model-editor.md). It starts with a blank scene, and the bar at the top goes to the model editor, the code of the game, and a world to try it all in:
+To make things, open [the engine's window](docs/model-editor.md). It starts with a blank scene, and the bar at the top goes to your scenes, the model editor, the code of the game, a world to try it all in, and exporting the game:
 
 ```powershell
 .\build\engine\editor\Release\accursed_engine.exe games\first-game

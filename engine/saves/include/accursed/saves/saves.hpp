@@ -61,6 +61,10 @@ public:
     virtual void open(const std::string& name) = 0;
     virtual void remove(const std::string& name) = 0;
     [[nodiscard]] virtual std::vector<SavedGame> list() = 0; // the newest first
+    // From now on, 'save' without a name and every autosave go to this one, such as the world that
+    // is played. Empty goes back to the usual names.
+    virtual void useName(const std::string& name) = 0;
+    virtual void holdAutosaves(bool hold) = 0; // such as at a main menu, where nothing is played
 
     // A game counts the versions of its saves. This changes one of an older version into the next,
     // after the changes from the files under [save upgrade].

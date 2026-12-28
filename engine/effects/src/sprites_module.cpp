@@ -70,6 +70,7 @@ public:
         }
     }
 
+    [[nodiscard]] bool shows() const override { return true; }
     void enter(Project& project, const RunningScene& scene) override {
         project_ = &project;
         scene_ = scene.name;

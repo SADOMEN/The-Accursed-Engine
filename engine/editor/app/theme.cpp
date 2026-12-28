@@ -5,6 +5,7 @@
 #include <dwmapi.h>
 #include <richedit.h>
 #include <uxtheme.h>
+#include <vsstyle.h>
 
 #include <cwchar>
 #include <utility>
@@ -139,6 +140,40 @@ std::optional<LRESULT> Theme::paintHeading(const NMLVCUSTOMDRAW& draw) const {
     const RECT line{area.left + size.cx + size.cy / 2, middle, area.right - size.cy / 2, middle + 1};
     if (line.left < line.right) FillRect(to, &line, border_);
     SelectObject(to, before);
+    return CDRF_SKIPDEFAULT;
+}
+
+std::optional<LRESULT> Theme::paintCheck(const NMHDR& news) const {
+    if (!dark_ || news.code != NM_CUSTOMDRAW) return std::nullopt;
+    wchar_t type[16]{};
+    GetClassNameW(news.hwndFrom, type, 16);
+    const LONG_PTR style = GetWindowLongPtrW(news.hwndFrom, GWL_STYLE);
+    if (_wcsicmp(type, L"Button") != 0 || (style & BS_TYPEMASK) != BS_AUTOCHECKBOX || (style & BS_PUSHLIKE) != 0) return std::nullopt;
+    const auto& draw = reinterpret_cast<const NMCUSTOMDRAW&>(news);
+    if (draw.dwDrawStage != CDDS_PREPAINT) return std::nullopt;
+    const HTHEME theme = OpenThemeData(news.hwndFrom, L"Button");
+    if (!theme) return std::nullopt;
+    const bool on = SendMessageW(news.hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED, off = (draw.uItemState & CDIS_DISABLED) != 0;
+    const int state = (on ? CBS_CHECKEDNORMAL : CBS_UNCHECKEDNORMAL) + (off ? 3 : (draw.uItemState & CDIS_SELECTED) != 0 ? 2 : (draw.uItemState & CDIS_HOT) != 0 ? 1 : 0);
+    SIZE box{};
+    GetThemePartSize(theme, draw.hdc, BP_CHECKBOX, state, nullptr, TS_DRAW, &box);
+    RECT area = draw.rc;
+    FillRect(draw.hdc, &area, back_);
+    RECT mark{area.left, (area.top + area.bottom - box.cy) / 2, area.left + box.cx, 0};
+    mark.bottom = mark.top + box.cy;
+    DrawThemeBackground(theme, draw.hdc, BP_CHECKBOX, state, &mark, nullptr);
+    CloseThemeData(theme);
+    area.left = mark.right + box.cx / 3;
+    wchar_t text[200]{};
+    GetWindowTextW(news.hwndFrom, text, 200);
+    SetBkMode(draw.hdc, TRANSPARENT);
+    SetTextColor(draw.hdc, off ? RGB(130, 130, 130) : colors_.text);
+    DrawTextW(draw.hdc, text, -1, &area, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    if ((draw.uItemState & CDIS_FOCUS) != 0 && (SendMessageW(news.hwndFrom, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) == 0) {
+        DrawTextW(draw.hdc, text, -1, &area, DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
+        area.top = mark.top - 1, area.bottom = mark.bottom + 2, area.left -= 2, area.right += 2;
+        DrawFocusRect(draw.hdc, &area);
+    }
     return CDRF_SKIPDEFAULT;
 }
 

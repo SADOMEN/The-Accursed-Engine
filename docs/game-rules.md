@@ -1,4 +1,4 @@
-# Rules, menus, saves, playing together and mods
+# Rules, menus, worlds, saves, playing together and mods
 
 This goes on from [making a game without code](making-a-game.md). Everything here is written in the same text files. The sample in [games/village](../games/village) uses all of it, so it is a good one to look at next to this page.
 
@@ -194,6 +194,44 @@ w = planks
 
 `build house` puts one where the player is, and `set block stone at 3, 0, 5` changes one block.
 
+## A main menu, and making worlds
+
+A game with a `[main menu]` opens on it. From there, players make a world and play it, or go on with one they made before: main menu, world creation, game. **Main menu** in the engine's bar sets this up without typing.
+
+![Making a world in the sample village](images/world-creation.png)
+
+```
+[main menu]
+text = Dig deep.
+scene = cave
+
+[world type land]
+title = Wide land
+
+[world type islands]
+scene = many islands
+
+[world choice difficulty]
+title = Difficulty
+choice 1 = Easy: set hearts to 9
+choice 2 = Hard: set hearts to 2
+usual = Easy
+```
+
+| Section | Settings |
+| --- | --- |
+| `[main menu]` | `title` (the game's, if left out), `text` under it, `picture` behind it from the folder `pictures`, `scene` to see behind it, `worlds = no` for a game with one story instead of many worlds, `seeds = no` to make every world the same |
+| `[world type]` | A kind of world to choose. `scene` is where it starts, and is the name of the type if left out. Without any, a world starts in the first scene |
+| `[world choice]` | One more thing to choose. After the `:` of a choice comes what to do when the world starts |
+
+- A new world gets a name and a seed. The seed makes its landscape. The same seed makes the same one, and an empty box gives a surprise.
+- Each world is a saved game. Players can go back to it or delete it in the list of worlds. Set `autosave` under [Saving](#saving), so that nothing is lost.
+- Escape in the game has **Save and go to the main menu**, and `main menu` is a command for buttons of your own.
+- Add your own lines to it with `[button credits]` and `menu = main menu`.
+- `world`, `seed` and `choice difficulty` can be used in conditions and texts.
+
+The sample `games/village` has one.
+
 ## Saving
 
 `save` and `open save` are commands, and both can have a name. A saved game keeps the scene, every object that moved, came or went, all changed blocks, and all values, items and quests. It is a text file in the folder `saves` of the game.
@@ -259,10 +297,20 @@ F1 opens a place to type commands while a game runs. The name of a value alone s
 
 ## Giving your game to others
 
+Press **Export** in the bar of [the engine's window](model-editor.md). Choose a name, a folder and a picture for the icon.
+
+- You get a folder with a program that has the name of your game. Players start that, and need nothing else than Windows 10 or 11. The engine is not in it.
+- You can also get all of it as one zip file, to upload or send.
+- Players cannot open the console, unless you check that. Your own saved games and worlds stay behind.
+- The game is checked first, and nothing is ever written over.
+- Windows may warn players about a program it does not know, because it is not signed. Signing needs a certificate, which costs money.
+
+The same without the window, for scripts:
+
 ```powershell
 .\accursed.exe --pack my-game my-game-to-share
 ```
 
-This checks the game, and makes a new folder with a program that has the name of your game. Send that whole folder. Players need nothing else than Windows 10 or 11.
+This makes only the folder, with the usual icon, and leaves the console as `game.txt` says.
 
 `accursed.exe --picture my-game picture.png 2` takes a picture of a game after 2 seconds, without showing it.

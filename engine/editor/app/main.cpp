@@ -16,6 +16,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <array>
@@ -34,10 +35,15 @@
 #include <utility>
 #include <vector>
 
+#include "accursed/editor/game_maker.hpp"
 #include "accursed/editor/test_view.hpp"
 #include "accursed/editor/viewport.hpp"
+#include "accursed/game/packing.hpp"
 #include "accursed/physics/physics.hpp"
+#include "ask_dialog.hpp"
 #include "code_window.hpp"
+#include "keys.hpp"
+#include "scene_window.hpp"
 #include "theme.hpp"
 #include "wide_text.hpp"
 
@@ -87,6 +93,8 @@ enum Id : int {
     idMenuAdd = 750, // one for each shape
     idMenuGlow = 780, // one for each kind
     idMenuMoveTo = 790, // one for each mode
+    idMainMenu = 796, idExport,
+    idPaintShape = 601, idFaceTurn, idFaceFlip, idFaceFlipDown,
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
@@ -104,27 +112,6 @@ constexpr double timeStep = 0.05; // seconds between two places of the slider in
 constexpr int glowKinds = static_cast<int>(Glow::back) + 1;
 constexpr std::array<int, 7> brushSizes{1, 2, 3, 4, 8, 16, 32};
 constexpr std::array<int, 5> strengths{100, 75, 50, 25, 10}; // percent
-
-// Keys by the names that Viewport::key knows. Empty for any other.
-std::string keyName(WPARAM code) {
-    if (code >= 'A' && code <= 'Z') return std::string(1, static_cast<char>(code - 'A' + 'a'));
-    if (code >= '0' && code <= '9') return std::string(1, static_cast<char>(code));
-    if (code >= VK_NUMPAD0 && code <= VK_NUMPAD9) return "num" + std::to_string(code - VK_NUMPAD0);
-    switch (code) {
-    case VK_TAB: return "tab";
-    case VK_ESCAPE: return "escape";
-    case VK_RETURN: return "enter";
-    case VK_SPACE: return "space";
-    case VK_BACK: return "backspace";
-    case VK_DELETE: return "delete";
-    case VK_HOME: return "home";
-    case VK_OEM_MINUS:
-    case VK_SUBTRACT: return "minus";
-    case VK_OEM_PERIOD: return "period";
-    case VK_DECIMAL: return "numperiod";
-    default: return "";
-    }
-}
 
 std::string trimmed(const std::string& text) {
     const auto first = text.find_first_not_of(" \t");
@@ -144,6 +131,13 @@ fs::path programFolder() {
     std::vector<wchar_t> file(32768);
     GetModuleFileNameW(nullptr, file.data(), static_cast<DWORD>(file.size()));
     return fs::path(file.data()).parent_path();
+}
+
+fs::path documents() {
+    wchar_t* path = nullptr;
+    const fs::path folder = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &path)) ? fs::path(path) : programFolder();
+    CoTaskMemFree(path);
+    return folder;
 }
 
 bool isGame(const fs::path& folder) {
@@ -215,6 +209,22 @@ public:
         view_->onMenu = [this](int x, int y) { menuAt_ = {x, y}; }; // opened once the picture is done with the click
         layOut();
         showGames();
+        scene_ = std::make_unique<SceneWindow>(settings_.dark, window_);
+        scene_->extras = [this] {
+            GameExtras result;
+            addOpenModel(result);
+            return result;
+        };
+        scene_->onOpened = [this] { go(Place::scene); };
+        scene_->onNew = [this] { newScene(); };
+        scene_->onCode = [this](const fs::path& file, const std::string& heading) {
+            if (scene_->isOpen() && !scene_->mayLeave()) return; // the code is about what is saved
+            code().show(file, heading);
+        };
+        scene_->onSaved = [this](const fs::path&) {
+            if (code_) code_->refresh();
+        };
+        scene_->useGame(game_);
         chooseKind(0);
         go(Place::scene);
         remember();
@@ -222,6 +232,7 @@ public:
     }
     ~EditorWindow() {
         test_.reset();
+        scene_.reset();
         view_.reset(); // before the modules it uses stop
         if (window_) SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
         if (pictures_) ImageList_Destroy(pictures_);
@@ -243,6 +254,7 @@ public:
             while (!done_ && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 if (placeKey(message)) continue;
                 if (code_ && code_->handles(message)) continue;
+                if (editsScene() && !test_ && scene_->handles(message)) continue;
                 if (testKey(message)) continue;
                 // While typing, Delete and Ctrl+Z belong to the text box.
                 const bool typing = typingIn(GetFocus());
@@ -257,6 +269,7 @@ public:
             if (IsIconic(window_)) Sleep(20);
             else if (test_) runTest();
             else if (place_ == Place::code) MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT); // nothing moves there
+            else if (editsScene()) scene_->update();
             else {
                 kernel_.update(1.0 / 60);
                 const double now = kernel_.get<Platform>().secondsSinceStart();
@@ -277,7 +290,7 @@ private:
     bool pictureKey(const MSG& message) {
         const bool alt = message.message == WM_SYSKEYDOWN;
         if (message.message != WM_KEYDOWN && !alt) return false;
-        if (place_ != Place::scene && place_ != Place::models) return false;
+        if ((place_ != Place::scene && place_ != Place::models) || editsScene()) return false;
         if (SendMessageW(GetFocus(), CB_GETDROPPEDSTATE, 0, 0)) return false; // choosing from an open list
         const std::string name = keyName(message.wParam);
         const bool busy = view_->busy(), held = (message.lParam & (1 << 30)) != 0;
@@ -293,7 +306,7 @@ private:
     bool menuKey(const MSG& message) {
         const bool pressed = (message.message == WM_KEYDOWN && message.wParam == VK_APPS) ||
                              (message.message == WM_SYSKEYDOWN && message.wParam == VK_F10 && GetKeyState(VK_SHIFT) < 0);
-        if (!pressed || view_->busy() || view_->painting() || (place_ != Place::scene && place_ != Place::models)) return false;
+        if (!pressed || view_->busy() || view_->painting() || (place_ != Place::scene && place_ != Place::models) || editsScene()) return false;
         const HWND picture = static_cast<HWND>(kernel_.get<Platform>().nativeWindow());
         RECT area{};
         GetClientRect(picture, &area);
@@ -400,7 +413,8 @@ private:
             menu.title(part ? "Skin of " + part->name : "Skin");
             menu.line(idPickHere, "&Pick this color", "", part && here).line(idFillHere, "&Fill here", "", part && here).gap();
             menu.line(idFaceCopy, "&Copy this face", "Ctrl+C", part && here).line(idFacePaste, "Pas&te on this face", "Ctrl+V", part && here && view_->canPaste());
-            menu.line(idFaceToMatching, "Put this face on all that &match", "", part && here).gap();
+            menu.line(idFaceToMatching, "Put this face on all that &match", "", part && here);
+            menu.line(idFaceTurn, "Tu&rn the paint of this face", "R", part && here).line(idFaceFlip, "Flip it left to ri&ght", "F", part && here).line(idFaceFlipDown, "Flip it &upside down", "Shift+F", part && here).gap();
             menu.line(idBrush, "&Brush", "B", true, view_->skinTool == SkinTool::brush).line(idErase, "&Erase", "E", true, view_->skinTool == SkinTool::erase).gap();
             Menu glow;
             for (int i = 0; i < glowKinds; ++i) glow.line(idMenuGlow + i, glowName(static_cast<Glow>(i)), "", true, static_cast<int>(view_->glow) == i);
@@ -530,6 +544,8 @@ private:
             control(L"BUTTON", text, BS_RADIOBUTTON | BS_PUSHLIKE | WS_TABSTOP | (id == idGoScene ? WS_GROUP : 0), id);
         }
         button("Play game", idPlay);
+        button("Main menu", idMainMenu);
+        button("Export", idExport);
         label("Game");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP, idGame);
         button("Settings", idSettings);
@@ -639,6 +655,8 @@ private:
         control(L"BUTTON", "Fill", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idFill);
         control(L"BUTTON", "Pick", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPick);
         control(L"BUTTON", "Insert grid", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idInsertGrid);
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, idPaintShape);
+        for (const wchar_t* text : {L"Free hand", L"Line", L"Box", L"Filled box"}) SendMessageW(item(idPaintShape), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
         label("Brush size");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idBrushSize);
         label("Strength");
@@ -752,6 +770,8 @@ private:
         for (const auto& [id, size] : {std::pair{idGoScene, 70}, {idGoModels, 70}, {idCode, 70}, {idTest, 104}}) next(item(id), size, 6);
         at += 12;
         next(item(idPlay), 84, 6);
+        next(item(idMainMenu), 84, 6);
+        next(item(idExport), 66, 6);
         at = width - gap - 68 - 12 - 184 - 44;
         next(labels_["Game"], 40, 6);
         next(item(idGame), 180, 6, 400);
@@ -760,7 +780,8 @@ private:
         const HWND picture = view_ ? static_cast<HWND>(kernel_.get<Platform>().nativeWindow()) : nullptr;
         if (code_) put(code_->window(), 0, barHeight, width, height - barHeight);
         put(status_, gap, height - 24, width - 2 * gap, 20);
-        if (place_ == Place::scene && picture) put(picture, 0, barHeight, width, height - barHeight - 30);
+        if (scene_) put(scene_->window(), 0, barHeight, width, editsScene() ? height - barHeight : SceneWindow::rowHeight);
+        if (place_ == Place::scene && picture) put(picture, 0, barHeight + SceneWindow::rowHeight, width, height - barHeight - SceneWindow::rowHeight - 30);
         if (place_ == Place::world) {
             at = gap; // the tools for sounds
             next(labels_["Sound"], 40, first);
@@ -916,6 +937,7 @@ private:
         at += 12;
         put(item(idInsertGrid), at, first, 74, 26);
         put(item(idRemoveGrid), at + 78, first, 60, 26);
+        put(item(idPaintShape), at + 208, first, 100, 300);
         next(labels_["Step"], 34, first);
         next(item(idStep), 100, first, 300);
         at += 8;
@@ -988,7 +1010,7 @@ private:
         for (const char* text : {"Make a", "Layer: what to work on", "Start from", "Saved models", "Model name", "Type", "Parts", "View", "Next to"}) show(labels_[text], models);
         for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), world);
         for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], world);
-        show(status_, place_ != Place::code); // which has a line of its own
+        show(status_, place_ != Place::code && !editsScene()); // which have a line of their own
         for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idEditShape,
                              idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape);
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), shape);
@@ -1004,7 +1026,7 @@ private:
         for (int i = 0; i < static_cast<int>(palette.size()); ++i) show(item(idColors + i), shape || skin);
         show(item(idMoreColors), shape || skin);
         show(labels_["Color"], shape || skin);
-        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idTogether, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
+        for (const int id : {idBrush, idErase, idFill, idPick, idPaintShape, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idTogether, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
                              idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
         for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
         for (const int id : {idBend, idMoveJoints, idAttach, idStraight, idChain, idBending}) show(item(id), rig);
@@ -1024,12 +1046,15 @@ private:
         view_->showBlank(place == Place::scene);
         const bool picture = place == Place::scene || place == Place::models;
         showLayer(); // also gives everything its size
-        ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), picture ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), picture && !editsScene() ? SW_SHOWNA : SW_HIDE);
+        if (scene_) ShowWindow(scene_->window(), place == Place::scene ? SW_SHOWNA : SW_HIDE);
+        if (editsScene()) scene_->lookAtDisk();
         if (code_) ShowWindow(code_->window(), place == Place::code ? SW_SHOWNA : SW_HIDE);
         showBar();
         shownAt_ = kernel_.get<Platform>().secondsSinceStart();
         showModel();
         if (picture) sayHelp();
+        if (place == Place::scene && !editsScene()) say(game_.empty() ? "Choose a game at the top right, or make a new one there." : "Choose a scene at the top left to build it, or make a new one there. The other places are at the top.");
         if (place == Place::code) {
             code_->focus();
             code_->lookAtDisk();
@@ -1046,6 +1071,9 @@ private:
     }
 
     // F5 and Shift+F11 work in every place, also while typing.
+    // Whether a scene is open in the Scene place, which has a picture of its own.
+    [[nodiscard]] bool editsScene() const { return place_ == Place::scene && scene_ && scene_->isOpen(); }
+
     bool placeKey(const MSG& message) {
         if (message.message != WM_KEYDOWN || (message.lParam & (1 << 30)) != 0) return false;
         const bool code = message.wParam == VK_F11 && GetKeyState(VK_SHIFT) < 0;
@@ -1569,7 +1597,7 @@ private:
             return;
         }
         if (view_->paintingSkins()) {
-            say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color, T insert a grid. Ctrl+C and Ctrl+V copy the face under the mouse.");
+            say("Paint on the model, or on the sides at the right. B brush, L line, U box, E erase, G fill, I pick, T grid. On a face: Ctrl+C copy, Ctrl+V paste, R turn, F flip.");
             return;
         }
         if (view_->editingRig()) {
@@ -1648,6 +1676,7 @@ private:
         if (view_->paintingSkins()) {
             const std::array<int, 5> tools{idBrush, idErase, idFill, idPick, idInsertGrid};
             for (std::size_t i = 0; i < tools.size(); ++i) check(tools[i], static_cast<std::size_t>(view_->skinTool) == i);
+            if (SendMessageW(item(idPaintShape), CB_GETCURSEL, 0, 0) != static_cast<LRESULT>(view_->paintShape)) SendMessageW(item(idPaintShape), CB_SETCURSEL, static_cast<WPARAM>(view_->paintShape), 0);
             showDetail();
             enable(idClearSkin, part && (part->skin || part->gridSkin));
             enable(idRemoveGrid, view_->activeGrid().has_value());
@@ -1684,10 +1713,11 @@ private:
         enable(idSave, !parts.empty());
         enable(idType, !parts.empty());
         enable(idEmpty, !parts.empty());
-        enable(idPlay, !game_.empty());
+        for (const int id : {idPlay, idMainMenu, idExport}) enable(id, !game_.empty());
 
         const std::string open = (!name_.empty() ? name_ : parts.empty() ? "Models" : "New model") + (unsaved() ? " (not saved)" : "") + " - ";
-        const std::string title = (place_ == Place::models ? open : place_ == Place::code ? "Code - " : place_ == Place::world ? "View in editor - " : "") + "The Accursed Engine";
+        const std::string scene = editsScene() ? scene_->scene() + " - " : "";
+        const std::string title = (place_ == Place::models ? open : place_ == Place::scene ? scene : place_ == Place::code ? "Code - " : place_ == Place::world ? "View in editor - " : "") + "The Accursed Engine";
         if (title != shownTitle_) SetWindowTextW(window_, wide(shownTitle_ = title).c_str());
     }
 
@@ -1736,6 +1766,7 @@ private:
     [[nodiscard]] fs::path savedFolder(const ModelKind& of) const { return game_ / "models" / of.folder; }
 
     void showFiles() {
+        if (scene_) scene_->refresh();
         // A game can bring its own base models as well.
         bases_.clear();
         std::vector<std::string> names;
@@ -1865,6 +1896,7 @@ private:
         if (!game_.empty() && open == games_.end()) open = games_.insert(games_.begin(), game_);
         SendMessageW(item(idGame), CB_RESETCONTENT, 0, 0);
         for (const auto& game : games_) SendMessageW(item(idGame), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(game.filename().c_str()));
+        SendMessageW(item(idGame), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"New game..."));
         SendMessageW(item(idGame), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Another game..."));
         // None is chosen yet when there is no game.
         SendMessageW(item(idGame), CB_SETCURSEL, open == games_.end() ? static_cast<WPARAM>(-1) : static_cast<WPARAM>(open - games_.begin()), 0);
@@ -1873,23 +1905,156 @@ private:
     void useGame(const fs::path& game) {
         game_ = game;
         if (code_) code_->useGame(game_);
+        if (scene_) scene_->useGame(game_);
         remember();
         showGames();
     }
 
     // A game was chosen from the list.
     void chooseGame(std::size_t line) {
-        fs::path game = line < games_.size() ? games_[line] : askForGame(window_);
-        if (!game.empty() && game != game_ && mayLeave() && mayLeaveAnimation() && (!code_ || code_->mayLeave())) {
+        if (line == games_.size()) {
+            showGames();
+            newGame();
+            return;
+        }
+        openGame(line < games_.size() ? games_[line] : askForGame(window_));
+    }
+
+    // Asks about everything that is not saved. False when the person wants to stay.
+    [[nodiscard]] bool mayLeaveAll() { return mayLeave() && mayLeaveAnimation() && (!code_ || code_->mayLeave()) && (!scene_ || scene_->mayLeave()); }
+
+    void openGame(const fs::path& game) {
+        if (!game.empty() && game != game_ && mayLeaveAll()) {
             stopTest();
             view_->showAlone(); // the terrain belongs to the other game
             useGame(game);
             startAnimation({}); // as do the animations
             showClips();
             chooseKind(kind_);
+            go(place_);
         } else {
             showGames(); // back to the one that is open
         }
+    }
+
+    // ---- Making games ----
+
+    void newGame() {
+        const fs::path beside = game_.empty() || game_.parent_path() == programFolder() ? documents() : game_.parent_path();
+        std::vector<AskField> fields{{.label = "Name", .value = "My game"},
+                                     {.kind = AskField::Kind::folder, .label = "In the folder", .value = toText(beside)},
+                                     {.kind = AskField::Kind::choice, .label = "First scene", .value = sceneStarts().front(), .choices = sceneStarts()},
+                                     {.kind = AskField::Kind::check, .label = "With a main menu and world creation", .value = "yes"}};
+        fs::path made;
+        const bool yes = ask(window_, theme_.dark(), "New game", fields, "Make the game", [&](const std::vector<AskField>& all) -> std::string {
+            if (!fs::is_directory(toPath(all[1].value))) return "There is no folder " + all[1].value;
+            made = makeGame(toPath(all[1].value), all[0].value, startOf(all[2].value), all[3].value == "yes");
+            return "";
+        });
+        if (!yes) return;
+        openGame(made);
+        if (game_ == made) scene_->open("world");
+    }
+
+    void newScene() {
+        if (game_.empty()) {
+            newGame();
+            return;
+        }
+        std::vector<AskField> fields{{.label = "Name", .value = "new scene"}, {.kind = AskField::Kind::choice, .label = "Start with", .value = sceneStarts().front(), .choices = sceneStarts()}};
+        const bool yes = ask(window_, theme_.dark(), "New scene", fields, "Make the scene", [&](const std::vector<AskField>& all) -> std::string {
+            makeScene(game_, all[0].value, startOf(all[1].value));
+            return "";
+        });
+        if (!yes) return;
+        if (code_) code_->refresh();
+        scene_->open(fields[0].value);
+    }
+    static std::size_t startOf(const std::string& name) { return static_cast<std::size_t>(std::find(sceneStarts().begin(), sceneStarts().end(), name) - sceneStarts().begin()); }
+
+    // The main menu that players see first, and what they can choose when they make a world.
+    void editMainMenu() {
+        if (code_ && !code_->mayLeave()) return; // it may be game.txt that was changed there
+        const fs::path file = game_ / "game.txt";
+        const std::string before = readTextFile(file, "game.txt");
+        SceneText text(before);
+        const MainMenuSettings now = mainMenuOf(text);
+        const std::vector<std::string> scenes = modelNames(game_ / "scenes");
+        const std::string nothing = "The first scene of the game";
+        std::vector<std::string> behind{nothing};
+        behind.insert(behind.end(), scenes.begin(), scenes.end());
+        using Kind = AskField::Kind;
+        std::vector<AskField> fields{{.kind = Kind::check, .label = "This game starts with a main menu", .value = now.there || !hasMenu(text) ? "yes" : "no"},
+                                     {.label = "Title", .value = now.title.empty() ? readGameInfo(game_).title : now.title},
+                                     {.label = "Line under it", .value = now.text},
+                                     {.kind = Kind::picture, .label = "Picture behind it", .value = now.picture},
+                                     {.kind = Kind::choice, .label = "Scene behind it", .value = now.scene.empty() ? nothing : now.scene, .choices = behind},
+                                     {.kind = Kind::check, .label = "Players can make many worlds", .value = now.worlds ? "yes" : "no"},
+                                     {.kind = Kind::list, .label = "Kinds of worlds", .choices = scenes, .chosen = now.types},
+                                     {.kind = Kind::check, .label = "Save by itself every minute", .value = now.autosave ? "yes" : "no"},
+                                     {.kind = Kind::note, .label = "Each kind of world is a scene. Choices such as Easy or Hard are made in the code, with a [world choice] in game.txt."}};
+        const bool yes = ask(window_, theme_.dark(), "Main menu", fields, "Save", [&](const std::vector<AskField>& all) -> std::string {
+            MainMenuSettings wanted{.there = all[0].value == "yes", .title = all[1].value, .text = all[2].value, .picture = all[3].value, .scene = all[4].value == nothing ? "" : all[4].value,
+                                    .worlds = all[5].value == "yes", .types = all[6].chosen, .autosave = all[7].value == "yes"};
+            if (wanted.there && wanted.types.empty()) return "Choose at least one kind of world";
+            if (wanted.title == readGameInfo(game_).title) wanted.title.clear(); // it follows the title of the game
+            // A picture from elsewhere is copied into the game.
+            fs::path copied;
+            if (const fs::path from = toPath(wanted.picture); from.is_absolute()) {
+                const fs::path to = game_ / "pictures" / from.filename();
+                std::error_code none;
+                if (!fs::equivalent(from, to, none)) {
+                    if (fs::exists(to, none)) return "The game already has another picture named " + toText(from.filename());
+                    fs::create_directories(to.parent_path());
+                    fs::copy_file(from, to);
+                    copied = to;
+                }
+                wanted.picture = toText(from.filename());
+            }
+            setMainMenu(text = SceneText(before), wanted);
+            saveText(file, text.text());
+            try {
+                checkEverything(game_);
+            } catch (const std::exception&) {
+                saveText(file, before); // as it was
+                std::error_code none;
+                if (!copied.empty()) fs::remove(copied, none);
+                throw;
+            }
+            return "";
+        });
+        if (!yes) return;
+        if (code_) code_->lookAtDisk();
+        showFiles();
+        say(fields[0].value == "yes" ? "Saved. To see it, choose View in editor, and then Whole game." : "Saved. The game starts right away, without a main menu.");
+    }
+    // A game that was never given a menu gets the box checked, because that is what the person came for.
+    static bool hasMenu(const SceneText& text) { return text.find("main", "menu") > 0; }
+
+    // Makes a folder, and a zip file, that players can start without the engine.
+    void exportGame() {
+        if (!mayLeaveAll()) return;
+        const fs::path program = programFolder() / "accursed.exe";
+        if (!fs::exists(program)) throw std::runtime_error("accursed.exe is needed for this. It should be in the same folder as this program.");
+        using Kind = AskField::Kind;
+        const std::string title = readGameInfo(game_).title;
+        std::vector<AskField> fields{{.label = "Name", .value = problemWithName(title).empty() ? title : "My game"},
+                                     {.kind = Kind::folder, .label = "In the folder", .value = toText(documents())},
+                                     {.kind = Kind::picture, .label = "Icon"},
+                                     {.kind = Kind::check, .label = "Also make one zip file, to upload or send", .value = "yes"},
+                                     {.kind = Kind::check, .label = "Players can open the console", .value = "no"},
+                                     {.kind = Kind::note, .label = "Players do not need the engine. They start the program in the new folder. The icon can be any picture, and can be left empty."}};
+        fs::path made;
+        const bool yes = ask(window_, theme_.dark(), "Export the game", fields, "Export", [&](const std::vector<AskField>& all) -> std::string {
+            if (const std::string problem = problemWithName(all[0].value); !problem.empty()) return problem;
+            if (!fs::is_directory(toPath(all[1].value))) return "There is no folder " + all[1].value;
+            made = toPath(all[1].value) / toPath(all[0].value);
+            (void)packGame(game_, program, made, {.icon = toPath(all[2].value), .zip = all[3].value == "yes", .console = all[4].value == "yes"});
+            return "";
+        });
+        if (!yes) return;
+        say("Exported to " + toText(made));
+        ShellExecuteW(window_, L"open", made.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     // The choices for "Next to". Keeps the current one if it still exists.
@@ -2250,32 +2415,41 @@ private:
             showFiles();
         }
         Menu menu;
-        int id = idMenuTest;
-        for (const auto& [name, world] : testWorlds()) menu.line(id++, name);
+        tests_.clear();
+        const auto add = [&](const std::string& name, std::optional<TestWorld> world, const std::string& scene) {
+            menu.line(idMenuTest + static_cast<int>(tests_.size()), name);
+            tests_.push_back({world, scene});
+        };
+        if (editsScene()) add("&This scene, as it is now", {}, scene_->scene());
+        add(hasMenu(SceneText(readTextFile(game_ / "game.txt", "game.txt"))) ? "&Whole game, with its main menu" : "&Whole game, from its start", {}, "");
         menu.gap();
-        for (const auto& scene : modelNames(game_ / "scenes")) menu.line(id++, "Scene: " + scene);
+        for (const auto& [name, world] : testWorlds()) add(name, world, "test world");
+        menu.gap();
+        for (const auto& scene : modelNames(game_ / "scenes")) add("Scene: " + scene, {}, scene);
         RECT place{};
         GetWindowRect(item(idTest), &place);
         choose(menu, {place.left, place.bottom});
     }
 
+    // The open model can be seen in games before it is saved. Returns what it is called there, or nothing.
+    std::string addOpenModel(GameExtras& extras) const {
+        if (editor_.model().parts.empty()) return "";
+        const std::string open = kind().folder + "/" + (name_.empty() ? "new model" : name_);
+        extras.models[open] = std::make_shared<const Model>(editor_.model());
+        return open;
+    }
+
     void startTest(std::size_t line) {
+        if (line >= tests_.size()) return;
+        const auto [world, scene] = tests_[line];
         stopTest();
         if (view_->busy()) view_->cancel();
         applyBoxes();
-        const auto scenes = modelNames(game_ / "scenes");
-        std::optional<TestWorld> world;
-        if (line < testWorlds().size()) world = testWorlds()[line].second;
-        else if (line - testWorlds().size() >= scenes.size()) return;
-        const std::string scene = world ? "test world" : scenes[line - testWorlds().size()];
         // Asked for again whenever a file of the game is saved.
-        const auto extras = [this, world, scene] {
+        const auto extras = [this, world = world, scene = scene] {
             GameExtras result{.models = {}, .scenes = {}, .start = scene};
-            std::string open;
-            if (!editor_.model().parts.empty()) {
-                open = kind().folder + "/" + (name_.empty() ? "new model" : name_);
-                result.models[open] = std::make_shared<const Model>(editor_.model());
-            }
+            const std::string open = addOpenModel(result);
+            scene_->addTo(result);
             if (world) result.scenes[scene] = testWorldText(game_, *world, open, result);
             return result;
         };
@@ -2385,7 +2559,7 @@ private:
     // Everything else is about the model that is open, and is left alone while that is not seen.
     [[nodiscard]] bool worksHere(int id) const {
         if (place_ == Place::models || id >= idMenuTest) return true;
-        for (const int each : {idGoScene, idGoModels, idCode, idTest, idPlay, idGame, idSettings, idDark, idCaptions}) {
+        for (const int each : {idGoScene, idGoModels, idCode, idTest, idPlay, idMainMenu, idExport, idGame, idSettings, idDark, idCaptions}) {
             if (id == each) return true;
         }
         if (place_ == Place::world) return id == idSound || id == idRange || id == idControls;
@@ -2466,7 +2640,7 @@ private:
 
     void play() {
         stopTest();
-        if (!mayLeave() || !mayLeaveAnimation() || (code_ && !code_->mayLeave())) return;
+        if (!mayLeaveAll()) return;
         const fs::path program = programFolder() / "accursed.exe";
         const std::wstring argument = L"\"" + game_.wstring() + L"\"";
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, nullptr, program.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
@@ -2725,6 +2899,11 @@ private:
         case idPick:
             view_->chooseSkinTool(static_cast<SkinTool>(id - idBrush));
             break;
+        case idPaintShape:
+            if (notice != CBN_SELCHANGE) break;
+            view_->paintShape = static_cast<PaintShape>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+            if (view_->skinTool != SkinTool::erase) view_->chooseSkinTool(SkinTool::brush);
+            break;
         case idInsertGrid:
             view_->chooseSkinTool(SkinTool::grid);
             break;
@@ -2754,6 +2933,9 @@ private:
                 : view_->together == Together::part ? "Painting a face also paints the others of its part that have the same size and as many pixels."
                                                     : "Painting a face also paints every other in the model that has the same size and as many pixels.");
             break;
+        case idFaceTurn: view_->pointAt(clicked_.x, clicked_.y); view_->turnFace(); break;
+        case idFaceFlip:
+        case idFaceFlipDown: view_->pointAt(clicked_.x, clicked_.y); view_->flipFace(id == idFaceFlipDown); break;
         case idFaceCopy: view_->pointAt(clicked_.x, clicked_.y); view_->copyFace(); break;
         case idFacePaste: view_->pointAt(clicked_.x, clicked_.y); view_->pasteFace(); break;
         case idFaceToMatching: view_->pointAt(clicked_.x, clicked_.y); view_->copyFaceToMatching(); break;
@@ -2833,12 +3015,15 @@ private:
             settings_.dark = !theme_.dark();
             theme_.use(settings_.dark, window_);
             if (code_) code_->useDark(settings_.dark);
+            if (scene_) scene_->useDark(settings_.dark);
             showSaved(); // its pictures have the color of the list behind them
             remember();
             break;
         case idGoScene: go(Place::scene); break;
         case idGoModels: go(Place::models); break;
         case idPlay: play(); break;
+        case idMainMenu: editMainMenu(); break;
+        case idExport: exportGame(); break;
         case idCode: showCode(); break;
         case idTest: askForTest(); break;
         case idSound:
@@ -2894,6 +3079,7 @@ private:
         }
         case WM_ACTIVATE:
             if (code_ && place_ == Place::code && LOWORD(first) != WA_INACTIVE) code_->lookAtDisk();
+            if (editsScene() && LOWORD(first) != WA_INACTIVE) scene_->lookAtDisk();
             return DefWindowProcW(window_, message, first, second);
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
@@ -2911,7 +3097,7 @@ private:
             if (const auto* news = reinterpret_cast<const NMHDR*>(second); view_ && news->idFrom == idModels && news->code == NM_DBLCLK && reinterpret_cast<const NMITEMACTIVATE*>(second)->iItem >= 0) openChosen();
             return 0;
         case WM_CLOSE:
-            if (mayLeave() && mayLeaveAnimation() && (!code_ || code_->mayLeave())) done_ = true;
+            if (mayLeaveAll()) done_ = true;
             return 0;
         case WM_SIZE:
             if (view_ && first != SIZE_MINIMIZED) layOut();
@@ -2925,11 +3111,12 @@ private:
             const auto* area = reinterpret_cast<const RECT*>(second);
             makeFont();
             if (code_) code_->useNewSize();
+            if (scene_) scene_->useNewSize();
             SetWindowPos(window_, nullptr, area->left, area->top, area->right - area->left, area->bottom - area->top, SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
         }
         case WM_MOUSEWHEEL: // the wheel zooms even while a list or button has the keyboard
-            if (view_ && (place_ == Place::scene || place_ == Place::models)) kernel_.messages().publish(MouseWheelTurned{GET_WHEEL_DELTA_WPARAM(first) / double{WHEEL_DELTA}});
+            if (view_ && !editsScene() && (place_ == Place::scene || place_ == Place::models)) kernel_.messages().publish(MouseWheelTurned{GET_WHEEL_DELTA_WPARAM(first) / double{WHEEL_DELTA}});
             return 0;
         case WM_DRAWITEM: {
             const auto* draw = reinterpret_cast<const DRAWITEMSTRUCT*>(second);
@@ -2976,6 +3163,12 @@ private:
     Kernel kernel_;
     std::unique_ptr<Viewport> view_;
     std::unique_ptr<CodeWindow> code_; // once it was opened
+    std::unique_ptr<SceneWindow> scene_;
+    struct TestChoice {
+        std::optional<TestWorld> world;
+        std::string scene; // or empty for the whole game
+    };
+    std::vector<TestChoice> tests_;    // the lines of the menu of View in editor
     std::unique_ptr<TestView> test_;   // while a game is viewed in place of the picture
     std::string shownTest_;
     std::vector<std::string> shownSounds_; // to choose from, by name

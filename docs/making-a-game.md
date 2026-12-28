@@ -1,6 +1,6 @@
 # Making a game without code
 
-A game is a folder of plain text files. You can edit them in Notepad, or in [the editor's Code window](model-editor.md#the-code-of-anything), which lists everything in a game and points out mistakes. The sample in [games/first-game](../games/first-game) is a good one to copy and change.
+A game is a folder of plain text files. Choose **New game** in the list at the top right of [the engine's window](model-editor.md) to start one, and build its scenes [with the mouse](model-editor.md#building-a-scene). Everything you do there ends up in these files. You can also edit them in Notepad, or in [the editor's Code window](model-editor.md#the-code-of-anything), which lists everything in a game and points out mistakes. The sample in [games/first-game](../games/first-game) is a good one to copy and change.
 
 ```
 my-game/
@@ -96,6 +96,7 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `position` | Where its middle is: right, up, and depth or height | `0, 0, 0` |
 | `model` | A model from the `models` folder, such as `player/hero`. Make one with the [model editor](model-editor.md) | One plain box |
 | `size` | Width, height and depth | The model's size, or `1, 1, 1` |
+| `scale` | How many times as large as its model, from 0.01 to 100. Only for objects with a `model` | `1` |
 | `turn` | Degrees around each direction, for looks only. For players and NPCs, see [below](#players-and-npcs) | `0, 0, 0` |
 | `color` | A name such as `red`, or a code such as `#FF8800`. Models use their own colors | Light gray |
 | `visible` | `yes` or `no` | `yes` |

@@ -6,17 +6,48 @@ The Accursed Engine is one program, `accursed_engine.exe`. It opens on a blank s
 
 | In the bar | What it opens |
 | --- | --- |
-| Scene | The blank scene. Drag to look around, and right-click for a menu with all of these. Home looks from the start again |
+| Scene | A blank scene at first. Choose one of your scenes at the top left to [build it](#building-a-scene), or make a new one |
 | Models | The model editor below, with its layers for models, textures, rigs and animations |
 | Code | [The text behind everything](#the-code-of-anything) in the game. Shift+F11 does the same |
 | View in editor | [A test world or a scene](#viewing-a-world-in-the-editor) to walk around in, with tools for sounds. F5 starts and stops it |
 | Play game | The whole game, in a window of its own |
-| Game | Which game you are working on |
+| Main menu | [What players see first](game-rules.md#a-main-menu-and-making-worlds), and which worlds they can make |
+| Export | Makes [a program of your game](game-rules.md#giving-your-game-to-others) to give to players |
+| Game | Which game you are working on. The last lines make a **new game** and open another one |
 | Settings | Dark mode, captions and keys |
 
 You can go back and forth as you like. The open model stays open, and so does text you have not saved.
 
-The blank scene is only a starting place for now. Nothing can be put in it yet.
+## Building a scene
+
+![Building a scene](images/scene-editor.png)
+
+Choose a scene at the top left. **New scene** in the same list makes one, in 2D, 2.5D or 3D, with a landscape or a floor to start from.
+
+**To add something**, choose it on the left and click where it should go. Each click adds one more, and Escape stops. The list has simple shapes, lights, the game's templates and every model you saved. Things land on the ground, or on top of what is under the mouse.
+
+**To change something**, click it in the picture or in the list on the right.
+
+| Key | What it does |
+| --- | --- |
+| Drag, or G | Move it along the ground. The colored handles go one way only |
+| R | Turn it, in steps of 15 degrees |
+| S | Make it larger or smaller |
+| X, Y or Z after one of these | Only that way |
+| Shift+D | Copy it, and move the copy |
+| X or Delete | Take it away |
+| The arrow keys | Move it one step |
+| F, or the period key | Look at it |
+| Hold Ctrl | Leave out the steps |
+| Ctrl+Z, Ctrl+Y, Ctrl+S | Undo, redo, save |
+
+The middle mouse button turns the view, with Shift it slides, and the wheel goes nearer.
+
+On the right are the name, position, turn, size, body, color and what happens when a player touches it. **The scene itself** in the list has the colors of the sky and the daylight. **See the code** goes to the same thing in the scene's text file. That file keeps your notes and everything the editor does not know, so you can change a scene both ways.
+
+A change that the game cannot use is taken back, and the line at the bottom says why. **View in editor** can play the scene right away, also before you save it.
+
+The ground of a landscape is made from its settings, and is not built block by block here. In the 2.5D and 2D kinds, things move the way that environment does.
 
 ## The model editor
 
@@ -178,6 +209,14 @@ Grids keep their pixels when you cut, extrude or mirror the shape. New walls fro
 - **Pixels** changes how detailed the part is. Fewer pixels lose detail that more pixels do not bring back, except with Undo.
 - Drag the background, or use the right mouse button, to turn the view.
 
+### Lines and boxes
+
+The list next to **Remove** chooses what a drag draws on a face with pixels: **Free hand** (B), a **Line** (L), a **Box** (U) or a **Filled box** (Shift+U). It shows while you drag, stays on the face where it began, and works with Erase as well.
+
+### Turning and flipping a face
+
+Point at a face and press **R** to turn its paint a quarter, **F** to flip it left to right, or **Shift+F** to flip it upside down. A face that is not square turns halfway. These are in the right-click menu too, and also change the faces that are [painted together](#copying-paint-between-faces).
+
 ### Copying paint between faces
 
 This works on the sides of a box and on grids, with the glow as well.
@@ -297,6 +336,8 @@ A model is shown alone at first. **Next to** puts it beside a plain block, a pla
 
 **View in editor**, or F5, runs the game right in the engine's window. It asks what to view:
 
+- **This scene, as it is now**, when one is open in the Scene place. It does not have to be saved.
+- **Whole game**, from its main menu or its first scene.
 - **A test world**, in 3D or 2D, by day or at night. It has one of everything in the game: its items, blocks, characters, enemies and other templates, and each animation. There are also crates to push, a ball that bounces, steps to climb and a coin to pick up. At night there are colored lights. Nothing is added to the game's own files.
 - **One of the game's scenes.**
 
@@ -368,6 +409,8 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. `bends with = tail` makes it copy the bending of another part, and `bend style` is `together` or `wave`. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
+- **The scene editor:** what the mouse does is in [scene_view.cpp](../engine/editor/src/scene_view.cpp), how the text file is changed is in [scene_text.cpp](../engine/editor/src/scene_text.cpp), and the lists and boxes are in [scene_window.cpp](../engine/editor/app/scene_window.cpp). What can be added is in `thingsToPlace`.
+- **New games and scenes:** the kinds to start from are in [game_maker.cpp](../engine/editor/src/game_maker.cpp).
 - **Places in the bar:** the top of [main.cpp](../engine/editor/app/main.cpp) says how to add one, such as a window for a module of your own.
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 - **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.
@@ -379,4 +422,4 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **More for skins:** layers of paint, materials that shine or have bumps, and patterns.
 - **Structures:** buildings made from your blocks and tiles, placed into worlds as they are generated.
 - **Landscapes:** a mode for shaping the [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles) here instead of in a text file.
-- **Building scenes with the mouse:** the blank scene stays blank, and the scenes of a game are text files.
+- **More for scenes:** selecting several things at once, groups, and digging and building in the landscape while the game stands still.

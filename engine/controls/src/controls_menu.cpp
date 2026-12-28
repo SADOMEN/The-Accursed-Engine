@@ -15,14 +15,12 @@ namespace {
 constexpr int smallestText = 13, biggestText = 26; // pixels
 constexpr double heightPart = 0.94;                // of the window, for the whole menu
 constexpr const char* opens = "settings";          // the action that opens the menu
-// The first rows. Then come the actions, and one row to reset everything.
-constexpr std::size_t backRow = 0, quitRow = 1, keyboardRow = 2, firstAction = 3;
 constexpr const char* pictureName = "controls menu";
 
 class ControlsMenuModule final : public Module, public ControlsMenu {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-controls", {0, 1}, {{"controls", {1, 0}}}, {{"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
+        return {"AI_accursed-controls", {0, 1}, {{"controls", {1, 1}}}, {{"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -78,8 +76,21 @@ public:
         open(true);
         asking_ = true;
     }
+    void setMore(std::string title, std::function<void()> chosen) override {
+        more_ = std::move(title);
+        chooseMore_ = std::move(chosen);
+        const std::size_t before = more_.empty() ? 0 : 1;
+        moreRow = more_.empty() ? 1000000 : 1;
+        quitRow = 1 + before;
+        keyboardRow = 2 + before;
+        firstAction = 3 + before;
+    }
 
 private:
+    // The first rows. Then come the actions, and one row to reset everything.
+    static constexpr std::size_t backRow = 0;
+    std::size_t moreRow = 1000000, quitRow = 1, keyboardRow = 2, firstAction = 3;
+
     [[nodiscard]] std::vector<GameAction> listed() const {
         std::vector<GameAction> all = input_->actions();
         std::erase_if(all, [](const GameAction& action) { return action.title.empty(); });
@@ -129,6 +140,10 @@ private:
 
     void choose(const std::vector<GameAction>& all) {
         if (chosen_ == backRow) open(false);
+        else if (chosen_ == moreRow) {
+            open(false);
+            if (const auto chosen = chooseMore_) chosen();
+        }
         else if (chosen_ == quitRow) {
             open(false);
             kernel_->messages().publish(ActionChanged{"quit", true, "", unknownDevice});
@@ -218,6 +233,7 @@ private:
                 const std::size_t action = i - firstAction; // only used for rows that are one
                 const bool waits = waiting_ && i == chosen_;
                 if (i == backRow) look.rows.push_back({"Back to the game", "", ""});
+                else if (i == moreRow) look.rows.push_back({more_, "", ""});
                 else if (i == quitRow) look.rows.push_back({"Quit", "", ""});
                 else if (i == keyboardRow) look.rows.push_back({"Default keyboard", input_->keyboards().size() > 1 ? "KB_1 of " + std::to_string(input_->keyboards().size()) : "KB_1", "", waits});
                 else if (action < all.size()) look.rows.push_back({all[action].title, titlesOf(all[action].keys, false), titlesOf(all[action].keys, true), waits});
@@ -248,7 +264,8 @@ private:
     std::size_t chosen_ = 0, first_ = 0, fits_ = 1;
     int text_ = smallestText, left_ = 0, top_ = 0;
     std::pair<double, double> pointed_{-1, -1};
-    std::string message_, drawn_;
+    std::string message_, drawn_, more_;
+    std::function<void()> chooseMore_;
     std::shared_ptr<const Image> picture_;
     Subscription presses_, actions_;
 };

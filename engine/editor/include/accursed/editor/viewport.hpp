@@ -106,6 +106,7 @@ public:
     // Uses fill, pick or grid once at a place in the picture, and keeps the chosen tool.
     void useSkinTool(SkinTool tool, int x, int y, bool everyFace = false);
     Brush brush;
+    PaintShape paintShape = PaintShape::free;
     Glow glow = Glow::none; // what the brush and fill paint, besides the color
     // How bright the light from the active part's glowing pixels is, and how many meters it goes.
     void setGlowLight(double strength, double reach);
@@ -119,6 +120,9 @@ public:
     bool pasteFace(); // a face without a grid gets one first
     bool copyFaceToMatching(); // of the model when that is what together says, and otherwise of the part
     [[nodiscard]] bool canPaste() const { return copiedPaint_.width > 0; }
+    // Change the paint of the face under the mouse, and of those that are painted together with it.
+    bool turnFace(); // a quarter, or half when the face is not square
+    bool flipFace(bool upsideDown);
     void pointAt(int x, int y);  // at the model, in the picture
     void pointAtFlat(Pixel pixel); // counted as in paintFlat
     bool tiles = false;     // new skins start with the pixels of a tile
@@ -299,6 +303,9 @@ private:
     void strokeOn(const Spot& spot, const std::function<void(Stroke&, const Spot&)>& paint);
     [[nodiscard]] const std::vector<SharpFace>& likeFace(std::size_t part, FaceId face);
     [[nodiscard]] std::vector<Spot> spotsLike(const Spot& spot);
+    bool changeFace(const std::function<Image(const Image&)>& change, const std::string& word);
+    void beginShape(const Spot& spot, bool otherSide);
+    void drawShapes();
     void putPaint(Model& model, const std::vector<SharpFace>& faces, const Image& paint) const;
     [[nodiscard]] std::string nameOfFace(std::size_t part, FaceId face) const;
     bool sayAboutFace(std::string words, bool done);
@@ -358,6 +365,14 @@ private:
     bool skinning_ = false, guides_ = true;
     bool stroking_ = false;
     std::map<std::pair<std::size_t, bool>, Stroke> strokes_; // by part, and whether on its grids
+    // A line or box that is being drawn, and the same on the other side of the model.
+    struct ShapeStroke {
+        Spot from;
+        Pixel to;
+        bool otherSide = false;
+    };
+    std::vector<ShapeStroke> shapes_;
+    Model beforeShape_;
     std::size_t activeGridPart_ = 0;
     int activeGrid_ = -1;
     GridSize gridSize_; // for new grids, or 0 until one is chosen

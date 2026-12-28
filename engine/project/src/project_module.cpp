@@ -88,13 +88,13 @@ struct Behaviours {
 
 class ProjectModule final : public Module, public Project {
 public:
-    ProjectModule(std::filesystem::path folder, std::function<GameExtras()> extras) : folder_(std::move(folder)), extras_(std::move(extras)) {}
+    ProjectModule(std::filesystem::path folder, std::function<GameExtras()> extras, bool still) : folder_(std::move(folder)), extras_(std::move(extras)), still_(still) {}
 
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 2}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+                {{"project", {1, 3}}},
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -132,7 +132,7 @@ public:
 
     void update(double seconds) override {
         sinceCheck_ += seconds;
-        if (sinceCheck_ >= secondsBetweenChecks) {
+        if (sinceCheck_ >= secondsBetweenChecks || reload_) {
             sinceCheck_ = 0;
             reloadIfSaved();
         }
@@ -161,14 +161,15 @@ public:
 
     void stop() noexcept override {
         if (parts_ && !current_.empty()) {
-            for (auto* part : parts_->all()) part->leave();
+            for (auto* part : parts()) part->leave();
         }
         doings_.reset();
         touches_.reset();
         failures_.reset();
         kept_.clear();
         restoring_.reset();
-        paused_ = guided_ = false;
+        paused_ = guided_ = reload_ = false;
+        seed_.reset();
         others_.clear();
         pointer_.reset();
         sample_ = 0;
@@ -210,7 +211,7 @@ public:
         const ObjectId id = add(scene, object, place, running_);
         const PlacedObject& made = running_.objects.back();
         running_.made[made.name] = {name, place.position};
-        for (auto* part : parts_->all()) part->added(made);
+        for (auto* part : parts()) part->added(made);
         return id;
     }
 
@@ -230,11 +231,13 @@ public:
         if (!current_.empty()) physics_->setPaused(current_, paused);
     }
     bool paused() const override { return paused_; }
+    void reload() override { reload_ = true; }
 
     SaveData save() const override {
         SaveData data;
         sceneState(data);
         data["game"]["scene"] = current_;
+        if (seed_) data["game"]["seed"] = std::to_string(*seed_);
         for (const auto& [name, state] : kept_) {
             if (name == current_) continue;
             for (const auto& [group, values] : state) data["kept " + name + "/" + group] = values;
@@ -251,6 +254,13 @@ public:
     }
 
 private:
+    // Those that take part in the scene.
+    [[nodiscard]] std::vector<GamePart*> parts() const {
+        std::vector<GamePart*> all = parts_->all();
+        if (still_) std::erase_if(all, [](const GamePart* part) { return !part->shows(); });
+        return all;
+    }
+
     // Reads the files, and finds mistakes before anything of the running game changes.
     GameData read() {
         GameExtras extras = extras_ ? extras_() : GameExtras{};
@@ -313,7 +323,7 @@ private:
     }
 
     void updateParts(double seconds) {
-        for (auto* part : parts_->all()) part->tick(seconds);
+        for (auto* part : parts()) part->tick(seconds);
     }
 
     // ---- Commands that every game has ----
@@ -388,6 +398,7 @@ private:
         commands_->add({"go on", "go on: ends a pause", [this](const std::string&, const Doer&) { pause(false); }, needsNothing});
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
             if (name == "scene") return current_;
+            if (name == "seed") return std::to_string(seed_.value_or(0));
             // "left coins" is how many copies of an object there still are.
             if (!name.starts_with("left ") || current_.empty()) return std::nullopt;
             const std::string wanted = name.substr(5);
@@ -517,6 +528,7 @@ private:
     void checkScenes(const GameData& game) {
         for (const auto& clip : game.clips) animation_->setClip(clip);
         for (const auto& [name, scene] : game.scenes) {
+            if (still_ && name != game.start) continue; // it would only take longer
             const std::string trial = "checking " + name;
             try {
                 (void)build(scene, trial);
@@ -531,8 +543,38 @@ private:
         }
     }
 
-    Behaviours build(const SceneData& data, const std::string& name) {
-        try {
+    // Whether two versions of a scene only differ in their objects, light and camera.
+    static bool sameGround(const GameData& a, const GameData& b, const std::string& name) {
+        if (!a.scenes.contains(name) || !b.scenes.contains(name)) return false;
+        const SceneData &one = a.scenes.at(name), &two = b.scenes.at(name);
+        const auto settings = [](const std::vector<Setting>& all) {
+            std::string text;
+            for (const auto& setting : all) text += setting.key + "=" + setting.value + "\n";
+            return text;
+        };
+        const auto sections = [&](const GameData& game) {
+            std::string text;
+            for (const auto& [scene, section] : game.others) {
+                if (scene.empty() || scene == name) text += "[" + section.kind + " " + section.name + "]\n" + settings(section.settings);
+            }
+            return text;
+        };
+        const auto &first = one.environment, &second = two.environment;
+        if (first.environment != second.environment || first.style != second.style || first.space != second.space || first.layout != second.layout || first.regions != second.regions || first.lookup != second.lookup) return false;
+        if (one.gravity != two.gravity || settings(one.others) != settings(two.others) || sections(a) != sections(b)) return false;
+        if (one.landscape.has_value() != two.landscape.has_value()) return false;
+        return !one.landscape || (one.landscape->settings == two.landscape->settings && one.landscape->view == two.landscape->view && one.landscape->kinds->count() == two.landscape->kinds->count());
+    }
+
+    // The objects go, and the ground stays. That is much quicker than starting over.
+    void clear(Scene& scene) const {
+        for (const auto& object : running_.objects) {
+            if (scene.has(object.id)) scene.remove(object.id);
+        }
+    }
+
+    Behaviours build(const SceneData& data, const std::string& name, bool again = false) {
+        if (!again) try {
             EnvironmentChoice choice = data.environment;
             // "2d" is close enough to "2D".
             for (const auto& known : world_->environments().environmentNames()) {
@@ -546,9 +588,12 @@ private:
 
         Scene& scene = *world_->findScene(name);
         const Landscape* landscape = nullptr;
-        if (data.landscape) {
+        if (again && data.landscape) landscape = &blocks_->find(name)->landscape();
+        else if (data.landscape) {
             try {
-                blocks_->addWorld(name, data.landscape->kinds, data.landscape->settings, data.landscape->view);
+                LandscapeSettings settings = data.landscape->settings;
+                settings.seed += seed_.value_or(0); // so that every scene still has one of its own
+                blocks_->addWorld(name, data.landscape->kinds, settings, data.landscape->view);
                 landscape = &blocks_->find(name)->landscape();
             } catch (const std::exception& error) {
                 throw ProjectError(data.landscape->file, data.landscape->line, error.what());
@@ -557,7 +602,7 @@ private:
         Behaviours made;
         for (const auto& given : data.objects) {
             const auto object = std::make_shared<const ObjectData>(fitted(given, tall(scene)));
-            if (!object->starts && name == data.name) continue; // while checking, it is built as well
+            if (!object->starts && name == data.name && !still_) continue; // while checking, it is built as well
             try {
                 for (const auto& place : placesOf(*object, landscape)) (void)add(scene, object, place, made);
             } catch (const std::exception& error) {
@@ -614,22 +659,28 @@ private:
 
     // Starts the scene from the beginning, unless it is kept or a saved game is opened.
     void enter(const std::string& name) {
-        const bool opens = restoring_.has_value();
+        const bool opens = restoring_.has_value(), again = std::exchange(sameGround_, false) && name == current_;
         if (!current_.empty()) {
             if (!opens && !std::exchange(fresh_, false) && game_.scenes.contains(current_) && game_.scenes.at(current_).keeps && name != current_) {
                 kept_[current_].clear();
                 sceneState(kept_[current_]);
             }
-            for (auto* part : parts_->all()) part->leave();
+            for (auto* part : parts()) part->leave();
             commands_->forget(current_);
-            world_->removeScene(current_);
+            if (again) clear(*world_->findScene(current_));
+            else world_->removeScene(current_);
         }
         current_.clear();
         sample_ = 0;
         const SceneData& data = game_.scenes.at(name);
+        if (opens) {
+            const auto game = restoring_->find("game");
+            const auto number = game->second.contains("seed") ? numberIn(game->second.at("seed")) : std::nullopt;
+            seed_ = number ? std::optional(static_cast<std::uint32_t>(std::clamp(*number, 0.0, 4294967295.0))) : std::nullopt;
+        }
         goal_.clear();
         others_.clear();
-        running_ = build(data, name);
+        running_ = build(data, name, again);
         current_ = name;
         if (data.camera.empty()) rendering_->show(name);
         else rendering_->show(name, data.camera);
@@ -638,9 +689,9 @@ private:
         look(data.lookAt);
         if (!running_.players.empty()) look(running_.players.front().start.position);
         showTitle();
-        pause(false);
+        pause(still_);
         const RunningScene scene{name, &data, running_.objects};
-        for (auto* part : parts_->all()) part->enter(*this, scene);
+        for (auto* part : parts()) part->enter(*this, scene);
         if (opens) {
             const SaveData from = *std::exchange(restoring_, std::nullopt);
             kept_.clear();
@@ -649,7 +700,7 @@ private:
                 if (group.starts_with("kept ") && slash != std::string::npos) kept_[group.substr(5, slash - 5)][group.substr(slash + 1)] = values;
             }
             restoreScene(from);
-            for (auto* part : parts_->all()) part->restore(from);
+            for (auto* part : parts()) part->restore(from);
         } else if (const auto kept = kept_.find(name); kept != kept_.end() && data.keeps) {
             SaveData from = kept->second;
             // The player comes in where they always start, instead of where they left.
@@ -800,17 +851,25 @@ private:
     }
     void reloadIfSaved() {
         const SaveTimes now = assets_->times();
-        if (now == saved_) return;
+        if (now == saved_ && !reload_) return;
+        // While a scene is made, usually only its own file changes.
+        const bool only = still_ && std::all_of(now.begin(), now.end(), [&](const auto& file) {
+            const auto before = saved_.find(file.first);
+            return (before != saved_.end() && before->second == file.second) || file.first.parent_path().filename() == "scenes";
+        });
         saved_ = now;
+        reload_ = false;
         try {
-            game_ = read();
+            GameData game = read();
+            sameGround_ = only && sameGround(game_, game, current_);
+            game_ = std::move(game);
             fresh_ = true;
             kept_.clear();
             for (const auto& action : game_.actions) input_->setAction(action);
             audio_->setSounds(game_.sounds);
             problem_.clear();
             // Stay in the scene being worked on, if it still exists.
-            next_ = game_.scenes.contains(current_) ? current_ : game_.start;
+            next_ = game_.scenes.contains(current_) && !still_ ? current_ : game_.start;
         } catch (const std::exception& error) {
             for (auto* part : parts_->all()) part->load(game_); // as it was
             problem_ = error.what();
@@ -1205,6 +1264,10 @@ private:
     GameParts* parts_ = nullptr;
     MessageBus* messages_ = nullptr;
     const GameData* checking_ = nullptr;      // files that were just read, while they are checked
+    bool still_ = false;
+    bool reload_ = false;                     // look at the files now
+    bool sameGround_ = false;                 // the next scene is the same one, and only its objects changed
+    std::optional<std::uint32_t> seed_;       // of this world, on top of those of the landscapes
     bool paused_ = false;
     bool fresh_ = false;                      // the next scene starts from the beginning, also when it is kept
     std::map<std::string, SaveData> kept_;    // how the player left scenes with 'keeps = yes'
@@ -1225,8 +1288,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Module> makeProject(std::filesystem::path folder, std::function<GameExtras()> extras) {
-    return std::make_unique<ProjectModule>(std::move(folder), std::move(extras));
+std::unique_ptr<Module> makeProject(std::filesystem::path folder, std::function<GameExtras()> extras, bool still) {
+    return std::make_unique<ProjectModule>(std::move(folder), std::move(extras), still);
 }
 
 } // namespace accursed

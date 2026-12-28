@@ -1,9 +1,9 @@
 # Made by AI
-add_library(accursed_editor_parts STATIC src/chain_tools.cpp src/clip_editor.cpp src/game_code.cpp src/grid_tools.cpp src/mesh_tools.cpp src/model_editor.cpp src/rig_layer.cpp src/skin_layer.cpp src/skin_tools.cpp src/test_view.cpp src/test_world.cpp src/viewport.cpp)
+add_library(accursed_editor_parts STATIC src/chain_tools.cpp src/clip_editor.cpp src/game_code.cpp src/game_maker.cpp src/grid_tools.cpp src/mesh_tools.cpp src/model_editor.cpp src/rig_layer.cpp src/scene_text.cpp src/scene_view.cpp src/skin_layer.cpp src/skin_tools.cpp src/test_view.cpp src/test_world.cpp src/viewport.cpp)
 target_include_directories(accursed_editor_parts PUBLIC include)
 target_link_libraries(accursed_editor_parts PUBLIC accursed_game)
 
-add_executable(accursed_editor WIN32 app/main.cpp app/code_window.cpp app/theme.cpp)
+add_executable(accursed_editor WIN32 app/main.cpp app/code_window.cpp app/scene_window.cpp app/ask_dialog.cpp app/theme.cpp)
 target_link_libraries(accursed_editor PRIVATE accursed_editor_parts comctl32 comdlg32 dwmapi ole32 uxtheme)
 target_compile_definitions(accursed_editor PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 

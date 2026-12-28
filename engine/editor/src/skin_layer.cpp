@@ -423,6 +423,14 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
     }
     editor_.beginDrag();
     stroking_ = true;
+    if (paintShape != PaintShape::free && spot.area) {
+        beginShape(spot, false);
+        const Ray ray = rayAt(button.x + 0.5, button.y + 0.5);
+        if (bothSides) {
+            const auto other = hitBy({{-ray.from.x, ray.from.y, ray.from.z}, {-ray.direction.x, ray.direction.y, ray.direction.z}});
+            if (const Spot there = other ? spotAt(*other) : Spot{}; there.area) beginShape(there, true);
+        }
+    }
     lastFlat_.reset();
     lastX_ = button.x;
     lastY_ = button.y;
@@ -463,6 +471,17 @@ void Viewport::pickAt(const Spot& spot) {
 
 // Paints from where the mouse was to where it is, without gaps.
 void Viewport::strokeTo(double x, double y) {
+    if (!shapes_.empty()) {
+        const Ray ray = rayAt(x + 0.5, y + 0.5);
+        for (auto& shape : shapes_) {
+            // Outside of its face it stays as it was last.
+            const auto hit = hitBy(shape.otherSide ? Ray{{-ray.from.x, ray.from.y, ray.from.z}, {-ray.direction.x, ray.direction.y, ray.direction.z}} : ray);
+            if (!hit || hit->part != shape.from.part) continue;
+            if (const Spot spot = spotAt(*hit); spot.area && shape.from.area->contains(spot.pixel)) shape.to = spot.pixel;
+        }
+        drawShapes();
+        return;
+    }
     const double wayX = x - lastX_, wayY = y - lastY_;
     const int steps = std::clamp(static_cast<int>(std::hypot(wayX, wayY) / 2), 1, 64);
     for (int i = 1; i <= steps; ++i) {
@@ -484,6 +503,25 @@ void Viewport::paintAlong(const Ray& ray, bool otherSide) {
         if (on.area) stroke.at(on.pixel, *on.area);
         else stroke.at(hit->point, hit->normal);
     });
+}
+
+void Viewport::beginShape(const Spot& spot, bool otherSide) {
+    if (shapes_.empty()) beforeShape_ = editor_.model();
+    shapes_.push_back({spot, spot.pixel, otherSide});
+}
+
+// All of it is drawn again each time, on the paint that was there before.
+void Viewport::drawShapes() {
+    editor_.drag(beforeShape_);
+    strokes_.clear();
+    for (const auto& shape : shapes_) {
+        const auto pixels = pixelsOf(paintShape, shape.from.pixel, shape.to);
+        strokeOn(shape.from, [&](Stroke& stroke, const Spot& on) {
+            if (shape.otherSide) stroke.glow = mirrored(glow);
+            for (const Pixel& pixel : pixels) stroke.at({on.area->x - shape.from.area->x + pixel.x, on.area->y - shape.from.area->y + pixel.y}, *on.area);
+        });
+    }
+    showStrokes();
 }
 
 void Viewport::strokeOn(const Spot& spot, const std::function<void(Stroke&, const Spot&)>& paintOn) {
@@ -612,6 +650,29 @@ bool Viewport::pasteFace() {
     return sayAboutFace(words, true);
 }
 
+bool Viewport::changeFace(const std::function<Image(const Image&)>& change, const std::string& word) {
+    if (stroking_) return false;
+    if (!stillThere(pointed_, editor_.model())) return sayAboutFace("Point at a painted face first", false);
+    const auto [index, face] = *pointed_;
+    Model model = editor_.model();
+    const ModelPart& part = model.parts[index];
+    const auto faces = facesLike(model, index, face, together, tiles);
+    if (faces.empty()) return sayAboutFace("This face has no grid yet. Insert grid puts one on it", false);
+    const auto& picture = isCuboid(part) ? part.skin : part.gridSkin;
+    if (!picture) return sayAboutFace("There is no paint on this face yet", false);
+    putPaint(model, faces, change(cutOut(*picture, faces.front().area)));
+    editor_.change(std::move(model));
+    return sayAboutFace(word + " " + nameOfFace(index, face) + (faces.size() > 1 ? " and " + std::to_string(faces.size() - 1) + " more that match" : ""), true);
+}
+
+bool Viewport::turnFace() {
+    return changeFace([](const Image& paintOver) { return paintOver.width == paintOver.height ? quarterTurned(paintOver) : quarterTurned(quarterTurned(paintOver)); }, "Turned the paint of");
+}
+
+bool Viewport::flipFace(bool upsideDown) {
+    return changeFace([&](const Image& paintOver) { return flipped(paintOver, upsideDown); }, "Flipped the paint of");
+}
+
 bool Viewport::copyFaceToMatching() {
     if (stroking_) return false;
     if (!stillThere(pointed_, editor_.model())) return sayAboutFace("Point at a painted face first", false);
@@ -645,6 +706,8 @@ void Viewport::endStroke() {
     stroking_ = false;
     lastFlat_.reset();
     strokes_.clear();
+    shapes_.clear();
+    beforeShape_ = {};
     alike_.clear();
     editor_.endDrag();
     refresh();
@@ -654,6 +717,12 @@ void Viewport::endStroke() {
 void Viewport::paintFlat(Pixel pixel) {
     const auto selected = editor_.selected();
     if (!skinning_ || !selected || skinTool == SkinTool::grid) return;
+    if (!shapes_.empty()) {
+        const PixelArea& area = *shapes_.front().from.area;
+        shapes_.front().to = {std::clamp(pixel.x, area.x, area.x + area.width - 1), std::clamp(pixel.y, area.y, area.y + area.height - 1)};
+        drawShapes();
+        return;
+    }
     const ModelPart& part = *editor_.selectedPart();
     Spot spot{*selected, !isCuboid(part), {}, pixel};
     if (spot.onGrid) {
@@ -673,15 +742,16 @@ void Viewport::paintFlat(Pixel pixel) {
         editor_.beginDrag();
         stroking_ = true;
         lastFlat_ = pixel;
+        if (paintShape != PaintShape::free) {
+            beginShape(spot, false);
+            drawShapes();
+            return;
+        }
     }
     strokeOn(spot, [&](Stroke& stroke, const Spot& on) {
         // Joined to the last pixel, unless that was on another side.
         const Pixel from = lastFlat_ && spot.area->contains(*lastFlat_) ? *lastFlat_ : pixel;
-        const int steps = std::max({std::abs(pixel.x - from.x), std::abs(pixel.y - from.y), 1});
-        for (int i = 0; i <= steps; ++i) {
-            stroke.at({on.area->x - spot.area->x + from.x + static_cast<int>(std::lround(static_cast<double>(pixel.x - from.x) * i / steps)),
-                       on.area->y - spot.area->y + from.y + static_cast<int>(std::lround(static_cast<double>(pixel.y - from.y) * i / steps))}, *on.area);
-        }
+        for (const Pixel& each : pixelsOf(PaintShape::free, from, pixel)) stroke.at({on.area->x - spot.area->x + each.x, on.area->y - spot.area->y + each.y}, *on.area);
     });
     lastFlat_ = pixel;
     showStrokes();

@@ -38,6 +38,7 @@
 #include "accursed/modding/native.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/platform/platform.hpp"
+#include "accursed/project/project.hpp"
 #include "accursed/rendering/image_file.hpp"
 #include "accursed/rendering/rendering.hpp"
 
@@ -124,6 +125,7 @@ void run(const Choice& choice) {
             savePlayerSettings(settings, settingsFile());
         }
     }
+    kernel.messages().publish(GameEnds{});
 }
 
 // The commands are done halfway, so that their effects can be seen.

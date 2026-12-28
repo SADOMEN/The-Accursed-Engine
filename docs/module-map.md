@@ -59,7 +59,7 @@ Each sub-module below can be changed on its own. "Needs" lists the other modules
 | Animation | Clips, blending, skeletons, sprite animation, foot and hand placement | World, Assets | Add ragdolls by connecting to Physics |
 | Physics | Collision shapes, movement and forces, character movement, ray tests, triggers | World | Swap 3D physics for a simple 2D version |
 | Audio | Playback, mixer, 3D sound, music, effects | Platform, World, Assets | Add music that reacts to danger |
-| Interface | Layout, controls, text, themes, translation, in-game display | Input, Rendering, Assets | Swap the theme without touching the menus |
+| Interface | Layout, controls, text, themes, translation, in-game display, main menu | Input, Rendering, Assets | Swap the theme without touching the menus |
 | AI | Pathfinding, senses, decision making, group behaviour | World, Physics | Swap the decision maker, keep the pathfinding |
 | World Building | Terrain, blocks, generators, biomes, plants and props | World, Assets | Add a dungeon generator |
 | Gameplay | Stats, items, abilities, quests, dialogue, crafting, factions | World | Leave out crafting, add a magic system |

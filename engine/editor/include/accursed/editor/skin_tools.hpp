@@ -15,6 +15,10 @@ namespace accursed {
 
 enum class SkinTool { brush, erase, fill, pick, grid };
 
+// What the brush and the eraser draw while the mouse is dragged, on faces with sharp pixels.
+enum class PaintShape { free, line, box, filledBox };
+[[nodiscard]] std::vector<Pixel> pixelsOf(PaintShape shape, Pixel from, Pixel to);
+
 struct Brush {
     double size = 1;     // pixels on a cuboid or a grid. On other shapes, 1 is 1/32 of a meter
     double strength = 1; // 0 to 1
@@ -69,6 +73,8 @@ enum class Together { no, part, model };
 [[nodiscard]] Image cutOut(const Image& picture, const PixelArea& area);
 // Stretched to fit, when it is not the same size. Each pixel stays sharp.
 void putOver(Image& picture, const PixelArea& area, const Image& paint);
+[[nodiscard]] Image quarterTurned(const Image& picture); // clockwise
+[[nodiscard]] Image flipped(const Image& picture, bool upsideDown); // or left to right
 
 // The color that is seen at a pixel of the skin, or of the grids.
 [[nodiscard]] Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids = false);

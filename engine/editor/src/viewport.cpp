@@ -916,6 +916,7 @@ void Viewport::cancel() {
     if (stroking_) {
         stroking_ = false;
         strokes_.clear();
+        shapes_.clear();
         alike_.clear();
         editor_.cancelDrag();
     }
@@ -1027,7 +1028,13 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
     if (!blank_ && skinning_) {
         const auto choose = [&](SkinTool tool) { chooseSkinTool(tool); };
         if (held == "escape") cancel();
-        else if (held == "b") choose(SkinTool::brush);
+        else if (held == "b") paintShape = PaintShape::free, choose(SkinTool::brush);
+        else if (held == "l" || held == "u" || held == "shift+u") {
+            paintShape = held == "l" ? PaintShape::line : held == "u" ? PaintShape::box : PaintShape::filledBox;
+            if (skinTool != SkinTool::erase) choose(SkinTool::brush);
+        }
+        else if (held == "r") return turnFace(), true;
+        else if (held == "f" || held == "shift+f") return flipFace(held != "f"), true;
         else if (held == "e") choose(SkinTool::erase);
         else if (held == "g") choose(SkinTool::fill);
         else if (held == "i") choose(SkinTool::pick);
@@ -1035,7 +1042,7 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         else if (held == "ctrl+c") return copyFace(), true;
         else if (held == "ctrl+v") return pasteFace(), true;
         else if (held != "home" && held != "period" && held.find("num") == std::string::npos) return false; // the rest is about shapes
-        if (held == "escape" || held.size() == 1) {
+        if (held == "escape" || held.size() == 1 || held == "shift+u") {
             tell();
             return true;
         }

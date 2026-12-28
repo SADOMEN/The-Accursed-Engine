@@ -11,12 +11,12 @@ Every module has a first version, kept simple so that it is easy to change. What
 7. **Animation** (`engine/animation`, `engine/rigging`, `engine/effects`): clips, blending, skeletons, sprite animation. *Not built: foot and hand placement*
 8. **Physics** (`engine/physics`): collision shapes (boxes only), movement and forces, character movement, ray tests, triggers
 9. **Audio** (`engine/audio`, `engine/music`, `engine/captions`): playback, mixer, 3D sound, music, captions. *Not built: effects such as an echo*
-10. **Interface** (`engine/interface`): layout, controls, text, themes, translation, in-game display
+10. **Interface** (`engine/interface`): layout, controls, text, themes, translation, in-game display, main menu and world creation (`engine/mainmenu`)
 11. **AI** (`engine/ai`): pathfinding, senses (sight only), decision making, group behaviour
 12. **World Building** (`engine/blocks`, `engine/building`): terrain, blocks, generators, biomes, plants and props
 13. **Gameplay** (`engine/gameplay`): stats, items, abilities, quests, dialogue, crafting. *Not built: factions, apart from groups of NPCs that call each other*
 14. **Networking** (`engine/network`): connections, object syncing, lag handling, finding games nearby. *Not built: voice, and lobbies over the internet*
 15. **Modding** (`engine/modding`): mod loader, script runner, permissions, load order, conflict checks
-16. **Tools** (`engine/editor`, `engine/console`, `engine/launcher`): editor, inspector, console, profiler, packaging
+16. **Tools** (`engine/editor`, `engine/console`, `engine/launcher`): editor, inspector, console, profiler, packaging. The editor builds scenes, models, skins, rigs and animations, and exports a game
 
 They all sit on the **kernel** (`engine/kernel`), the small core that handles module loading, the main loop and messages between modules. `engine/commands` joins them together: a command from one module works in the files, menus and scripts of all the others.

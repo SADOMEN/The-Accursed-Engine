@@ -26,6 +26,13 @@ struct MenuChoice {
     std::string text;
     std::function<void()> chosen;
     bool closes = true; // the menu, before chosen is called
+
+    // ---- For lines that set something ----
+    std::function<std::string()> value = {};                 // shown at the right
+    std::function<void(int)> turned = {};                    // goes on to the next one with 1, or back with -1
+    std::function<void(const std::string&)> typed = {};      // makes it a text box, and gets the whole new text
+    std::size_t longest = 40;                                // letters in the box
+    bool last = false;                                       // comes after the [button]s of the menu
 };
 
 // A list of choices in the middle of the screen, for the keyboard, the mouse and controllers.
@@ -35,6 +42,9 @@ struct MenuData {
     bool pauses = true;    // the game stands still behind it
     bool canClose = true;  // with escape
     bool atBottom = false; // for conversations
+    std::string name = {};    // so that each [button] with this menu is in it too
+    bool alone = false;       // hides everything else on the screen, with a large title, such as for a main menu
+    std::string picture = {}; // fills the window behind it, from the folder pictures
 };
 
 // The "interface" contract: everything that is written over the game.

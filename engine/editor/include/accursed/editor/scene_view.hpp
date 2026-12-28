@@ -1,0 +1,206 @@
+// Made by AI
+#pragma once
+
+// Makes a scene of a game by hand: shows it as the game would, standing still, and turns the mouse
+// and keys into changes of its text. The keys follow Blender. This knows nothing about the editor's
+// buttons.
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "accursed/editor/scene_text.hpp"
+#include "accursed/editor/viewport.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/platform/platform.hpp"
+#include "accursed/project/project.hpp"
+#include "accursed/rendering/rendering.hpp"
+
+namespace accursed {
+
+// Something that can be put in a scene, and the settings it starts with.
+struct NewThing {
+    std::string group, title; // for a list, such as Shapes and Box
+    std::string kind = "object", name;
+    SettingList settings;
+    Vec3 size{1, 1, 1};
+};
+// Simple shapes, a light, the game's templates and all its saved models.
+[[nodiscard]] std::vector<NewThing> thingsToPlace(const std::filesystem::path& game, bool flat);
+
+enum class SceneTool { move, turn, resize };
+
+class SceneView {
+public:
+    // Opens in another window, such as the editor's. Fails when the game has a mistake. extras can
+    // have models that are not saved.
+    SceneView(const std::filesystem::path& game, const std::string& scene, void* inside, std::function<GameExtras()> extras = {}, bool visible = true);
+    SceneView(const SceneView&) = delete;
+    SceneView& operator=(const SceneView&) = delete;
+
+    void update();
+    void update(double seconds);
+
+    // After another thing was selected, or anything was changed.
+    std::function<void()> onChange;
+    // After a right click, for a menu there. What was under the mouse is selected by then.
+    std::function<void(int x, int y)> onMenu;
+
+    // ---- The scene ----
+    [[nodiscard]] const std::string& scene() const { return scene_; }
+    [[nodiscard]] std::filesystem::path file() const;
+    [[nodiscard]] const SceneText& text() const { return now_.text; }
+    [[nodiscard]] bool changed() const { return !(now_.text == saved_); }
+    void save();
+    // Reads the file again when another program or the Code place changed it, unless there are changes here.
+    void lookAtDisk();
+    void refresh(); // after a model of the game was saved
+    [[nodiscard]] bool threeDirections() const { return kind_ != Kind::flat; }
+    [[nodiscard]] bool hasGround() const; // made of blocks
+    [[nodiscard]] std::string status() const;
+
+    // Every change can be undone. When the game would not work with it, it is taken back right away
+    // and status() says why. All of them happen at the next update.
+    void change(SceneText text, std::optional<int> select = {});
+    void undo();
+    void redo();
+    [[nodiscard]] bool canUndo() const { return !before_.empty(); }
+    [[nodiscard]] bool canRedo() const { return !after_.empty(); }
+
+    // ---- What is selected: the line of its heading ----
+    [[nodiscard]] std::optional<int> selected() const { return selected_; }
+    void select(std::optional<int> heading);
+    void set(const std::string& key, const std::string& value); // empty takes the setting away
+    void rename(const std::string& name);
+    void remove();
+    void duplicate(); // and it follows the mouse until a click
+    void frameSelected();
+    [[nodiscard]] Vec3 position() const; // as in the file
+    [[nodiscard]] Vec3 middle() const;   // where it really is
+    [[nodiscard]] Vec3 size() const;
+
+    // ---- The tools ----
+    [[nodiscard]] SceneTool tool() const { return tool_; }
+    void setTool(SceneTool tool);
+    double step = 0.5;     // meters that positions snap to, or 0 for none. Ctrl does the opposite
+    double turnStep = 15;  // degrees
+    void hold(bool ctrl) { ctrl_ = ctrl; } // whether Ctrl is down now
+    // Every click puts one of these in the scene, until this is called without one.
+    void place(std::optional<NewThing> thing);
+    [[nodiscard]] const std::optional<NewThing>& placing() const { return placing_; }
+    // A key by name, such as "g" or "delete". False when it does nothing here.
+    bool key(const std::string& name, bool shift, bool ctrl);
+    void cancel();
+    [[nodiscard]] bool busy() const { return drag_.has_value(); }
+
+    // Where a place in the scene is in the picture, in pixels, and what is under a pixel.
+    [[nodiscard]] Vec3 onScreen(const Vec3& place) const;
+    [[nodiscard]] std::optional<int> under(int x, int y) const;
+
+    [[nodiscard]] const Project& project() const { return kernel_.get<Project>(); }
+    [[nodiscard]] Kernel& kernel() { return kernel_; }
+    [[nodiscard]] void* nativeWindow() const { return kernel_.get<Platform>().nativeWindow(); }
+
+private:
+    // 3D has a free camera. The others keep the one of their environment.
+    enum class Kind { open, flat, deep, tall };
+    struct Step {
+        SceneText text;
+        std::optional<int> selected;
+    };
+    // What the camera does, shared with it.
+    struct Sees {
+        bool free = false;
+        Orbit orbit;
+        double zoom = 1;
+        std::shared_ptr<const Camera> usual;
+    };
+    class EditorCamera;
+    struct Box {
+        Vec3 middle, size;
+        Turn turn;
+    };
+    struct Drag {
+        SceneTool tool = SceneTool::move;
+        int axis = -1;          // or 0 to 2 for x, y and z
+        bool modal = false;     // follows the mouse without a button, until a click
+        bool moved = false;
+        bool added = false;     // a copy that goes away again when this is cancelled
+        int x = 0, y = 0;       // where it began
+        Vec3 grabbed;           // the place under the mouse then
+        std::shared_ptr<const ObjectData> object;
+        std::vector<ObjectId> copies;
+        Box start;
+        Vec3 position, turn, size; // the new settings
+        double scale = 1;
+    };
+    struct Spot {
+        Vec3 position; // for the file
+        Vec3 middle;
+        bool onGround = false;
+    };
+
+    void showNext(Step next);
+    void entered();
+    [[nodiscard]] const PlacedObject* object(int heading) const;
+    [[nodiscard]] const PlacedObject* selectedObject() const { return selected_ ? object(*selected_) : nullptr; }
+    [[nodiscard]] Box boxOf(const PlacedObject& object) const;
+    [[nodiscard]] static std::optional<double> hit(const Box& box, const Sight& sight, Vec3* normal = nullptr);
+    [[nodiscard]] std::optional<double> hitGround(const Sight& sight) const;
+    [[nodiscard]] std::optional<Vec3> onPlane(int x, int y, const Vec3& through, const Vec3& normal) const;
+    [[nodiscard]] Vec3 up() const { return kind_ == Kind::tall ? Vec3{0, 0, 1} : Vec3{0, 1, 0}; }
+    [[nodiscard]] Vec3 floor() const { return kind_ == Kind::open ? Vec3{0, 1, 0} : Vec3{0, 0, 1}; } // the way out of what things are dragged along
+    [[nodiscard]] int turnAxis() const;
+    [[nodiscard]] double snapped(double value) const;
+    [[nodiscard]] double unitsPerPixel(const Vec3& at) const;
+    [[nodiscard]] CameraView view() const;
+    [[nodiscard]] const Landscape* landscape() const;
+    [[nodiscard]] bool turnsAsCharacter(const ObjectData& object) const { return object.model && (object.player || object.npc); }
+
+    void press(const MouseButtonChanged& button);
+    void moved(int x, int y);
+    [[nodiscard]] int handleUnder(int x, int y) const;
+    [[nodiscard]] std::vector<int> handles() const;
+    void begin(SceneTool tool, int axis, bool modal, bool added = false);
+    void dragTo(int x, int y);
+    void moveTo(int x, int y);
+    void show(); // the dragged object, where it is now
+    void finish();
+    [[nodiscard]] std::optional<Spot> spotFor(const NewThing& thing, int x, int y) const;
+    void putDown(int x, int y);
+    void drawMarks();
+    void tell();
+
+    Kernel kernel_;
+    std::filesystem::path game_;
+    std::string scene_;
+    SceneText saved_;
+    Step now_;
+    std::vector<Step> before_, after_;
+    std::optional<Step> next_; // to show at the next update
+    bool again_ = false;       // the files changed, and the text did not
+    std::string said_;
+    std::optional<int> selected_;
+    SceneTool tool_ = SceneTool::move;
+    std::optional<NewThing> placing_;
+    std::optional<Drag> drag_;
+    bool follow_ = false; // the selected thing should follow the mouse, once it is there
+
+    Kind kind_ = Kind::open;
+    std::shared_ptr<Sees> sees_ = std::make_shared<Sees>();
+    bool looked_ = false; // whether the camera has a place yet
+    enum class Looking { no, turning, sliding } looking_ = Looking::no;
+    MouseButton lookButton_ = MouseButton::middle;
+    bool lookMoved_ = false;
+    int x_ = 0, y_ = 0;
+    bool ctrl_ = false, shift_ = false;
+    ObjectId marks_ = 0;
+    bool dirty_ = true; // the marks have to be drawn again
+    double lastTime_ = 0;
+    Subscription enters_, buttons_, moves_, wheel_; // these stop before the kernel does
+};
+
+} // namespace accursed

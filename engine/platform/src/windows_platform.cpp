@@ -180,6 +180,7 @@ private:
         description.lpfnWndProc = &WindowsPlatform::handle;
         description.hInstance = program;
         description.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        description.hIcon = LoadIconW(program, MAKEINTRESOURCEW(1)); // of an exported game. Nothing when there is none
         description.lpszClassName = windowClass;
         if (!RegisterClassExW(&description) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
             throw PlatformError("Windows refused to register the window");

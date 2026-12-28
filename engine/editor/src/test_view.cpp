@@ -124,7 +124,13 @@ TestView::TestView(const std::filesystem::path& game, void* inside, std::functio
     }
 }
 
-TestView::~TestView() = default;
+TestView::~TestView() {
+    try {
+        kernel_.messages().publish(GameEnds{});
+    } catch (const std::exception&) {
+        // Closing goes on, whatever could not be saved.
+    }
+}
 
 void TestView::update() {
     const double now = kernel_.get<Platform>().secondsSinceStart();

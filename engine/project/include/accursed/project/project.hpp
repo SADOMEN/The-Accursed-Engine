@@ -19,6 +19,9 @@ struct SceneEntered {
     std::string scene;
 };
 
+// Sent right before the program closes, while everything still runs. For a last save.
+struct GameEnds {};
+
 // The "project" contract: plays a game made of text files.
 class Project {
 public:
@@ -53,13 +56,18 @@ public:
     virtual void pause(bool paused) = 0;
     [[nodiscard]] virtual bool paused() const = 0;
 
+    // Reads the game's files again at the next update, also when none was saved.
+    virtual void reload() = 0;
+
     // The whole game as it is now, and back to it at the next update.
+    // Only {"game", {{"scene", name}}} starts anew there. With a "seed" too, every landscape is another one.
     [[nodiscard]] virtual SaveData save() const = 0;
     virtual void restore(SaveData data) = 0;
 };
 
 // The Project module that comes with the engine. It reloads the game whenever
 // one of its files is saved. Extras, if any, are asked for each time it loads.
-[[nodiscard]] std::unique_ptr<Module> makeProject(std::filesystem::path folder, std::function<GameExtras()> extras = {});
+// While still, a scene is only shown and never played: nothing moves, and only the parts that show something work.
+[[nodiscard]] std::unique_ptr<Module> makeProject(std::filesystem::path folder, std::function<GameExtras()> extras = {}, bool still = false);
 
 } // namespace accursed

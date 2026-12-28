@@ -38,7 +38,7 @@ public:
     SavesModule() { storages_.add("files", makeFileStorage); }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-saves", {0, 1}, {{"saves", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"work", {1, 0}}}};
+        return {"AI_accursed-saves", {0, 1}, {{"saves", {1, 1}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"work", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -71,10 +71,12 @@ public:
         storage_.reset();
         sinceSave_ = 0;
         entered_.clear();
+        own_.clear();
+        held_ = false;
     }
 
     void save(const std::string& given) override {
-        const std::string name = checkName(given);
+        const std::string name = nameOr(given);
         if (!project_) throw SaveError("There is no game to save yet");
         SaveData data = project_->save();
         data["saved game"] = {{"version", std::to_string(version_)}, {"when", timeNow()}, {"scene", project_->currentScene()}};
@@ -88,7 +90,7 @@ public:
     }
 
     void open(const std::string& given) override {
-        const std::string name = checkName(given);
+        const std::string name = nameOr(given);
         if (!project_) throw SaveError("There is no game to go on with yet");
         const auto text = storage().read(name);
         if (!text) throw SaveError("There is no saved game named '" + name + "'");
@@ -118,6 +120,14 @@ public:
         }
         std::stable_sort(all.begin(), all.end(), [](const SavedGame& a, const SavedGame& b) { return a.when > b.when; });
         return all;
+    }
+
+    void useName(const std::string& name) override { own_ = name.empty() ? "" : checkName(name); }
+
+    void holdAutosaves(bool hold) override {
+        held_ = hold;
+        sinceSave_ = 0;
+        soon_ = false;
     }
 
     void addUpgrade(int from, Upgrade upgrade) override { upgrades_[from] = std::move(upgrade); }
@@ -171,10 +181,11 @@ public:
     void restore(const SaveData&) override { soon_ = false; } // it was just opened
 
     void tick(double seconds) override {
+        if (held_) return;
         if (project_ && !project_->paused()) sinceSave_ += seconds;
         if (!soon_ && (autosave_ <= 0 || sinceSave_ < autosave_)) return;
         soon_ = false;
-        save(autosaveName);
+        save(own_.empty() ? autosaveName : own_);
     }
 
 private:
@@ -188,6 +199,8 @@ private:
         if (!fine) throw SaveError("'" + name + "' cannot be the name of a saved game. Use letters, numbers, spaces, - and _");
         return name;
     }
+
+    [[nodiscard]] std::string nameOr(const std::string& given) const { return trimmed(given).empty() && !own_.empty() ? own_ : checkName(given); }
 
     static int versionOf(const SaveData& data) {
         const auto about = data.find("saved game");
@@ -242,9 +255,9 @@ private:
     std::string kind_ = "files";
     std::filesystem::path folder_;
     double autosave_ = 0, sinceSave_ = 0; // seconds
-    bool newScenes_ = false, soon_ = false;
+    bool newScenes_ = false, soon_ = false, held_ = false;
     int version_ = 1;
-    std::string entered_;
+    std::string entered_, own_; // the scene, and the name to use in place of the usual ones
     std::map<int, std::map<std::string, std::string>> renames_;
     std::map<int, Upgrade> upgrades_;
     MessageBus* messages_ = nullptr;

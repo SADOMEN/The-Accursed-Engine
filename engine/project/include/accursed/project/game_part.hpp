@@ -55,6 +55,9 @@ public:
     // a part as well already has one of those.
     virtual void tick(double /*seconds*/) {}
 
+    // Whether this changes how a scene looks. Only these parts also work in the scene editor.
+    [[nodiscard]] virtual bool shows() const { return false; }
+
     // For saved games. restore is called right after enter.
     virtual void save(SaveData& /*to*/) const {}
     virtual void restore(const SaveData& /*from*/) {}

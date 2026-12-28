@@ -1,9 +1,14 @@
 // Made by AI
 // The console, the times of modules, and packing a game.
 
+#include <windows.h>
+
+#include <cstdlib>
+
 #include "accursed/console/console.hpp"
 #include "accursed/game/packing.hpp"
 #include "accursed/interface/interface.hpp"
+#include "accursed/rendering/image_file.hpp"
 #include "playing.hpp"
 
 using namespace accursed;
@@ -108,6 +113,30 @@ int main() {
         CHECK(std::filesystem::exists(to / "game" / "scenes" / "a.txt") && std::filesystem::exists(to / "game" / "mods" / "x" / "mod.txt") && !std::filesystem::exists(to / "game" / "saves"));
         checkGame(packedGame(made));
         CHECK(failsWith([&] { (void)packGame(game.folder, program, to); }, "already something"));
+
+        // With an icon, as a zip, and without the console. The program is this one, because it has to be a real one.
+        wchar_t self[1000]{};
+        GetModuleFileNameW(nullptr, self, 1000);
+        const Image dot{2, 1, {255, 0, 0, 255, 0, 0, 255, 255}};
+        writeImage(dot, game.folder / "icon.png");
+        game.write("game.txt", readTextFile(game.folder / "game.txt", "game.txt") + "[console]\non = yes\n");
+        const auto second = packGame(game.folder, self, out.folder / "second", {.icon = game.folder / "icon.png", .zip = true, .console = false});
+        const HMODULE there = LoadLibraryExW(second.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        CHECK(there && FindResourceW(there, MAKEINTRESOURCEW(1), RT_GROUP_ICON) && FindResourceW(there, MAKEINTRESOURCEW(6), RT_ICON));
+        const HICON icon = there ? static_cast<HICON>(LoadImageW(there, MAKEINTRESOURCEW(1), IMAGE_ICON, 32, 32, 0)) : nullptr;
+        CHECK(icon != nullptr);
+        if (icon) DestroyIcon(icon);
+        if (there) FreeLibrary(there);
+        const std::string text = readTextFile(out.folder / "second" / "game" / "game.txt", "game.txt");
+        CHECK(text.find("[console]\non = no\n") != std::string::npos && text.find("on = yes") == std::string::npos);
+        checkGame(out.folder / "second" / "game");
+        const auto zip = out.folder / "second.zip";
+        CHECK(std::filesystem::exists(zip) && std::filesystem::file_size(zip) > std::filesystem::file_size(second));
+        // Windows itself can open it.
+        const std::string command = "%SystemRoot%\\System32\\tar.exe -tf \"" + zip.string() + "\" > \"" + (out.folder / "list.txt").string() + "\"";
+        CHECK(std::system(("\"" + command + "\"").c_str()) == 0);
+        CHECK(readTextFile(out.folder / "list.txt", "list").find("second/game/game.txt") != std::string::npos);
+        CHECK(failsWith([&] { zipFolder(out.folder / "second", zip); }, "already a file"));
         CHECK(failsWith([&] { (void)packGame(game.folder, program, game.folder / "out"); }, "outside of the game"));
         CHECK(packedGame(program).empty());
         game.write("scenes/a.txt", "environment = 7D\n");
