@@ -76,6 +76,31 @@ std::vector<std::string> modelNames(const std::filesystem::path& folder) {
     return names;
 }
 
+std::vector<SavedModel> savedModels(const std::filesystem::path& game) {
+    std::vector<SavedModel> found;
+    if (game.empty()) return found;
+    for (std::size_t kind = 0; kind < modelKinds().size(); ++kind) {
+        const auto folder = game / "models" / modelKinds()[kind].folder;
+        for (const auto& name : modelNames(folder)) found.push_back({kind, name, folder / toPath(name + ".txt")});
+    }
+    return found;
+}
+
+std::vector<std::filesystem::path> gamesNear(std::filesystem::path folder) {
+    std::vector<std::filesystem::path> found;
+    for (int up = 0; up < 7 && found.empty() && !folder.empty(); ++up) {
+        std::error_code problem;
+        for (std::filesystem::directory_iterator entry(folder / "games", problem), end; !problem && entry != end; entry.increment(problem)) {
+            std::error_code ignored;
+            if (std::filesystem::exists(entry->path() / "game.txt", ignored)) found.push_back(entry->path());
+        }
+        if (folder == folder.parent_path()) break;
+        folder = folder.parent_path();
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+}
+
 std::string nameProblem(const std::string& name) {
     if (name.empty()) return "Give the model a name first.";
     if (name.size() > 100) return "That name is too long.";

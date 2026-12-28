@@ -258,7 +258,8 @@ void Viewport::drawMarks() {
             for (std::size_t i = 0; i < 4; ++i) marks.parts.push_back(bar(corners[i], corners[(i + 1) % 4], thick(corners[i], 1.5), {1, 1, 1}));
         }
     }
-    if (grid_ && !inTerrain_) {
+    // An empty scene shows the floor as well, or there would be nothing at all.
+    if ((grid_ || editor_.model().parts.empty()) && !inTerrain_) {
         for (int i = -4; i <= 4; ++i) {
             const Color xLine = i == 0 ? axisColors[0] : gridColor, zLine = i == 0 ? axisColors[2] : gridColor;
             const double wide = orbit_->distance * 0.0015;
@@ -286,6 +287,7 @@ void Viewport::setTool(Tool tool) {
 
 void Viewport::frame() {
     Bounds bounds = boundsOf(editor_.model());
+    if (editor_.model().parts.empty()) bounds = {{-1.5, 0, -1.5}, {1.5, 1, 1.5}};
     if (beside_) {
         const Bounds other = boundsOf(*beside_);
         const Vec3 at = scene().placement(comparison_.front()).position;

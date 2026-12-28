@@ -175,6 +175,14 @@ int main(int count, char** arguments) {
     });
 
     test("names that Windows cannot use are refused", [] {
+        // Every saved model of a game, and the games around a program.
+        const auto saved = savedModels(root / "games/block-worlds");
+        CHECK(saved.size() == 5 && saved.front().name == "explorer" && saved.front().kind == 0 && saved.back().name == "stone" && modelKinds()[saved.back().kind].folder == "block");
+        for (const auto& one : saved) CHECK(!loadModel(one.file, one.name).parts.empty());
+        CHECK(savedModels({}).empty() && savedModels(root / "no such game").empty());
+        const auto games = gamesNear(root / "engine/editor/app");
+        CHECK(games.size() == 2 && games[0].filename() == "block-worlds" && games[1].filename() == "first-game");
+
         for (const std::string bad : {"", "a/b", "..", "con", "LPT1", "what?", "end.", " a"}) CHECK(!nameProblem(bad).empty());
         for (const std::string good : {"hero", "My hero 2", "caf\xC3\xA9", "console", "com10"}) CHECK(nameProblem(good).empty());
     });

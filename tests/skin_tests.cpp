@@ -544,6 +544,38 @@ int main(int count, char** arguments) {
         CHECK(smooth.view->anySize() && smooth.view->shownSize() == (GridSize{6, 3}) && !smooth.first().grids);
     });
 
+    test("an empty scene takes every key and click", [] {
+        Editing e({});
+        const std::vector<std::string> keys{"g", "r", "s", "e", "i", "a", "b", "x", "delete", "d", "t", "tab", "1", "2", "3", "num1", "num5", "period", "numperiod", "home", "escape", "enter"};
+        for (const bool skins : {false, true}) {
+            e.view->paintSkins(skins);
+            for (const auto& key : keys) {
+                for (const bool shift : {false, true}) static_cast<void>(e.view->key(key, shift, false, false));
+                e.view->cancel();
+                e.drag({200, 150, 1}, {240, 170, 1});
+            }
+            e.view->clearSelectedSkin();
+            e.view->setSize({8, 8});
+            e.view->removeGrid();
+            CHECK(!e.view->insertGrids() && !e.view->anySize());
+        }
+        e.view->paintSkins(false);
+        e.view->editShape(true);
+        for (const Action action : {Action::extrude, Action::inset, Action::loopCut}) e.view->begin(action, true);
+        e.view->subdivideSelected();
+        e.view->removeSelected();
+        e.view->showBeside({"", {cube()}});
+        e.view->showAlone();
+        CHECK(e.editor.model().parts.empty() && !e.editor.changed());
+        e.editor.add();
+        e.view->refresh();
+        e.view->frame();
+        CHECK(e.editor.model().parts.size() == 1 && e.editor.selected() == 0);
+        e.editor.undo();
+        e.view->refresh();
+        CHECK(e.editor.model().parts.empty() && !e.editor.changed());
+    });
+
     test("worlds of blocks share one picture for all skins", [] {
         BlockKinds kinds;
         const auto block = [](const std::string& name, int detail) { return BlockKind{name, lookOf({"", {marked(detail)}}, {}).parts}; };

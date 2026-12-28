@@ -6,11 +6,19 @@ The model editor makes the players, enemies, items, blocks and tiles for a game,
 
 ## Starting
 
-Run `accursed_editor.exe` and choose a game's `game.txt`. Models are saved in that game's `models` folder.
+Run `accursed_editor.exe`. It opens with an empty scene.
+
+![The editor with an empty scene](images/empty-scene.png)
+
+**To open something you saved**, double-click its picture under **Saved models**. The list has every player, enemy, item, block and tile of the game. **Empty scene** closes the model again.
+
+**To make something new:**
 
 1. Under **Make a**, choose Player, Enemy, Item, Block or Tile.
 2. Under **Start from**, double-click a base model. The number at the end of its name is how many parts it has. `Block_Base_Model_6` has a head, a torso, two arms and two legs.
 3. Change it, type a name at the top right and press **Save**.
+
+Models are saved in the `models` folder of the game chosen under **Game**. The list has the games in the nearest `games` folder, and **Another game...** opens any other `game.txt`. The editor remembers your choice for next time, in `editor-settings.txt` next to the program.
 
 One unit is one meter, which is one block or tile. The full block is 1 x 1 x 1 meters, the full tile is 1 x 1 meters, and every base player is 2 meters tall. The front of a model faces you in the **Front** view.
 

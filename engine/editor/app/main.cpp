@@ -1,7 +1,9 @@
 // The model editor's window: lists and buttons around the picture.
 //
-//   accursed_editor.exe                 asks for a game.txt
+//   accursed_editor.exe                 works on the game it had open last
 //   accursed_editor.exe <game folder>   works on that game's models
+//
+// It opens with an empty scene. The list of saved models has a picture of each.
 //
 // What the buttons do to a model is in model_editor.cpp, and what the mouse
 // does in the picture is in viewport.cpp.
@@ -20,6 +22,7 @@
 #include <cwchar>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -48,8 +51,8 @@ constexpr std::array<COLORREF, 24> palette{
 
 enum Id : int {
     idKind = 100, // one for each mode
-    idBases = 200, idNew, idModels, idOpen,
-    idName, idSave, idParts, idAdd, idCopy, idMirror, idDelete, idPartName,
+    idBases = 200, idNew, idModels, idOpen, idEmpty = 220, idGame,
+    idName = 204, idSave, idParts, idAdd, idCopy, idMirror, idDelete, idPartName,
     idMove = 300, idResize, idPaint, idUndo, idRedo, idStep,
     idCorner, idFront, idSide, idTop, idCompare, idPlay,
     idRotate, idGrid, idShape, idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide,
@@ -121,8 +124,45 @@ fs::path programFolder() {
     return fs::path(file.data()).parent_path();
 }
 
+// Which game was open last, in a small file next to the program.
+fs::path settingsFile() { return programFolder() / "editor-settings.txt"; }
+
+bool isGame(const fs::path& folder) {
+    std::error_code problem;
+    return !folder.empty() && fs::exists(folder / "game.txt", problem);
+}
+
+fs::path lastGame() {
+    std::ifstream file(settingsFile());
+    const std::string start = "game = ";
+    for (std::string line; std::getline(file, line);) {
+        if (line.starts_with(start) && isGame(toPath(line.substr(start.size())))) return toPath(line.substr(start.size()));
+    }
+    return {};
+}
+
+void rememberGame(const fs::path& game) {
+    // Where the program's own folder cannot be written to, the first game found is used next time.
+    std::ofstream(settingsFile()) << "game = " << toText(game) << "\n";
+}
+
+// Empty when the person cancels.
+fs::path askForGame(HWND window) {
+    std::vector<wchar_t> file(32768);
+    OPENFILENAMEW question{};
+    question.lStructSize = sizeof(question);
+    question.hwndOwner = window;
+    question.lpstrFilter = L"Game (game.txt)\0game.txt\0";
+    question.lpstrFile = file.data();
+    question.nMaxFile = static_cast<DWORD>(file.size());
+    question.lpstrTitle = L"Choose the game.txt of the game to make models for";
+    question.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    return GetOpenFileNameW(&question) ? fs::path(file.data()).parent_path() : fs::path();
+}
+
 class EditorWindow {
 public:
+    // The game may be empty. Then one is asked for when it is needed.
     explicit EditorWindow(fs::path game) : game_(std::move(game)) {
         open();
         kernel_.add(makeWindowsPlatform({.width = 400, .height = 300, .inside = window_}));
@@ -133,13 +173,16 @@ public:
         view_ = std::make_unique<Viewport>(kernel_, editor_);
         view_->onChange = [this] { showModel(); };
         layOut();
+        showGames();
         chooseKind(0);
         showLayer();
+        if (!game_.empty()) rememberGame(game_);
         ShowWindow(window_, SW_SHOW);
     }
     ~EditorWindow() {
         view_.reset(); // before the modules it uses stop
         if (window_) SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
+        if (pictures_) ImageList_Destroy(pictures_);
     }
     EditorWindow(const EditorWindow&) = delete;
     EditorWindow& operator=(const EditorWindow&) = delete;
@@ -188,7 +231,7 @@ private:
 
     void open() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&controls);
 
         const HINSTANCE program = GetModuleHandleW(nullptr);
@@ -209,6 +252,8 @@ private:
         makeFont();
 
         const DWORD group = WS_GROUP | WS_TABSTOP;
+        label("Game");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP, idGame);
         label("Make a");
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
             control(L"BUTTON", modelKinds()[static_cast<std::size_t>(i)].title, BS_AUTORADIOBUTTON | BS_PUSHLIKE | (i == 0 ? group : 0), idKind + i);
@@ -219,9 +264,11 @@ private:
         label("Start from");
         list(idBases);
         button("New from this", idNew);
-        label("Your models");
-        list(idModels);
+        label("Saved models");
+        control(WC_LISTVIEWW, "", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | WS_GROUP | WS_TABSTOP, idModels);
+        SendMessageW(item(idModels), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_DOUBLEBUFFER, LVS_EX_DOUBLEBUFFER);
         button("Open", idOpen);
+        button("Empty scene", idEmpty);
 
         label("Model name");
         edit(idName);
@@ -326,7 +373,7 @@ private:
     }
 
     HWND control(const wchar_t* type, const std::string& text, DWORD style, int id) {
-        const bool boxed = std::wcscmp(type, L"EDIT") == 0 || std::wcscmp(type, L"LISTBOX") == 0;
+        const bool boxed = std::wcscmp(type, L"EDIT") == 0 || std::wcscmp(type, L"LISTBOX") == 0 || std::wcscmp(type, WC_LISTVIEWW) == 0;
         const HWND made = CreateWindowExW(boxed ? WS_EX_CLIENTEDGE : 0, type, wide(text).c_str(), WS_CHILD | WS_VISIBLE | style, 0, 0, 0,
                                           0, window_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
         SendMessageW(made, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
@@ -352,6 +399,9 @@ private:
 
         // Left: modes, base models and saved models.
         int y = gap;
+        put(labels_["Game"], gap, y, 40, row);
+        put(item(idGame), gap + 44, y, left - 2 * gap - 44, 400);
+        y += row + 8;
         put(labels_["Make a"], gap, y, 200, 20);
         y += 22;
         const int third = (left - 2 * gap - 2 * 4) / 3;
@@ -363,13 +413,15 @@ private:
         put(item(idShapeLayer), gap, y + 22, (left - 2 * gap - 4) / 2, row);
         put(item(idSkinLayer), gap + (left - 2 * gap - 4) / 2 + 4, y + 22, (left - 2 * gap - 4) / 2, row);
         y += 22 + row + 10;
-        const int lists = (height - y - 2 * (22 + row + 14)) / 2;
-        for (const auto& [name, listId, buttonId] : {std::tuple{"Start from", idBases, idNew}, {"Your models", idModels, idOpen}}) {
-            put(labels_[name], gap, y, 200, 20);
-            put(item(listId), gap, y + 22, left - 2 * gap, lists);
-            put(item(buttonId), gap, y + 22 + lists + 4, left - 2 * gap, row);
-            y += 22 + lists + row + 14;
-        }
+        const int lists = height - y - 2 * (22 + row + 14), bases = lists * 35 / 100, saved = lists - bases;
+        put(labels_["Start from"], gap, y, 200, 20);
+        put(item(idBases), gap, y + 22, left - 2 * gap, bases);
+        put(item(idNew), gap, y + 22 + bases + 4, left - 2 * gap, row);
+        y += 22 + bases + row + 14;
+        put(labels_["Saved models"], gap, y, 200, 20);
+        put(item(idModels), gap, y + 22, left - 2 * gap, saved);
+        put(item(idOpen), gap, y + 22 + saved + 4, (left - 2 * gap - 4) / 2, row);
+        put(item(idEmpty), gap + (left - 2 * gap - 4) / 2 + 4, y + 22 + saved + 4, (left - 2 * gap - 4) / 2, row);
 
         // Right: the model's name, its parts, and the chosen part.
         const int x = width - right + gap, across = right - 2 * gap;
@@ -667,6 +719,11 @@ private:
     void say(const std::string& text) { SetWindowTextW(status_, wide(text).c_str()); }
 
     void sayHelp() {
+        if (editor_.model().parts.empty()) {
+            say(saved_.empty() ? "The scene is empty. Double-click a base model under Start from, or press Add for a first part."
+                               : "The scene is empty. Double-click a saved model to open it, or start a new one from the list above.");
+            return;
+        }
         if (view_->paintingSkins()) {
             say("Paint on the model, or on the sides at the right. B brush, E erase, G fill, I pick a color, T insert a grid. Drag the background to turn the view.");
             return;
@@ -754,13 +811,17 @@ private:
         // While something follows the mouse, the line below tells what it is doing.
         const std::string doing = view_->status();
         if (!doing.empty()) say(doing);
-        else if (!shownDoing_.empty() || shaping != shownShaping_) sayHelp();
+        else if (!shownDoing_.empty() || shaping != shownShaping_ || parts.empty() != shownEmpty_) sayHelp();
+        shownEmpty_ = parts.empty();
         shownDoing_ = doing;
         shownShaping_ = shaping;
         enable(idUndo, editor_.canUndo());
         enable(idRedo, editor_.canRedo());
+        enable(idSave, !parts.empty());
+        enable(idEmpty, !parts.empty());
+        enable(idPlay, !game_.empty());
 
-        const std::string title = (name_.empty() ? "New model" : name_) + (editor_.changed() ? " (not saved)" : "") + " - Model Editor";
+        const std::string title = (!name_.empty() ? name_ : parts.empty() ? "Empty scene" : "New model") + (editor_.changed() ? " (not saved)" : "") + " - Model Editor";
         if (title != shownTitle_) SetWindowTextW(window_, wide(shownTitle_ = title).c_str());
     }
 
@@ -812,18 +873,148 @@ private:
         // A game can bring its own base models as well.
         bases_.clear();
         std::vector<std::string> names;
-        for (const auto& folder : {programFolder() / "base-models" / kind().folder, game_ / "base-models" / kind().folder}) {
+        std::vector<fs::path> folders{programFolder() / "base-models" / kind().folder};
+        if (!game_.empty()) folders.push_back(game_ / "base-models" / kind().folder);
+        for (const auto& folder : folders) {
             for (const auto& name : modelNames(folder)) {
                 bases_.push_back(folder / toPath(name + ".txt"));
                 names.push_back(name);
             }
         }
         fill(idBases, names);
-        models_ = modelNames(savedFolder(kind()));
-        fill(idModels, models_);
-        const auto open = std::find(models_.begin(), models_.end(), name_);
-        if (open != models_.end()) SendMessageW(item(idModels), LB_SETCURSEL, static_cast<WPARAM>(open - models_.begin()), 0);
+        showSaved();
         showComparisons();
+    }
+
+    // The saved models of every kind, with a picture of each.
+    void showSaved() {
+        saved_ = savedModels(game_);
+        const HWND list = item(idModels);
+        const int size = MulDiv(48, static_cast<int>(GetDpiForWindow(window_)), 96);
+        const HIMAGELIST made = ImageList_Create(size, size, ILC_COLOR32, static_cast<int>(saved_.size()), 1);
+        std::map<fs::path, Thumbnail> kept;
+        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        SendMessageW(list, LVM_REMOVEALLGROUPS, 0, 0);
+        SendMessageW(list, LVM_ENABLEGROUPVIEW, TRUE, 0);
+        SendMessageW(list, LVM_SETIMAGELIST, LVSIL_NORMAL, reinterpret_cast<LPARAM>(made));
+        SendMessageW(list, LVM_SETICONSPACING, 0, MAKELPARAM(size + MulDiv(16, size, 48), size + MulDiv(36, size, 48)));
+        for (std::size_t kind = 0; kind < modelKinds().size(); ++kind) {
+            std::wstring title = wide(modelKinds()[kind].title);
+            LVGROUP group{};
+            group.cbSize = sizeof(group);
+            group.mask = LVGF_HEADER | LVGF_GROUPID;
+            group.pszHeader = title.data();
+            group.iGroupId = static_cast<int>(kind);
+            SendMessageW(list, LVM_INSERTGROUP, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&group));
+        }
+        for (std::size_t i = 0; i < saved_.size(); ++i) {
+            const Thumbnail& picture = kept[saved_[i].file] = thumbnailOf(saved_[i]);
+            const HBITMAP bitmap = scaled(picture.image, size);
+            ImageList_Add(made, bitmap, nullptr);
+            DeleteObject(bitmap);
+            std::wstring name = wide(saved_[i].name);
+            LVITEMW line{};
+            line.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_GROUPID;
+            line.iItem = line.iImage = static_cast<int>(i);
+            line.iGroupId = static_cast<int>(saved_[i].kind);
+            line.pszText = name.data();
+            SendMessageW(list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&line));
+        }
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        thumbnails_ = std::move(kept);
+        if (const HIMAGELIST old = std::exchange(pictures_, made)) ImageList_Destroy(old);
+        markOpen();
+    }
+
+    // Shows in the list which model is open.
+    void markOpen() {
+        for (std::size_t i = 0; i < saved_.size(); ++i) {
+            const bool open = !name_.empty() && saved_[i].name == name_ && saved_[i].kind == static_cast<std::size_t>(kind_);
+            LVITEMW state{};
+            state.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+            state.state = open ? LVIS_SELECTED | LVIS_FOCUSED : 0;
+            SendMessageW(item(idModels), LVM_SETITEMSTATE, i, reinterpret_cast<LPARAM>(&state));
+            if (open) SendMessageW(item(idModels), LVM_ENSUREVISIBLE, i, FALSE);
+        }
+    }
+
+    // A model's picture, made again only when one of its files changed.
+    struct Thumbnail {
+        std::array<fs::file_time_type, 2> changed{};
+        Image image;
+    };
+    [[nodiscard]] Thumbnail thumbnailOf(const SavedModel& saved) const {
+        Thumbnail result;
+        std::error_code ignored;
+        result.changed = {fs::last_write_time(saved.file, ignored), fs::last_write_time(fs::path(saved.file).replace_extension(".png"), ignored)};
+        if (const auto known = thumbnails_.find(saved.file); known != thumbnails_.end() && known->second.changed == result.changed) return known->second;
+        try {
+            result.image = inventoryPicture(loadModel(saved.file, saved.name + ".txt"));
+        } catch (const std::exception&) {
+            result.image = {}; // it stays in the list, and opening it tells what is wrong
+        }
+        return result;
+    }
+
+    // The picture with sharp pixels, on the color of the list.
+    [[nodiscard]] static HBITMAP scaled(const Image& image, int size) {
+        BITMAPINFO info{};
+        info.bmiHeader = {sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        void* bits = nullptr;
+        const HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!bitmap) throw std::runtime_error("Windows could not make a picture for the list");
+        const COLORREF under = GetSysColor(COLOR_WINDOW);
+        const std::array<int, 3> base{GetBValue(under), GetGValue(under), GetRValue(under)};
+        auto* to = static_cast<std::uint8_t*>(bits);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x, to += 4) {
+                std::array<int, 4> from{};
+                if (image.width > 0 && image.height > 0) {
+                    const std::size_t at = (static_cast<std::size_t>(y * image.height / size) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x * image.width / size)) * 4;
+                    for (std::size_t d = 0; d < 4; ++d) from[d] = image.pixels[at + d];
+                }
+                for (std::size_t d = 0; d < 3; ++d) to[d] = static_cast<std::uint8_t>((from[2 - d] * from[3] + base[d] * (255 - from[3])) / 255);
+                to[3] = 255;
+            }
+        }
+        return bitmap;
+    }
+
+    // ---- Games ----
+
+    // The games that can be chosen, and a last line to look for another.
+    void showGames() {
+        games_ = gamesNear(programFolder());
+        const auto isOpen = [&](const fs::path& game) {
+            std::error_code problem;
+            return game == game_ || fs::equivalent(game, game_, problem);
+        };
+        auto open = game_.empty() ? games_.end() : std::find_if(games_.begin(), games_.end(), isOpen);
+        if (!game_.empty() && open == games_.end()) open = games_.insert(games_.begin(), game_);
+        SendMessageW(item(idGame), CB_RESETCONTENT, 0, 0);
+        for (const auto& game : games_) SendMessageW(item(idGame), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(game.filename().c_str()));
+        SendMessageW(item(idGame), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Another game..."));
+        // None is chosen yet when there is no game.
+        SendMessageW(item(idGame), CB_SETCURSEL, open == games_.end() ? static_cast<WPARAM>(-1) : static_cast<WPARAM>(open - games_.begin()), 0);
+    }
+
+    void useGame(const fs::path& game) {
+        game_ = game;
+        rememberGame(game_);
+        showGames();
+    }
+
+    // A game was chosen from the list.
+    void chooseGame(std::size_t line) {
+        fs::path game = line < games_.size() ? games_[line] : askForGame(window_);
+        if (!game.empty() && game != game_ && mayLeave()) {
+            view_->showAlone(); // the terrain belongs to the other game
+            useGame(game);
+            chooseKind(kind_);
+        } else {
+            showGames(); // back to the one that is open
+        }
     }
 
     // The choices for "Next to". Keeps the current one if it still exists.
@@ -837,12 +1028,12 @@ private:
         comparisons_.push_back({"Plain tile", plain(0.05)});
         for (const char* folder : {"block", "tile", "player", "enemy", "item"}) {
             const auto of = std::find_if(modelKinds().begin(), modelKinds().end(), [&](const ModelKind& k) { return k.folder == folder; });
-            for (const auto& name : modelNames(savedFolder(*of))) {
-                const fs::path path = savedFolder(*of) / toPath(name + ".txt");
-                comparisons_.push_back({of->title + ": " + name, [this, path, name] { view_->showBeside(loadModel(path, name)); }});
+            for (const auto& [number, name, path] : saved_) {
+                if (number != static_cast<std::size_t>(of - modelKinds().begin())) continue;
+                comparisons_.push_back({of->title + ": " + name, [this, file = path, called = name] { view_->showBeside(loadModel(file, called)); }});
             }
         }
-        try {
+        if (!game_.empty()) try {
             auto game = std::make_shared<GameData>(loadGame(game_));
             for (const auto& [name, scene] : game->scenes) {
                 comparisons_.push_back({"Terrain: " + name, [this, game, &data = scene] { view_->showIn(data); }});
@@ -878,7 +1069,13 @@ private:
         return answer == IDNO || (answer == IDYES && save());
     }
 
+    // Turns to another kind of model, with an empty scene.
     void chooseKind(int kind) {
+        useKind(kind);
+        startEmpty();
+    }
+
+    void useKind(int kind) {
         kind_ = kind;
         view_->tiles = this->kind().folder == "tile";
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
@@ -891,31 +1088,40 @@ private:
         for (std::size_t i = 0; i < bases_.size(); ++i) {
             if (toText(bases_[i].stem()) == "Block_Base_Model_6") first = i;
         }
-        if (!bases_.empty()) {
-            SendMessageW(item(idBases), LB_SETCURSEL, first, 0);
-            startNew(first);
-        } else {
-            editor_.start({"", {{"part", {0, 0.5, 0}}}});
-            showNewModel();
-        }
+        SendMessageW(item(idBases), LB_SETCURSEL, first, 0);
+    }
+
+    void startEmpty() {
+        editor_.start({});
+        name_.clear();
+        showNewModel();
     }
 
     void startNew(std::size_t base) {
         editor_.start(loadModel(bases_.at(base), toText(bases_.at(base).filename())));
         name_.clear();
-        SendMessageW(item(idModels), LB_SETCURSEL, static_cast<WPARAM>(-1), 0);
         showNewModel();
     }
 
-    void openSaved(std::size_t index) {
-        const std::string name = models_.at(index);
-        editor_.start(loadModel(savedFolder(kind()) / toPath(name + ".txt"), name + ".txt"));
-        name_ = name;
+    // Opens the model that is chosen in the list of saved ones, whatever its kind.
+    void openChosen() {
+        const auto line = SendMessageW(item(idModels), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED);
+        if (line < 0) {
+            say("Choose one of the saved models first.");
+            return;
+        }
+        const SavedModel wanted = saved_.at(static_cast<std::size_t>(line)); // saving may change the list
+        if (!mayLeave()) return;
+        Model model = loadModel(wanted.file, wanted.name + ".txt"); // before anything changes, in case it has a mistake
+        if (static_cast<std::size_t>(kind_) != wanted.kind) useKind(static_cast<int>(wanted.kind));
+        editor_.start(std::move(model));
+        name_ = wanted.name;
         showNewModel();
     }
 
     void showNewModel() {
         setText(idName, name_);
+        markOpen();
         shownSheet_.clear();
         if (view_->paintingSkins()) view_->paintSkins(true); // chooses a part
         if (view_->paintingSkins() && view_->tiles) view_->turnTo(0, 0); // only the front of a tile is seen in a 2D world
@@ -927,11 +1133,21 @@ private:
 
     bool save() {
         applyBoxes();
+        if (editor_.model().parts.empty()) {
+            say("There is nothing to save yet.");
+            return false;
+        }
         const std::string name = textOf(item(idName));
         if (const std::string problem = nameProblem(name); !problem.empty()) {
             MessageBoxW(window_, wide(problem).c_str(), L"Model Editor", MB_OK | MB_ICONINFORMATION);
             SetFocus(item(idName));
             return false;
+        }
+        if (game_.empty()) {
+            // Models are kept in a game's folder, so now one is needed.
+            const fs::path game = askForGame(window_);
+            if (game.empty()) return false;
+            useGame(game);
         }
         const fs::path path = savedFolder(kind()) / toPath(name + ".txt");
         if (name != name_ && fs::exists(path) &&
@@ -1077,6 +1293,7 @@ private:
         switch (id) {
         case IDOK: // Enter was pressed
             if (GetFocus() == item(idName)) save();
+            else if (GetFocus() == item(idModels)) openChosen();
             else applyBoxes();
             break;
         case idBases:
@@ -1088,16 +1305,12 @@ private:
                 if (mayLeave()) startNew(at);
             }
             break;
-        case idModels:
-            if (notice != LBN_DBLCLK) break;
-            [[fallthrough]];
-        case idOpen:
-            if (chosenIn(idModels) >= 0) {
-                const std::string wanted = models_.at(static_cast<std::size_t>(chosenIn(idModels)));
-                if (!mayLeave()) break;
-                const auto at = std::find(models_.begin(), models_.end(), wanted); // saving may have changed the list
-                if (at != models_.end()) openSaved(static_cast<std::size_t>(at - models_.begin()));
-            }
+        case idOpen: openChosen(); break;
+        case idEmpty:
+            if (mayLeave()) startEmpty();
+            break;
+        case idGame:
+            if (notice == CBN_SELCHANGE) chooseGame(static_cast<std::size_t>(SendMessageW(item(idGame), CB_GETCURSEL, 0, 0)));
             break;
         case idSave: save(); break;
         case idParts:
@@ -1194,6 +1407,9 @@ private:
     LRESULT receive(UINT message, WPARAM first, LPARAM second) {
         switch (message) {
         case WM_COMMAND: command(LOWORD(first), HIWORD(first)); return 0;
+        case WM_NOTIFY:
+            if (const auto* news = reinterpret_cast<const NMHDR*>(second); view_ && news->idFrom == idModels && news->code == NM_DBLCLK && reinterpret_cast<const NMITEMACTIVATE*>(second)->iItem >= 0) openChosen();
+            return 0;
         case WM_CLOSE:
             if (mayLeave()) done_ = true;
             return 0;
@@ -1256,28 +1472,19 @@ private:
     int kind_ = 0;
     std::string name_; // of the open model, or empty while it has never been saved
     std::vector<fs::path> bases_;
-    std::vector<std::string> models_, shownParts_;
+    std::vector<SavedModel> saved_;
+    std::map<fs::path, Thumbnail> thumbnails_;
+    HIMAGELIST pictures_ = nullptr;
+    std::vector<fs::path> games_; // to choose from
+    std::vector<std::string> shownParts_;
     std::string shownTitle_, shownDoing_;
-    bool shownShaping_ = false;
+    bool shownShaping_ = false, shownEmpty_ = false;
     std::vector<const void*> shownSheet_;
     std::vector<int> details_;
     GridSize shownDetail_;
     std::vector<std::pair<std::string, std::function<void()>>> comparisons_;
     std::array<COLORREF, 16> customColors_{};
 };
-
-// Empty when the person cancels.
-fs::path askForGame() {
-    std::vector<wchar_t> file(32768);
-    OPENFILENAMEW question{};
-    question.lStructSize = sizeof(question);
-    question.lpstrFilter = L"Game (game.txt)\0game.txt\0";
-    question.lpstrFile = file.data();
-    question.nMaxFile = static_cast<DWORD>(file.size());
-    question.lpstrTitle = L"Choose the game.txt of the game to make models for";
-    question.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-    return GetOpenFileNameW(&question) ? fs::path(file.data()) : fs::path();
-}
 
 } // namespace
 
@@ -1286,12 +1493,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
     fs::path folder = count > 1 ? fs::path(arguments[1]) : fs::path();
     LocalFree(arguments);
-    if (folder.empty()) folder = askForGame();
-    if (folder.empty()) return 0;
-    folder = fs::absolute(folder);
-    if (folder.filename() == L"game.txt") folder = folder.parent_path();
     try {
-        if (!fs::exists(folder / "game.txt")) throw std::runtime_error("There is no game.txt in " + toText(folder));
+        if (folder.empty()) folder = lastGame();
+        if (folder.empty()) {
+            if (const auto games = gamesNear(programFolder()); !games.empty()) folder = games.front();
+        }
+        if (!folder.empty()) folder = fs::absolute(folder);
+        if (folder.filename() == L"game.txt") folder = folder.parent_path();
+        if (!folder.empty() && !isGame(folder)) throw std::runtime_error("There is no game.txt in " + toText(folder));
         EditorWindow(folder).run();
         return 0;
     } catch (const std::exception& error) {

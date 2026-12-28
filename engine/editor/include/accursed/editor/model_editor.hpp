@@ -22,6 +22,18 @@ struct ModelKind {
 // The .txt files in a folder, without the ending, in order. Empty if there is no folder.
 [[nodiscard]] std::vector<std::string> modelNames(const std::filesystem::path& folder);
 
+// Every model a game has, in the order of modelKinds() and then by name.
+struct SavedModel {
+    std::size_t kind = 0; // a line of modelKinds()
+    std::string name;
+    std::filesystem::path file;
+};
+[[nodiscard]] std::vector<SavedModel> savedModels(const std::filesystem::path& game);
+
+// The folders with a game.txt in the nearest folder called games, looking in
+// this folder and then in the ones around it.
+[[nodiscard]] std::vector<std::filesystem::path> gamesNear(std::filesystem::path folder);
+
 // Empty when the name can be used for a file, or else what is wrong with it.
 [[nodiscard]] std::string nameProblem(const std::string& name);
 

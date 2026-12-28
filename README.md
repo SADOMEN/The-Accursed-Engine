@@ -38,7 +38,7 @@ To play the sample game, which is made only of text files:
 
 Reach the purple door in each scene. For a 3D world of blocks and a 2D world of tiles to walk, dig and build in, open `games\block-worlds` instead. To make your own, see [making a game without code](docs/making-a-game.md).
 
-To make players, enemies, items, blocks and tiles with the mouse, open the [model editor](docs/model-editor.md):
+To make players, enemies, items, blocks and tiles with the mouse, open the [model editor](docs/model-editor.md). It starts with an empty scene and a list of the game's saved models:
 
 ```powershell
 .\build\engine\editor\Release\accursed_editor.exe games\first-game
