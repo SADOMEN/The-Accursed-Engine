@@ -194,6 +194,9 @@ void readCopies(Fields& fields, ObjectData& object, const Vec3& usualSpacing) {
     }
     object.spacing = fields.vector("spacing", usualSpacing);
     if (fields.find("on ground")) object.onGround = fields.yes("on ground", true);
+    // Only for the scene editor: what is selected together, and what the mouse leaves alone.
+    (void)fields.find("group");
+    (void)fields.yes("locked", false);
 }
 
 // A [light name]: nothing to see, only light.

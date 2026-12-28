@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <utility>
 
@@ -34,6 +35,9 @@ constexpr double noBody = 0.5;                   // how large lights and invisib
 constexpr int dragStart = 3;                     // pixels before a click becomes a drag
 constexpr std::size_t mostUndo = 200;
 constexpr Color selectedColor{1.0f, 0.85f, 0.2f}, unseenColor{0.55f, 0.75f, 1.0f}, lightColor{1.0f, 0.95f, 0.6f}, placeColor{0.45f, 1.0f, 0.55f};
+constexpr Color alsoColor{1.0f, 0.62f, 0.25f}; // selected, but not the last one
+constexpr const char* groupKey = "group";
+constexpr const char* lockedText = "This is locked. Uncheck Locked to change it";
 constexpr std::array<Color, 3> axisColors{{{0.90f, 0.30f, 0.33f}, {0.50f, 0.80f, 0.25f}, {0.30f, 0.55f, 0.95f}}};
 constexpr std::array<const char*, 3> axisNames{"x", "y", "z"};
 
@@ -50,6 +54,19 @@ LookPart bar(const Vec3& a, const Vec3& b, double thick, const Color& color) {
         turned.y = cross(turned.z, turned.x);
     }
     return {times(plus(a, b), 0.5), turnOf(turned), {thick, thick, long_ + thick}, color, nullptr, false};
+}
+
+// A name that no group has yet.
+std::string freeGroup(const SceneText& text, const std::string& wanted) {
+    std::string name = wanted;
+    const auto taken = [&] {
+        for (const auto& section : text.sections()) {
+            if (text.get(section.line, groupKey) == name) return true;
+        }
+        return false;
+    };
+    for (int number = 2; taken(); ++number) name = wanted + " " + std::to_string(number);
+    return name;
 }
 
 Rotation around(int axis, double degrees) {
@@ -235,7 +252,8 @@ void SceneView::update(double seconds) {
         const std::string problem = project().problem();
         if (next_ && problem.empty()) {
             now_ = *std::exchange(next_, std::nullopt);
-            selected_ = now_.selected && now_.text.has(*now_.selected) && *now_.selected > 0 ? now_.selected : std::nullopt;
+            chosen_ = now_.chosen;
+            std::erase_if(chosen_, [&](int heading) { return heading <= 0 || !now_.text.has(heading); });
             if (std::exchange(follow_, false) && selectedObject()) begin(SceneTool::move, -1, true, true);
         } else if (next_) {
             // The game does not work this way, so everything stays as it was.
@@ -258,27 +276,29 @@ void SceneView::showNext(Step next) {
     said_.clear();
 }
 
-void SceneView::change(SceneText text, std::optional<int> select) {
+void SceneView::change(SceneText text, std::optional<int> select) { changeTo(std::move(text), select ? std::vector<int>{*select} : next_ ? next_->chosen : chosen_); }
+
+void SceneView::changeTo(SceneText text, std::vector<int> chosen) {
     const SceneText& latest = next_ ? next_->text : now_.text;
     if (text == latest) return;
-    Step last = next_ ? *next_ : Step{now_.text, selected_};
+    Step last = next_ ? *next_ : Step{now_.text, chosen_};
     before_.push_back(std::move(last));
     if (before_.size() > mostUndo) before_.erase(before_.begin());
     after_.clear();
-    showNext({std::move(text), select ? select : selected_});
+    showNext({std::move(text), std::move(chosen)});
 }
 
 void SceneView::undo() {
     if (drag_) return cancel();
     if (before_.empty() || next_) return;
-    after_.push_back({now_.text, selected_});
+    after_.push_back({now_.text, chosen_});
     showNext(before_.back());
     before_.pop_back();
 }
 
 void SceneView::redo() {
     if (after_.empty() || next_ || drag_) return;
-    before_.push_back({now_.text, selected_});
+    before_.push_back({now_.text, chosen_});
     showNext(after_.back());
     after_.pop_back();
 }
@@ -298,9 +318,9 @@ void SceneView::lookAtDisk() {
             return tell();
         }
         saved_ = there;
-        before_.push_back({now_.text, selected_});
+        before_.push_back({now_.text, chosen_});
         after_.clear();
-        showNext({there, std::nullopt});
+        showNext({there, {}});
     } catch (const std::exception&) {
         // It is gone. Saving brings it back.
     }
@@ -320,59 +340,231 @@ const PlacedObject* SceneView::object(int heading) const {
     return nullptr;
 }
 
-void SceneView::select(std::optional<int> heading) {
-    if (heading == selected_) return;
+void SceneView::select(std::vector<int> headings) {
+    if (headings == chosen_) return;
     if (drag_) cancel();
-    selected_ = heading;
+    chosen_ = std::move(headings);
     said_.clear();
     dirty_ = true;
     tell();
 }
 
-void SceneView::set(const std::string& key, const std::string& value) {
-    if (!selected_) return;
+std::vector<int> SceneView::withGroup(int heading) const {
+    const auto group = now_.text.get(heading, groupKey);
+    std::vector<int> all;
+    if (group) {
+        for (const auto& section : now_.text.sections()) {
+            if (section.line != heading && (section.kind == "object" || section.kind == "light") && now_.text.get(section.line, groupKey) == group) all.push_back(section.line);
+        }
+    }
+    all.push_back(heading);
+    return all;
+}
+
+void SceneView::pick(int heading, bool more) {
+    const auto all = withGroup(heading);
+    if (!more) return select(all);
+    std::vector<int> now = chosen_;
+    const bool there = std::find(now.begin(), now.end(), heading) != now.end();
+    std::erase_if(now, [&](int each) { return std::find(all.begin(), all.end(), each) != all.end(); });
+    if (!there) now.insert(now.end(), all.begin(), all.end());
+    select(std::move(now));
+}
+
+void SceneView::selectAll() {
+    std::vector<int> all;
+    for (const auto& section : now_.text.sections()) {
+        if (object(section.line) && !locked(section.line)) all.push_back(section.line);
+    }
+    select(std::move(all));
+}
+
+void SceneView::boxSelect() {
+    if (drag_) cancel();
+    placing_.reset();
+    boxing_.emplace();
+    tell();
+}
+
+void SceneView::finishBox() {
+    const BoxDrag box = *std::exchange(boxing_, std::nullopt);
+    std::vector<int> all = box.more ? chosen_ : std::vector<int>{};
+    for (const auto& each : project().objects()) {
+        const int heading = each.data->line;
+        if (object(heading) != &each || locked(heading)) continue;
+        const Vec3 at = onScreen(boxOf(each).middle);
+        if (at.z <= 0 || at.x < std::min(box.x, x_) || at.x > std::max(box.x, x_) || at.y < std::min(box.y, y_) || at.y > std::max(box.y, y_)) continue;
+        for (const int one : withGroup(heading)) {
+            if (std::find(all.begin(), all.end(), one) == all.end()) all.push_back(one);
+        }
+    }
+    dirty_ = true;
+    if (all == chosen_) tell();
+    else select(std::move(all));
+}
+
+std::vector<int> SceneView::atEach(SceneText& text, const std::vector<int>& headings, const std::function<int(SceneText&, int)>& change) {
+    // From the bottom up, so that a change never moves the ones that are still to come.
+    std::vector<std::size_t> order(headings.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return headings[a] > headings[b]; });
+    std::vector<int> result(headings.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const int lines = text.lines(), made = change(text, headings[order[i]]);
+        for (std::size_t k = 0; k < i; ++k) {
+            if (result[order[k]] > 0) result[order[k]] += text.lines() - lines;
+        }
+        result[order[i]] = made;
+    }
+    std::erase(result, 0);
+    return result;
+}
+
+void SceneView::edit(const std::function<void(SceneText&, int)>& change) {
+    if (chosen_.empty()) return;
     SceneText text = next_ ? next_->text : now_.text;
-    text.set(*selected_, key, value);
-    change(std::move(text));
+    auto now = atEach(text, next_ ? next_->chosen : chosen_, [&](SceneText& in, int heading) {
+        change(in, heading);
+        return heading;
+    });
+    changeTo(std::move(text), std::move(now));
+}
+
+void SceneView::set(const std::string& key, const std::string& value) {
+    const auto last = next_ && !next_->chosen.empty() ? next_->chosen.back() : selected().value_or(0);
+    edit([&](SceneText& text, int heading) {
+        if (heading == last) text.set(heading, key, value);
+    });
+}
+
+// Headings are the ones from before the change, because it starts at the bottom.
+void SceneView::setAll(const std::string& key, const std::string& value, const std::function<bool(int)>& only) {
+    edit([&](SceneText& text, int heading) {
+        if (!locked(heading) && (!only || only(heading))) text.set(heading, key, value);
+    });
+}
+
+void SceneView::moveTo(const std::string& position) {
+    if (chosen_.size() < 2) return set("position", position);
+    const PlacedObject* last = selectedObject();
+    if (!last || next_) return;
+    const Section one{.settings = {{"position", position, "", 0}}};
+    Vec3 by;
+    try {
+        by = minus(Fields(one).vector("position", {}), last->data->placement.position);
+    } catch (const std::exception& error) {
+        said_ = error.what();
+        return tell();
+    }
+    edit([&](SceneText& text, int heading) {
+        const PlacedObject* thing = object(heading);
+        if (thing && !locked(heading)) text.set(heading, "position", vectorText(plus(thing->data->placement.position, by), threeDirections()));
+    });
+}
+
+void SceneView::stand(bool onGround) {
+    if (next_) return;
+    edit([&](SceneText& text, int heading) {
+        const PlacedObject* thing = object(heading);
+        if (!thing || locked(heading)) return;
+        Vec3 at = thing->data->placement.position;
+        at.y = onGround ? 0 : boxOf(*thing).middle.y;
+        text.set(heading, "on ground", onGround ? "yes" : "no");
+        text.set(heading, "position", vectorText(at, threeDirections()));
+    });
+}
+
+void SceneView::lock(bool locks) {
+    edit([&](SceneText& text, int heading) { text.set(heading, "locked", locks ? "yes" : ""); });
+}
+
+bool SceneView::isModel(int heading) const {
+    const PlacedObject* thing = object(heading);
+    return thing && thing->data->model;
+}
+
+void SceneView::group() {
+    if (chosen_.size() < 2) {
+        said_ = "Select more than one thing first. Shift and click adds one, and B draws a box around them";
+        return tell();
+    }
+    const std::string name = freeGroup(now_.text, now_.text.name(chosen_.back()));
+    edit([&](SceneText& text, int heading) { text.set(heading, groupKey, name); });
+}
+
+void SceneView::ungroup() {
+    edit([](SceneText& text, int heading) { text.set(heading, groupKey, ""); });
+}
+
+bool SceneView::grouped() const {
+    return std::any_of(chosen_.begin(), chosen_.end(), [&](int heading) { return now_.text.get(heading, groupKey).has_value(); });
 }
 
 void SceneView::rename(const std::string& name) {
-    if (!selected_ || name == now_.text.name(*selected_)) return;
+    if (chosen_.empty() || name == now_.text.name(chosen_.back())) return;
     SceneText text = now_.text;
-    text.rename(*selected_, text.freeName(text.kind(*selected_), name));
+    text.rename(chosen_.back(), text.freeName(text.kind(chosen_.back()), name));
     change(std::move(text));
 }
 
 void SceneView::remove() {
-    if (!selected_) return;
+    if (chosen_.empty()) return;
     drag_.reset();
     SceneText text = now_.text;
-    text.remove(*selected_);
-    change(std::move(text), 0);
-    selected_.reset();
+    auto left = atEach(text, chosen_, [&](SceneText& in, int heading) {
+        if (locked(heading)) return heading;
+        in.remove(heading);
+        return 0;
+    });
+    if (left.size() == chosen_.size()) {
+        said_ = lockedText;
+        return tell();
+    }
+    changeTo(std::move(text), left);
+    chosen_.clear();
     dirty_ = true;
 }
 
 void SceneView::duplicate() {
-    if (!selected_ || drag_) return;
+    if (chosen_.empty() || drag_) return;
     SceneText text = now_.text;
-    const int made = text.copy(*selected_, text.freeName(text.kind(*selected_), text.name(*selected_)));
-    change(std::move(text), made);
+    std::map<std::string, std::string> groups; // the copies of a group are a group of their own
+    auto made = atEach(text, chosen_, [&](SceneText& in, int heading) {
+        const int copy = in.copy(heading, in.freeName(in.kind(heading), in.name(heading)));
+        in.set(copy, "locked", "");
+        if (const auto group = in.get(copy, groupKey)) {
+            if (!groups.contains(*group)) groups[*group] = freeGroup(now_.text, *group);
+            in.set(copy, groupKey, groups[*group]);
+        }
+        return copy;
+    });
+    changeTo(std::move(text), std::move(made));
     follow_ = true;
 }
 
 void SceneView::frameSelected() {
-    if (const PlacedObject* chosen = selectedObject()) {
-        const Box box = boxOf(*chosen);
-        sees_->orbit.focus = box.middle;
-        sees_->orbit.distance = std::clamp(length(box.size) * 2.5, 4.0, furthest);
+    std::optional<std::pair<Vec3, Vec3>> all;
+    for (const int heading : chosen_) {
+        const PlacedObject* one = object(heading);
+        if (!one) continue;
+        const Box box = boxOf(*one);
+        const Vec3 half = times(box.size, 0.5), low = minus(box.middle, half), high = plus(box.middle, half);
+        if (!all) all = {low, high};
+        for (int d = 0; d < 3; ++d) {
+            part(all->first, d) = std::min(part(all->first, d), part(low, d));
+            part(all->second, d) = std::max(part(all->second, d), part(high, d));
+        }
+    }
+    if (all) {
+        sees_->orbit.focus = times(plus(all->first, all->second), 0.5);
+        sees_->orbit.distance = std::clamp(length(minus(all->second, all->first)) * 2.5, 4.0, furthest);
     }
     dirty_ = true;
 }
 
 Vec3 SceneView::position() const {
     const PlacedObject* chosen = selectedObject();
-    return drag_ && drag_->tool == SceneTool::move ? drag_->position : chosen ? chosen->data->placement.position : Vec3{};
+    return drag_ && drag_->tool == SceneTool::move ? drag_->main().position : chosen ? chosen->data->placement.position : Vec3{};
 }
 Vec3 SceneView::middle() const {
     const PlacedObject* chosen = selectedObject();
@@ -460,7 +652,7 @@ std::optional<int> SceneView::under(int x, int y) const {
     std::optional<int> best;
     double nearest = std::numeric_limits<double>::infinity(), smallest = nearest;
     for (const auto& each : project().objects()) {
-        if (!object(each.data->line)) continue;
+        if (!object(each.data->line) || locked(each.data->line)) continue;
         const Box box = boxOf(each);
         const auto at = hit(box, sight);
         if (!at || (!flat && *at < 0) || (ground && *at > *ground + 0.01)) continue;
@@ -504,9 +696,13 @@ void SceneView::place(std::optional<NewThing> thing) {
 bool SceneView::key(const std::string& name, bool shift, bool ctrl) {
     ctrl_ = ctrl;
     shift_ = shift;
+    if (boxing_) {
+        if (name == "escape") cancel();
+        return true;
+    }
     if (drag_ && (name == "x" || name == "y" || name == "z")) {
         const int axis = name[0] - 'x';
-        if (drag_->tool != SceneTool::turn && (axis < 2 || threeDirections())) {
+        if (drag_->tool != SceneTool::turn && (drag_->tool == SceneTool::move || drag_->items.size() == 1) && (axis < 2 || threeDirections())) {
             drag_->axis = drag_->axis == axis ? -1 : axis;
             dragTo(x_, y_);
         }
@@ -515,14 +711,22 @@ bool SceneView::key(const std::string& name, bool shift, bool ctrl) {
     if (name == "escape") {
         if (drag_) cancel();
         else if (placing_) place(std::nullopt);
-        else select(std::nullopt);
+        else select(std::vector<int>{});
         return true;
     }
     if (name == "enter" && drag_) {
         finish();
         return true;
     }
+    if (name == "g" && ctrl && !drag_) {
+        shift ? ungroup() : group();
+        return true;
+    }
     if (drag_ || ctrl) return false;
+    if (name == "a" || name == "b") {
+        name == "a" ? selectAll() : boxSelect();
+        return true;
+    }
     if (name == "g" || name == "r" || name == "s") {
         const SceneTool tool = name == "g" ? SceneTool::move : name == "r" ? SceneTool::turn : SceneTool::resize;
         if (selectedObject()) begin(tool, -1, true);
@@ -547,11 +751,19 @@ void SceneView::press(const MouseButtonChanged& button) {
     x_ = button.x;
     y_ = button.y;
     shift_ = button.shift;
+    if (boxing_) {
+        if (button.button != MouseButton::left) {
+            if (button.down) cancel();
+        } else if (button.down) boxing_ = BoxDrag{true, button.shift, button.x, button.y};
+        else if (boxing_->pressed) finishBox();
+        dirty_ = true;
+        return;
+    }
     if (!button.down) {
         if (looking_ != Looking::no && button.button == lookButton_) {
             looking_ = Looking::no;
             // A click on nothing, and not a turn of the camera.
-            if (!lookMoved_ && button.button == MouseButton::left) select(std::nullopt);
+            if (!lookMoved_ && button.button == MouseButton::left) select(std::vector<int>{});
             if (!lookMoved_ && button.button == MouseButton::right && onMenu) onMenu(button.x, button.y);
         } else if (drag_ && !drag_->modal && button.button == MouseButton::left) finish();
         return;
@@ -570,7 +782,7 @@ void SceneView::press(const MouseButtonChanged& button) {
     if (button.button == MouseButton::middle) return look(button.shift);
     if (button.button == MouseButton::right) {
         if (placing_) return place(std::nullopt);
-        if (const auto there = under(button.x, button.y)) select(there);
+        if (const auto there = under(button.x, button.y); there && std::find(chosen_.begin(), chosen_.end(), *there) == chosen_.end()) pick(*there, false);
         return look(button.shift);
     }
     if (button.button != MouseButton::left) return;
@@ -578,8 +790,13 @@ void SceneView::press(const MouseButtonChanged& button) {
     if (const int handle = handleUnder(button.x, button.y); handle >= 0) return begin(tool_, handle, false);
     const auto there = under(button.x, button.y);
     if (!there) return look(button.shift);
-    select(there);
+    if (button.shift) return pick(*there, true);
+    // Dragging one of several takes all of them along.
+    if (const auto now = std::find(chosen_.begin(), chosen_.end(), *there); now == chosen_.end()) pick(*there, false);
+    else std::rotate(now, now + 1, chosen_.end());
+    dirty_ = true;
     if (selectedObject()) begin(tool_, -1, false);
+    if (!drag_) tell();
 }
 
 void SceneView::moved(int x, int y) {
@@ -600,23 +817,40 @@ void SceneView::moved(int x, int y) {
         return;
     }
     if (drag_) dragTo(x, y);
-    else if (placing_) dirty_ = true;
+    else if (placing_ || boxing_) dirty_ = true;
 }
 
 // ---- Moving, turning and resizing ----
 
 void SceneView::begin(SceneTool tool, int axis, bool modal, bool added) {
-    const PlacedObject* chosen = selectedObject();
-    if (!chosen || next_) return;
-    const ObjectData& data = *chosen->data;
-    Drag drag{.tool = tool, .axis = axis, .modal = modal, .added = added, .x = x_, .y = y_, .object = chosen->data, .start = boxOf(*chosen)};
-    for (const auto& each : project().objects()) {
-        if (each.data == chosen->data || (each.data->line == data.line && each.data->file == data.file)) drag.copies.push_back(each.id);
+    if (next_) return;
+    Drag drag{.tool = tool, .axis = axis, .modal = modal, .added = added, .x = x_, .y = y_};
+    std::optional<std::pair<Vec3, Vec3>> room;
+    for (const int heading : chosen_) {
+        const PlacedObject* one = object(heading);
+        if (!one || locked(heading)) continue;
+        const ObjectData& data = *one->data;
+        Item item{.heading = heading, .object = one->data, .start = boxOf(*one)};
+        for (const auto& each : project().objects()) {
+            if (each.data == one->data || (each.data->line == data.line && each.data->file == data.file)) item.copies.push_back(each.id);
+        }
+        item.position = data.placement.position;
+        item.turn = turnsAsCharacter(data) ? Vec3{data.facing.up, data.facing.across, data.facing.lean} : Vec3{data.placement.turn.x, data.placement.turn.y, data.placement.turn.z};
+        item.size = data.look ? data.look->size : data.body ? data.body->size : item.start.size;
+        if (!room) room = {item.start.middle, item.start.middle};
+        for (int d = 0; d < 3; ++d) {
+            part(room->first, d) = std::min(part(room->first, d), part(item.start.middle, d));
+            part(room->second, d) = std::max(part(room->second, d), part(item.start.middle, d));
+        }
+        drag.items.push_back(std::move(item));
     }
-    drag.position = data.placement.position;
-    drag.turn = turnsAsCharacter(data) ? Vec3{data.facing.up, data.facing.across, data.facing.lean} : Vec3{data.placement.turn.x, data.placement.turn.y, data.placement.turn.z};
-    drag.size = data.look ? data.look->size : data.body ? data.body->size : drag.start.size;
-    drag.grabbed = onPlane(x_, y_, drag.start.middle, floor()).value_or(drag.start.middle);
+    if (drag.items.empty()) {
+        if (!chosen_.empty()) said_ = lockedText;
+        return tell();
+    }
+    drag.pivot = times(plus(room->first, room->second), 0.5);
+    const Vec3 middle = drag.main().start.middle;
+    drag.grabbed = onPlane(x_, y_, middle, floor()).value_or(middle);
     drag_ = std::move(drag);
     said_.clear();
     dirty_ = true;
@@ -627,40 +861,60 @@ void SceneView::dragTo(int x, int y) {
     Drag& drag = *drag_;
     if (!drag.moved && !drag.modal && std::hypot(x - drag.x, y - drag.y) < dragStart) return;
     drag.moved = true;
-    const Vec3 centre = onScreen(drag.start.middle);
+    const bool several = drag.items.size() > 1;
+    const Vec3 centre = onScreen(drag.pivot);
     const auto from = std::pair{drag.x - centre.x, drag.y - centre.y}, to = std::pair{x - centre.x, y - centre.y};
+    // Where something is after the whole selection turned or grew.
+    const auto along = [&](Item& item, const Vec3& offset) {
+        if (!several) return;
+        const Vec3 start = item.object->placement.position;
+        Vec3 by = minus(offset, minus(item.start.middle, drag.pivot));
+        if (standing(*item.object)) by.y = 0;
+        item.position = kernel_.get<World>().findScene(scene_)->limited(plus(start, by));
+    };
     if (drag.tool == SceneTool::move) moveTo(x, y);
     else if (drag.tool == SceneTool::turn) {
-        // Around the middle of the thing, as seen from here.
+        // Around the middle, as seen from here.
         const int axis = turnAxis();
         double degrees = (std::atan2(to.second, to.first) - std::atan2(from.second, from.first)) * 180 / std::numbers::pi;
         if (dot(view().forward, axisOf(axis)) < 0) degrees = -degrees;
-        const double by = ctrl_ ? 1 : turnStep;
-        const Turn before{drag.object->placement.turn};
-        if (turnsAsCharacter(*drag.object)) {
-            drag.turn.y = std::remainder(std::round((drag.object->facing.across + (kind_ == Kind::tall ? -degrees : degrees)) / by) * by, 360.0);
-        } else {
-            if (by > 0) degrees = std::round(degrees / by) * by;
-            const Turn turned = turnOf(combine(around(axis, degrees), rotation(before)));
-            drag.turn = {turned.x, turned.y, turned.z};
+        const double by = ctrl_ ? 1 : turnStep, exact = degrees;
+        if (by > 0) degrees = std::round(degrees / by) * by;
+        const Rotation turned = around(axis, degrees);
+        for (Item& item : drag.items) {
+            if (turnsAsCharacter(*item.object)) {
+                const double across = item.object->facing.across, more = several ? degrees : exact;
+                const double now = across + (kind_ == Kind::tall ? -more : more);
+                item.turn.y = std::remainder(several || by <= 0 ? now : std::round(now / by) * by, 360.0);
+            } else {
+                const Turn now = turnOf(combine(turned, rotation(item.object->placement.turn)));
+                item.turn = {now.x, now.y, now.z};
+            }
+            along(item, apply(turned, minus(item.start.middle, drag.pivot)));
         }
     } else {
+        Item& main = drag.main();
         double times_ = 1;
         if (drag.axis >= 0) {
             // By the end of the handle.
-            const Vec3 end = onScreen(plus(drag.start.middle, apply(rotation(drag.start.turn), axisOf(drag.axis))));
+            const Vec3 end = onScreen(plus(main.start.middle, apply(rotation(main.start.turn), axisOf(drag.axis))));
             const double wayX = end.x - centre.x, wayY = end.y - centre.y, long_ = std::max(std::hypot(wayX, wayY), 1e-6);
             const double begun = (from.first * wayX + from.second * wayY) / long_, now = (to.first * wayX + to.second * wayY) / long_;
             times_ = drag.modal || std::abs(begun) < 1 ? 1 + (now - begun) / 100 : now / begun;
         } else times_ = drag.modal ? 1 + ((x - drag.x) - (y - drag.y)) / 200.0 : std::hypot(to.first, to.second) / std::max(std::hypot(from.first, from.second), 8.0);
         times_ = std::max(times_, 0.01);
-        const Vec3 before = drag.object->look ? drag.object->look->size : drag.object->body ? drag.object->body->size : drag.start.size;
-        drag.scale = std::max(std::round(times_ * 20) / 20, 0.05);
-        for (int d = 0; d < 3; ++d) {
-            const bool changes = drag.axis < 0 ? (d < 2 || threeDirections()) : drag.axis == d;
-            double wide = changes ? snapped(part(before, d) * times_) : part(before, d);
-            if (changes && wide < smallestSize) wide = ctrl_ || step <= 0 ? smallestSize : std::min(step, part(before, d));
-            part(drag.size, d) = wide;
+        const double scale = std::max(std::round(times_ * 20) / 20, 0.05);
+        for (Item& item : drag.items) {
+            const Vec3 before = item.object->look ? item.object->look->size : item.object->body ? item.object->body->size : item.start.size;
+            item.scale = scale;
+            for (int d = 0; d < 3; ++d) {
+                const bool changes = drag.axis < 0 ? (d < 2 || threeDirections()) : drag.axis == d;
+                // Several things keep their places next to each other, so they have no steps.
+                double wide = !changes ? part(before, d) : several ? part(before, d) * scale : snapped(part(before, d) * times_);
+                if (changes && wide < smallestSize) wide = several || ctrl_ || step <= 0 ? smallestSize : std::min(step, part(before, d));
+                part(item.size, d) = wide;
+            }
+            along(item, times(minus(item.start.middle, drag.pivot), scale));
         }
     }
     show();
@@ -670,15 +924,16 @@ void SceneView::dragTo(int x, int y) {
 
 void SceneView::moveTo(int x, int y) {
     Drag& drag = *drag_;
-    ObjectData data = *drag.object;
-    const Vec3 began = placesOf(*drag.object, landscape()).front().position;
+    Item& main = drag.main();
+    ObjectData data = *main.object;
+    const Vec3 began = placesOf(*main.object, landscape()).front().position;
     Vec3 by;
     if (drag.axis >= 0) {
         // The place on the line of this direction that is closest to the mouse.
         const Vec3 way = axisOf(drag.axis);
         const auto along = [&](int px, int py) -> std::optional<double> {
             const Sight sight = kernel_.get<Rendering>().sightAt(px + 0.5, py + 0.5);
-            const Vec3 between = minus(sight.from, drag.start.middle);
+            const Vec3 between = minus(sight.from, main.start.middle);
             const double b = dot(way, sight.direction), below = 1 - b * b;
             if (below < 1e-4) return std::nullopt;
             return (dot(between, way) - b * dot(between, sight.direction)) / below;
@@ -691,13 +946,13 @@ void SceneView::moveTo(int x, int y) {
         if (!now) return;
         by = minus(*now, drag.grabbed);
     }
-    const Vec3 start = drag.object->placement.position;
+    const Vec3 start = main.object->placement.position;
     Vec3 to = start;
-    const bool standing = landscape() && data.onGround.value_or(false);
+    const bool stands = standing(data);
     for (int d = 0; d < 3; ++d) {
-        if (std::abs(part(by, d)) > 1e-9 && !(standing && d == 1)) part(to, d) = snapped(part(start, d) + part(by, d));
+        if (std::abs(part(by, d)) > 1e-9 && !(stands && d == 1)) part(to, d) = snapped(part(start, d) + part(by, d));
     }
-    if (standing) {
+    if (stands) {
         // The file has the height above the ground, which is different here.
         data.placement.position = {to.x, 0, to.z};
         const double ground = placesOf(data, landscape()).front().position.y;
@@ -707,56 +962,69 @@ void SceneView::moveTo(int x, int y) {
             if (drag.axis == 0) to.y = start.y;
         } else to.y = start.y;
     }
-    drag.position = kernel_.get<World>().findScene(scene_)->limited(to);
+    const Scene& scene = *kernel_.get<World>().findScene(scene_);
+    main.position = scene.limited(to);
+    for (Item& item : drag.items) item.position = scene.limited(plus(item.object->placement.position, minus(main.position, start)));
 }
 
 // Only what is seen changes. The text follows at the end.
 void SceneView::show() {
     const Drag& drag = *drag_;
     Scene& scene = *kernel_.get<World>().findScene(scene_);
-    ObjectData data = *drag.object;
-    if (drag.tool == SceneTool::move) data.placement.position = drag.position;
-    if (drag.tool == SceneTool::turn) {
-        if (turnsAsCharacter(data)) {
-            Facing facing = data.facing;
-            facing.across = drag.turn.y;
-            for (const ObjectId id : drag.copies) kernel_.get<Rigging>().face(scene_, id, facing);
-            return;
+    for (const Item& item : drag.items) {
+        ObjectData data = *item.object;
+        data.placement.position = item.position;
+        if (drag.tool == SceneTool::turn) {
+            if (turnsAsCharacter(data)) {
+                Facing facing = data.facing;
+                facing.across = item.turn.y;
+                for (const ObjectId id : item.copies) kernel_.get<Rigging>().face(scene_, id, facing);
+                if (drag.items.size() == 1) continue;
+            } else data.placement.turn = {item.turn.x, item.turn.y, item.turn.z};
         }
-        data.placement.turn = {drag.turn.x, drag.turn.y, drag.turn.z};
+        if (drag.tool == SceneTool::resize && !data.model && data.look) {
+            data.look->size = item.size;
+            if (data.body) data.body->size = item.size;
+            for (const ObjectId id : item.copies) kernel_.get<Rendering>().setLook(scene_, id, *data.look);
+        }
+        const auto places = placesOf(data, landscape());
+        for (std::size_t i = 0; i < std::min(places.size(), item.copies.size()); ++i) scene.place(item.copies[i], places[i]);
     }
-    if (drag.tool == SceneTool::resize && !data.model && data.look) {
-        data.look->size = drag.size;
-        if (data.body) data.body->size = drag.size;
-        for (const ObjectId id : drag.copies) kernel_.get<Rendering>().setLook(scene_, id, *data.look);
-    }
-    const auto places = placesOf(data, landscape());
-    for (std::size_t i = 0; i < std::min(places.size(), drag.copies.size()); ++i) scene.place(drag.copies[i], places[i]);
 }
 
 void SceneView::finish() {
     if (!drag_) return;
     const Drag drag = *std::exchange(drag_, std::nullopt);
     dirty_ = true;
-    if (!drag.moved || !selected_) return tell();
+    if (!drag.moved || chosen_.empty()) return tell();
     SceneText text = now_.text;
-    if (drag.tool == SceneTool::move) text.set(*selected_, "position", vectorText(drag.position, threeDirections()));
-    else if (drag.tool == SceneTool::turn) text.set(*selected_, "turn", drag.turn == Vec3{} && !now_.text.get(*selected_, "turn") ? "" : vectorText(drag.turn));
-    else if (drag.object->light && !drag.object->look) {
-        text.set(*selected_, "reach", numberText(std::clamp(drag.object->light->reach * drag.scale, 0.5, Light::furthest)));
-    } else if (drag.object->model) {
-        double before = 1;
-        if (const auto given = text.get(*selected_, "scale")) before = std::strtod(given->c_str(), nullptr);
-        text.set(*selected_, "scale", numberText(std::clamp(before * drag.scale, 0.01, 100.0)));
-    } else text.set(*selected_, "size", vectorText(drag.size));
+    auto chosen = atEach(text, chosen_, [&](SceneText& in, int heading) {
+        const auto item = std::find_if(drag.items.begin(), drag.items.end(), [&](const Item& one) { return one.heading == heading; });
+        if (item == drag.items.end()) return heading;
+        const ObjectData& data = *item->object;
+        if (drag.tool == SceneTool::move || (drag.items.size() > 1 && item->position != data.placement.position)) in.set(heading, "position", vectorText(item->position, threeDirections()));
+        if (drag.tool == SceneTool::turn) in.set(heading, "turn", item->turn == Vec3{} && !in.get(heading, "turn") ? "" : vectorText(item->turn));
+        if (drag.tool != SceneTool::resize) return heading;
+        if (data.light && !data.look) in.set(heading, "reach", numberText(std::clamp(data.light->reach * item->scale, 0.5, Light::furthest)));
+        else if (data.model) {
+            double before = 1;
+            if (const auto given = in.get(heading, "scale")) before = std::strtod(given->c_str(), nullptr);
+            in.set(heading, "scale", numberText(std::clamp(before * item->scale, 0.01, 100.0)));
+        } else in.set(heading, "size", vectorText(item->size));
+        return heading;
+    });
     if (drag.added) {
         // Copying and moving are one step to undo.
-        showNext({std::move(text), selected_});
-    } else change(std::move(text));
+        showNext({std::move(text), std::move(chosen)});
+    } else changeTo(std::move(text), std::move(chosen));
     tell();
 }
 
 void SceneView::cancel() {
+    if (std::exchange(boxing_, std::nullopt)) {
+        dirty_ = true;
+        return tell();
+    }
     if (!drag_) {
         if (placing_) place(std::nullopt);
         return;
@@ -847,9 +1115,9 @@ void SceneView::putDown(int x, int y) {
 
 std::vector<int> SceneView::handles() const {
     const PlacedObject* chosen = selectedObject();
-    if (!chosen || drag_ || placing_) return {};
+    if (!chosen || drag_ || placing_ || boxing_ || locked(chosen_.back())) return {};
     if (tool_ == SceneTool::turn) return {};
-    if (tool_ == SceneTool::resize && (chosen->data->model || !chosen->data->look)) return {};
+    if (tool_ == SceneTool::resize && (chosen_.size() > 1 || chosen->data->model || !chosen->data->look)) return {};
     return threeDirections() ? std::vector<int>{0, 1, 2} : std::vector<int>{0, 1};
 }
 
@@ -894,13 +1162,21 @@ void SceneView::drawMarks() {
         if (each.data->look || ++shown > 200) continue;
         wires(boxOf(each), each.data->light ? lightColor : unseenColor, 1.5);
     }
+    // As it is now, also halfway through a drag.
+    const auto boxNow = [&](int heading, const PlacedObject& one) {
+        Box box = boxOf(one);
+        if (!drag_) return box;
+        const auto item = std::find_if(drag_->items.begin(), drag_->items.end(), [&](const Item& each) { return each.heading == heading; });
+        if (item == drag_->items.end()) return box;
+        if (drag_->tool == SceneTool::turn && turnsAsCharacter(*one.data)) box.turn = kind_ == Kind::tall ? swapUp(Turn{0, item->turn.y, 0}) : Turn{0, item->turn.y, 0};
+        if (drag_->tool == SceneTool::resize) box.size = one.data->model || !one.data->look ? times(box.size, item->scale) : item->size;
+        return box;
+    };
+    for (const int heading : chosen_) {
+        if (const PlacedObject* one = object(heading); one && heading != chosen_.back()) wires(boxNow(heading, *one), alsoColor, 2);
+    }
     if (const PlacedObject* chosen = selectedObject()) {
-        Box box = boxOf(*chosen);
-        if (drag_ && drag_->tool == SceneTool::turn && turnsAsCharacter(*chosen->data)) box.turn = kind_ == Kind::tall ? swapUp(Turn{0, drag_->turn.y, 0}) : Turn{0, drag_->turn.y, 0};
-        if (drag_ && drag_->tool == SceneTool::resize) {
-            if (chosen->data->model || !chosen->data->look) box.size = times(box.size, drag_->scale);
-            else box.size = drag_->size;
-        }
+        const Box box = boxNow(chosen_.back(), *chosen);
         wires(box, selectedColor, 2);
         const double long_ = handleLength * unitsPerPixel(box.middle);
         const Vec3 middle = minus(box.middle, origin);
@@ -919,6 +1195,12 @@ void SceneView::drawMarks() {
     if (placing_) {
         if (const auto spot = spotFor(*placing_, x_, y_)) wires({spot->middle, kind_ == Kind::tall && placing_->kind == "object" ? swapUp(placing_->size) : placing_->size, {}}, placeColor, 2);
     }
+    if (boxing_ && boxing_->pressed) {
+        const CameraView seen = view();
+        const auto corner = [&](int x, int y) { return minus(onPlane(x, y, sees_->orbit.focus, seen.forward).value_or(origin), origin); };
+        const std::array<Vec3, 4> at{corner(boxing_->x, boxing_->y), corner(x_, boxing_->y), corner(x_, y_), corner(boxing_->x, y_)};
+        for (std::size_t i = 0; i < 4; ++i) look.parts.push_back(bar(at[i], at[(i + 1) % 4], 1.5 * unitsPerPixel(sees_->orbit.focus), selectedColor));
+    }
     if (look.parts.empty()) {
         if (marks_ != 0 && scene->has(marks_)) scene->remove(marks_);
         marks_ = 0;
@@ -930,19 +1212,25 @@ void SceneView::drawMarks() {
 }
 
 std::string SceneView::status() const {
+    if (boxing_) return "Drag a box around things to select them. With Shift they are added. Escape stops";
     if (drag_) {
         const Drag& drag = *drag_;
-        std::string text = drag.tool == SceneTool::move ? "Move  " + vectorText(drag.position, threeDirections())
-                           : drag.tool == SceneTool::turn ? "Turn  " + vectorText(drag.turn)
-                           : drag.object->model || !drag.object->look ? "Resize  " + numberText(drag.scale) + " times"
-                                                                      : "Resize  " + vectorText(drag.size, threeDirections());
+        const Item& item = drag.main();
+        const bool several = drag.items.size() > 1;
+        std::string text = drag.tool == SceneTool::move ? "Move  " + vectorText(item.position, threeDirections())
+                           : drag.tool == SceneTool::turn ? "Turn  " + vectorText(item.turn)
+                           : several || item.object->model || !item.object->look ? "Resize  " + numberText(item.scale) + " times"
+                                                                                 : "Resize  " + vectorText(item.size, threeDirections());
+        if (several) text += "  " + std::to_string(drag.items.size()) + " things";
         if (drag.axis >= 0) text += std::string("  only ") + axisNames[static_cast<std::size_t>(drag.axis)];
         return text + (drag.modal ? "  Click to put it there, X, Y or Z for one direction, Escape to stop" : "  Hold Ctrl to go without steps");
     }
     if (!said_.empty()) return said_;
     if (placing_) return "Click where the " + placing_->title + " should go. Escape stops";
-    if (selected_) return now_.text.name(*selected_) + "  Drag it, or press G to move, R to turn, S to resize, Shift+D to copy, X to delete";
-    return "Click something to select it, or choose something to add. The middle button turns the view, and the wheel goes nearer";
+    if (chosen_.size() > 1) return std::to_string(chosen_.size()) + " things  Drag them, or press G to move, R to turn, S to resize, Shift+D to copy, X to delete, Ctrl+G to group";
+    if (!chosen_.empty() && locked(chosen_.back())) return now_.text.name(chosen_.back()) + "  This is locked, so it stays as it is. Uncheck Locked to change it";
+    if (!chosen_.empty()) return now_.text.name(chosen_.back()) + "  Drag it, or press G to move, R to turn, S to resize, Shift+D to copy, X to delete. Shift and click selects more";
+    return "Click something to select it, or press B to draw a box around things. The middle button turns the view, and the wheel goes nearer";
 }
 
 void SceneView::tell() {

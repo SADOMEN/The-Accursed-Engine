@@ -175,6 +175,110 @@ int main(int count, char** arguments) {
         CHECK(making.line("box") > 0);
     });
 
+    const std::string row = "environment = 3D\n[object floor]\nposition = 0, -0.5, 0\nsize = 40, 1, 40\nbody = still\nlocked = yes\n\n# first\n[object a]\nposition = 0, 0.5, 0\nbody = still\n\n[object b]\nposition = 3, 0.5, 0\nbody = still\n\n[light c]\nposition = 6, 2, 0\ncolor = red\n";
+    test("several things are changed together, as one step", [&] {
+        Making making(row);
+        SceneView& view = *making.view;
+        const auto lines = [&](std::vector<std::string> names) {
+            std::vector<int> all;
+            for (const auto& name : names) all.push_back(name == "c" ? view.text().find("light", name) : making.line(name));
+            return all;
+        };
+        making.click(view.onScreen({0, 0.5, 0}));
+        view.kernel().messages().publish(MouseButtonChanged{MouseButton::left, true, static_cast<int>(view.onScreen({3, 0.5, 0}).x), static_cast<int>(view.onScreen({3, 0.5, 0}).y), true});
+        making.mouse(MouseButton::left, false, view.onScreen({3, 0.5, 0}));
+        CHECK(view.chosen() == lines({"a", "b"}));
+        making.drag(view.onScreen({0, 0.5, 0}), view.onScreen({2, 0.5, 4}));
+        CHECK(making.at("a") == (Vec3{2, 0.5, 4}) && making.at("b") == (Vec3{5, 0.5, 4}) && view.chosen().size() == 2);
+        view.undo();
+        making.run();
+        CHECK(view.text().text() == row && !view.canUndo() && view.chosen().size() == 2);
+
+        // Around the middle of both.
+        view.key("r", false, false);
+        const Vec3 middle = view.onScreen({1.5, 0.5, 0});
+        making.move({middle.x + 100, middle.y, 0});
+        view.key("escape", false, false);
+        making.run();
+        making.move({middle.x + 100, middle.y, 0});
+        view.key("r", false, false);
+        making.move({middle.x, middle.y + 100, 0});
+        view.key("enter", false, false);
+        making.run();
+        CHECK(close(making.at("a").x, 1.5, 0.01) && close(making.at("b").x, 1.5, 0.01) && close(std::abs(making.at("a").z), 1.5, 0.01) && close(making.at("a").z, -making.at("b").z, 0.01));
+        CHECK(making.get("a", "turn") != "nothing" && making.get("a", "turn") == making.get("b", "turn"));
+        view.undo();
+        making.run();
+
+        view.key("d", true, false);
+        making.run();
+        CHECK(view.busy() && view.chosen() == lines({"b 2", "a 2"}));
+        view.key("escape", false, false);
+        making.run();
+        CHECK(view.text().text() == row && view.chosen() == lines({"b", "a"}));
+        view.selectAll(); // but not what is locked
+        CHECK(view.chosen() == lines({"a", "b", "c"}));
+        view.select(lines({"a", "b"}));
+        view.moveTo("4, 0.5, 1");
+        making.run();
+        CHECK(making.at("a") == (Vec3{1, 0.5, 1}) && making.at("b") == (Vec3{4, 0.5, 1}));
+        view.setAll("color", "blue");
+        view.setAll("body", "none"); // before the first is shown
+        making.run();
+        CHECK(making.get("a", "color") == "blue" && making.get("b", "body") == "none");
+        view.remove();
+        making.run();
+        CHECK(making.line("a") < 0 && making.line("b") < 0 && view.text().find("light", "c") > 0 && view.chosen().empty());
+        view.undo();
+        making.run();
+        CHECK(making.line("a") > 0 && view.chosen() == lines({"a", "b"}));
+    });
+
+    test("a box selects, groups stay together, and locked things stay as they are", [&] {
+        Making making(row);
+        SceneView& view = *making.view;
+        const auto box = [&](const Vec3& from, const Vec3& to) {
+            view.key("b", false, false);
+            CHECK(view.busy());
+            const Vec3 a = view.onScreen(from), b = view.onScreen(to);
+            making.drag({std::min(a.x, b.x) - 8, std::min(a.y, b.y) - 8, 0}, {std::max(a.x, b.x) + 8, std::max(a.y, b.y) + 8, 0});
+            CHECK(!view.busy());
+        };
+        box({0, 0.5, 0}, {3, 0.5, 0});
+        CHECK(view.chosen().size() == 2);
+        view.key("g", false, true);
+        making.run();
+        CHECK(view.grouped() && making.get("a", "group") == making.get("b", "group") && making.get("a", "group") != "nothing");
+        view.select(std::nullopt);
+        making.click(view.onScreen({0, 0.5, 0}));
+        CHECK(view.chosen().size() == 2 && view.selected() == making.line("a"));
+        view.duplicate();
+        making.run();
+        view.key("enter", false, false);
+        making.run();
+        CHECK(making.get("a 2", "group") == making.get("b 2", "group") && making.get("a 2", "group") != making.get("a", "group"));
+        view.undo();
+        making.run();
+        view.key("g", true, true);
+        making.run();
+        CHECK(making.get("a", "group") == "nothing" && making.get("b", "group") == "nothing");
+
+        CHECK(!view.under(static_cast<int>(view.onScreen({0, 0, 5}).x), static_cast<int>(view.onScreen({0, 0, 5}).y))); // the floor
+        view.select(making.line("floor"));
+        view.key("g", false, false);
+        CHECK(!view.busy());
+        view.remove();
+        view.setAll("color", "red");
+        making.run();
+        CHECK(making.line("floor") > 0 && making.get("floor", "color") == "nothing");
+        view.lock(false);
+        making.run();
+        CHECK(making.get("floor", "locked") == "nothing");
+        view.remove();
+        making.run();
+        CHECK(making.line("floor") < 0);
+    });
+
     test("new things go where the mouse is, also on top of others", [] {
         Making making(open);
         SceneView& view = *making.view;

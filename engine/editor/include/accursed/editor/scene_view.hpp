@@ -70,10 +70,26 @@ public:
     [[nodiscard]] bool canUndo() const { return !before_.empty(); }
     [[nodiscard]] bool canRedo() const { return !after_.empty(); }
 
-    // ---- What is selected: the line of its heading ----
-    [[nodiscard]] std::optional<int> selected() const { return selected_; }
-    void select(std::optional<int> heading);
-    void set(const std::string& key, const std::string& value); // empty takes the setting away
+    // ---- What is selected: the lines of the headings, with the one that was chosen last at the end ----
+    [[nodiscard]] std::optional<int> selected() const { return chosen_.empty() ? std::nullopt : std::optional(chosen_.back()); }
+    [[nodiscard]] const std::vector<int>& chosen() const { return chosen_; }
+    void select(std::optional<int> heading) { select(heading ? std::vector<int>{*heading} : std::vector<int>{}); }
+    void select(std::vector<int> headings);
+    void pick(int heading, bool more); // as a click does: with its group, and more adds it or takes it away
+    void selectAll();
+    void boxSelect(); // the next drag of the mouse selects everything in a box
+    void set(const std::string& key, const std::string& value); // of the last one. Empty takes the setting away
+    // Of all that are not locked, and that only allows.
+    void setAll(const std::string& key, const std::string& value, const std::function<bool(int heading)>& only = {});
+    void moveTo(const std::string& position); // the last one, and the others go along
+    void stand(bool onGround);                // at about the same height as now
+    void lock(bool locked);
+    void edit(const std::function<void(SceneText&, int heading)>& change); // each of them, as one step to undo
+    void group();   // they are selected together from now on
+    void ungroup();
+    [[nodiscard]] bool grouped() const;
+    [[nodiscard]] bool isModel(int heading) const;
+    [[nodiscard]] bool locked(int heading) const { return lowercase(now_.text.get(heading, "locked").value_or("no")) == "yes"; } // not found by the mouse, and stays as it is
     void rename(const std::string& name);
     void remove();
     void duplicate(); // and it follows the mouse until a click
@@ -94,7 +110,7 @@ public:
     // A key by name, such as "g" or "delete". False when it does nothing here.
     bool key(const std::string& name, bool shift, bool ctrl);
     void cancel();
-    [[nodiscard]] bool busy() const { return drag_.has_value(); }
+    [[nodiscard]] bool busy() const { return drag_ || boxing_; }
 
     // Where a place in the scene is in the picture, in pixels, and what is under a pixel.
     [[nodiscard]] Vec3 onScreen(const Vec3& place) const;
@@ -109,7 +125,7 @@ private:
     enum class Kind { open, flat, deep, tall };
     struct Step {
         SceneText text;
-        std::optional<int> selected;
+        std::vector<int> chosen;
     };
     // What the camera does, shared with it.
     struct Sees {
@@ -123,6 +139,15 @@ private:
         Vec3 middle, size;
         Turn turn;
     };
+    // One of the things that are dragged.
+    struct Item {
+        int heading = 0;
+        std::shared_ptr<const ObjectData> object;
+        std::vector<ObjectId> copies;
+        Box start;
+        Vec3 position, turn, size; // the new settings
+        double scale = 1;
+    };
     struct Drag {
         SceneTool tool = SceneTool::move;
         int axis = -1;          // or 0 to 2 for x, y and z
@@ -131,11 +156,14 @@ private:
         bool added = false;     // a copy that goes away again when this is cancelled
         int x = 0, y = 0;       // where it began
         Vec3 grabbed;           // the place under the mouse then
-        std::shared_ptr<const ObjectData> object;
-        std::vector<ObjectId> copies;
-        Box start;
-        Vec3 position, turn, size; // the new settings
-        double scale = 1;
+        Vec3 pivot;             // what they turn around and grow from
+        std::vector<Item> items; // the last one is the one that follows the mouse
+        [[nodiscard]] Item& main() { return items.back(); }
+        [[nodiscard]] const Item& main() const { return items.back(); }
+    };
+    struct BoxDrag {
+        bool pressed = false, more = false;
+        int x = 0, y = 0;
     };
     struct Spot {
         Vec3 position; // for the file
@@ -146,7 +174,13 @@ private:
     void showNext(Step next);
     void entered();
     [[nodiscard]] const PlacedObject* object(int heading) const;
-    [[nodiscard]] const PlacedObject* selectedObject() const { return selected_ ? object(*selected_) : nullptr; }
+    [[nodiscard]] const PlacedObject* selectedObject() const { return chosen_.empty() ? nullptr : object(chosen_.back()); }
+    // Changes the text at each heading, and gives where those are afterwards. change gives the heading of what it made there, or 0 when it is gone.
+    static std::vector<int> atEach(SceneText& text, const std::vector<int>& headings, const std::function<int(SceneText&, int)>& change);
+    void changeTo(SceneText text, std::vector<int> chosen);
+    [[nodiscard]] std::vector<int> withGroup(int heading) const;
+    [[nodiscard]] bool standing(const ObjectData& object) const { return landscape() && object.onGround.value_or(false); }
+    void finishBox();
     [[nodiscard]] Box boxOf(const PlacedObject& object) const;
     [[nodiscard]] static std::optional<double> hit(const Box& box, const Sight& sight, Vec3* normal = nullptr);
     [[nodiscard]] std::optional<double> hitGround(const Sight& sight) const;
@@ -183,7 +217,8 @@ private:
     std::optional<Step> next_; // to show at the next update
     bool again_ = false;       // the files changed, and the text did not
     std::string said_;
-    std::optional<int> selected_;
+    std::vector<int> chosen_;
+    std::optional<BoxDrag> boxing_;
     SceneTool tool_ = SceneTool::move;
     std::optional<NewThing> placing_;
     std::optional<Drag> drag_;

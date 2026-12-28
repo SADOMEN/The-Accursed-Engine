@@ -24,10 +24,10 @@ enum Id : int {
     idScenes = 100, idSave, idUndo, idRedo, idMove, idTurn, idResize, idStepLabel, idStep,
     idAddLabel = 120, idThings, idHelp,
     idObjectsLabel = 140, idObjects, idNameLabel, idName, idPositionLabel, idPosition, idTurnLabel, idTurnBox, idSizeLabel, idSize,
-    idBodyLabel, idBody, idTouchLabel, idTouch, idGround, idColor, idDaylight, idDuplicate, idDelete, idLook, idCode, idStatus
+    idBodyLabel, idBody, idTouchLabel, idTouch, idGround, idColor, idDaylight, idDuplicate, idDelete, idLook, idCode, idStatus, idLocked, idGroup, idBox, idUngroup, idAll
 };
 // Everything that is only there while a scene is open.
-constexpr std::array<int, 33> onlyOpen{idSave, idUndo, idRedo, idMove, idTurn, idResize, idStepLabel, idStep, idAddLabel, idThings, idHelp, idObjectsLabel, idObjects, idNameLabel, idName, idPositionLabel, idPosition,
+constexpr std::array<int, 36> onlyOpen{idLocked, idGroup, idBox, idSave, idUndo, idRedo, idMove, idTurn, idResize, idStepLabel, idStep, idAddLabel, idThings, idHelp, idObjectsLabel, idObjects, idNameLabel, idName, idPositionLabel, idPosition,
                                        idTurnLabel, idTurnBox, idSizeLabel, idSize, idBodyLabel, idBody, idTouchLabel, idTouch, idGround, idColor, idDaylight, idDuplicate, idDelete, idLook, idCode, idStatus};
 constexpr std::array<int, 5> boxes{idName, idPosition, idTurnBox, idSize, idTouch};
 
@@ -73,7 +73,7 @@ SceneWindow::SceneWindow(bool dark, HWND inside) {
     control(L"STATIC", "Choose something, and click in the picture where it should go. Each click adds one more. Escape stops.", SS_LEFT | SS_NOPREFIX, idHelp);
 
     label("In this scene", idObjectsLabel);
-    control(L"LISTBOX", "", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | stop, idObjects, WS_EX_CLIENTEDGE);
+    control(L"LISTBOX", "", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_EXTENDEDSEL | WS_VSCROLL | stop, idObjects, WS_EX_CLIENTEDGE);
     label("Name", idNameLabel);
     edit(idName);
     label("Position", idPositionLabel);
@@ -89,8 +89,11 @@ SceneWindow::SceneWindow(bool dark, HWND inside) {
     edit(idTouch);
     SendMessageW(item(idTouch), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"such as: disappear"));
     control(L"BUTTON", "Stands on the ground", BS_AUTOCHECKBOX | stop, idGround);
+    control(L"BUTTON", "Locked", BS_AUTOCHECKBOX | stop, idLocked);
     button("Color...", idColor);
     button("Daylight...", idDaylight);
+    button("Group", idGroup);
+    button("Select box", idBox);
     button("Copy", idDuplicate);
     button("Delete", idDelete);
     button("Look at it", idLook);
@@ -165,7 +168,7 @@ void SceneWindow::layOut() {
     putAt(static_cast<HWND>(view_->nativeWindow()), left, top, width - left - right, height - top - 30);
 
     const int x = width - right + gap, across = right - 2 * gap, names = 90;
-    const int fields = 6 * (row + 4) + 4 * (row + 4) + 6, list = std::max(height - top - 22 - 30 - fields, 60);
+    const int fields = 6 * (row + 4) + 5 * (row + 4) + 6, list = std::max(height - top - 22 - 30 - fields, 60);
     putAt(item(idObjectsLabel), x, top, across, 20);
     putAt(item(idObjects), x, top + 22, across, list);
     int y = top + 22 + list + 6;
@@ -174,10 +177,11 @@ void SceneWindow::layOut() {
         putAt(item(box), x + names, y, across - names, box == idBody ? 200 : row);
         y += row + 4;
     }
+    putAt(item(idLocked), x, y, names - 4, row);
     putAt(item(idGround), x + names, y, across - names, row);
     y += row + 4;
     const int half = (across - 4) / 2;
-    for (const auto& [one, two] : {std::pair{idColor, idDaylight}, {idDuplicate, idDelete}, {idLook, idCode}}) {
+    for (const auto& [one, two] : {std::pair{idColor, idDaylight}, {idGroup, idBox}, {idDuplicate, idDelete}, {idLook, idCode}}) {
         putAt(item(one), x, y, half, row);
         putAt(item(two), x + half + 4, y, half, row);
         y += row + 4;
@@ -356,10 +360,14 @@ void SceneWindow::fillThings() {
 void SceneWindow::fillObjects() {
     lines_.assign(1, 0);
     std::vector<std::string> names{"The scene itself"};
+    const auto mark = [&](int heading) {
+        const auto group = view_->text().get(heading, "group");
+        return (group ? "  (in " + *group + ")" : "") + (view_->locked(heading) ? "  (locked)" : "");
+    };
     for (const auto& section : view_->text().sections()) {
         if (section.kind != "object" && section.kind != "light") continue;
         lines_.push_back(section.line);
-        names.push_back(section.name.empty() ? "(" + section.kind + " without a name)" : section.kind == "light" ? section.name + "  (light)" : section.name);
+        names.push_back((section.name.empty() ? "(" + section.kind + " without a name)" : section.kind == "light" ? section.name + "  (light)" : section.name) + mark(section.line));
     }
     std::string all;
     for (const auto& name : names) all += name + "\n";
@@ -373,9 +381,21 @@ void SceneWindow::fillObjects() {
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(list, nullptr, TRUE);
     }
-    const auto now = std::find(lines_.begin(), lines_.end(), target());
-    const auto line = static_cast<LRESULT>(now == lines_.end() ? 0 : now - lines_.begin());
-    if (SendMessageW(list, LB_GETCURSEL, 0, 0) != line) SendMessageW(list, LB_SETCURSEL, static_cast<WPARAM>(line), 0);
+    const auto& chosen = view_->chosen();
+    std::optional<std::size_t> first;
+    bool seen = false;
+    for (std::size_t i = 0; i < lines_.size(); ++i) {
+        const bool wanted = i == 0 ? chosen.empty() : std::find(chosen.begin(), chosen.end(), lines_[i]) != chosen.end();
+        if ((SendMessageW(list, LB_GETSEL, i, 0) > 0) != wanted) {
+            SendMessageW(list, LB_SETSEL, wanted, static_cast<LPARAM>(i));
+            if (wanted && !first) first = i;
+        }
+        RECT place{}, all_{};
+        SendMessageW(list, LB_GETITEMRECT, i, reinterpret_cast<LPARAM>(&place));
+        GetClientRect(list, &all_);
+        if (wanted && place.top >= 0 && place.bottom <= all_.bottom) seen = true;
+    }
+    if (first && !seen) SendMessageW(list, LB_SETTOPINDEX, *first, 0);
 }
 
 // ---- The boxes ----
@@ -401,12 +421,7 @@ void SceneWindow::show() {
     const int at = target();
     const bool some = at > 0, light = some && text.kind(at) == "light";
     const auto get = [&](const std::string& key) { return text.get(at, key).value_or(""); };
-    const bool model = some && !light && [&] {
-        for (const auto& object : view_->project().objects()) {
-            if (object.data->line == at) return object.data->model != nullptr;
-        }
-        return false;
-    }();
+    const bool model = some && view_->isModel(at), several = view_->chosen().size() > 1, free = some && !view_->locked(at);
     // A box that is being typed in keeps its text, except when something else was selected.
     static int before = -1;
     const bool other = std::exchange(before, at) != at;
@@ -414,27 +429,32 @@ void SceneWindow::show() {
         if (other || GetFocus() != item(id) || textIn(id) == shown_[id]) put(id, value);
         EnableWindow(item(id), on);
     };
-    fill(idName, some ? text.name(at) : view_->scene(), some);
-    fill(idPosition, some ? vectorText(view_->position(), view_->threeDirections()) : "", some);
-    fill(idTurnBox, some ? get("turn") : "", some && !light);
+    fill(idName, some ? text.name(at) : view_->scene(), free && !several);
+    fill(idPosition, some ? vectorText(view_->position(), view_->threeDirections()) : "", free);
+    fill(idTurnBox, some ? get("turn") : "", free && !light);
     SetWindowTextW(item(idSizeLabel), light ? L"Reach" : model ? L"Scale" : L"Size");
     std::string size = some ? get(light ? "reach" : model ? "scale" : "size") : "";
     if (some && size.empty()) size = light ? "8" : model ? "1" : vectorText(view_->size(), view_->threeDirections());
-    fill(idSize, size, some);
-    fill(idTouch, some ? get("when touched") : "", some && !light);
+    fill(idSize, size, free);
+    fill(idTouch, some ? get("when touched") : "", free && !light);
 
     const std::string body = lowercase(get("body"));
     const auto kind = std::find_if(bodies.begin(), bodies.end(), [&](const BodyKindName& each) { return body == each.value; });
     SendMessageW(item(idBody), CB_SETCURSEL, static_cast<WPARAM>(!some || kind == bodies.end() ? 0 : kind - bodies.begin()), 0);
-    EnableWindow(item(idBody), some && !light);
+    EnableWindow(item(idBody), free && !light);
     const std::string ground = lowercase(get("on ground"));
     const bool person = !get("controls").empty();
     SendMessageW(item(idGround), BM_SETCHECK, some && view_->hasGround() && (ground.empty() ? person : ground == "yes") ? BST_CHECKED : BST_UNCHECKED, 0);
-    EnableWindow(item(idGround), some && view_->hasGround());
+    EnableWindow(item(idGround), free && view_->hasGround());
+    SendMessageW(item(idLocked), BM_SETCHECK, some && view_->locked(at) ? BST_CHECKED : BST_UNCHECKED, 0);
+    EnableWindow(item(idLocked), some);
+    SetWindowTextW(item(idGroup), view_->grouped() ? L"Ungroup" : L"Group");
+    EnableWindow(item(idGroup), several || view_->grouped());
     SetWindowTextW(item(idColor), some ? L"Color..." : L"Sky color...");
-    EnableWindow(item(idColor), !model);
+    EnableWindow(item(idColor), !some || (free && !model));
     EnableWindow(item(idDaylight), !some);
-    for (const int id : {idDuplicate, idDelete, idLook}) EnableWindow(item(id), some);
+    for (const int id : {idDuplicate, idLook}) EnableWindow(item(id), some);
+    EnableWindow(item(idDelete), some && (several || free));
 
     EnableWindow(item(idSave), view_->changed());
     EnableWindow(item(idUndo), view_->canUndo());
@@ -456,7 +476,13 @@ void SceneWindow::use(int id) {
     const std::string size = view_->text().kind(target()) == "light" ? "reach" : textIn(idSizeLabel) == "Scale" ? "scale" : "size";
     if (id == idName) {
         if (!now.empty() && now.find_first_of("[]") == std::string::npos) view_->rename(now);
-    } else view_->set(id == idPosition ? "position" : id == idTurnBox ? "turn" : id == idSize ? size : "when touched", now);
+    } else if (id == idPosition) view_->moveTo(now);
+    else if (id == idSize) {
+        // Only what has the same kind of size.
+        const std::string kind = view_->text().kind(target());
+        const bool model = size == "scale";
+        view_->setAll(size, now, [&](int heading) { return view_->text().kind(heading) == kind && view_->isModel(heading) == model; });
+    } else view_->setAll(id == idTurnBox ? "turn" : "when touched", now, [&](int heading) { return view_->text().kind(heading) == "object"; });
     changed_ = true;
 }
 
@@ -483,6 +509,7 @@ void SceneWindow::chooseColor(const std::string& key) {
     if (!ChooseColorW(&question)) return;
     char code[16];
     std::snprintf(code, sizeof(code), "#%02X%02X%02X", GetRValue(question.rgbResult), GetGValue(question.rgbResult), GetBValue(question.rgbResult));
+    if (at > 0) return view_->setAll(key, code, [&](int heading) { return !view_->isModel(heading); });
     SceneText text = view_->text();
     text.set(at, key, code);
     view_->change(std::move(text));
@@ -500,6 +527,11 @@ void SceneWindow::menuAt(int x, int y) {
     line(idDuplicate, L"&Copy\tShift+D", some);
     line(idDelete, L"&Delete\tX", some);
     line(idLook, L"&Look at it\tF", some);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    line(idAll, L"Select &all\tA");
+    line(idBox, L"Select with a &box\tB");
+    line(idGroup, view_->grouped() ? L"Un&group\tCtrl+Shift+G" : L"&Group\tCtrl+G", view_->grouped() || view_->chosen().size() > 1);
+    line(idLocked, some && view_->locked(target()) ? L"Unloc&k" : L"Loc&k", some);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     line(idMove, L"&Move\tG");
     line(idTurn, L"&Turn\tR");
@@ -543,25 +575,26 @@ void SceneWindow::command(int id, int notice) {
         break;
     case idObjects:
         if (notice == LBN_SELCHANGE) {
-            const auto line = static_cast<std::size_t>(std::max<LRESULT>(SendMessageW(item(idObjects), LB_GETCURSEL, 0, 0), 0));
-            view_->select(line > 0 && line < lines_.size() ? std::optional(lines_[line]) : std::nullopt);
+            const HWND list = item(idObjects);
+            const auto last = static_cast<std::size_t>(SendMessageW(list, LB_GETCARETINDEX, 0, 0));
+            std::vector<int> chosen;
+            for (std::size_t i = 1; i < lines_.size(); ++i) {
+                if (i != last && SendMessageW(list, LB_GETSEL, i, 0) > 0) chosen.push_back(lines_[i]);
+            }
+            if (last > 0 && last < lines_.size() && SendMessageW(list, LB_GETSEL, last, 0) > 0) chosen.push_back(lines_[last]);
+            view_->select(std::move(chosen));
         } else if (notice == LBN_DBLCLK) view_->frameSelected();
         break;
     case idBody:
-        if (notice == CBN_SELCHANGE) view_->set("body", bodies[static_cast<std::size_t>(SendMessageW(item(idBody), CB_GETCURSEL, 0, 0))].value);
+        if (notice == CBN_SELCHANGE) view_->setAll("body", bodies[static_cast<std::size_t>(SendMessageW(item(idBody), CB_GETCURSEL, 0, 0))].value, [&](int heading) { return view_->text().kind(heading) == "object"; });
         break;
     case idGround:
-        // It stays at about the same height.
-        if (view_->selected()) {
-            const bool on = SendMessageW(item(idGround), BM_GETCHECK, 0, 0) == BST_CHECKED;
-            SceneText text = view_->text();
-            Vec3 at = view_->position();
-            at.y = on ? 0 : view_->middle().y;
-            text.set(target(), "on ground", on ? "yes" : "no");
-            text.set(target(), "position", vectorText(at, view_->threeDirections()));
-            view_->change(std::move(text));
-        }
+        view_->stand(SendMessageW(item(idGround), BM_GETCHECK, 0, 0) == BST_CHECKED);
         break;
+    case idLocked: view_->lock(!view_->locked(target())); break;
+    case idGroup: view_->grouped() ? view_->ungroup() : view_->group(); picture(); break;
+    case idBox: view_->boxSelect(); picture(); break;
+    case idAll: view_->selectAll(); picture(); break;
     case idColor: chooseColor(view_->selected() ? "color" : "background"); break;
     case idDaylight: chooseColor("daylight"); break;
     case idDuplicate: view_->duplicate(); picture(); break;

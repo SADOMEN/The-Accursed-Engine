@@ -28,6 +28,7 @@ public:
 
     [[nodiscard]] std::vector<Section> sections() const; // without the top. Fails for a mistake in the text
     [[nodiscard]] bool has(int heading) const;           // whether there is a heading on this line
+    [[nodiscard]] int lines() const { return static_cast<int>(lines_.size()); }
     [[nodiscard]] std::string kind(int heading) const;   // such as "object"
     [[nodiscard]] std::string name(int heading) const;
     [[nodiscard]] int find(const std::string& kind, const std::string& name) const; // the heading, or -1
