@@ -111,13 +111,21 @@ Pose Viewport::poseNow() const {
     return pose;
 }
 
+Pose Viewport::shownPose() const {
+    const Rig rig = rigOf(editor_.model(), {});
+    if (!animating_ && !clip_) return withFollowers(poseNow(), rig);
+    Pose pose = poseAt(animating_ ? clips.clip() : *clip_, clipTime_, rig);
+    std::erase_if(pose, [&](const auto& each) { return !rig.find(each.first); });
+    return pose;
+}
+
 std::size_t Viewport::movedBy(const Clip& clip) const {
-    const auto& parts = editor_.model().parts;
-    return static_cast<std::size_t>(std::count_if(parts.begin(), parts.end(), [&](const ModelPart& part) { return clip.joints.contains(part.name); }));
+    const auto parts = withJoints(editor_.model()).parts;
+    return static_cast<std::size_t>(std::count_if(parts.begin(), parts.end(), [&](const ModelPart& part) { return clip.joints.contains(part.name) || clip.joints.contains(part.bendsWith); }));
 }
 
 Model Viewport::shownModel() const {
-    const Pose pose = rigging_ && !previewing() ? poseNow() : Pose{};
+    const Pose pose = rigging_ && !previewing() ? shownPose() : Pose{};
     if (pose.empty()) return editor_.model();
     Model model = withJoints(editor_.model());
     const auto places = placesOf(rigOf(model, {}), pose);
@@ -165,7 +173,7 @@ void Viewport::advance(double seconds) {
 
 void Viewport::showPreview() {
     if (!previewRig_) return;
-    Posed now = posed(*previewRig_, poseNow(), trying_);
+    Posed now = posed(*previewRig_, shownPose(), trying_);
     rendering_.setLook(previewScene_, modelObject_, {.size = {}, .parts = std::move(now.parts)});
     rendering_.setLights(previewScene_, modelObject_, dark_ ? std::move(now.lights) : std::vector<Light>{});
 }
@@ -214,8 +222,12 @@ void Viewport::placeJoint(JointSpot spot) {
     Model model = withJoints(editor_.model());
     ModelPart& part = model.parts.at(*editor_.selected());
     if (spot == JointSpot::usual) {
+        const std::string bendsWith = part.bendsWith;
+        const bool wave = part.wave;
         part.joint.reset(); // worked out again from its name and what it belongs to
         model = withJoints(std::move(model));
+        model.parts.at(*editor_.selected()).bendsWith = bendsWith;
+        model.parts.at(*editor_.selected()).wave = wave;
     } else {
         const Bounds box = boundsOf(Model{"", {part}});
         Vec3 at = box.middle();
@@ -233,9 +245,9 @@ void Viewport::splitPart(int pieces) {
     straighten();
     const std::string name = chain.model.parts.at(chain.parts.front()).name;
     editor_.change(std::move(chain.model));
-    editor_.select(chain.parts.front());
+    editor_.select(chain.parts);
     refresh();
-    note(name + " now bends in " + std::to_string(pieces) + " places. Drag a piece to try it, or turn on Curl and drag the first one to bend them all.");
+    note(name + " now bends in " + std::to_string(pieces) + " places. They are all selected, so you can choose above the picture how they bend.");
 }
 
 void Viewport::chainSelected() {
@@ -244,7 +256,69 @@ void Viewport::chainSelected() {
     const std::string first = chain.model.parts.at(chain.parts.front()).name;
     editor_.change(std::move(chain.model));
     refresh();
-    note("These parts are now a chain that begins with " + first + ". Each one moves the ones after it.");
+    note("These parts are now a chain that begins with " + first + ". Each one carries the ones after it, and only bends by itself.");
+}
+
+Bending Viewport::bending() const {
+    const Model model = withJoints(editor_.model());
+    std::string leader;
+    bool wave = false;
+    for (const auto i : editor_.selection()) {
+        const ModelPart& part = model.parts.at(i);
+        const auto follower = std::find_if(model.parts.begin(), model.parts.end(), [&](const ModelPart& each) { return part.bendsWith.empty() ? each.bendsWith == part.name : &each == &part; });
+        if (follower == model.parts.end()) return Bending::alone;
+        if (!leader.empty() && leader != follower->bendsWith) return Bending::alone; // not all in one group
+        leader = follower->bendsWith;
+        wave = follower->wave;
+    }
+    return leader.empty() ? Bending::alone : wave ? Bending::wave : Bending::together;
+}
+
+std::string Viewport::leader() const {
+    if (!editor_.selected()) return "";
+    const auto parts = withJoints(editor_.model()).parts;
+    const ModelPart& part = parts.at(*editor_.selected());
+    if (!part.bendsWith.empty()) return part.bendsWith;
+    return std::any_of(parts.begin(), parts.end(), [&](const ModelPart& each) { return each.bendsWith == part.name; }) ? part.name : "";
+}
+
+std::string Viewport::setBending(Bending bending) {
+    const auto& chosen = editor_.selection();
+    if (chosen.empty()) return "Choose the joints first. Hold Shift to click more than one.";
+    Model model = withJoints(editor_.model());
+    auto& parts = model.parts;
+    const std::string first = parts.at(chosen.front()).name;
+    if (bending == Bending::alone) {
+        for (const auto i : chosen) {
+            for (auto& part : parts) {
+                if (&part == &parts[i] || part.bendsWith == parts[i].name) part.bendsWith.clear(), part.wave = false;
+            }
+        }
+    } else if (chosen.size() == 1) {
+        // The others of its group are known already.
+        const std::string leader = parts[chosen.front()].bendsWith.empty() ? first : parts[chosen.front()].bendsWith;
+        bool any = false;
+        for (auto& part : parts) {
+            if (part.bendsWith == leader) part.wave = bending == Bending::wave, any = true;
+        }
+        if (!any) return "Hold Shift and click the other joints that should bend with " + first + ", then choose this again.";
+    } else {
+        for (const auto i : chosen) {
+            // Those that copied this one now copy the first one too.
+            for (auto& part : parts) {
+                if (part.name != first && (&part == &parts[i] || part.bendsWith == parts[i].name)) part.bendsWith = first, part.wave = bending == Bending::wave;
+            }
+        }
+        parts[chosen.front()].bendsWith.clear();
+        parts[chosen.front()].wave = false;
+    }
+    straighten();
+    editor_.change(std::move(model));
+    refresh();
+    note(bending == Bending::alone ? "Bending one of these no longer bends any other joint."
+         : bending == Bending::wave ? "The others now follow the first one in a wave. Drag the first one, or choose walk under See it move."
+                                    : "The others now bend together with the first one. Drag the first one to try it.");
+    return "";
 }
 
 std::string Viewport::setRole(const std::string& name) {
@@ -259,6 +333,7 @@ std::string Viewport::setRole(const std::string& name) {
     straighten();
     for (auto& part : model.parts) {
         if (part.attachedTo == before) part.attachedTo = name;
+        if (part.bendsWith == before) part.bendsWith = name;
     }
     model.parts[chosen].name = name;
     model.parts[chosen].joint.reset();
@@ -378,25 +453,18 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
             if (tool == RigTool::attach) attachDrag_ = chosen;
             if (tool == RigTool::bend) {
                 const Rig rig = rigOf(editor_.model(), {});
-                const Pose pose = poseNow();
+                const Pose pose = shownPose();
                 const auto places = placesOf(rig, pose);
                 const int parent = rig.joints.at(*chosen).parent;
                 const Vec3 at = onScreen(jointOf(model.parts.at(*chosen)));
-                BendDrag drag{.part = *chosen, .x = at.x, .y = at.y};
+                BendDrag drag{.part = *chosen, .x = at.x, .y = at.y, .start = places[*chosen].turn};
                 drag.angle = std::atan2(at.y - button.y, button.x - at.x);
                 if (parent >= 0) drag.parent = places[static_cast<std::size_t>(parent)].turn;
-                const auto add = [&](std::size_t part, std::size_t after, int depth) {
-                    const auto found = pose.find(rig.joints[part].name);
-                    drag.moved.push_back({rig.joints[part].name, after, depth, places[part].turn, found == pose.end() ? JointPose{} : found->second});
-                };
-                add(*chosen, 0, 1);
-                std::vector<std::size_t> parts{*chosen};
-                for (std::size_t i = 0; curl && i < parts.size(); ++i) {
-                    for (std::size_t k = 0; k < rig.joints.size(); ++k) {
-                        if (rig.joints[k].parent != static_cast<int>(parts[i])) continue;
-                        add(k, i, drag.moved[i].depth + 1);
-                        parts.push_back(k);
-                    }
+                const Pose own = poseNow();
+                if (const auto found = own.find(rig.joints[*chosen].name); found != own.end()) drag.before = found->second;
+                if (const auto found = pose.find(rig.joints[*chosen].name); found != pose.end()) {
+                    const Turn &all = found->second.turn, &mine = drag.before.turn;
+                    drag.copied = {all.x - mine.x, all.y - mine.y, all.z - mine.z};
                 }
                 bendDrag_ = drag;
                 if (animating_) clips.beginDrag();
@@ -423,24 +491,22 @@ void Viewport::dragBend(int x, int y) {
     drag.turned += step;
 
     const CameraView view = viewFrom(*orbit_);
-    const auto around = [&](const Vec3& v, double by) {
-        const double c = std::cos(by), s = std::sin(by), right = dot(v, view.right), up = dot(v, view.up);
+    const double c = std::cos(drag.turned), s = std::sin(drag.turned);
+    const auto around = [&](const Vec3& v) {
+        const double right = dot(v, view.right), up = dot(v, view.up);
         return plus(v, plus(times(view.right, right * c - up * s - right), times(view.up, right * s + up * c - up)));
     };
-    std::vector<Rotation> now;
-    Pose turns;
-    for (const auto& each : drag.moved) {
-        const double by = drag.turned * each.depth; // turned along with the ones before, and as far again itself
-        now.push_back({around(each.start.x, by), around(each.start.y, by), around(each.start.z, by)});
-        const Rotation& parent = now.size() == 1 ? drag.parent : now[each.after];
-        Turn turn = nearestTo(turnOf({undo(parent, now.back().x), undo(parent, now.back().y), undo(parent, now.back().z)}), each.before.turn);
-        for (double* angle_ : {&turn.x, &turn.y, &turn.z}) *angle_ = std::round(*angle_ * 10) / 10;
-        turns[each.name] = {turn, each.before.move};
-    }
-    const std::string name = drag.moved.front().name;
-    const Turn turn = turns.at(name).turn;
-    if (animating_) clips.setPoses(turns, clipTime_);
-    else for (const auto& [part, pose] : turns) bend_[part] = pose;
+    const Rotation turned{around(drag.start.x), around(drag.start.y), around(drag.start.z)};
+    const Rotation own{undo(drag.parent, turned.x), undo(drag.parent, turned.y), undo(drag.parent, turned.z)};
+    const Turn &before = drag.before.turn, &copied = drag.copied;
+    Turn turn = nearestTo(turnOf(own), {before.x + copied.x, before.y + copied.y, before.z + copied.z});
+    turn = {turn.x - copied.x, turn.y - copied.y, turn.z - copied.z};
+    for (double* each : {&turn.x, &turn.y, &turn.z}) *each = std::round(*each * 10) / 10;
+
+    const std::string name = editor_.model().parts.at(drag.part).name;
+    const JointPose pose{turn, drag.before.move};
+    if (animating_) clips.setPose(name, pose, clipTime_);
+    else bend_[name] = pose;
     refresh();
     note(name + " is turned " + shortNumber(turn.x) + ", " + shortNumber(turn.y) + ", " + shortNumber(turn.z) + " degrees." +
          (animating_ ? "" : " This is only to try it. Stand straight puts it back."));

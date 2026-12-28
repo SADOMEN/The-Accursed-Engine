@@ -28,12 +28,8 @@ void flap(Clip& clip, double seconds) {
     }
 }
 
-// A tail, and the pieces it can be made of. Together they make it curl.
-void sway(Clip& clip, double degrees) {
-    const auto go = [&](double most) { return swing(clip.length, {0, -most, 0}, {0, most, 0}); };
-    clip.joints["tail"] = clip.joints["tail 1"] = go(degrees);
-    for (int i = 2; i <= 12; ++i) clip.joints["tail joint " + std::to_string(i)] = clip.joints["tail " + std::to_string(i)] = go(degrees * 0.6);
-}
+// Only its base. The other joints of a tail follow it when the model says so.
+void sway(Clip& clip, double degrees) { clip.joints["tail"] = clip.joints["tail 1"] = swing(clip.length, {0, -degrees, 0}, {0, degrees, 0}); }
 
 Clip stand() {
     Clip clip{.name = "stand", .length = 3};

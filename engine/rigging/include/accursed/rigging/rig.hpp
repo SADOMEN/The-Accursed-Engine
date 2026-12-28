@@ -23,6 +23,8 @@ struct Joint {
     std::string name;
     int parent = -1; // a joint's number, or -1 when it belongs to nothing
     Vec3 place;      // compared with the object
+    int leader = -1; // the joint whose turns this one copies on top of its own, or -1
+    double behind = 0; // 0 is at the same moment. In a wave it is above 0, up to 1 for the last joint
 };
 
 struct Rig {

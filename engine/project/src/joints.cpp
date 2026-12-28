@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 
 #include "accursed/project/face_grids.hpp"
 #include "accursed/world/geometry.hpp"
@@ -149,6 +150,18 @@ Model withJoints(Model model) {
             }
         }
         if (parent == none && i != body && part.attachedTo.empty()) parent = body;
+        if (before != none && part.bendsWith.empty() && has(name, "tail")) {
+            // A tail flows like that of a fish, behind its first joint.
+            std::size_t first = before;
+            for (bool more = true; more;) {
+                more = false;
+                for (const auto& each : namesBefore(names[first])) {
+                    if (const std::size_t found = named(each); !more && found != none) first = found, more = true;
+                }
+            }
+            part.bendsWith = parts[first].bendsWith.empty() ? parts[first].name : parts[first].bendsWith;
+            part.wave = true;
+        }
         if (parent == i || (parent != none && wouldLoop(model, i, parent))) parent = none;
 
         Vec3 place{middle.x, boxes[i].low.y, middle.z};
@@ -171,7 +184,24 @@ Rig rigOf(const Model& given, Vec3 offset) {
         if (parent >= 0 && wouldLoop(model, i, static_cast<std::size_t>(parent))) parent = -1;
         rig.joints.push_back({part.name, parent, minus(jointOf(part), offset)});
         for (auto& look : looksOf(part, offset)) rig.pieces.push_back({static_cast<int>(i), std::move(look)});
+        const auto leader = std::find_if(model.parts.begin(), model.parts.end(), [&](const ModelPart& each) { return !part.bendsWith.empty() && each.name == part.bendsWith; });
+        if (leader != model.parts.end() && &*leader != &part) rig.joints.back().leader = static_cast<int>(leader - model.parts.begin());
         for (auto& light : lightsOf(Model{"", {part}}, offset)) rig.lights.push_back({static_cast<int>(i), light});
+    }
+    // In a wave, each joint further along the chain is further behind.
+    std::vector<int> steps(rig.joints.size());
+    std::map<int, int> most;
+    for (std::size_t i = 0; i < rig.joints.size(); ++i) {
+        const int leader = rig.joints[i].leader;
+        if (leader < 0 || !model.parts[i].wave) continue;
+        int at = static_cast<int>(i);
+        while (at >= 0 && at != leader) at = rig.joints[static_cast<std::size_t>(at)].parent, ++steps[i];
+        // Not in the same chain, so then in the order of the parts.
+        if (at < 0) steps[i] = most[leader] + 1;
+        most[leader] = std::max(most[leader], steps[i]);
+    }
+    for (std::size_t i = 0; i < rig.joints.size(); ++i) {
+        if (steps[i] > 0) rig.joints[i].behind = static_cast<double>(steps[i]) / most[rig.joints[i].leader];
     }
     return rig;
 }

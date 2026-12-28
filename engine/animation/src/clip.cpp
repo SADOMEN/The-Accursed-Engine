@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace accursed {
 
@@ -10,9 +11,28 @@ using namespace geometry;
 
 namespace {
 
+// ---- Numbers worth changing ----
+constexpr double waveLength = 0.6; // how much of a swing to and fro the last joint of a wave is behind. More makes more curves
+
 JointPose between(const JointPose& a, const JointPose& b, double share) {
     const auto one = [&](double from, double to) { return from + (to - from) * share; };
     return {{one(a.turn.x, b.turn.x), one(a.turn.y, b.turn.y), one(a.turn.z, b.turn.z)}, plus(times(a.move, 1 - share), times(b.move, share))};
+}
+
+void add(Turn& turn, const Turn& more, double share = 1) {
+    turn.x += more.x * share;
+    turn.y += more.y * share;
+    turn.z += more.z * share;
+}
+
+JointPose poseIn(const Clip& clip, const std::vector<ClipKey>& keys, double seconds) {
+    const double time = clip.repeat ? seconds - std::floor(seconds / clip.length) * clip.length : std::clamp(seconds, 0.0, clip.length);
+    const auto after = std::upper_bound(keys.begin(), keys.end(), time, [](double t, const ClipKey& key) { return t < key.time; });
+    if (after == keys.begin()) return keys.front().pose;
+    if (after == keys.end()) return keys.back().pose;
+    const ClipKey& before = *(after - 1);
+    const double share = (time - before.time) / (after->time - before.time);
+    return between(before.pose, after->pose, share * share * (3 - 2 * share)); // starts and ends slowly
 }
 
 } // namespace
@@ -31,17 +51,30 @@ std::string problemOf(const Clip& clip) {
 }
 
 Pose poseAt(const Clip& clip, double seconds) {
-    const double time = clip.repeat ? seconds - std::floor(seconds / clip.length) * clip.length : std::clamp(seconds, 0.0, clip.length);
     Pose pose;
-    for (const auto& [joint, keys] : clip.joints) {
-        const auto after = std::upper_bound(keys.begin(), keys.end(), time, [](double t, const ClipKey& key) { return t < key.time; });
-        if (after == keys.begin()) pose[joint] = keys.front().pose;
-        else if (after == keys.end()) pose[joint] = keys.back().pose;
-        else {
-            const ClipKey& before = *(after - 1);
-            const double share = (time - before.time) / (after->time - before.time);
-            pose[joint] = between(before.pose, after->pose, share * share * (3 - 2 * share)); // starts and ends slowly
-        }
+    for (const auto& [joint, keys] : clip.joints) pose[joint] = poseIn(clip, keys, seconds);
+    return pose;
+}
+
+Pose poseAt(const Clip& clip, double seconds, const Rig& rig) {
+    Pose pose = poseAt(clip, seconds);
+    for (const auto& joint : rig.joints) {
+        if (joint.leader < 0) continue;
+        const auto found = clip.joints.find(rig.joints.at(static_cast<std::size_t>(joint.leader)).name);
+        if (found == clip.joints.end()) continue;
+        // To and fro takes two steps between keys.
+        const double swing = found->second.size() < 2 ? 0 : 2 * clip.length / static_cast<double>(found->second.size() - 1);
+        add(pose[joint.name].turn, poseIn(clip, found->second, seconds - joint.behind * waveLength * swing).turn);
+    }
+    return pose;
+}
+
+Pose withFollowers(Pose pose, const Rig& rig) {
+    const Pose own = pose;
+    for (const auto& joint : rig.joints) {
+        if (joint.leader < 0) continue;
+        const auto found = own.find(rig.joints.at(static_cast<std::size_t>(joint.leader)).name);
+        if (found != own.end()) add(pose[joint.name].turn, found->second.turn, std::cos(2 * std::numbers::pi * waveLength * joint.behind));
     }
     return pose;
 }

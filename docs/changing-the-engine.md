@@ -1,5 +1,3 @@
-| Which words make numbered parts a chain | `chainWords` in `engine/project/src/joints.cpp` |
-| Which names a part can have in the Rig layer | `partRoles` in `engine/editor/src/rig_layer.cpp` |
 # Changing the engine
 
 Each module has an `include` folder with its contract, which is what other modules may use, and a `src` folder with the code behind it. You can change anything in `src` without touching another module, as long as the contract stays the same.
@@ -8,6 +6,9 @@ Each module has an `include` folder with its contract, which is what other modul
 
 | To change | Open |
 | --- | --- |
+| How far the end of a wave is behind, in a tail | `waveLength` in `engine/animation/src/clip.cpp` |
+| Which words make numbered parts a chain | `chainWords` in `engine/project/src/joints.cpp` |
+| Which names a part can have in the Rig layer | `partRoles` in `engine/editor/src/rig_layer.cpp` |
 | How close or how high a camera sits, and where the daylight comes from | `addDefaultCameras` in `engine/rendering/src/cameras.cpp` |
 | How lights fade, mix and shine on things | `lightAt` in the shader at the top of `engine/rendering/src/direct3d11_backend.cpp` |
 | What light comes from glowing paint, and the colors for it in files | `engine/project/src/glow.cpp` |

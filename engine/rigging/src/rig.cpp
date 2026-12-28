@@ -38,6 +38,7 @@ std::string problemOf(const Rig& rig) {
     const int count = static_cast<int>(rig.joints.size());
     for (const auto& joint : rig.joints) {
         if (joint.parent < -1 || joint.parent >= count) return "Joint '" + joint.name + "' belongs to a joint that does not exist";
+        if (joint.leader < -1 || joint.leader >= count) return "Joint '" + joint.name + "' bends with a joint that does not exist";
         int at = joint.parent;
         for (int steps = 0; at >= 0; ++steps) {
             if (steps > count) return "Joint '" + joint.name + "' belongs to itself";

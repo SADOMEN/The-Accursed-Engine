@@ -1,6 +1,7 @@
 // Made by AI
 // The rig and animate layers of the editor, used with a mouse.
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -327,27 +328,116 @@ int main(int count, char** arguments) {
         e.view->editRig(true);
         e.editor.select(e.index("tail"));
         e.view->splitPart(4);
-        CHECK(e.editor.model().parts.size() == 10 && e.editor.selectedPart()->name == "tail");
+        CHECK(e.editor.model().parts.size() == 10 && e.editor.selection().size() == 4 && e.view->bending() == Bending::wave); // a tail flows
+        // One further on only bends by itself, and carries the ones after it.
         const Vec3 at = e.part("tail joint 2").position, joint = e.joint("tail joint 2");
         const Vec3 up = plus(joint, times(Vec3{std::cos(0.5), std::sin(0.5), 0}, at.x - joint.x));
         e.drag(e.view->onScreen(at), e.view->onScreen(up));
-        CHECK(e.view->poseNow().size() == 1); // only the one that was dragged
+        CHECK(e.view->shownPose().size() == 1 && close(std::abs(e.view->poseNow().at("tail joint 2").turn.z), 28.6, 4));
+        // The base bends the others along with it, some the other way, as an S.
+        const auto dragBase = [&] {
+            const Vec3 middle = e.part("tail").position, base = e.joint("tail");
+            e.drag(e.view->onScreen(middle), e.view->onScreen(plus(base, times(Vec3{std::cos(0.5), std::sin(0.5), 0}, middle.x - base.x))));
+        };
         e.view->straighten();
-        e.view->curl = true;
-        e.drag(e.view->onScreen(at), e.view->onScreen(up));
-        const Pose pose = e.view->poseNow();
-        CHECK(pose.size() == 3 && !pose.contains("tail"));
-        for (const auto& [name, each] : pose) CHECK(close(std::abs(each.turn.z), 28.6, 4) && close(each.turn.z, pose.at("tail joint 2").turn.z, 0.2));
-        // The same makes keys, as one step to undo.
+        dragBase();
+        Pose pose = e.view->shownPose();
+        const double turn = pose.at("tail").turn.z;
+        CHECK(e.view->poseNow().size() == 1 && pose.size() == 4 && std::abs(turn) > 20);
+        CHECK(pose.at("tail joint 2").turn.z * turn > 0 && pose.at("tail joint 4").turn.z * turn < 0);
+        // Together, they all turn as far.
+        e.editor.select(ModelEditor::Selection{e.index("tail"), e.index("tail joint 2"), e.index("tail joint 3")});
+        CHECK(e.view->setBending(Bending::together).empty() && e.view->bending() == Bending::together);
+        dragBase();
+        pose = e.view->shownPose();
+        CHECK(close(pose.at("tail joint 3").turn.z, pose.at("tail").turn.z, 1e-9));
+        // On its own, nothing copies it anymore.
+        e.editor.select(e.index("tail"));
+        CHECK(e.view->setBending(Bending::alone).empty());
+        CHECK(e.part("tail joint 2").bendsWith.empty() && e.part("tail joint 3").bendsWith.empty());
+        CHECK(!e.view->setBending(Bending::wave).empty()); // there is no other joint to bend with
+        e.editor.undo();
+        CHECK(e.part("tail joint 2").bendsWith == "tail" && !e.part("tail joint 2").wave);
+        // A key for the first one is enough.
         e.view->animate(true);
         e.view->clips.start({.name = "curl", .length = 1});
         e.view->goTo(0.5);
-        e.drag(e.view->onScreen(at), e.view->onScreen(up));
-        CHECK(e.view->clips.clip().joints.size() == 3);
-        e.view->clips.undo();
-        CHECK(e.view->clips.clip().joints.empty());
-        e.editor.undo();
-        CHECK(e.editor.model().parts.size() == 7);
+        dragBase();
+        CHECK(e.view->clips.clip().joints.size() == 1 && e.view->shownPose().size() == 4);
+    });
+
+    test("a joint that copies another one can still be bent by itself", [] {
+        Editing e;
+        e.view->editRig(true);
+        e.editor.select(ModelEditor::Selection{e.index("left arm"), e.index("head")});
+        CHECK(e.view->setBending(Bending::together).empty());
+        e.raise("left arm");
+        const double turn = e.view->poseNow().at("left arm").turn.z;
+        CHECK(std::abs(turn) > 80 && close(e.view->shownPose().at("head").turn.z, turn, 1e-9));
+        // Now the head lies on its side. Take it from there, and turn it back up.
+        const Vec3 neck = e.joint("head");
+        const double side = turn < 0 ? 1 : -1;
+        e.drag(e.view->onScreen({neck.x + side * 0.33, neck.y + 0.12, 0}), e.view->onScreen({neck.x - side * 0.12, neck.y + 0.33, 0}));
+        CHECK(close(e.view->shownPose().at("head").turn.z, turn - std::copysign(90, turn), 6) && close(e.view->poseNow().at("head").turn.z, -std::copysign(90, turn), 6));
+        CHECK(e.view->poseNow().at("left arm").turn.z == turn);
+    });
+
+    test("names, copies and removing keep the joints that bend together", [] {
+        ModelEditor editor;
+        editor.start(loadModel(root / "base-models/enemy/AI_Block_Base_Hand_15.txt", "hand"));
+        const auto at = [&](const std::string& name) {
+            const auto& parts = editor.model().parts;
+            return static_cast<std::size_t>(std::find_if(parts.begin(), parts.end(), [&](const ModelPart& part) { return part.name == name; }) - parts.begin());
+        };
+        const auto followers = [&](const std::string& name) {
+            const auto& parts = editor.model().parts;
+            return std::count_if(parts.begin(), parts.end(), [&](const ModelPart& part) { return part.bendsWith == name; });
+        };
+        CHECK(followers("index finger") == 11 && followers("thumb") == 1);
+        editor.select(at("index finger"));
+        ModelPart part = *editor.selectedPart();
+        part.name = "first";
+        editor.change(part);
+        CHECK(followers("first") == 11);
+        editor.remove();
+        CHECK(followers("first") == 0 && followers("index finger joint 2") == 10 && editor.model().parts[at("index finger joint 2")].bendsWith.empty());
+        editor.select(ModelEditor::Selection{at("thumb"), at("thumb joint 2")});
+        editor.copy();
+        CHECK(followers("thumb") == 1 && followers(editor.model().parts[editor.selection().front()].name) == 1);
+        // A fist: every joint of every finger turns as far as the first one.
+        const Model hand = loadModel(root / "base-models/enemy/AI_Block_Base_Hand_15.txt", "hand");
+        const Rig rig = rigOf(hand, {});
+        const Pose fist = withFollowers(Pose{{"index finger", {{-85, 0, 0}, {}}}}, rig);
+        CHECK(fist.size() == 12);
+        const auto places = placesOf(rig, fist);
+        for (const char* finger : {"index", "middle", "ring", "little"}) {
+            const auto tip = *rig.find(std::string(finger) + " finger joint 3");
+            const Vec3 end = places[tip].of(hand.parts[tip].position);
+            CHECK(end.z < -0.08 && end.y < 0.55); // in front of the palm, and down again
+        }
+    });
+
+    test("a wave goes along a tail as time goes by", [] {
+        const Model lizard = loadModel(root / "base-models/enemy/AI_Block_Base_Lizard_11.txt", "lizard");
+        const Rig rig = rigOf(lizard, {});
+        const auto& walk = *std::find_if(usualClips().begin(), usualClips().end(), [](const Clip& clip) { return clip.name == "walk"; });
+        // When each joint is bent furthest to one side.
+        std::vector<double> peaks;
+        for (const char* name : {"tail", "tail joint 2", "tail joint 3", "tail joint 4", "tail joint 5"}) {
+            double most = -1000, when = 0;
+            for (int i = 0; i < 200; ++i) {
+                const double time = 0.3 + walk.length * i / 200;
+                if (const double turn = poseAt(walk, time, rig).at(name).turn.y; turn > most) most = turn, when = time;
+            }
+            CHECK(close(most, 14, 0.1));
+            peaks.push_back(when);
+        }
+        for (std::size_t i = 1; i < peaks.size(); ++i) CHECK(close(peaks[i] - peaks[i - 1], walk.length * 0.6 / 4, 0.01));
+        // It repeats without a jump.
+        for (const char* name : {"tail joint 3", "tail joint 5"}) CHECK(close(poseAt(walk, walk.length - 1e-6, rig).at(name).turn.y, poseAt(walk, walk.length, rig).at(name).turn.y, 0.01));
+        // What is written in a file comes back.
+        const Model again = parseModel(writeModel(withJoints(lizard)), "again");
+        CHECK(again.parts.back().bendsWith == "tail" && again.parts.back().wave);
     });
 
     return failures == 0 ? 0 : 1;

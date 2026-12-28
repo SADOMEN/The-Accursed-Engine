@@ -146,6 +146,8 @@ Chain splitInChain(const Model& given, std::size_t number, int pieces) {
             part(touching, along) = (up ? from : -from) * part(whole.size, along);
             joint = plus(whole.position, apply(rotation(whole.turn), touching));
             piece.attachedTo = made.back().name;
+            // Each piece bends by itself, apart from a tail, which flows.
+            if (whole.bendsWith.empty() && whole.name.find("tail") != std::string::npos) piece.bendsWith = whole.name, piece.wave = true;
         }
         piece.joint = asJoint(piece, joint);
         made.push_back(std::move(piece));

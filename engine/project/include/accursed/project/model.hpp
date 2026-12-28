@@ -35,6 +35,10 @@ struct ModelPart {
     // it, and the part it goes along with. Worked out from the names when left empty. See joints.hpp.
     std::optional<Vec3> joint;
     std::string attachedTo;
+    // The part whose bending this one copies on top of its own, or empty when it only bends by itself. In a
+    // wave it does so a little later, as in the tail of a fish. Otherwise at the same time, as in a fist.
+    std::string bendsWith;
+    bool wave = false;
 };
 
 // Something built from parts: a player, an enemy, an item, a block or a tile.

@@ -41,7 +41,7 @@ public:
             for (auto& [id, one] : objects) {
                 one.time += seconds * one.speed;
                 one.since += seconds;
-                one.now = mixed(one.before, poseAt(clips_.at(one.clip), one.time), one.since / changeSeconds);
+                one.now = mixed(one.before, poseAt(clips_.at(one.clip), one.time, *rigging_->rig(scene, id)), one.since / changeSeconds);
                 rigging_->setPose(scene, id, one.now);
             }
         }

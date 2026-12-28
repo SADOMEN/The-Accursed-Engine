@@ -50,7 +50,7 @@ bool same(const Model& a, const Model& b) {
         return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
                p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
                same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && p.grids == q.grids &&
-               p.glowStrength == q.glowStrength && p.glowReach == q.glowReach && p.joint == q.joint && p.attachedTo == q.attachedTo;
+               p.glowStrength == q.glowStrength && p.glowReach == q.glowReach && p.joint == q.joint && p.attachedTo == q.attachedTo && p.bendsWith == q.bendsWith && p.wave == q.wave;
     });
 }
 
@@ -195,6 +195,7 @@ void ModelEditor::change(const ModelPart& part) {
     if (name != part.name) {
         for (auto& each : state.model.parts) {
             if (each.attachedTo == name) each.attachedTo = part.name;
+            if (each.bendsWith == name) each.bendsWith = part.name;
         }
     }
     remember(std::move(state));
@@ -231,6 +232,7 @@ std::pair<Model, ModelEditor::Selection> ModelEditor::doubled() const {
         const std::string& name = model().parts.at(selection()[i]).name;
         for (const auto copy : result.second) {
             if (parts[copy].attachedTo == name) parts[copy].attachedTo = parts.at(result.second[i]).name;
+            if (parts[copy].bendsWith == name) parts[copy].bendsWith = parts.at(result.second[i]).name;
         }
     }
     return result;
@@ -268,9 +270,10 @@ void ModelEditor::mirror() {
     }
     // They go along with what is on their own side, if there is such a part.
     for (const auto i : state.selection) {
-        std::string& name = state.model.parts[i].attachedTo;
-        const std::string other = otherSide(name);
-        if (std::any_of(state.model.parts.begin(), state.model.parts.end(), [&](const ModelPart& part) { return part.name == other; })) name = other;
+        for (std::string* name : {&state.model.parts[i].attachedTo, &state.model.parts[i].bendsWith}) {
+            const std::string other = otherSide(*name);
+            if (std::any_of(state.model.parts.begin(), state.model.parts.end(), [&](const ModelPart& part) { return part.name == other; })) *name = other;
+        }
     }
     remember(std::move(state));
 }
@@ -290,6 +293,16 @@ void ModelEditor::remove() {
             else break;
         }
         state.model.parts.push_back(std::move(part));
+    }
+    // When the one that others bend with is gone, the first of them takes over.
+    for (const auto gone : selection()) {
+        const std::string& name = model().parts[gone].name;
+        std::string next;
+        for (auto& part : state.model.parts) {
+            if (part.bendsWith != name) continue;
+            part.bendsWith = next;
+            if (next.empty()) next = part.name, part.wave = false;
+        }
     }
     remember(std::move(state));
 }

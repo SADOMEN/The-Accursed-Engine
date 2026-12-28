@@ -31,6 +31,8 @@ enum class Element { point, edge, face };
 // Things that follow the mouse until they are confirmed or cancelled.
 enum class Action { move, rotate, scale, duplicate, extrude, inset, loopCut, boxSelect };
 
+// How some joints bend: each by itself, all at the same moment, or one after the other.
+enum class Bending { alone, together, wave };
 // What dragging a part does in the rig layer: bends it to try its joint, moves the
 // joint, or attaches the part to the one where the mouse is let go.
 enum class RigTool { bend, joint, attach };
@@ -144,7 +146,11 @@ public:
     // Chains, such as a tail: from the active part, or from the selected ones in the order they were chosen.
     void splitPart(int pieces);
     void chainSelected();
-    bool curl = false; // bending a part also bends everything it moves, each as far again
+    // How the selected joints bend. alone is only by themselves. In the others, all of them copy the first one,
+    // on top of their own bending. Says what is wrong, or nothing.
+    [[nodiscard]] Bending bending() const;
+    std::string setBending(Bending bending);
+    [[nodiscard]] std::string leader() const; // the joint that the active one copies, itself when others copy it, or nothing
 
     // The animate layer, where bending a part makes a key at the current time.
     ClipEditor clips;
@@ -154,7 +160,8 @@ public:
     void play(bool on);
     [[nodiscard]] double time() const { return clipTime_; }
     void goTo(double seconds);
-    [[nodiscard]] Pose poseNow() const; // of the parts that this model has
+    [[nodiscard]] Pose poseNow() const; // of the parts that this model has, without what they copy from others
+    [[nodiscard]] Pose shownPose() const; // with that as well
     void playClip(std::optional<Clip> clip); // or empty to stop
     void tryFacing(const Facing& facing);    // turns only what is seen, and not the model
     [[nodiscard]] const Facing& triedFacing() const { return trying_; }
@@ -345,16 +352,9 @@ private:
         std::size_t part = 0;
         double x = 0, y = 0; // the joint in the picture
         double angle = 0, turned = 0;
-        geometry::Rotation parent; // how what it goes along with is turned
-        // The part, and with curl also the ones it moves. Each comes after the one it goes along with.
-        struct Moved {
-            std::string name;
-            std::size_t after = 0; // which of these it goes along with
-            int depth = 1;
-            geometry::Rotation start; // how it was turned at first
-            JointPose before;
-        };
-        std::vector<Moved> moved;
+        geometry::Rotation parent, start; // how both were turned at first
+        JointPose before;                 // its own bending
+        Turn copied;                      // what it copies from another part, on top of that
     };
     std::optional<BendDrag> bendDrag_;
     std::optional<std::size_t> attachDrag_;

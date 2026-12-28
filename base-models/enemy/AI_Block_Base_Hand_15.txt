@@ -1,0 +1,92 @@
+# Made by AI
+# A base model to start from. Its fingers curl together when "index finger" is bent, and the thumb
+# when "thumb" is bent. Change that in the Rig layer.
+
+base = AI_Block_Base_Hand_15
+
+[part palm]
+position = 0, 0.25, 0
+size = 0.52, 0.5, 0.16
+color = #D9A066
+
+[part index finger]
+position = -0.195, 0.6, 0
+size = 0.11, 0.2, 0.11
+color = #E3B07A
+
+[part index finger joint 2]
+position = -0.195, 0.775, 0
+size = 0.1, 0.15, 0.1
+color = #D9A066
+bends with = index finger
+
+[part index finger joint 3]
+position = -0.195, 0.91, 0
+size = 0.09, 0.12, 0.09
+color = #E3B07A
+bends with = index finger
+
+[part middle finger]
+position = -0.065, 0.61, 0
+size = 0.11, 0.22, 0.11
+color = #E3B07A
+bends with = index finger
+
+[part middle finger joint 2]
+position = -0.065, 0.805, 0
+size = 0.1, 0.17, 0.1
+color = #D9A066
+bends with = index finger
+
+[part middle finger joint 3]
+position = -0.065, 0.955, 0
+size = 0.09, 0.13, 0.09
+color = #E3B07A
+bends with = index finger
+
+[part ring finger]
+position = 0.065, 0.6, 0
+size = 0.11, 0.2, 0.11
+color = #E3B07A
+bends with = index finger
+
+[part ring finger joint 2]
+position = 0.065, 0.775, 0
+size = 0.1, 0.15, 0.1
+color = #D9A066
+bends with = index finger
+
+[part ring finger joint 3]
+position = 0.065, 0.91, 0
+size = 0.09, 0.12, 0.09
+color = #E3B07A
+bends with = index finger
+
+[part little finger]
+position = 0.195, 0.58, 0
+size = 0.11, 0.16, 0.11
+color = #E3B07A
+bends with = index finger
+
+[part little finger joint 2]
+position = 0.195, 0.72, 0
+size = 0.1, 0.12, 0.1
+color = #D9A066
+bends with = index finger
+
+[part little finger joint 3]
+position = 0.195, 0.83, 0
+size = 0.09, 0.1, 0.09
+color = #E3B07A
+bends with = index finger
+
+[part thumb]
+position = -0.34, 0.2, 0
+size = 0.16, 0.12, 0.12
+color = #E3B07A
+
+[part thumb joint 2]
+position = -0.48, 0.2, 0
+size = 0.12, 0.11, 0.11
+color = #D9A066
+bends with = thumb

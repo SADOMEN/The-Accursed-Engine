@@ -30,6 +30,10 @@ struct Clip {
 
 // The pose at a time, going smoothly from one key to the next.
 [[nodiscard]] Pose poseAt(const Clip& clip, double seconds);
+// The same, with the joints that copy the turns of another one. In a wave they do so a little later.
+[[nodiscard]] Pose poseAt(const Clip& clip, double seconds, const Rig& rig);
+// A pose that is held still, with those joints. A wave then has the shape of an S.
+[[nodiscard]] Pose withFollowers(Pose pose, const Rig& rig);
 // Between two poses: 0 is all from, and 1 is all to.
 [[nodiscard]] Pose mixed(const Pose& from, const Pose& to, double share);
 

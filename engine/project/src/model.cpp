@@ -287,12 +287,23 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         part.glowReach = within("glow reach", part.glowReach, 0.1, Light::furthest);
         if (fields.find("joint")) part.joint = fields.vector("joint", {});
         part.attachedTo = fields.text("attached to", "");
+        part.bendsWith = fields.text("bends with", "");
+        if (const auto* style = fields.find("bend style")) {
+            const std::string chosen = fields.text("bend style", "");
+            if (chosen != "wave" && chosen != "together") throw ProjectError(style->file, style->line, "'bend style' should be together or wave");
+            part.wave = chosen == "wave";
+        }
         fields.finish();
         model.parts.push_back(std::move(part));
     }
     if (model.parts.empty()) throw ProjectError(file, 1, "A model needs at least one [part ...]");
     for (std::size_t i = 0; i < model.parts.size(); ++i) {
         const ModelPart& part = model.parts[i];
+        if (!part.bendsWith.empty()) {
+            const auto leader = std::find_if(model.parts.begin(), model.parts.end(), [&](const ModelPart& each) { return each.name == part.bendsWith; });
+            if (leader == model.parts.end() || part.bendsWith == part.name) throw ProjectError(file, 1, "Part '" + part.name + "' bends with '" + part.bendsWith + "', which is not another part");
+            if (!leader->bendsWith.empty()) throw ProjectError(file, 1, "Part '" + part.name + "' bends with '" + part.bendsWith + "', which itself bends with '" + leader->bendsWith + "'. Use that one instead");
+        }
         if (part.attachedTo.empty()) continue;
         const int parent = parentOf(model, i);
         if (parent < 0) throw ProjectError(file, 1, "Part '" + part.name + "' is attached to '" + part.attachedTo + "', which is not another part");
@@ -322,6 +333,7 @@ std::string writeModel(const Model& model) {
         }
         if (part.joint) text << "joint = " << numbers(part.joint->x, part.joint->y, part.joint->z) << "\n";
         if (parentOf(model, static_cast<std::size_t>(&part - model.parts.data())) >= 0) text << "attached to = " << part.attachedTo << "\n";
+        if (!part.bendsWith.empty()) text << "bends with = " << part.bendsWith << "\n" << "bend style = " << (part.wave ? "wave" : "together") << "\n";
         if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";
         if (part.glowReach != 8) text << "glow reach = " << number(part.glowReach) << "\n";
         if (part.mesh) writeMesh(text, *part.mesh);

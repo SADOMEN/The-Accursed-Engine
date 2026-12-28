@@ -192,15 +192,27 @@ Animations find parts by their names. If you made your own model, its parts may 
 
 ### Tails, tentacles and other chains
 
-A chain is a row of joints where each one moves all the ones after it. The first one goes along with the part that carries it, such as the body.
-
-![The tail of a lizard, curled](images/chains.png)
+A chain is a row of joints where each one carries all the ones after it. The first one goes along with the part that carries it, such as the body. Bending one joint takes the rest along, but they do not bend themselves unless you say so.
 
 - **One long part:** click it, press **Chain...** and choose how many joints it should have, from 2 to 12. It is cut into that many pieces and keeps its skin. The base is the end where it is attached.
 - **Parts that are there already:** click the one at the base, then the next ones in order while holding Shift. Press **Chain...** and choose **Make a chain of these parts**.
-- **Curl** makes a part bend everything after it as well, so a tail rolls up when you drag its base. Without it, the rest of the chain moves along and stays straight. It works in the Animate layer too, and makes a key for every joint at once.
 
-The pieces get names such as `tail`, `tail joint 2` and `tail joint 3`, and **Rig it for me** finds the chain again by those names. You can move the joints and attach other parts to any piece, so a chain can have branches. A part named `tail` and its pieces sway when the model stands and walks. `AI_Block_Base_Lizard_11`, under **Enemy**, is an example to start from.
+The pieces get names such as `tail`, `tail joint 2` and `tail joint 3`, and **Rig it for me** finds the chain again by those names. You can move the joints and attach other parts to any piece, so a chain can have branches.
+
+### Joints that bend with each other
+
+Click the joint that should lead, then the others while holding Shift. Choose how they bend in the list above the picture:
+
+- **Each joint on its own** is the usual way. No joint bends another one.
+- **Together, like a fist:** all of them turn as far as the first one, at the same moment.
+- **In a wave, like a fish tail:** each joint does what the first one does, a little later than the one before it. Held still, it has the shape of an S.
+
+Then drag the first one. The others copy it on top of their own bending, so you can still change one of them by itself, such as a finger that is a bit straighter. In the Animate layer you only make keys for the first one.
+
+![A hand that makes a fist](images/fist.png)
+![A tail that moves in a wave](images/chains.png)
+
+A part named `tail` that is split, or whose pieces have the names above, flows in a wave from the start. It does so when the model stands and walks. Any other part begins with each joint on its own. Under **Enemy**, `AI_Block_Base_Hand_15` and `AI_Block_Base_Lizard_11` are examples to start from.
 
 ## Animating
 
@@ -297,7 +309,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Skins in model files:** a model's skins are in one picture next to it, such as `hero.png` next to `hero.txt`. You can change it in any paint program that keeps transparency. In the model file, `skin = 0, 64, 32` means that a part's skin starts 0 pixels from the left and 64 from the top, with 32 x 32 pixels on each side. A box has its sides in two rows: front, back, top, then bottom, left, right.
 - **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grids = 0, 64, 8, 24` is 8 pixels wide and 24 high. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
 - **Glow in model files:** `skin glow = 32` means that the glow of the part's skin is in the same picture, 32 pixels below its colors. `grid glow` does the same for grids. Each kind of glow has its own color there: white is all around, yellow is straight out, green is up, magenta is down, red is left, cyan is right, blue is front and orange is back. `glow strength` and `glow reach` set the light. How it is made from the pixels is in [glow.cpp](../engine/project/src/glow.cpp).
-- **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
+- **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. `bends with = tail` makes it copy the bending of another part, and `bend style` is `together` or `wave`. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
