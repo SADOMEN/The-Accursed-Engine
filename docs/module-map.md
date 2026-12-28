@@ -52,7 +52,7 @@ Each sub-module below can be changed on its own. "Needs" lists the other modules
 | --- | --- | --- | --- |
 | Platform | Window, files, clock, background work | None | Add support for another operating system |
 | Input | Devices, action mapping, rebinding, touch gestures | Platform | Add motion controls |
-| World | Objects and their parts, scenes, templates, level streaming | None | Swap whole-level loading for streaming |
+| World | Environments ([2D, 2.5D, 3D](world-environments.md)), objects and their parts, scenes, templates, level streaming | None | Swap whole-level loading for streaming |
 | Assets | Importers, cache, live reload, content packs | Platform | Add an importer for a new model format |
 | Saves | Save format, storage, version upgrades, autosave | World, Platform | Swap local saves for cloud saves |
 | Rendering | Graphics backend, 2D, 3D, camera, lighting, materials, particles, screen effects | Platform, World, Assets | Swap realistic lighting for a cartoon look |

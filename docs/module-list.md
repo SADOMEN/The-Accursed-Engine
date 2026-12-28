@@ -2,7 +2,7 @@
 
 1. **Platform:** window, files, clock, background work
 2. **Input:** devices, action mapping, rebinding, touch gestures
-3. **World:** objects and their parts, scenes, templates, level streaming
+3. **World:** environments ([2D, 2.5D, 3D](world-environments.md)), objects and their parts, scenes, templates, level streaming
 4. **Assets:** importers, cache, live reload, content packs
 5. **Saves:** save format, storage, version upgrades, autosave
 6. **Rendering:** graphics backend, 2D, 3D, camera, lighting, materials, particles, screen effects
