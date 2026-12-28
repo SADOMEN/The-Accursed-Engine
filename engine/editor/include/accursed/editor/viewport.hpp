@@ -85,9 +85,11 @@ public:
     [[nodiscard]] bool guidesShown() const { return guides_; }
     [[nodiscard]] int detail(const ModelPart& part) const { return detailOf(part, tiles); }
     // Of the active grid when there is one, and otherwise of the active part.
-    [[nodiscard]] int shownDetail() const;
-    [[nodiscard]] std::vector<int> shownChoices() const;
-    void setDetail(int detail);
+    [[nodiscard]] GridSize shownSize() const;
+    [[nodiscard]] std::vector<int> shownChoices() const; // to pick from. Each is as wide as it is high
+    [[nodiscard]] bool anySize() const; // whether the size can also be something else, up to GridSize::most
+    // A cuboid whose sides cannot have this size becomes a shape with six grids.
+    void setSize(GridSize size);
     void clearSelectedSkin();
     // The grid that was last painted on or put on a face, on a shape that is not a cuboid.
     [[nodiscard]] std::optional<int> activeGrid() const;
@@ -202,7 +204,7 @@ private:
     struct Spot {
         std::size_t part = 0;
         bool onGrid = false;
-        std::optional<Square> square; // empty where a round brush paints
+        std::optional<PixelArea> area; // empty where a round brush paints
         Pixel pixel;
     };
     [[nodiscard]] Spot spotAt(const Hit& hit) const;
@@ -210,7 +212,7 @@ private:
     void showStrokes();
     void fillAt(const Spot& spot);
     void pickAt(const Spot& spot);
-    [[nodiscard]] int gridSize() const;
+    [[nodiscard]] GridSize gridSize() const;
     void putGrid(const Hit& hit, bool everyFace);
     void hover(int x, int y);
     void drawGuides(Look& lines, Look& marks) const;
@@ -247,7 +249,7 @@ private:
     std::map<std::pair<std::size_t, bool>, Stroke> strokes_; // by part, and whether on its grids
     std::size_t activeGridPart_ = 0;
     int activeGrid_ = -1;
-    int gridSize_ = 0; // for new grids, or 0 until one is chosen
+    GridSize gridSize_; // for new grids, or 0 until one is chosen
     std::optional<std::pair<std::size_t, FaceId>> hoverFace_; // while choosing where to put a grid
     std::optional<Pixel> lastFlat_;
     std::string hover_; // what is under the mouse

@@ -107,11 +107,11 @@ void Stroke::cover(std::size_t pixel, double amount) {
     if (to[3] == 0) to[0] = to[1] = to[2] = 0;
 }
 
-void Stroke::at(Pixel pixel, const Square& within) {
+void Stroke::at(Pixel pixel, const PixelArea& within) {
     // A square brush.
     const int wide = std::max(static_cast<int>(std::lround(brush_.size)), 1), before = (wide - 1) / 2;
-    for (int y = std::max(pixel.y - before, within.y); y < std::min(pixel.y - before + wide, within.y + within.size); ++y) {
-        for (int x = std::max(pixel.x - before, within.x); x < std::min(pixel.x - before + wide, within.x + within.size); ++x) cover(indexOf(now_, {x, y}), 1);
+    for (int y = std::max(pixel.y - before, within.y); y < std::min(pixel.y - before + wide, within.y + within.height); ++y) {
+        for (int x = std::max(pixel.x - before, within.x); x < std::min(pixel.x - before + wide, within.x + within.width); ++x) cover(indexOf(now_, {x, y}), 1);
     }
 }
 
@@ -143,7 +143,7 @@ std::shared_ptr<const Image> filled(Image image, const Color& color) {
     return std::make_shared<const Image>(std::move(image));
 }
 
-std::shared_ptr<const Image> filled(Image image, const Square& within, Pixel pixel, const Color& color) {
+std::shared_ptr<const Image> filled(Image image, const PixelArea& within, Pixel pixel, const Color& color) {
     const auto wanted = bytes(color);
     const auto at = [&](Pixel p) {
         const auto* from = &image.pixels[indexOf(image, p) * 4];

@@ -1,6 +1,7 @@
 #include "accursed/project/face_grids.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -17,14 +18,18 @@ namespace {
 
 constexpr int sheetWidth = 512;            // pixels, for all grids of a part together
 constexpr int tallestSheet = 8192;
+constexpr int leastCell = 8;
 constexpr float edgeMargin = 1.0f / 1024;  // so an edge never shows pixels of the next grid
 
-void copySquare(const Image& from, int fromX, int fromY, Image& to, int toX, int toY, int size) {
-    for (int y = 0; y < size; ++y) {
+// Each grid has a square of its own in the picture, as wide as a power of two.
+int cellOf(int width, int height) { return static_cast<int>(std::bit_ceil(static_cast<unsigned>(std::max({width, height, leastCell})))); }
+
+void copyPixels(const Image& from, int fromX, int fromY, Image& to, int toX, int toY, int width, int height) {
+    for (int y = 0; y < height; ++y) {
         const auto at = [&](const Image& image, int left, int top) {
             return (static_cast<std::size_t>(top + y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(left)) * 4;
         };
-        std::copy_n(&from.pixels[at(from, fromX, fromY)], static_cast<std::size_t>(size) * 4, &to.pixels[at(to, toX, toY)]);
+        std::copy_n(&from.pixels[at(from, fromX, fromY)], static_cast<std::size_t>(width) * 4, &to.pixels[at(to, toX, toY)]);
     }
 }
 
@@ -40,10 +45,10 @@ const FaceGrids::Use* gridOn(const ModelPart& part, std::size_t face) {
     return use.grid >= 0 ? &use : nullptr;
 }
 
-std::optional<Square> squareOf(const ModelPart& part, std::size_t face, int detail) {
+std::optional<PixelArea> areaOf(const ModelPart& part, std::size_t face, int detail) {
     if (isCuboid(part)) {
         const int side = static_cast<int>(sideOfFace(face));
-        return Square{side % 3 * detail, side / 3 * detail, detail};
+        return PixelArea{side % 3 * detail, side / 3 * detail, detail, detail};
     }
     const auto* use = gridOn(part, face);
     return use ? std::optional(part.grids->grids.at(static_cast<std::size_t>(use->grid))) : std::nullopt;
@@ -62,16 +67,16 @@ Pixel gridPixelAt(const ModelPart& part, std::size_t face, const Vec3& point) {
         one.points.push_back(plus(part.position, apply(turned, {p.x * part.size.x, p.y * part.size.y, p.z * part.size.z})));
     }
     const PicturePoint place = nearestOnFace(one, corners, use->corners, point).place;
-    const Square& square = part.grids->grids.at(static_cast<std::size_t>(use->grid));
-    const auto pixel = [&](float value) { return std::clamp(static_cast<int>(std::floor(value * static_cast<float>(square.size) + 1e-4f)), 0, square.size - 1); };
-    return {square.x + pixel(place.x), square.y + pixel(place.y)};
+    const PixelArea& area = part.grids->grids.at(static_cast<std::size_t>(use->grid));
+    const auto pixel = [](float value, int count) { return std::clamp(static_cast<int>(std::floor(value * static_cast<float>(count) + 1e-4f)), 0, count - 1); };
+    return {area.x + pixel(place.x, area.width), area.y + pixel(place.y, area.height)};
 }
 
 LooseGrids looseGrids(const ModelPart& part) {
     LooseGrids loose;
-    const auto take = [&](const Image& from, const Square& square) {
-        Image picture = emptyImage(square.size, square.size, square.size);
-        copySquare(from, square.x, square.y, picture, 0, 0, square.size);
+    const auto take = [&](const Image& from, const PixelArea& area) {
+        Image picture = emptyImage(area.width, area.height, 1);
+        copyPixels(from, area.x, area.y, picture, 0, 0, area.width, area.height);
         loose.pictures.push_back(std::move(picture));
     };
     if (isCuboid(part)) {
@@ -80,10 +85,10 @@ LooseGrids looseGrids(const ModelPart& part) {
         const int detail = detailOf(part);
         const Mesh& box = *skinMesh(nullptr);
         for (std::size_t f = 0; f < box.faces.size(); ++f) {
-            take(*part.skin, *squareOf(part, f, detail));
+            take(*part.skin, *areaOf(part, f, detail));
             const int side = static_cast<int>(sideOfFace(f));
             loose.faces[f].grid = static_cast<int>(f);
-            // Every corner of a side is a corner of its square.
+            // Every corner of a side is a corner of its grid.
             for (const auto& at : box.facePicture[f]) {
                 loose.faces[f].corners.push_back({std::round(at.x * 3 - static_cast<float>(side % 3)), std::round(at.y * 2 - static_cast<float>(side / 3))});
             }
@@ -92,7 +97,7 @@ LooseGrids looseGrids(const ModelPart& part) {
     }
     loose.faces.resize(part.mesh->faces.size());
     if (!part.grids || !part.gridSkin) return loose;
-    for (const auto& square : part.grids->grids) take(*part.gridSkin, square);
+    for (const auto& area : part.grids->grids) take(*part.gridSkin, area);
     for (std::size_t f = 0; f < loose.faces.size() && f < part.grids->faces.size(); ++f) loose.faces[f] = part.grids->faces[f];
     return loose;
 }
@@ -113,35 +118,51 @@ void setGrids(ModelPart& part, LooseGrids loose) {
     part.gridSkin.reset();
     if (kept.empty() || !part.mesh) return;
 
-    // Rows of squares, the largest first, so each starts at a multiple of its own size.
+    // Rows of square cells, the largest first, so each starts at a multiple of its own size.
     std::vector<std::size_t> order(kept.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
-    std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return kept[a]->width > kept[b]->width; });
+    const auto cell = [&](std::size_t i) { return cellOf(kept[i]->width, kept[i]->height); };
+    std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return cell(a) > cell(b); });
     FaceGrids result;
     result.grids.resize(kept.size());
     int x = 0, y = 0, tall = 0, width = 0;
     for (const auto i : order) {
-        const int size = kept[i]->width;
+        const int size = cell(i);
         if (x > 0 && x + size > sheetWidth) {
             x = 0;
             y += tall;
             tall = 0;
         }
-        result.grids[i] = {x, y, size};
+        result.grids[i] = {x, y, kept[i]->width, kept[i]->height};
         x += size;
         tall = std::max(tall, size);
         width = std::max(width, x);
     }
     if (y + tall > tallestSheet) throw std::runtime_error("Those grids have too many pixels together. Choose fewer pixels, or fewer faces");
-    Image sheet = emptyImage(width, y + tall, kept[order.back()]->width);
-    for (std::size_t i = 0; i < kept.size(); ++i) copySquare(*kept[i], 0, 0, sheet, result.grids[i].x, result.grids[i].y, result.grids[i].size);
+    Image sheet = emptyImage(width, y + tall, cell(order.back()));
+    for (std::size_t i = 0; i < kept.size(); ++i) copyPixels(*kept[i], 0, 0, sheet, result.grids[i].x, result.grids[i].y, kept[i]->width, kept[i]->height);
     result.faces = std::move(loose.faces);
     for (auto& use : result.faces) {
         if (use.grid >= 0) use.grid = renamed.at(static_cast<std::size_t>(use.grid));
         else use.corners.clear();
     }
     part.grids = std::make_shared<const FaceGrids>(std::move(result));
-    part.gridSkin = std::make_shared<const Image>(std::move(sheet));
+    part.gridSkin = withEdges(std::make_shared<const Image>(std::move(sheet)), *part.grids);
+}
+
+std::shared_ptr<const Image> withEdges(std::shared_ptr<const Image> gridSkin, const FaceGrids& grids) {
+    std::shared_ptr<Image> changed; // most grids fill their cell, and then nothing is copied
+    for (const auto& area : grids.grids) {
+        const int cell = cellOf(area.width, area.height);
+        if (area.width == cell && area.height == cell) continue;
+        if (!changed) changed = std::make_shared<Image>(*gridSkin);
+        for (int y = 0; y < cell; ++y) {
+            for (int x = y < area.height ? area.width : 0; x < cell; ++x) {
+                copyPixels(*changed, area.x + std::min(x, area.width - 1), area.y + std::min(y, area.height - 1), *changed, area.x + x, area.y + y, 1, 1);
+            }
+        }
+    }
+    return changed ? changed : gridSkin;
 }
 
 std::pair<double, double> nearestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
@@ -209,11 +230,11 @@ std::vector<LookPart> looksOf(const ModelPart& part, const Vec3& offset) {
                 target.facePicture.push_back(all->facePicture[f]);
                 continue;
             }
-            const Square& square = part.grids->grids.at(static_cast<std::size_t>(use->grid));
+            const PixelArea& area = part.grids->grids.at(static_cast<std::size_t>(use->grid));
             std::vector<PicturePoint> corners;
             for (const auto& at : use->corners) {
-                const auto place = [&](float value, int start) { return static_cast<float>(start) + (edgeMargin + value * (1 - 2 * edgeMargin)) * static_cast<float>(square.size); };
-                corners.push_back({place(at.x, square.x) / width, place(at.y, square.y) / height});
+                const auto place = [](float value, int start, int count) { return static_cast<float>(start) + (edgeMargin + value * (1 - 2 * edgeMargin)) * static_cast<float>(count); };
+                corners.push_back({place(at.x, area.x, area.width) / width, place(at.y, area.y, area.height) / height});
             }
             target.facePicture.push_back(std::move(corners));
         }

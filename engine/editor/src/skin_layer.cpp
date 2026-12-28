@@ -111,33 +111,53 @@ std::optional<int> Viewport::activeGrid() const {
     return activeGrid_ >= 0 && activeGrid_ < static_cast<int>(part->grids->grids.size()) ? std::optional(activeGrid_) : std::nullopt;
 }
 
-int Viewport::gridSize() const { return gridSize_ > 0 ? gridSize_ : tiles ? 8 : 16; }
+GridSize Viewport::gridSize() const { return gridSize_.width > 0 ? gridSize_ : tiles ? GridSize{8, 8} : GridSize{16, 16}; }
 
-int Viewport::shownDetail() const {
+GridSize Viewport::shownSize() const {
     const ModelPart* part = editor_.selectedPart();
-    if (!part) return 0;
-    if (const auto grid = activeGrid()) return part->grids->grids.at(static_cast<std::size_t>(*grid)).size;
-    return skinTool == SkinTool::grid && !isCuboid(*part) ? gridSize() : detail(*part);
+    if (!part) return {};
+    if (const auto grid = activeGrid()) {
+        const PixelArea& area = part->grids->grids.at(static_cast<std::size_t>(*grid));
+        return {area.width, area.height};
+    }
+    if (skinTool == SkinTool::grid && !isCuboid(*part)) return gridSize();
+    return {detail(*part), detail(*part)};
+}
+
+bool Viewport::anySize() const {
+    const ModelPart* part = editor_.selectedPart();
+    return part && (isCuboid(*part) || activeGrid() || skinTool == SkinTool::grid);
 }
 
 std::vector<int> Viewport::shownChoices() const {
     const ModelPart* part = editor_.selectedPart();
     if (!part) return {};
-    if (activeGrid() || (skinTool == SkinTool::grid && !isCuboid(*part))) return {8, 16, 32, 64};
+    if (anySize()) return {8, 16, 32, 64};
     return detailChoices(*part);
 }
 
-void Viewport::setDetail(int detail) {
-    if (!editor_.selectedPart()) return;
+void Viewport::setSize(GridSize size) {
+    if (!editor_.selectedPart() || size == shownSize()) return;
+    const bool any = anySize();
     ModelPart part = *editor_.selectedPart();
+    const auto choices = detailChoices(part);
+    const bool plain = size.width == size.height && std::find(choices.begin(), choices.end(), size.width) != choices.end();
+    if (any && (std::min(size.width, size.height) < 1 || std::max(size.width, size.height) > GridSize::most)) return;
     if (const auto grid = activeGrid()) {
-        gridSize_ = detail;
-        editor_.change(withGridSize(std::move(part), *grid, detail));
+        editor_.change(withGridSize(std::move(part), *grid, size));
+        gridSize_ = size;
     } else if (skinTool == SkinTool::grid && !isCuboid(part)) {
-        gridSize_ = detail; // for the next one
-    } else {
-        part.skin = std::make_shared<const Image>(withDetail(part, detail));
+        gridSize_ = size; // for the next one
+    } else if (plain) {
+        part.skin = std::make_shared<const Image>(withDetail(part, size.width));
         editor_.change(part);
+    } else if (isCuboid(part)) {
+        editor_.change(withSideGrids(std::move(part), size));
+        gridSize_ = size;
+        activeGridPart_ = *editor_.selected();
+        for (int f = 0; f < 6; ++f) {
+            if (sideOfFace(static_cast<std::size_t>(f)) == Side::front) activeGrid_ = f; // one for each face, in the same order
+        }
     }
     refresh();
     tell();
@@ -295,14 +315,14 @@ void Viewport::drawGridGuides(const ModelPart& part, Look& look) const {
         }
         if (area <= 0) continue; // seen from behind
         const Vec3 normal = faceNormal(mesh, face);
-        const int size = part.grids->grids.at(static_cast<std::size_t>(use->grid)).size;
+        const PixelArea& area_ = part.grids->grids.at(static_cast<std::size_t>(use->grid));
 
         for (std::size_t i = 2; i < face.size(); ++i) {
             const std::array<Vec3, 3> at{mesh.points[face[0]], mesh.points[face[i - 1]], mesh.points[face[i]]};
             const std::array<PicturePoint, 3> in{use->corners[0], use->corners[i - 1], use->corners[i]};
             const Vec3 middle = times(plus(at[0], plus(at[1], at[2])), 1.0 / 3);
             for (const bool down : {false, true}) {
-                const auto value = [&](std::size_t corner) { return static_cast<double>(down ? in[corner].y : in[corner].x) * size; };
+                const auto value = [&](std::size_t corner) { return down ? static_cast<double>(in[corner].y) * area_.height : static_cast<double>(in[corner].x) * area_.width; };
                 double thick = 0;
                 Vec3 side;
                 for (int line = static_cast<int>(std::ceil(std::min({value(0), value(1), value(2)}) - 1e-6)); line <= std::max({value(0), value(1), value(2)}) + 1e-6; ++line) {
@@ -346,8 +366,8 @@ void Viewport::drawGridGuides(const ModelPart& part, Look& look) const {
 
 Viewport::Spot Viewport::spotAt(const Hit& hit) const {
     const ModelPart& part = editor_.model().parts.at(hit.part);
-    Spot spot{hit.part, !isCuboid(part), squareOf(part, hit.face, detail(part)), {}};
-    if (!spot.square) spot.onGrid = false;
+    Spot spot{hit.part, !isCuboid(part), areaOf(part, hit.face, detail(part)), {}};
+    if (!spot.area) spot.onGrid = false;
     else spot.pixel = spot.onGrid ? gridPixelAt(part, hit.face, hit.point) : pixelAt(part, hit.face, hit.point, detail(part));
     return spot;
 }
@@ -381,7 +401,7 @@ bool Viewport::pressSkin(const MouseButtonChanged& button) {
     activeGridPart_ = hit->part;
     activeGrid_ = use ? use->grid : -1;
     if (skinTool == SkinTool::fill || skinTool == SkinTool::pick) {
-        if (!spot.square) spot.pixel = nearestPixel(part, hit->point, hit->normal);
+        if (!spot.area) spot.pixel = nearestPixel(part, hit->point, hit->normal);
         if (skinTool == SkinTool::fill) fillAt(spot);
         else pickAt(spot);
         return true;
@@ -400,7 +420,8 @@ void Viewport::fillAt(const Spot& spot) {
     ModelPart& part = model.parts.at(spot.part);
     auto& picture = spot.onGrid ? part.gridSkin : part.skin;
     const Image now = picture ? *picture : clearSkin(part, detail(part));
-    picture = spot.square ? filled(now, *spot.square, spot.pixel, paint) : filled(now, paint);
+    picture = spot.area ? filled(now, *spot.area, spot.pixel, paint) : filled(now, paint);
+    if (spot.onGrid) picture = withEdges(picture, *part.grids);
     editor_.change(std::move(model));
     refresh();
     tell();
@@ -432,7 +453,7 @@ void Viewport::paintAlong(const Ray& ray) {
     if (!hit) return;
     const Spot spot = spotAt(*hit);
     strokeOn(spot, [&](Stroke& stroke) {
-        if (spot.square) stroke.at(spot.pixel, *spot.square);
+        if (spot.area) stroke.at(spot.pixel, *spot.area);
         else stroke.at(hit->point, hit->normal);
     });
 }
@@ -451,7 +472,8 @@ void Viewport::showStrokes() {
     Model model = editor_.model();
     for (const auto& [key, stroke] : strokes_) {
         ModelPart& part = model.parts.at(key.first);
-        (key.second ? part.gridSkin : part.skin) = stroke.skin();
+        if (key.second) part.gridSkin = withEdges(stroke.skin(), *part.grids);
+        else part.skin = stroke.skin();
     }
     editor_.drag(std::move(model));
     refresh();
@@ -476,12 +498,12 @@ void Viewport::paintFlat(Pixel pixel) {
     if (spot.onGrid) {
         const auto grid = activeGrid();
         if (!grid) return;
-        spot.square = part.grids->grids.at(static_cast<std::size_t>(*grid));
+        spot.area = part.grids->grids.at(static_cast<std::size_t>(*grid));
     } else {
         const int wide = detail(part);
-        spot.square = Square{pixel.x / wide * wide, pixel.y / wide * wide, wide};
+        spot.area = PixelArea{pixel.x / wide * wide, pixel.y / wide * wide, wide, wide};
     }
-    if (!spot.square->contains(pixel)) return;
+    if (!spot.area->contains(pixel)) return;
     if (!stroking_) {
         if (skinTool == SkinTool::fill) return fillAt(spot);
         if (skinTool == SkinTool::pick) return pickAt(spot);
@@ -491,11 +513,11 @@ void Viewport::paintFlat(Pixel pixel) {
     }
     strokeOn(spot, [&](Stroke& stroke) {
         // Joined to the last pixel, unless that was on another side.
-        const Pixel from = lastFlat_ && spot.square->contains(*lastFlat_) ? *lastFlat_ : pixel;
+        const Pixel from = lastFlat_ && spot.area->contains(*lastFlat_) ? *lastFlat_ : pixel;
         const int steps = std::max({std::abs(pixel.x - from.x), std::abs(pixel.y - from.y), 1});
         for (int i = 0; i <= steps; ++i) {
             stroke.at({from.x + static_cast<int>(std::lround(static_cast<double>(pixel.x - from.x) * i / steps)),
-                       from.y + static_cast<int>(std::lround(static_cast<double>(pixel.y - from.y) * i / steps))}, *spot.square);
+                       from.y + static_cast<int>(std::lround(static_cast<double>(pixel.y - from.y) * i / steps))}, *spot.area);
         }
     });
     lastFlat_ = pixel;
@@ -510,17 +532,17 @@ void Viewport::hover(int x, int y) {
         const ModelPart& part = editor_.model().parts.at(hit->part);
         words = part.name;
         const Spot spot = spotAt(*hit);
-        const std::string size = std::to_string(gridSize()) + " x " + std::to_string(gridSize());
+        const std::string size = std::to_string(gridSize().width) + " x " + std::to_string(gridSize().height);
         if (skinTool == SkinTool::grid) {
             const auto* use = gridOn(part, hit->face);
-            words += isCuboid(part) ? "  Every side of a box already has its own grid. Use the brush on it"
-                     : use          ? "  This face has a grid. Pixels changes its size, and Remove takes it off"
+            words += isCuboid(part) ? "  Every side of a box already has a grid. Width and Height change its pixels"
+                     : use          ? "  This face has a grid. Width and Height change its pixels, and Remove takes it off"
                                     : "  Click to put a grid of " + size + " on this face. Shift and click does every face";
             if (!isCuboid(part)) face = {hit->part, hit->face};
-        } else if (spot.square) {
+        } else if (spot.area) {
             words += spot.onGrid ? "  grid " + std::to_string(gridOn(part, hit->face)->grid + 1) : std::string("  ") + sideName(sideOfFace(hit->face));
-            words += "  pixel " + std::to_string(spot.pixel.x - spot.square->x + 1) + ", " + std::to_string(spot.pixel.y - spot.square->y + 1) + " of " +
-                     std::to_string(spot.square->size) + " x " + std::to_string(spot.square->size);
+            words += "  pixel " + std::to_string(spot.pixel.x - spot.area->x + 1) + ", " + std::to_string(spot.pixel.y - spot.area->y + 1) + " of " +
+                     std::to_string(spot.area->width) + " x " + std::to_string(spot.area->height);
         } else {
             words += "  painted shape, " + std::to_string(detail(part)) + " x " + std::to_string(detail(part)) + ". Insert grid puts pixels on a face";
         }

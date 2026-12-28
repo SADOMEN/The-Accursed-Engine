@@ -24,7 +24,7 @@ public:
     // Starts a skin for the part when it has none.
     Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail, bool onGrids = false);
 
-    void at(Pixel pixel, const Square& within);        // on a cuboid or a grid, staying inside a square
+    void at(Pixel pixel, const PixelArea& within);        // on a cuboid or a grid, staying inside within
     void at(const Vec3& point, const Vec3& normal);    // on any other shape, at a point of the model
     [[nodiscard]] std::shared_ptr<const Image> skin() const { return std::make_shared<const Image>(now_); }
 
@@ -45,8 +45,8 @@ private:
     std::vector<Area> areas_;
 };
 
-// Colors the whole patch of one color around a pixel of a square, or all of a picture.
-[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Square& within, Pixel pixel, const Color& color);
+// Colors the whole patch of one color around a pixel, inside within, or all of a picture.
+[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const PixelArea& within, Pixel pixel, const Color& color);
 [[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Color& color);
 
 // The color that is seen at a pixel of the skin, or of the grids.

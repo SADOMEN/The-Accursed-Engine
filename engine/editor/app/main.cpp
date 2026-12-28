@@ -54,7 +54,7 @@ enum Id : int {
     idCorner, idFront, idSide, idTop, idCompare, idPlay,
     idRotate, idGrid, idShape, idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide,
     idShapeLayer = 350, idSkinLayer, idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides,
-    idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridFaces,
+    idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridFaces, idGridWidth, idGridHeight,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600
@@ -241,6 +241,11 @@ private:
         label("Pixels");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idDetail);
         button("Clear skin", idClearSkin);
+        label("Width");
+        edit(idGridWidth);
+        label("Height");
+        edit(idGridHeight);
+        for (const int id : {idGridWidth, idGridHeight}) SendMessageW(item(id), EM_SETLIMITTEXT, 3, 0);
         WNDCLASSEXW sheet{};
         sheet.cbSize = sizeof(sheet);
         sheet.lpfnWndProc = &EditorWindow::handleSheet;
@@ -403,7 +408,12 @@ private:
         put(labels_["Pixels"], x, skinTop, 44, row);
         put(item(idDetail), x + 48, skinTop, 90, 300);
         put(item(idClearSkin), x + 142, skinTop, across - 142, row);
-        put(item(idSheet), x, skinTop + row + 8, across, y - skinTop - row - 14);
+        const int sizeTop = skinTop + row + 4;
+        put(labels_["Width"], x, sizeTop, 44, row);
+        put(item(idGridWidth), x + 48, sizeTop, 50, row);
+        put(labels_["Height"], x + 112, sizeTop, 44, row);
+        put(item(idGridHeight), x + 160, sizeTop, 50, row);
+        put(item(idSheet), x, sizeTop + row + 8, across, y - sizeTop - row - 14);
         put(labels_["Color"], x, y, across, 20);
         y += 22;
         const int swatch = (across - 7 * 4) / 8;
@@ -468,8 +478,8 @@ private:
                              idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), !skin);
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), !skin);
         for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn", "Step"}) show(labels_[text], !skin);
-        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid}) show(item(id), skin);
-        for (const char* text : {"Pixels", "Brush size", "Strength"}) show(labels_[text], skin);
+        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight}) show(item(id), skin);
+        for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength"}) show(labels_[text], skin);
         check(idShapeLayer, !skin);
         check(idSkinLayer, skin);
         SetFocus(window_);
@@ -507,11 +517,13 @@ private:
         return {std::max(static_cast<int>(std::min((area.right - 2 * gap) / 3, (area.bottom - inventory - 2 * gap - 3 * words) / 2)), 8), gap, words};
     }
 
-    // Where the active grid is, when there are no six sides.
-    [[nodiscard]] RECT gridPlace() const {
+    // Where the active grid is, when there are no six sides. As large as fits.
+    [[nodiscard]] RECT gridPlace(const PixelArea& grid) const {
         const Sheet places = sheet();
-        const int size = places.below() - places.words;
-        return {0, places.words, size, places.words + size};
+        RECT area{};
+        GetClientRect(item(idSheet), &area);
+        const double pixel = std::min(static_cast<double>(area.right) / grid.width, static_cast<double>(places.below() - places.words) / grid.height);
+        return {0, places.words, std::max(static_cast<int>(pixel * grid.width), 1), places.words + std::max(static_cast<int>(pixel * grid.height), 1)};
     }
 
     static void drawImage(HDC to, const RECT& area, const Image& image, const RECT& from, const Color& under) {
@@ -556,10 +568,10 @@ private:
                     edge(place);
                 }
             } else if (const auto grid = view_->activeGrid()) {
-                const Square square = part->grids->grids.at(static_cast<std::size_t>(*grid));
+                const PixelArea pixels = part->grids->grids.at(static_cast<std::size_t>(*grid));
                 write("Grid " + std::to_string(*grid + 1) + " of " + std::to_string(part->grids->grids.size()) + ". Paint here or on the model.", 0, 0);
-                const RECT place = gridPlace();
-                drawImage(to, place, *part->gridSkin, {square.x, square.y, square.x + square.size, square.y + square.size}, part->color);
+                const RECT place = gridPlace(pixels);
+                drawImage(to, place, *part->gridSkin, {pixels.x, pixels.y, pixels.x + pixels.width, pixels.y + pixels.height}, part->color);
                 edge(place);
             } else {
                 write("Use the brush on it, or Insert grid.", 0, 0);
@@ -595,10 +607,11 @@ private:
         const auto* part = editor_.selectedPart();
         if (part && !isCuboid(*part)) {
             const auto grid = view_->activeGrid();
-            const RECT place = gridPlace();
-            if (!grid || x < place.left || y < place.top || x >= place.right || y >= place.bottom) return;
-            const Square square = part->grids->grids.at(static_cast<std::size_t>(*grid));
-            view_->paintFlat({square.x + (x - place.left) * square.size / (place.right - place.left), square.y + (y - place.top) * square.size / (place.bottom - place.top)});
+            if (!grid) return;
+            const PixelArea pixels = part->grids->grids.at(static_cast<std::size_t>(*grid));
+            const RECT place = gridPlace(pixels);
+            if (x < place.left || y < place.top || x >= place.right || y >= place.bottom) return;
+            view_->paintFlat({pixels.x + (x - place.left) * pixels.width / (place.right - place.left), pixels.y + (y - place.top) * pixels.height / (place.bottom - place.top)});
             return;
         }
         if (!part) return;
@@ -751,20 +764,28 @@ private:
         if (title != shownTitle_) SetWindowTextW(window_, wide(shownTitle_ = title).c_str());
     }
 
-    // The choices for how many pixels the chosen part has.
+    [[nodiscard]] bool typedIn(int id) const { return SendMessageW(item(id), EM_GETMODIFY, 0, 0) != 0; }
+
+    // How many pixels the chosen part or grid has.
     void showDetail() {
         const auto* part = editor_.selectedPart();
         std::vector<int> choices = part ? view_->shownChoices() : std::vector<int>{};
-        const int now = part ? view_->shownDetail() : 0;
-        if (part && std::find(choices.begin(), choices.end(), now) == choices.end()) choices.insert(choices.begin(), now);
+        const GridSize now = part ? view_->shownSize() : GridSize{};
+        if (!typedIn(idGridWidth) && !typedIn(idGridHeight)) { // not while the person is typing
+            setText(idGridWidth, part ? std::to_string(now.width) : "");
+            setText(idGridHeight, part ? std::to_string(now.height) : "");
+        }
+        for (const int id : {idGridWidth, idGridHeight}) enable(id, view_->anySize());
+        if (part && (now.width != now.height || std::find(choices.begin(), choices.end(), now.width) == choices.end())) choices.insert(choices.begin(), 0); // the first line is then a size of its own
         if (choices == details_ && now == shownDetail_) return;
         details_ = choices;
         shownDetail_ = now;
         SendMessageW(item(idDetail), CB_RESETCONTENT, 0, 0);
         for (std::size_t i = 0; i < choices.size(); ++i) {
-            const std::wstring text = std::to_wstring(choices[i]) + L" x " + std::to_wstring(choices[i]);
+            const GridSize size = choices[i] == 0 ? now : GridSize{choices[i], choices[i]};
+            const std::wstring text = std::to_wstring(size.width) + L" x " + std::to_wstring(size.height);
             SendMessageW(item(idDetail), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
-            if (choices[i] == now) SendMessageW(item(idDetail), CB_SETCURSEL, i, 0);
+            if (size == now) SendMessageW(item(idDetail), CB_SETCURSEL, i, 0);
         }
     }
 
@@ -927,8 +948,29 @@ private:
         return true;
     }
 
+    // Takes in a width and height typed for the pixels.
+    void applySize() {
+        if (!typedIn(idGridWidth) && !typedIn(idGridHeight)) return;
+        const std::array<std::string, 2> texts{textOf(item(idGridWidth)), textOf(item(idGridHeight))};
+        for (const int id : {idGridWidth, idGridHeight}) SendMessageW(item(id), EM_SETMODIFY, FALSE, 0);
+        std::array<int, 2> values{};
+        bool good = true;
+        for (std::size_t i = 0; i < 2; ++i) {
+            const char* end = texts[i].data() + texts[i].size();
+            const auto result = std::from_chars(texts[i].data(), end, values[i]);
+            good = good && result.ec == std::errc{} && result.ptr == end && values[i] >= 1 && values[i] <= GridSize::most;
+        }
+        const auto* part = editor_.selectedPart();
+        const bool box = part && isCuboid(*part);
+        if (good) view_->setSize({values[0], values[1]});
+        showModel(); // also puts back the old size after a mistake
+        if (!good) say("Width and Height need whole numbers from 1 to " + std::to_string(GridSize::most) + ".");
+        else if (box && editor_.selectedPart() && !isCuboid(*editor_.selectedPart())) say("Each side of this box now has a grid of its own size. Click a side to change it.");
+    }
+
     // Takes in anything typed into the boxes about the chosen part.
     void applyBoxes() {
+        applySize();
         const auto* chosen = editor_.selectedPart();
         if (!chosen) return;
         ModelPart part = *chosen;
@@ -1009,6 +1051,11 @@ private:
         if (!view_) return;
         const auto chosenIn = [&](int listId) { return SendMessageW(item(listId), LB_GETCURSEL, 0, 0); };
         const bool isBox = id == idPartName || (id >= idNumbers && id < idNumbers + 9);
+        if (id == idGridWidth || id == idGridHeight) {
+            // Not yet when going from one box to the other, so both are used together.
+            if (notice == EN_KILLFOCUS && GetFocus() != item(idGridWidth) && GetFocus() != item(idGridHeight)) applySize();
+            return;
+        }
         if (isBox) {
             if (notice == EN_KILLFOCUS) applyBoxes();
             return;
@@ -1111,7 +1158,10 @@ private:
         case idBothSides: view_->bothSides = !view_->bothSides; break;
         case idGuides: view_->showGuides(!view_->guidesShown()); break;
         case idDetail:
-            if (notice == CBN_SELCHANGE) view_->setDetail(details_.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0))));
+            if (notice == CBN_SELCHANGE) {
+                const int size = details_.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
+                if (size > 0) view_->setSize({size, size});
+            }
             break;
         case idClearSkin: view_->clearSelectedSkin(); break;
         case idGrid: view_->showGrid(!view_->gridShown()); break;
@@ -1211,7 +1261,7 @@ private:
     bool shownShaping_ = false;
     std::vector<const void*> shownSheet_;
     std::vector<int> details_;
-    int shownDetail_ = 0;
+    GridSize shownDetail_;
     std::vector<std::pair<std::string, std::function<void()>>> comparisons_;
     std::array<COLORREF, 16> customColors_{};
 };

@@ -219,6 +219,20 @@ Image inventoryPicture(const Model& model) {
     if (model.parts.size() == 1 && isCuboid(model.parts[0]) && model.parts[0].skin) sharpest = detailOf(model.parts[0]);
     int size = 8;
     while (size < most && size < sharpest - 1e-6) size *= 2;
+    // The same for a grid on the front of a single part, such as 24 x 24.
+    if (model.parts.size() == 1 && model.parts[0].grids) {
+        const ModelPart& part = model.parts[0];
+        Mesh mesh = *part.mesh;
+        placed(part, mesh);
+        for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
+            const auto area = areaOf(part, f, 0);
+            if (!area || faceNormal(mesh, mesh.faces[f]).z > -0.999) continue;
+            const double across = area->width * wide / bounds.size().x, down = area->height * wide / bounds.size().y;
+            const double count = std::max(across, down);
+            if (count >= 8 && count <= most && std::abs(count - std::round(count)) < 1e-6) size = static_cast<int>(std::lround(count));
+            break;
+        }
+    }
 
     Image image{size, size, std::vector<std::uint8_t>(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4)};
     std::vector<double> nearest(static_cast<std::size_t>(size) * static_cast<std::size_t>(size), 1e18);

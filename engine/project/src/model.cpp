@@ -118,7 +118,8 @@ std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, con
     return std::make_shared<const Image>(std::move(skin));
 }
 
-// "grids = 0, 256, 16; 16, 256, 16" is where each grid starts in the picture, and its pixels.
+// "grids = 0, 256, 16; 32, 256, 8, 24" is where each grid starts in the picture, and its pixels: one
+// number for a square, or the width and the height.
 // "grid faces = 4, 0, 0, 0, 1, 0, 1, 1, 0, 1" puts grid 0 on face 4. The rest is where each corner of
 // the face is in the grid, from 0 to 1.
 void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
@@ -133,17 +134,17 @@ void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
     loose.faces.resize(part.mesh->faces.size());
     for (const auto& group : groups(*places)) {
         const auto whole = [](double value) { return value >= 0 && value <= 8192 && value == std::floor(value); };
-        if (group.size() != 3 || !std::all_of(group.begin(), group.end(), whole) || group[2] < 1 || group[2] > 256) {
-            throw ProjectError(places->file, places->line, "Each grid needs three whole numbers, such as 0, 0, 16, and at most 256 pixels");
+        if (group.size() < 3 || group.size() > 4 || !std::all_of(group.begin(), group.end(), whole) || std::min(group[2], group.back()) < 1 || std::max(group[2], group.back()) > GridSize::most) {
+            throw ProjectError(places->file, places->line, "Each grid needs whole numbers, such as 0, 0, 16 or 0, 0, 8, 24, and at most 256 pixels each way");
         }
-        const int left = static_cast<int>(group[0]), top = static_cast<int>(group[1]), size = static_cast<int>(group[2]);
-        if (left + size > skins->width || top + size > skins->height) {
+        const int left = static_cast<int>(group[0]), top = static_cast<int>(group[1]), wide = static_cast<int>(group[2]), tall = static_cast<int>(group.back());
+        if (left + wide > skins->width || top + tall > skins->height) {
             throw ProjectError(places->file, places->line, "A grid does not fit in the picture, which is " + std::to_string(skins->width) + " x " + std::to_string(skins->height) + " pixels");
         }
-        Image picture{size, size, {}, size, false};
-        for (int y = 0; y < size; ++y) {
+        Image picture{wide, tall};
+        for (int y = 0; y < tall; ++y) {
             const auto* from = &skins->pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(left)) * 4];
-            picture.pixels.insert(picture.pixels.end(), from, from + static_cast<std::ptrdiff_t>(size) * 4);
+            picture.pixels.insert(picture.pixels.end(), from, from + static_cast<std::ptrdiff_t>(wide) * 4);
         }
         loose.pictures.push_back(std::move(picture));
     }
@@ -167,7 +168,9 @@ void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
 void writeGrids(std::ostream& text, const FaceGrids& grids, int top) {
     text << "grids = ";
     for (std::size_t i = 0; i < grids.grids.size(); ++i) {
-        text << (i ? "; " : "") << grids.grids[i].x << ", " << top + grids.grids[i].y << ", " << grids.grids[i].size;
+        const PixelArea& area = grids.grids[i];
+        text << (i ? "; " : "") << area.x << ", " << top + area.y << ", " << area.width;
+        if (area.height != area.width) text << ", " << area.height;
     }
     text << "\ngrid faces = ";
     bool first = true;

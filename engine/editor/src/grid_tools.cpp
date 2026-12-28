@@ -47,10 +47,10 @@ std::pair<Vec3, Vec3> directions(const Mesh& mesh, const std::set<FaceId>& faces
 }
 
 // The painted pixel at a place in a picture, as red, green, blue and alpha.
-const std::uint8_t* pixelIn(const Image& image, const Square& square, const PicturePoint& place) {
-    const auto pixel = [&](float value) { return std::clamp(static_cast<int>(value * static_cast<float>(square.size)), 0, square.size - 1); };
-    return &image.pixels[(static_cast<std::size_t>(square.y + pixel(place.y)) * static_cast<std::size_t>(image.width) +
-                          static_cast<std::size_t>(square.x + pixel(place.x))) * 4];
+const std::uint8_t* pixelIn(const Image& image, const PixelArea& area, const PicturePoint& place) {
+    const auto pixel = [](float value, int count) { return std::clamp(static_cast<int>(value * static_cast<float>(count)), 0, count - 1); };
+    return &image.pixels[(static_cast<std::size_t>(area.y + pixel(place.y, area.height)) * static_cast<std::size_t>(image.width) +
+                          static_cast<std::size_t>(area.x + pixel(place.x, area.width))) * 4];
 }
 
 } // namespace
@@ -87,7 +87,7 @@ std::vector<std::set<FaceId>> flatAreas(const Mesh& mesh, const std::set<FaceId>
     return areas;
 }
 
-ModelPart withGrid(ModelPart part, const std::set<FaceId>& faces, int size) {
+ModelPart withGrid(ModelPart part, const std::set<FaceId>& faces, GridSize size) {
     if (isCuboid(part) || faces.empty()) return part;
     // The shape as large as it is in the model, but not turned, so up is the part's own up.
     Mesh own = *part.mesh;
@@ -108,14 +108,14 @@ ModelPart withGrid(ModelPart part, const std::set<FaceId>& faces, int size) {
     const double wide = std::max(right - left, 1e-9), tall = std::max(bottom - top, 1e-9);
 
     // Start with what can be seen there now.
-    Image picture{size, size, std::vector<std::uint8_t>(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4), size, false};
+    Image picture{size.width, size.height, std::vector<std::uint8_t>(static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height) * 4)};
     const bool painted = part.skin || std::any_of(faces.begin(), faces.end(), [&](FaceId f) { return gridOn(part, f); });
     if (painted) {
         const auto skinned = skinMesh(part.mesh);
         const Vec3 start = times(normal, dot(own.points[own.faces[*faces.begin()][0]], normal));
-        for (int y = 0; y < size; ++y) {
-            for (int x = 0; x < size; ++x) {
-                const Vec3 point = plus(start, plus(times(across, left + (x + 0.5) / size * wide), times(up, -(top + (y + 0.5) / size * tall))));
+        for (int y = 0; y < size.height; ++y) {
+            for (int x = 0; x < size.width; ++x) {
+                const Vec3 point = plus(start, plus(times(across, left + (x + 0.5) / size.width * wide), times(up, -(top + (y + 0.5) / size.height * tall))));
                 OnFace best{{}, std::numeric_limits<double>::max()};
                 FaceId from = 0;
                 for (const auto f : faces) {
@@ -126,8 +126,8 @@ ModelPart withGrid(ModelPart part, const std::set<FaceId>& faces, int size) {
                 const auto* use = gridOn(part, from);
                 if (!use && !part.skin) continue;
                 const auto* color = use ? pixelIn(*part.gridSkin, part.grids->grids.at(static_cast<std::size_t>(use->grid)), best.place)
-                                        : pixelIn(*part.skin, {0, 0, part.skin->width}, best.place);
-                std::copy_n(color, 4, &picture.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4]);
+                                        : pixelIn(*part.skin, {0, 0, part.skin->width, part.skin->height}, best.place);
+                std::copy_n(color, 4, &picture.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) + static_cast<std::size_t>(x)) * 4]);
             }
         }
     }
@@ -146,7 +146,7 @@ ModelPart withGrid(ModelPart part, const std::set<FaceId>& faces, int size) {
     return part;
 }
 
-ModelPart withGrids(ModelPart part, const std::set<FaceId>& faces, int size) {
+ModelPart withGrids(ModelPart part, const std::set<FaceId>& faces, GridSize size) {
     if (isCuboid(part)) return part;
     Mesh own = *part.mesh;
     for (auto& p : own.points) p = {p.x * part.size.x, p.y * part.size.y, p.z * part.size.z};
@@ -164,21 +164,32 @@ ModelPart withoutGrid(ModelPart part, int grid) {
     return part;
 }
 
-ModelPart withGridSize(ModelPart part, int grid, int size) {
+ModelPart withGridSize(ModelPart part, int grid, GridSize size) {
     if (isCuboid(part)) return part;
     LooseGrids loose = looseGrids(part);
     if (grid < 0 || grid >= static_cast<int>(loose.pictures.size())) return part;
     Image& picture = loose.pictures[static_cast<std::size_t>(grid)];
-    Image next{size, size, std::vector<std::uint8_t>(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4), size, false};
-    for (int y = 0; y < size; ++y) {
-        for (int x = 0; x < size; ++x) {
-            const PicturePoint place{(static_cast<float>(x) + 0.5f) / static_cast<float>(size), (static_cast<float>(y) + 0.5f) / static_cast<float>(size)};
-            std::copy_n(pixelIn(picture, {0, 0, picture.width}, place), 4, &next.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4]);
+    Image next{size.width, size.height, std::vector<std::uint8_t>(static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height) * 4)};
+    for (int y = 0; y < size.height; ++y) {
+        for (int x = 0; x < size.width; ++x) {
+            const PicturePoint place{(static_cast<float>(x) + 0.5f) / static_cast<float>(size.width), (static_cast<float>(y) + 0.5f) / static_cast<float>(size.height)};
+            std::copy_n(pixelIn(picture, {0, 0, picture.width, picture.height}, place), 4, &next.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) + static_cast<std::size_t>(x)) * 4]);
         }
     }
     picture = std::move(next);
     setGrids(part, std::move(loose));
     return part;
+}
+
+ModelPart withSideGrids(ModelPart part, GridSize size) {
+    if (!isCuboid(part)) return part;
+    if (!part.skin) part.skin = std::make_shared<const Image>(clearSkin(part, detailOf(part)));
+    ModelPart result = part;
+    result.mesh = std::make_shared<const Mesh>(boxMesh());
+    result.skin.reset();
+    carryGrids(part, result);
+    for (int i = 0; i < 6; ++i) result = withGridSize(std::move(result), i, size);
+    return result;
 }
 
 void carryGrids(const ModelPart& from, ModelPart& to, bool mirrored) {

@@ -91,10 +91,13 @@ A grid gives one face of a shape its own pixels, just like the side of a block.
 
 - **In the skin layer:** press **Insert grid** (or T) and click a face. Hold Shift and click to give every face one.
 - **While editing a shape:** select one or more faces and press **Insert grid**. Faces that lie flat next to each other share one grid. You are then in the skin layer, ready to paint.
-- Grids start at 16 x 16, or 8 x 8 for tiles. **Pixels** changes the size of the grid with the yellow border, which is the last one you clicked.
+- Grids start at 16 x 16, or 8 x 8 for tiles. Pick another size from **Pixels**, or type any **Width** and **Height** from 1 to 256, such as 8 and 24. Press Enter, or click a face, to use what you typed.
+- A new size is for the grid with the yellow border, which is the last one you clicked. When there is none, it is for the next grid you insert.
 - Each grid is stretched to fit its face. On a face that is not a rectangle, the grid covers the smallest rectangle around it.
 - The panel on the right shows that grid flat, and you can paint there too.
 - **Remove** takes the grid with the yellow border off again.
+
+![A block with a grid of 8 x 24 on each side](images/grid-size.png)
 
 Grids keep their pixels when you cut, extrude or mirror the shape. New walls from an extrude start without a grid.
 
@@ -108,6 +111,7 @@ Grids keep their pixels when you cut, extrude or mirror the shape. New walls fro
 - **Brush size** counts pixels on a box or a grid. On other shapes, 32 is one meter wide.
 - **Strength** mixes the paint with what is there. **Soft** fades the brush out at its edge, on shapes that are not boxes.
 - **Both sides** paints the other half of the model at the same time.
+- **Width** and **Height** also work on a box. A size that is not in the **Pixels** list gives each of its six sides a grid of that size. You can then change each side on its own, but the sides no longer have names.
 - **Pixels** changes how detailed the part is. Fewer pixels lose detail that more pixels do not bring back, except with Undo.
 - Drag the background, or use the right mouse button, to turn the view.
 
@@ -138,7 +142,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **More shapes to add:** add a line to `shapeKinds()` in [mesh_tools.cpp](../engine/editor/src/mesh_tools.cpp). The tools that change shapes are in the same file.
 - **Shapes in model files:** a part can have `points` and `faces`. Points go from -0.5 to 0.5 and are stretched to the part's size. Each face lists its points by number, starting at 0.
 - **Skins in model files:** a model's skins are in one picture next to it, such as `hero.png` next to `hero.txt`. You can change it in any paint program that keeps transparency. In the model file, `skin = 0, 64, 32` means that a part's skin starts 0 pixels from the left and 64 from the top, with 32 x 32 pixels on each side. A box has its sides in two rows: front, back, top, then bottom, left, right.
-- **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
+- **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grids = 0, 64, 8, 24` is 8 pixels wide and 24 high. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 

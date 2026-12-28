@@ -328,21 +328,21 @@ int main(int count, char** arguments) {
     test("a grid can be put on any face of a shape", [&] {
         const ModelPart ball = shape("Ball");
         const Mesh mesh = meshOf(ball);
-        const ModelPart one = withGrid(ball, {30}, 16);
+        const ModelPart one = withGrid(ball, {30}, {16, 16});
         CHECK(one.grids->grids.size() == 1 && one.gridSkin->width == 16 && gridOn(one, 30) && !gridOn(one, 31) && painted(*one.gridSkin) == 0);
-        const ModelPart all = withGrids(one, [&] { std::set<FaceId> every; for (FaceId f = 0; f < mesh.faces.size(); ++f) every.insert(f); return every; }(), 8);
+        const ModelPart all = withGrids(one, [&] { std::set<FaceId> every; for (FaceId f = 0; f < mesh.faces.size(); ++f) every.insert(f); return every; }(), {8, 8});
         CHECK(all.grids->grids.size() == mesh.faces.size());
-        for (const auto& square : all.grids->grids) CHECK(square.size == 8 && square.x % 8 == 0 && square.y % 8 == 0 && square.x + 8 <= all.gridSkin->width && square.y + 8 <= all.gridSkin->height);
-        CHECK(withGrid(cube(), {0}, 16).grids == nullptr);
+        for (const auto& square : all.grids->grids) CHECK(square.width == 8 && square.height == 8 && square.x % 8 == 0 && square.y % 8 == 0 && square.x + 8 <= all.gridSkin->width && square.y + 8 <= all.gridSkin->height);
+        CHECK(withGrid(cube(), {0}, {16, 16}).grids == nullptr);
 
         // On a box that is a shape, a grid sits exactly like the side of a cuboid.
         ModelPart box = cube();
         box.mesh = std::make_shared<const Mesh>(boxMesh());
-        box = withGrids(box, {0, 1, 2, 3, 4, 5}, 16);
+        box = withGrids(box, {0, 1, 2, 3, 4, 5}, {16, 16});
         for (std::size_t f = 0; f < 6; ++f) {
             for (const auto& [x, y] : {std::pair{2.5 / 16, 4.5 / 16}, {13.5 / 16, 0.5 / 16}}) {
                 const Vec3 point = geometry::plus(onSide(sideOfFace(f), x, y), {0, 0.5, 0});
-                const Square square = *squareOf(box, f, 0);
+                const PixelArea square = *areaOf(box, f, 0);
                 const Pixel pixel = gridPixelAt(box, f, point);
                 CHECK(pixel.x - square.x == static_cast<int>(x * 16) && pixel.y - square.y == static_cast<int>(y * 16));
             }
@@ -350,23 +350,23 @@ int main(int count, char** arguments) {
         // What was painted with the round brush is on the new grid too.
         ModelPart smooth = shape("Wedge");
         smooth.skin = filled(clearSkin(smooth, 256), red);
-        const ModelPart sharp = withGrid(smooth, {2}, 32);
+        const ModelPart sharp = withGrid(smooth, {2}, {32, 32});
         CHECK(painted(*sharp.gridSkin) == 32 * 32 && at(*sharp.gridSkin, 5, 5) == (Rgba{255, 0, 0, 255}));
-        CHECK(withGridSize(sharp, 0, 64).gridSkin->width == 64 && at(*withGridSize(sharp, 0, 64).gridSkin, 60, 60) == (Rgba{255, 0, 0, 255}));
+        CHECK(withGridSize(sharp, 0, {64, 64}).gridSkin->width == 64 && at(*withGridSize(sharp, 0, {64, 64}).gridSkin, 60, 60) == (Rgba{255, 0, 0, 255}));
         CHECK(!withoutGrid(sharp, 0).grids && !withoutGrid(sharp, 0).gridSkin && withoutGrid(sharp, 0).skin == smooth.skin);
         // Faces next to each other that lie flat share one.
         const Changed cut = subdivide(meshOf(box), {0});
         CHECK(flatAreas(cut.mesh, cut.faces).size() == 1 && flatAreas(meshOf(box), {0, 1, 2}).size() == 3);
         // The sizes do not have to match.
-        const ModelPart mixed = withGrid(withGrid(withGrid(ball, {3}, 8), {4}, 64), {5}, 16);
-        CHECK(mixed.gridSkin->square == 8 && mixed.grids->grids[0].size == 8 && mixed.grids->grids[1].size == 64);
-        for (const auto& square : mixed.grids->grids) CHECK(square.x % square.size == 0 && square.y % square.size == 0);
+        const ModelPart mixed = withGrid(withGrid(withGrid(ball, {3}, {8, 8}), {4}, {64, 64}), {5}, {16, 16});
+        CHECK(mixed.gridSkin->square == 8 && mixed.grids->grids[0].width == 8 && mixed.grids->grids[1].width == 64);
+        for (const auto& square : mixed.grids->grids) CHECK(square.x % square.width == 0 && square.y % square.width == 0);
     });
 
     test("grids are kept in files, looks and mirror images", [&] {
-        ModelPart part = withGrid(withGrid(shape("Wedge"), {2}, 16), {0}, 8);
+        ModelPart part = withGrid(withGrid(shape("Wedge"), {2}, {16, 16}), {0}, {8, 8});
         Image pixels = *part.gridSkin;
-        const Square slope = part.grids->grids[0];
+        const PixelArea slope = part.grids->grids[0];
         put(pixels, slope.x + 3, slope.y + 5, {10, 20, 30, 255});
         part.gridSkin = std::make_shared<const Image>(pixels);
         part.skin = filled(clearSkin(part, 256), blue);
@@ -381,7 +381,7 @@ int main(int count, char** arguments) {
         const auto looks = looksOf(part);
         CHECK(looks.size() == 2 && looks[0].mesh->faces.size() == 3 && looks[1].mesh->faces.size() == 2 && looks[1].skin == part.gridSkin);
         CHECK(looksOf(part)[1].mesh == looks[1].mesh); // not made again
-        CHECK(looksOf(withGrids(part, {0, 1, 2, 3, 4}, 16)).size() == 1);
+        CHECK(looksOf(withGrids(part, {0, 1, 2, 3, 4}, {16, 16})).size() == 1);
 
         ModelEditor editor;
         part.position.x = -1;
@@ -419,7 +419,7 @@ int main(int count, char** arguments) {
         const Vec3 front = e.view->onScreen({0.1, 0.5, -0.48});
         e.click(front);
         CHECK(e.view->elementsSelected() == 1 && e.view->insertGrids());
-        CHECK(e.view->paintingSkins() && !e.view->editingShape() && e.first().grids->grids.size() == 1 && e.view->activeGrid() == 0 && e.view->shownDetail() == 16);
+        CHECK(e.view->paintingSkins() && !e.view->editingShape() && e.first().grids->grids.size() == 1 && e.view->activeGrid() == 0 && e.view->shownSize() == (GridSize{16, 16}));
         // The brush colors one whole pixel, which is sharp in the picture.
         e.view->showGuides(false); // the lines would cover the spot
         e.view->paint = red;
@@ -436,8 +436,8 @@ int main(int count, char** arguments) {
         CHECK(e.first().grids->grids.size() == 2 && painted(*e.first().gridSkin) == 1);
         e.click(beside);
         CHECK(e.first().grids->grids.size() == 2);
-        e.view->setDetail(32);
-        CHECK(e.view->shownDetail() == 32 && e.first().grids->grids.at(static_cast<std::size_t>(*e.view->activeGrid())).size == 32);
+        e.view->setSize({32, 32});
+        CHECK(e.view->shownSize() == (GridSize{32, 32}) && e.first().grids->grids.at(static_cast<std::size_t>(*e.view->activeGrid())).width == 32);
         e.kernel.messages().publish(MouseButtonChanged{MouseButton::left, true, static_cast<int>(beside.x), static_cast<int>(beside.y), true});
         CHECK(e.first().grids->grids.size() == e.first().mesh->faces.size());
         CHECK(e.seen({0.1, 0.5, -0.48})[0] > 90); // the paint is still there
@@ -447,11 +447,11 @@ int main(int count, char** arguments) {
         // Flat, with the round brush next to it, and taken off again.
         CHECK(e.view->key("b", false, false, false));
         e.click(beside);
-        const Square square = e.first().grids->grids.at(static_cast<std::size_t>(*e.view->activeGrid()));
+        const PixelArea square = e.first().grids->grids.at(static_cast<std::size_t>(*e.view->activeGrid()));
         const int before = painted(*e.first().gridSkin);
         e.view->paintFlat({square.x, square.y});
         e.view->paintFlat({square.x + 4, square.y});
-        e.view->paintFlat({square.x + square.size + 1, square.y}); // outside
+        e.view->paintFlat({square.x + square.width + 1, square.y}); // outside
         e.view->endStroke();
         CHECK(painted(*e.first().gridSkin) == before + 5);
         e.view->clearSelectedSkin();
@@ -463,6 +463,85 @@ int main(int count, char** arguments) {
         CHECK(e.first().skin && painted(*e.first().skin) > 0 && painted(*e.first().gridSkin) > 0);
         e.editor.undo();
         CHECK(!e.first().skin && painted(*e.first().gridSkin) == 0);
+    });
+
+    test("grids can have any width and height", [&] {
+        // Four strips on the slope of a wedge, each its own color.
+        ModelPart part = withGrid(shape("Wedge"), {2}, {5, 20});
+        const PixelArea area = part.grids->grids[0];
+        CHECK(area.width == 5 && area.height == 20 && part.gridSkin->width == 32 && part.gridSkin->square == 32);
+        Image pixels = *part.gridSkin;
+        put(pixels, area.x + 4, area.y + 19, {10, 20, 30, 255});
+        part.gridSkin = withEdges(std::make_shared<const Image>(pixels), *part.grids);
+        CHECK(at(*part.gridSkin, 31, 31) == (Rgba{10, 20, 30, 255}) && at(*part.gridSkin, 31, 5)[3] == 0);
+        const auto full = withGrid(part, {0}, {16, 16}).gridSkin;
+        CHECK(withEdges(full, FaceGrids{{{0, 0, 16, 16}}, {}}) == full); // nothing to repeat, so nothing is copied
+        const Mesh mesh = meshOf(part);
+        const Vec3 low = mesh.points[mesh.faces[2][3]], other = mesh.points[mesh.faces[2][2]];
+        CHECK(gridPixelAt(part, 2, low).y - area.y == 19 && gridPixelAt(part, 2, other).x != gridPixelAt(part, 2, low).x);
+
+        fs::remove_all(work);
+        const Model model{"", {part, withGrid(part, {0}, {256, 1})}};
+        saveModel(model, work / "strips.txt");
+        const Model back = loadModel(work / "strips.txt", "strips.txt");
+        CHECK(writeModel(back) == writeModel(model) && writeModel(back).find(", 5, 20") != std::string::npos);
+        CHECK(back.parts[0].gridSkin->pixels == part.gridSkin->pixels && back.parts[1].grids->grids[1].width == 256 && back.parts[1].grids->grids[1].height == 1);
+        fs::remove_all(work);
+        const Image small{16, 16, std::vector<std::uint8_t>(1024)};
+        const auto broken = [&](const std::string& grids) {
+            static_cast<void>(parseModel("[part a]\npoints = 0, 0, 0; 1, 0, 0; 0, 1, 0\nfaces = 0, 1, 2\ngrids = " + grids + "\ngrid faces = 0, 0, 0, 0, 1, 0, 0, 1", "a.txt", &small));
+        };
+        broken("8, 0, 8, 16");
+        CHECK_FAILS(broken("8, 0, 9, 16"), "does not fit");
+        CHECK_FAILS(broken("0, 0, 8, 0"), "at most 256 pixels");
+        CHECK_FAILS(broken("0, 0, 8, 8, 8"), "at most 256 pixels");
+    });
+
+    test("typing a size changes a grid, or every side of a box", [&] {
+        Editing e({"", {marked()}});
+        e.view->paintSkins(true); // chooses the part as well
+        const ModelPart before = e.first();
+        CHECK(e.view->anySize() && e.view->shownSize() == (GridSize{16, 16}));
+        e.view->setSize({32, 32}); // boxes keep their named sides for the usual sizes
+        CHECK(isCuboid(e.first()) && e.view->shownSize() == (GridSize{32, 32}));
+        e.editor.undo();
+        e.view->setSize({0, 16});
+        e.view->setSize({16, 257});
+        CHECK(isCuboid(e.first()) && e.view->shownSize() == (GridSize{16, 16}));
+
+        e.view->setSize({16, 48});
+        CHECK(!isCuboid(e.first()) && !e.first().skin && e.first().grids->grids.size() == 6 && e.view->shownSize() == (GridSize{16, 48}));
+        for (int i = 0; i < 16; ++i) {
+            for (int j = 0; j < 16; ++j) {
+                const double x = (i + 0.5) / 16 - 0.5, y = (j + 0.5) / 16;
+                CHECK(alike(colorSeen(before, {x, y, -0.5}, {0, 0, -1}), colorSeen(e.first(), {x, y, -0.5}, {0, 0, -1})));
+                CHECK(alike(colorSeen(before, {-0.5, y, x}, {-1, 0, 0}), colorSeen(e.first(), {-0.5, y, x}, {-1, 0, 0})));
+            }
+        }
+        // The front is the one that is shown, and then only that one changes.
+        CHECK(gridOn(e.first(), [&] { for (std::size_t f = 0; f < 6; ++f) if (sideOfFace(f) == Side::front) return f; return std::size_t{9}; }())->grid == *e.view->activeGrid());
+        e.view->setSize({4, 12});
+        CHECK(e.view->shownSize() == (GridSize{4, 12}));
+        CHECK(std::count_if(e.first().grids->grids.begin(), e.first().grids->grids.end(), [](const auto& grid) { return grid.width == 16 && grid.height == 48; }) == 5);
+        // One pixel of the brush is a quarter of the front wide.
+        e.view->clearSelectedSkin();
+        e.view->showGuides(false);
+        e.view->paint = red;
+        e.click(e.view->onScreen({0.3, 0.54, -0.5}));
+        CHECK(alike(colorSeen(e.first(), {0.26, 0.5 + 0.01, -0.5}, {0, 0, -1}), red) && alike(colorSeen(e.first(), {0.49, 0.5 + 0.08, -0.5}, {0, 0, -1}), red));
+        CHECK(alike(colorSeen(e.first(), {0.24, 0.5 + 0.01, -0.5}, {0, 0, -1}), before.color));
+        // An inventory picture has whole pixels, here 24 of them.
+        e.view->setSize({24, 24});
+        CHECK(inventoryPicture(e.editor.model()).width == 24);
+
+        Editing smooth({"", {shape("Ball")}});
+        smooth.view->paintSkins(true);
+        CHECK(!smooth.view->anySize());
+        smooth.view->setSize({100, 50}); // not a grid
+        CHECK(!smooth.first().skin && !smooth.first().grids);
+        smooth.view->chooseSkinTool(SkinTool::grid);
+        smooth.view->setSize({6, 3});
+        CHECK(smooth.view->anySize() && smooth.view->shownSize() == (GridSize{6, 3}) && !smooth.first().grids);
     });
 
     test("worlds of blocks share one picture for all skins", [] {
