@@ -1,0 +1,123 @@
+# Making a game without code
+
+A game is a folder of plain text files. You can edit them in Notepad. The sample in [games/first-game](../games/first-game) is a good one to copy and change.
+
+```
+my-game/
+    game.txt          the title, the first scene and shared templates
+    scenes/
+        meadow.txt    one file for each scene
+        cliffs.txt
+```
+
+## Playing it
+
+Run `accursed.exe` and choose the game's `game.txt`. You can also drop the game's folder onto the program.
+
+Leave the game open while you edit. Each time you save a file, the scene starts again with your changes. If there is a mistake, the window's title says which file and line, and the last good version keeps playing.
+
+Arrow keys or WASD walk, Space jumps and Escape quits.
+
+## A whole game
+
+`game.txt`:
+
+```
+title = My Game
+start = meadow
+```
+
+`scenes/meadow.txt`:
+
+```
+environment = 2D
+
+[object ground]
+position = 0, -1
+size = 30, 1
+color = green
+body = still
+
+[object player]
+position = 0, 0
+color = orange
+controls = player
+```
+
+Lines starting with `#` are notes. A `#` later in a line is not a note, because colours use it.
+
+## game.txt
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `title` | The window's title | The Accursed Engine |
+| `start` | The first scene | The only scene, if there is just one |
+| `window` | The window's width and height | `1280, 720` |
+
+## Scenes
+
+These go at the top of a scene file, before any `[object]`.
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `environment` | `2D`, `2.5D` or `3D` | Must be there |
+| `style` | For 2.5D: `side-view-with-depth` or `angled-view` | `side-view-with-depth` |
+| `background` | The colour behind everything | Dark blue |
+| `gravity` | Which way things fall, and how fast | `0, -25` (`0, 0, -25` in the angled view) |
+| `camera` | `flat-camera`, `side-camera`, `angled-camera` or `perspective-camera` | The environment's own |
+| `look at` | Where the camera points when there is no player | `0, 0, 0` |
+| `fall limit` | A player below this height starts again | `-30` |
+
+`space`, `layout`, `regions` and `lookup` swap the environment's sub-modules. Most games never need them.
+
+## Objects
+
+Each `[object name]` adds something to the scene. The name is only for you.
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `position` | Where its middle is: right, up, and depth or height | `0, 0, 0` |
+| `size` | Width, height and depth | `1, 1, 1` |
+| `turn` | Degrees around each direction, for looks only | `0, 0, 0` |
+| `color` | A name such as `red`, or a code such as `#FF8800` | Light gray |
+| `visible` | `yes` or `no` | `yes` |
+| `layer` | In 2D, higher numbers are drawn in front | `0` |
+| `body` | `none` is only for show, `still` blocks, `moving` falls and can be pushed, `sensor` only notices touches | `none`, or what `controls` and `when touched` need |
+| `velocity` | Starting speed in each direction | `0, 0, 0` |
+| `bounce` | From 0 (stops) to 1 (bounces right back) | `0` |
+| `friction` | How quickly it stops sliding | `10` |
+| `gravity` | 0 floats, 1 is normal | `1` |
+| `controls` | `player` lets the keyboard move it | Nothing moves it |
+| `speed`, `jump` | How fast a player walks and jumps | `6` and `11` |
+| `when touched` | What happens when a player touches it: `disappear`, `restart` or `go to <scene>` | Nothing |
+| `copies` | How many to make in each direction | `1, 1, 1` |
+| `spacing` | The distance between copies | Its size |
+| `template` | Starts from a template | |
+
+In the angled view, the second number runs along the ground and the third is height.
+
+## Templates
+
+A template is a set of settings to reuse. Put it in `game.txt` to use it in every scene, or in one scene to use it there. Settings on the object win over the template's.
+
+```
+[template coin]
+color = yellow
+size = 0.5, 0.5, 0.5
+when touched = disappear
+
+[object first coin]
+template = coin
+position = 4, 0
+```
+
+## For modders
+
+These files are read by the Project module in [engine/project](../engine/project), which is a module like any other. To add a setting, read it in `src/game_files.cpp` and use it in `src/project_module.cpp`.
+
+To use your own C++ modules, add them in [engine/launcher/main.cpp](../engine/launcher/main.cpp). When two modules do the same job, `game.txt` picks one by name:
+
+```
+[modules]
+rendering = your-module-name
+```

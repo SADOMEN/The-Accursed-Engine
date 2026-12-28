@@ -1,0 +1,32 @@
+# The whole game. Lines that start with # are notes.
+# Run accursed.exe and choose this file to play.
+
+title = My First Game
+start = meadow
+window = 1280, 720
+
+# A template is something you can reuse in every scene.
+
+[template player]
+controls = player
+color = orange
+speed = 6
+jump = 11
+
+[template crate]
+color = yellow
+body = moving
+
+[template coin]
+color = #FFE066
+size = 0.5, 0.5, 0.5
+when touched = disappear
+
+[template spike]
+color = red
+size = 0.8, 0.4, 0.8
+when touched = restart
+
+[template door]
+color = purple
+size = 1, 2, 1

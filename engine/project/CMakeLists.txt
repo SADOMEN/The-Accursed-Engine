@@ -1,0 +1,7 @@
+add_library(accursed_project STATIC
+    src/game_files.cpp
+    src/project_module.cpp
+    src/text_file.cpp
+)
+target_include_directories(accursed_project PUBLIC include)
+target_link_libraries(accursed_project PUBLIC accursed_physics accursed_platform accursed_rendering accursed_world)

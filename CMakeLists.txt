@@ -17,6 +17,8 @@ add_subdirectory(engine/physics)
 if(WIN32)
     add_subdirectory(engine/platform)
     add_subdirectory(engine/rendering)
+    add_subdirectory(engine/project)
+    add_subdirectory(engine/launcher)
 endif()
 add_subdirectory(examples)
 

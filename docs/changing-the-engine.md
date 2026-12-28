@@ -13,6 +13,9 @@ Each module has an `include` folder with its contract, which is what other modul
 | Top speed and how small a bounce still counts | the numbers at the top of the same file |
 | What a solid object can do | `Body` in `engine/physics/include/accursed/physics/physics.hpp` |
 | How fast the demo's player walks and jumps | `DemoGame::update` in `examples/window_demo.cpp` |
+| Which settings a game's text files can use | `engine/project/src/game_files.cpp` |
+| What a player can do, and what happens when things are touched | `engine/project/src/project_module.cpp` |
+| Which modules the program starts with | `run` in `engine/launcher/main.cpp` |
 | Which keys are reported | `keyName` in `engine/platform/src/windows_platform.cpp` |
 | The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
 | Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |
