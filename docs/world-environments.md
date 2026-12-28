@@ -25,7 +25,7 @@ Objects and their parts, scenes, templates and level streaming are shared by all
 | Side view with depth | 3D art, but the player moves along a flat path |
 | Flat characters in a 3D place | Drawn characters standing in a 3D scene |
 
-Angled view is the suggested default, which is a guess until the first game is chosen.
+Side view with depth is the default. A project or scene can pick either of the other two.
 
 ## What other modules load to match
 
