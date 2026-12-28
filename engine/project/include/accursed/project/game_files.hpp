@@ -93,8 +93,16 @@ struct GameData {
     std::vector<Clip> clips; // from the animations folder
 };
 
+// Things to use as if they were in the game's folder, without saving them
+// there. They replace what has the same name.
+struct GameExtras {
+    std::map<std::string, std::shared_ptr<const Model>> models; // by names such as player/hero
+    std::map<std::string, std::string> scenes;                  // the text of each
+    std::string start;                                          // the first scene, or empty for the game's own
+};
+
 // Reads game.txt, every .txt file in the scenes folder, and the models they use.
-[[nodiscard]] GameData loadGame(const std::filesystem::path& folder);
+[[nodiscard]] GameData loadGame(const std::filesystem::path& folder, const GameExtras& extras = {});
 
 // One animation, and all of a game's, by name.
 [[nodiscard]] Clip parseClip(const std::string& text, const std::string& name, const std::string& file);

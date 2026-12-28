@@ -23,7 +23,7 @@ using Templates = std::map<std::string, Section>;
 // Loads each model once, the first time something uses it.
 class Models {
 public:
-    explicit Models(fs::path folder) : folder_(std::move(folder)) {}
+    Models(fs::path folder, const GameExtras& extras) : folder_(std::move(folder)), loaded_(extras.models) {}
 
     std::shared_ptr<const Model> get(const Setting& setting) {
         const auto& name = setting.value;
@@ -492,7 +492,7 @@ std::vector<Placement> placesOf(const ObjectData& object, const Landscape* lands
     return places;
 }
 
-GameData loadGame(const fs::path& folder) {
+GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     if (!fs::exists(folder / "game.txt")) {
         throw ProjectError("There is no game.txt in " + toText(folder));
     }
@@ -511,7 +511,7 @@ GameData loadGame(const fs::path& folder) {
     }
 
     Templates templates;
-    Models models(folder);
+    Models models(folder, extras);
     BlockKinds kinds;
     for (const auto& section : sections) {
         if (section.kind.empty()) continue;
@@ -529,14 +529,21 @@ GameData loadGame(const fs::path& folder) {
     for (const auto& path : sceneFiles(folder)) {
         const std::string file = "scenes/" + toText(path.filename());
         const std::string name = toText(path.stem());
+        if (extras.scenes.contains(name)) continue;
         game.scenes.emplace(name, readScene(parseText(readTextFile(path, file), file), name, templates, kinds, models));
+    }
+    for (const auto& [name, text] : extras.scenes) {
+        game.scenes.emplace(name, readScene(parseText(text, name), name, templates, kinds, models));
     }
     game.clips = loadClips(folder);
     if (game.scenes.empty()) throw ProjectError("There are no scenes. Add a .txt file to the scenes folder");
 
     const auto* start = fields.find("start");
     fields.finish();
-    if (start) {
+    if (!extras.start.empty()) {
+        if (!game.scenes.contains(extras.start)) throw ProjectError("There is no scene named '" + extras.start + "'. The choices are: " + sceneNames(game));
+        game.start = extras.start;
+    } else if (start) {
         if (!game.scenes.contains(start->value)) {
             throw ProjectError(start->file, start->line, "There is no scene named '" + start->value +
                                                              "'. The choices are: " + sceneNames(game));

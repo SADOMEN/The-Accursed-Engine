@@ -79,6 +79,7 @@ Press a key, move the mouse, then click to finish. A right click or Esc puts eve
 | Ctrl+D, Ctrl+M | Copy next to it, mirror |
 | F2 | Rename the part |
 | Shift+F11 | Open the Code window |
+| F5 | View a world in the editor |
 
 ## Editing a shape
 
@@ -189,6 +190,27 @@ This changes only what you see. The joints are saved with the model. Choose **No
 ## Comparing sizes
 
 A model is shown alone at first. **Next to** puts it beside a plain block, a plain tile or any model you have saved, or stands it in one of your scenes where the player starts.
+
+## Viewing a world in the editor
+
+**View in editor**, or F5, runs the game right in the editor, in place of the picture. It asks what to view:
+
+- **A test world**, in 3D or 2D, by day or at night. It has one of everything in the game: its items, blocks, characters, enemies and other templates, and each animation. There are also crates to push, a ball that bounces, steps to climb and a coin to pick up. At night there are colored lights. Nothing is added to the game's own files.
+- **One of the game's scenes.**
+
+![The test world](images/test-world.png)
+
+The model you are working on is in it too, also when you have not saved it. A player model is the one you play, and anything else stands right in front of you.
+
+| Key | What it does |
+| --- | --- |
+| WASD or the arrows, Space | Walk and jump |
+| Mouse, 1 to 9, R, T, F | Dig, build, choose a block and turn it |
+| Q and E, or drag with the middle button | Turn the camera in 3D |
+| Wheel | Zoom |
+| Escape or F5 | Stop |
+
+Everything really runs, so what works here works in the game. When a file of the game is saved, such as in the Code window, the world starts again with the change. Using a tool of the editor stops it. There is no test world for 2.5D, but the 2.5D scenes of a game can be viewed.
 
 ## The code of anything
 

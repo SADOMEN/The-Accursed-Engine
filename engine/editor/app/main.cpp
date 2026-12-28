@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "accursed/editor/test_view.hpp"
 #include "accursed/editor/viewport.hpp"
 #include "accursed/physics/physics.hpp"
 #include "code_window.hpp"
@@ -65,7 +66,7 @@ enum Id : int {
     idRigLayer, idParent, idGuess, idClip,
     idJoint = 380, // three boxes
     idFacing = 384, // three boxes
-    idCode = 390,
+    idCode = 390, idTest,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600,
@@ -73,7 +74,8 @@ enum Id : int {
     idMenuMove = 700, idMenuRotate, idMenuScale, idMenuDuplicate, idMenuAll, idMenuNone, idMenuBox, idMenuFrame, idMenuFrameAll, idPerspective,
     idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark, idPartCode, idSavedCode,
     idMenuAdd = 750, // one for each shape
-    idMenuGlow = 780 // one for each kind
+    idMenuGlow = 780, // one for each kind
+    idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
 constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
@@ -193,6 +195,7 @@ public:
         ShowWindow(window_, SW_SHOW);
     }
     ~EditorWindow() {
+        test_.reset();
         view_.reset(); // before the modules it uses stop
         if (window_) SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
         if (pictures_) ImageList_Destroy(pictures_);
@@ -201,7 +204,8 @@ public:
     EditorWindow& operator=(const EditorWindow&) = delete;
 
     void run() {
-        const std::array<ACCEL, 8> keys{{{FVIRTKEY, VK_F2, idRename},
+        const std::array<ACCEL, 9> keys{{{FVIRTKEY, VK_F2, idRename},
+                                         {FVIRTKEY, VK_F5, idTest},
                                          {FVIRTKEY | FSHIFT, VK_F11, idCode},
                                          {FVIRTKEY | FCONTROL, 'S', idSave},
                                          {FVIRTKEY | FCONTROL, 'Z', idUndo},
@@ -214,6 +218,7 @@ public:
             MSG message;
             while (!done_ && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 if (code_ && code_->handles(message)) continue;
+                if (testKey(message)) continue;
                 // While typing, Delete and Ctrl+Z belong to the text box.
                 const bool typing = typingIn(GetFocus());
                 if (!typing && menuKey(message)) continue;
@@ -225,12 +230,13 @@ public:
                 DispatchMessageW(&message);
             }
             if (IsIconic(window_)) Sleep(20);
+            else if (test_) runTest();
             else {
                 kernel_.update(1.0 / 60);
                 const double now = kernel_.get<Platform>().secondsSinceStart();
                 view_->advance(std::min(now - std::exchange(shownAt_, now), 0.1));
             }
-            if (const auto at = std::exchange(menuAt_, std::nullopt)) {
+            if (const auto at = std::exchange(menuAt_, std::nullopt); at && !test_) {
                 POINT point{at->first, at->second};
                 ClientToScreen(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), &point);
                 showMenu(point);
@@ -385,13 +391,14 @@ private:
             menu.more("&Add", add).gap();
             menu.line(idMenuAll, "Select a&ll", "A", all > 0).line(idMenuBox, "&Box select", "B", all > 0).gap();
             menu.line(idMenuFrameAll, "Loo&k at everything", "Home").more("&View", look).gap();
-            menu.line(idCode, all == 0 ? "See the game's c&ode" : "See the c&ode", "Shift+F11");
+            menu.line(idTest, "View in ed&itor", "F5").line(idCode, all == 0 ? "See the game's c&ode" : "See the c&ode", "Shift+F11");
         }
         choose(menu, at);
     }
 
     // A right click on one of the lists. (-1, -1) means that a key asked for it.
     bool listMenu(HWND list, POINT at) {
+        if (list == item(idParts) && test_) stopTest();
         if (list == item(idParts) && !editor_.model().parts.empty()) {
             POINT inside = at;
             ScreenToClient(list, &inside);
@@ -562,6 +569,7 @@ private:
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idCompare);
         button("Play game", idPlay);
         button("Code", idCode);
+        button("View in editor", idTest);
         status_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX, 0, 0, 0, 0, window_, nullptr, program, nullptr);
         SendMessageW(status_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
 
@@ -734,10 +742,11 @@ private:
         for (const int id : {idCorner, idFront, idSide, idTop}) next(item(id), 54, gap + row + 6);
         at += 12;
         next(labels_["Next to"], 48, gap + row + 6);
-        next(item(idCompare), 200, gap + row + 6, 400);
+        next(item(idCompare), std::min(200, width - left - right - 494), gap + row + 6, 400); // what the others leave
         at += 8;
         next(item(idPlay), 84, gap + row + 6);
         next(item(idCode), 54, gap + row + 6);
+        next(item(idTest), 96, gap + row + 6);
         const int third_ = gap + 2 * (row + 6);
         at = left;
         next(labels_["Brush size"], 62, third_);
@@ -769,6 +778,7 @@ private:
         const int top = (view_ && view_->paintingSkins() ? fourth : third_) + row + 8;
         const HWND picture = view_ ? static_cast<HWND>(kernel_.get<Platform>().nativeWindow()) : nullptr;
         if (picture) put(picture, left, top, width - left - right, height - top - 30);
+        if (test_) put(static_cast<HWND>(test_->nativeWindow()), left, top, width - left - right, height - top - 30);
         put(status_, left, height - 24, width - left - right, 20);
         InvalidateRect(window_, nullptr, TRUE);
     }
@@ -1510,6 +1520,7 @@ private:
         }
         const SavedModel wanted = saved_.at(static_cast<std::size_t>(line)); // saving may change the list
         if (!mayLeave()) return;
+        stopTest();
         Model model = loadModel(wanted.file, wanted.name + ".txt"); // before anything changes, in case it has a mistake
         if (static_cast<std::size_t>(kind_) != wanted.kind) useKind(static_cast<int>(wanted.kind));
         editor_.start(std::move(model));
@@ -1675,6 +1686,115 @@ private:
         if (ChooseColorW(&question)) useColor(question.rgbResult);
     }
 
+    // ---- Viewing a game in the editor ----
+
+    [[nodiscard]] static const std::array<std::pair<const char*, TestWorld>, 4>& testWorlds() {
+        static const std::array<std::pair<const char*, TestWorld>, 4> worlds{
+            {{"&3D test world", {}}, {"3D test world at &night", {.night = true}}, {"&2D test world", {.flat = true}}, {"2D test world at n&ight", {.flat = true, .night = true}}}};
+        return worlds;
+    }
+
+    // The button starts and stops, and asks what to look at.
+    void askForTest() {
+        if (test_) {
+            stopTest();
+            return;
+        }
+        if (game_.empty()) {
+            const fs::path game = askForGame(window_);
+            if (game.empty()) return;
+            useGame(game);
+            showFiles();
+        }
+        Menu menu;
+        int id = idMenuTest;
+        for (const auto& [name, world] : testWorlds()) menu.line(id++, name);
+        menu.gap();
+        for (const auto& scene : modelNames(game_ / "scenes")) menu.line(id++, "Scene: " + scene);
+        RECT place{};
+        GetWindowRect(item(idTest), &place);
+        choose(menu, {place.left, place.bottom});
+    }
+
+    void startTest(std::size_t line) {
+        stopTest();
+        if (view_->busy()) view_->cancel();
+        applyBoxes();
+        const auto scenes = modelNames(game_ / "scenes");
+        std::optional<TestWorld> world;
+        if (line < testWorlds().size()) world = testWorlds()[line].second;
+        else if (line - testWorlds().size() >= scenes.size()) return;
+        const std::string scene = world ? "test world" : scenes[line - testWorlds().size()];
+        // Asked for again whenever a file of the game is saved.
+        const auto extras = [this, world, scene] {
+            GameExtras result{.models = {}, .scenes = {}, .start = scene};
+            std::string open;
+            if (!editor_.model().parts.empty()) {
+                open = kind().folder + "/" + (name_.empty() ? "new model" : name_);
+                result.models[open] = std::make_shared<const Model>(editor_.model());
+            }
+            if (world) result.scenes[scene] = testWorldText(game_, *world, open, result);
+            return result;
+        };
+        test_ = std::make_unique<TestView>(game_, window_, extras);
+        shownTest_.clear();
+        ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), SW_HIDE);
+        SetWindowTextW(item(idTest), L"Stop viewing");
+        layOut();
+        SetFocus(static_cast<HWND>(test_->nativeWindow()));
+    }
+
+    void stopTest() {
+        if (!test_) return;
+        test_.reset();
+        ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), SW_SHOWNA);
+        SetWindowTextW(item(idTest), L"View in editor");
+        SetFocus(window_);
+        shownAt_ = kernel_.get<Platform>().secondsSinceStart();
+        sayHelp();
+    }
+
+    // One step of the game that is being viewed.
+    void runTest() {
+        try {
+            test_->update();
+        } catch (const std::exception& error) {
+            const std::string problem = error.what();
+            stopTest();
+            say("The game stopped. " + problem);
+            return;
+        }
+        if (test_->finished()) {
+            stopTest();
+            return;
+        }
+        // The game says what it has to say in its title, such as the block to build with.
+        std::array<wchar_t, 512> title{};
+        GetWindowTextW(static_cast<HWND>(test_->nativeWindow()), title.data(), static_cast<int>(title.size()));
+        const std::string said = narrow(title.data());
+        if (said == shownTest_) return;
+        shownTest_ = said;
+        say(said.starts_with("PROBLEM") || said.find(" - ") != std::string::npos
+                ? said
+                : "Escape stops. WASD walks, Space jumps, Q and E turn the camera, the wheel zooms, the mouse digs and builds, 1 to 9 choose a block.");
+    }
+
+    // Keys and clicks in the game belong to the game. True when it was one of those.
+    bool testKey(MSG& message) {
+        if (!test_ || message.hwnd != static_cast<HWND>(test_->nativeWindow())) return false;
+        if (message.message == WM_KEYDOWN && message.wParam == VK_F5) PostMessageW(window_, WM_COMMAND, idTest, 0);
+        else {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        return true;
+    }
+
+    // Working on the model again ends it. These go along with it.
+    [[nodiscard]] static bool goesWithTest(int id) {
+        return id == idTest || id == idCode || id == idSave || id == idSettings || id == idDark || id == idName || id == idModels || id == idSavedCode || id == idShowFile;
+    }
+
     // ---- The Code window ----
 
     CodeWindow& code() {
@@ -1756,6 +1876,7 @@ private:
             if (notice == EN_KILLFOCUS) applyBoxes();
             return;
         }
+        if (test_ && notice <= 2 && !goesWithTest(id)) stopTest();
         // Pressing something else ends whatever follows the mouse. Higher notices only tell about the keyboard.
         if (notice <= 2 && view_->busy()) view_->cancel();
         if (id >= idColors && id < idColors + static_cast<int>(palette.size())) {
@@ -1770,6 +1891,10 @@ private:
         }
         const auto edited = [&] { view_->refresh(); showModel(); };
         if ((view_->paintingSkins() || view_->editingRig()) && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
+        if (id >= idMenuTest) {
+            startTest(static_cast<std::size_t>(id - idMenuTest));
+            return;
+        }
         if (id >= idMenuGlow && id < idMenuGlow + glowKinds) {
             chooseGlow(static_cast<Glow>(id - idMenuGlow));
             return;
@@ -1960,6 +2085,7 @@ private:
             break;
         case idPlay: play(); break;
         case idCode: showCode(); break;
+        case idTest: askForTest(); break;
         case idPartCode:
             if (const auto* part = editor_.selectedPart()) showModelCode("part " + part->name);
             break;
@@ -2009,7 +2135,7 @@ private:
             return 0;
         case WM_GETMINMAXINFO: {
             const int dpi = static_cast<int>(GetDpiForWindow(window_));
-            reinterpret_cast<MINMAXINFO*>(second)->ptMinTrackSize = {MulDiv(1140, dpi, 96), MulDiv(760, dpi, 96)};
+            reinterpret_cast<MINMAXINFO*>(second)->ptMinTrackSize = {MulDiv(1180, dpi, 96), MulDiv(760, dpi, 96)};
             return 0;
         }
         case WM_DPICHANGED: {
@@ -2065,6 +2191,8 @@ private:
     Kernel kernel_;
     std::unique_ptr<Viewport> view_;
     std::unique_ptr<CodeWindow> code_; // once it was opened
+    std::unique_ptr<TestView> test_;   // while a game is viewed in place of the picture
+    std::string shownTest_;
 
     int kind_ = 0;
     std::string name_; // of the open model, or empty while it has never been saved

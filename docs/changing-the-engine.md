@@ -36,6 +36,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | Which modules the program starts with | `run` in `engine/launcher/main.cpp` |
 | Base models, modes and tools in the model editor | see [the model editor](model-editor.md#for-modders) |
 | What the Code window lists, which engine file it opens for each thing, and its colors for words | `engine/editor/src/game_code.cpp` |
+| What is in the test world | `engine/editor/src/test_world.cpp` |
+| How a game runs in the editor, with its modules and camera | `engine/editor/src/test_view.cpp` |
 | How the Code window looks | `engine/editor/app/code_window.cpp` |
 | Which keys are reported | `keyName` in `engine/platform/src/windows_platform.cpp` |
 | The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
@@ -54,6 +56,8 @@ rendering.show("my scene", "close-camera");
 ```
 
 A new environment can bring its own physics too. Add its rules with `physics.addRules(name, ...)` and use that name in the environment's `physics` setting.
+
+To play a game with scenes or models that are not in its files, give `makeProject` a function that returns `GameExtras`. In 3D, players walk away from the camera when they press up, so a camera that turns works right away.
 
 A light with `towards` is a beam, and `angle` is how wide it is. Any object can carry lights. Call `rendering.setLights(scene, object, {light, light})` again to change them, for a lamp that flickers for example. `rendering.setDaylight({.color = color, .strength = 0.5})` can turn day into night while playing.
 

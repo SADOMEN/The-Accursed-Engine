@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -22,7 +23,7 @@ public:
 };
 
 // The Project module that comes with the engine. It reloads the game whenever
-// one of its files is saved.
-[[nodiscard]] std::unique_ptr<Module> makeProject(std::filesystem::path folder);
+// one of its files is saved. Extras, if any, are asked for each time it loads.
+[[nodiscard]] std::unique_ptr<Module> makeProject(std::filesystem::path folder, std::function<GameExtras()> extras = {});
 
 } // namespace accursed

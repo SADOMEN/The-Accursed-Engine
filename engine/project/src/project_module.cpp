@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <optional>
 #include <random>
@@ -59,7 +60,7 @@ struct Behaviours {
 
 class ProjectModule final : public Module, public Project {
 public:
-    explicit ProjectModule(std::filesystem::path folder) : folder_(std::move(folder)) {}
+    ProjectModule(std::filesystem::path folder, std::function<GameExtras()> extras) : folder_(std::move(folder)), extras_(std::move(extras)) {}
 
     ModuleInfo info() const override {
         return {"accursed-project",
@@ -90,7 +91,7 @@ public:
         touches_ = kernel.messages().subscribe<Touched>([this](const Touched& message) { onTouched(message); });
 
         saved_ = saveTimes(folder_);
-        GameData game = loadGame(folder_);
+        GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
         checkScenes(game);
         game_ = std::move(game);
         enter(game_.start);
@@ -343,7 +344,7 @@ private:
         if (now == saved_) return;
         saved_ = now;
         try {
-            GameData game = loadGame(folder_);
+            GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
             checkScenes(game);
             game_ = std::move(game);
             problem_.clear();
@@ -403,13 +404,16 @@ private:
         const double across = held("right", "d") - held("left", "a");
         const double along = held("up", "w") - held("down", "s");
         const double fallLimit = game_.scenes.at(current_).fallLimit;
+        // In 3D, up walks away from the camera, whichever way it looks.
+        const Vec3 away = walksDeep ? awayFromCamera() : Vec3{0, 0, 1};
+        const Vec3 walking{across * away.z + along * away.x, 0, along * away.z - across * away.x};
 
         for (const auto& player : running_.players) {
             if (!scene.has(player.id)) continue;
             Vec3 velocity = physics_->body(current_, player.id).velocity;
-            velocity.x = across * player.speed;
+            velocity.x = (walksDeep ? walking.x : across) * player.speed;
             if (zIsHeight) velocity.y = along * player.speed;
-            if (walksDeep) velocity.z = along * player.speed;
+            if (walksDeep) velocity.z = walking.z * player.speed;
             if (held_.contains("space") && physics_->onGround(current_, player.id)) {
                 (zIsHeight ? velocity.z : velocity.y) = player.jump;
             }
@@ -419,11 +423,19 @@ private:
                 velocity = {};
             }
             physics_->setVelocity(current_, player.id, velocity);
-            if (player.rigged) lookAround(player, {across, 0, walksDeep || zIsHeight ? along : 0.0});
+            if (player.rigged) lookAround(player, walksDeep ? walking : Vec3{across, 0, zIsHeight ? along : 0.0});
         }
         if (!running_.players.empty() && scene.has(running_.players.front().id)) {
             look(scene.placement(running_.players.front().id).position);
         }
+    }
+
+    // Along the ground, with length 1.
+    [[nodiscard]] Vec3 awayFromCamera() const {
+        const WindowSize size = platform_->windowSize();
+        const Vec3 way = rendering_->sightAt(size.width / 2.0, size.height / 2.0).direction;
+        const double length = std::hypot(way.x, way.z);
+        return length > 1e-6 ? Vec3{way.x / length, 0, way.z / length} : Vec3{0, 0, 1};
     }
 
     // ---- Turning and moving models. Directions here are the model's own: y is up. ----
@@ -590,6 +602,7 @@ private:
     }
 
     std::filesystem::path folder_;
+    std::function<GameExtras()> extras_;
     GameData game_;
     SaveTimes saved_;
     double sinceCheck_ = 0;
@@ -618,8 +631,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Module> makeProject(std::filesystem::path folder) {
-    return std::make_unique<ProjectModule>(std::move(folder));
+std::unique_ptr<Module> makeProject(std::filesystem::path folder, std::function<GameExtras()> extras) {
+    return std::make_unique<ProjectModule>(std::move(folder), std::move(extras));
 }
 
 } // namespace accursed
