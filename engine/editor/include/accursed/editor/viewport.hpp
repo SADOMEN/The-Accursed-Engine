@@ -3,9 +3,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "accursed/editor/mesh_tools.hpp"
 #include "accursed/editor/model_editor.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
@@ -14,32 +16,66 @@
 
 namespace accursed {
 
-enum class Tool { move, resize, paint };
+enum class Tool { move, rotate, resize, paint };
+
+// What a click selects while editing a part's shape.
+enum class Element { point, edge, face };
+
+// Things that follow the mouse until they are confirmed or cancelled.
+enum class Action { move, rotate, scale, duplicate, extrude, inset, loopCut, boxSelect };
 
 // Where the editor's camera is. It circles around the focus.
 struct Orbit {
     Vec3 focus;
     double across = 30, down = 20; // degrees. 0 and 0 looks straight at the front
     double distance = 5;
+    bool flat = false; // without perspective, so far things are not smaller
 };
 
-// The picture in the middle of the editor: draws the model, and turns mouse
-// movements into changes.
+// The picture in the middle of the editor: draws the model, and turns the
+// mouse and keys into changes. The keys and their names follow Blender.
 class Viewport {
 public:
     // The kernel must be running, with platform, world and rendering modules.
     Viewport(Kernel& kernel, ModelEditor& editor);
 
-    Tool tool = Tool::move;
     Color paint{0.86f, 0.25f, 0.25f};
-    // Called after the mouse selects or changes something.
+    // Called after the mouse or a key selects or changes something.
     std::function<void()> onChange;
+
+    [[nodiscard]] Tool tool() const { return tool_; }
+    void setTool(Tool tool);
+    void showGrid(bool show);
+    [[nodiscard]] bool gridShown() const { return grid_; }
+
+    // A key by name, such as "g", "tab" or "num7". False when it does nothing here.
+    bool key(const std::string& name, bool shift, bool ctrl, bool alt);
+
+    // Begins an action, as its key would. It waits for the mouse when a button started it.
+    void begin(Action action, bool fromButton = false);
+    [[nodiscard]] bool busy() const { return operation_.has_value(); }
+    void confirm();
+    void cancel();
+    // What the current action is doing, such as "Move  x 0.25", or empty.
+    [[nodiscard]] std::string status() const;
+
+    // Editing the points, edges and faces of the active part.
+    void editShape(bool on);
+    [[nodiscard]] bool editingShape() const { return editing_; }
+    void setElement(Element element);
+    [[nodiscard]] Element element() const { return element_; }
+    [[nodiscard]] std::size_t elementsSelected() const;
+    void selectAll();
+    void selectNone();
+    void subdivideSelected();
+    void removeSelected();
 
     // Call after changing the model in any other way.
     void refresh();
     // Moves the camera so that the whole model can be seen, and
     // whatever is next to it.
     void frame();
+    void frameSelected();
     void turnTo(double across, double down);
     [[nodiscard]] const Orbit& orbit() const { return *orbit_; }
 
@@ -49,7 +85,7 @@ public:
     // Puts the model where the scene's player starts.
     void showIn(const SceneData& scene);
 
-    // Where a position in the model is in the picture, in pixels.
+    // Where a position in the model is in the picture, in pixels. z is how far away it is.
     [[nodiscard]] Vec3 onScreen(Vec3 position) const;
 
 private:
@@ -58,26 +94,78 @@ private:
     };
     struct Hit {
         std::size_t part = 0;
+        FaceId face = 0;
         double distance = 0;
-        Vec3 point;
-        int side = 0;    // the direction the surface faces, as the part's own x, y or z
-        double sign = 1; // and which way along it
+        Vec3 point, normal;
     };
-    struct Drag {
+    // Stretching a part by one of its sides.
+    struct Stretch {
         ModelPart start;
-        Vec3 point;     // where it was grabbed
-        Vec3 direction; // resize: the way the side faces. Move: the way the flat surface it slides on faces
-        int side = 0;
-        double sign = 1;
+        Vec3 point, direction; // where it was grabbed, and the way that side faces
+        int side = 0;          // the part's own x, y or z
+    };
+    struct Elements {
+        std::set<PointId> points;
+        std::set<Edge> edges;
+        std::set<FaceId> faces;
+    };
+    struct Operation {
+        Action action = Action::move;
+        Model start;                      // what the changes are worked out from
+        ModelEditor::Selection selection; // the parts being changed
+        Mesh mesh;                        // editing a shape: the shape to change, in the model's space
+        std::set<PointId> points;         // and the points that move
+        Elements before;                  // what to select again after cancelling
+        Vec3 pivot;
+        Vec3 grabbed;                     // the spot that stays under the mouse while moving
+        std::optional<Vec3> along;        // extrude: the way out of the faces
+        int axis = -1;                    // -1 is not locked. 0 to 2 are x, y and z
+        bool plane = false;               // locked to the other two directions instead
+        std::string typed;
+        double startX = 0, startY = 0;
+        bool releaseEnds = false; // a drag, which ends when the button comes up
+        bool waiting = false;     // started from a button, so the first mouse movement is the start
+        bool moved = false;
+        bool pressed = false;     // box select: the corner has been chosen
+        bool adding = false;      // box select: keep what was selected
+        int cuts = 1;             // loop cut
+        std::optional<std::size_t> clicked; // the part under the mouse when a drag began
+        bool clickedShape = false;          // or a point, edge or face
+        std::string status;
     };
 
-    [[nodiscard]] Ray rayAt(int x, int y) const;
-    [[nodiscard]] std::optional<Hit> hitBy(const Ray& ray) const;
+    [[nodiscard]] Ray rayAt(double x, double y) const;
+    [[nodiscard]] double unitsPerPixel(const Vec3& at) const;
+    [[nodiscard]] std::optional<Hit> hitBy(const Ray& ray, std::optional<std::size_t> onlyPart = {}) const;
+    [[nodiscard]] Vec3 pivot() const;
+    [[nodiscard]] bool anythingSelected() const;
+
+    // Points, edges and faces of the active part.
+    [[nodiscard]] Mesh activeMesh() const;
+    [[nodiscard]] static Elements elementsOf(const Changed& changed);
+    [[nodiscard]] std::set<PointId> selectedPoints(const Mesh& mesh) const;
+    [[nodiscard]] std::set<FaceId> selectedFaces(const Mesh& mesh) const;
+    bool pickElement(int x, int y, bool adding);
+    [[nodiscard]] std::optional<Edge> edgeUnder(double x, double y, const Mesh& mesh, double reach) const;
+    [[nodiscard]] bool visible(const Vec3& point) const;
+    void commitShape(const Changed& changed);
+
     void press(const MouseButtonChanged& button);
     void moved(int x, int y);
+    void wheel(double steps);
+    void beginBy(Action action, bool drag, int axis);
+    void update();
+    void updateMove(Operation& op);
+    void updateRotate(Operation& op);
+    void updateScale(Operation& op);
+    void finishBoxSelect();
+    [[nodiscard]] int handleUnder(int x, int y) const; // -1, or the direction of the handle
+    void stretch(int x, int y);
+    void tell();
+
     void placeBeside();
     void clearComparison();
-    void drawSelection();
+    void drawMarks();
     [[nodiscard]] Scene& scene() const;
 
     ModelEditor& editor_;
@@ -85,12 +173,22 @@ private:
     World& world_;
     Rendering& rendering_;
     std::shared_ptr<Orbit> orbit_ = std::make_shared<Orbit>();
-    ObjectId modelObject_ = 0, selectionObject_ = 0;
+    ObjectId modelObject_ = 0, linesObject_ = 0, marksObject_ = 0, gridObject_ = 0;
     std::vector<ObjectId> comparison_;
     std::optional<Model> beside_;
     bool inTerrain_ = false;
-    std::optional<Drag> drag_;
-    std::optional<MouseButton> looking_; // the button that is turning or sliding the view
+    bool grid_ = false;
+
+    Tool tool_ = Tool::move;
+    bool editing_ = false;
+    std::size_t editedPart_ = 0;
+    bool flatForNow_ = false; // until the view is turned by hand
+    Element element_ = Element::face;
+    Elements chosen_;
+    std::optional<Operation> operation_;
+    std::optional<Stretch> stretch_;
+    enum class Looking { no, turning, sliding } looking_ = Looking::no;
+    MouseButton lookButton_ = MouseButton::left;
     int lastX_ = 0, lastY_ = 0;
     Subscription buttons_, moves_, wheel_;
 };

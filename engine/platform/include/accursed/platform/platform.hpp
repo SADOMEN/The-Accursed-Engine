@@ -45,6 +45,7 @@ struct MouseButtonChanged {
     MouseButton button = MouseButton::left;
     bool down = false;
     int x = 0, y = 0;
+    bool shift = false; // whether Shift was held
 };
 struct MouseWheelTurned {
     double steps = 0; // positive is away from you

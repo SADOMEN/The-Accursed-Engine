@@ -46,7 +46,7 @@ public:
     explicit WindowsPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~WindowsPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 1}}}, {}}; }
+    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 2}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -145,7 +145,8 @@ private:
         } else if (buttonsDown_ > 0 && --buttonsDown_ == 0) {
             ReleaseCapture();
         }
-        changes_.push_back(MouseButtonChanged{button, down, GET_X_LPARAM(at), GET_Y_LPARAM(at)});
+        changes_.push_back(MouseButtonChanged{button, down, GET_X_LPARAM(at), GET_Y_LPARAM(at),
+                                              GetKeyState(VK_SHIFT) < 0});
     }
 
     static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM first, LPARAM second) {

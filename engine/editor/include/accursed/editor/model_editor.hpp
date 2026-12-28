@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "accursed/editor/mesh_tools.hpp"
 #include "accursed/project/model.hpp"
 
 namespace accursed {
@@ -28,26 +29,40 @@ struct ModelKind {
 // This knows nothing about windows, so it can be tested and reused.
 class ModelEditor {
 public:
+    // Which parts are selected, by number. The last one is the active part:
+    // the one whose details are shown and whose shape can be edited.
+    using Selection = std::vector<std::size_t>;
+
     // Begins with a different model and forgets the old changes.
     void start(Model model);
 
     [[nodiscard]] const Model& model() const { return now().model; }
-    // Nothing when no part is selected.
-    [[nodiscard]] std::optional<std::size_t> selected() const { return now().selected; }
+    [[nodiscard]] const Selection& selection() const { return now().selection; }
+    [[nodiscard]] bool isSelected(std::size_t part) const;
+    [[nodiscard]] std::optional<std::size_t> selected() const; // the active part
     [[nodiscard]] const ModelPart* selectedPart() const;
     void select(std::optional<std::size_t> part);
+    void select(Selection parts);
+    void toggle(std::size_t part); // adds it to the selection, or takes it out
 
     // Each of these can be undone. They do nothing when no part is selected.
-    void change(const ModelPart& part); // replaces the selected part
-    void add();
+    void change(const ModelPart& part); // replaces the active part
+    void change(Model model);           // replaces everything
+    void add(const ShapeKind& shape = shapeKinds().front());
     void copy();
-    void mirror(); // adds the selected part again on the other side, left to right
-    void remove(); // the last part always stays
+    void mirror(); // adds the selected parts again on the other side, left to right
+    void remove(); // one part always stays
+
+    // The model with a second copy of each selected part, and those copies selected.
+    [[nodiscard]] std::pair<Model, Selection> doubled() const;
 
     // For drags: shows a change without remembering each step of it.
     void beginDrag();
     void drag(const ModelPart& part);
+    void drag(Model model);
+    void drag(Model model, Selection selection);
     void endDrag();
+    void cancelDrag(); // puts everything back
 
     void undo();
     void redo();
@@ -64,7 +79,7 @@ public:
 private:
     struct State {
         Model model;
-        std::optional<std::size_t> selected;
+        Selection selection;
     };
     [[nodiscard]] const State& now() const { return history_.at(at_); }
     void remember(State state);

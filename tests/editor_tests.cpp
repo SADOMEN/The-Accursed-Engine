@@ -1,12 +1,15 @@
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 
 #include "accursed/editor/viewport.hpp"
 #include "accursed/world/geometry.hpp"
 #include "check.hpp"
+#include "mesh_checks.hpp"
 
 using namespace accursed;
 namespace fs = std::filesystem;
@@ -14,9 +17,6 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path root; // the engine's folder
-
-bool close(double a, double b) { return std::abs(a - b) < 1e-4; }
-bool close(Vec3 a, Vec3 b) { return close(a.x, b.x) && close(a.y, b.y) && close(a.z, b.z); }
 
 Model base(const std::string& name) { return loadModel(root / "base-models" / (name + ".txt"), name); }
 
@@ -45,6 +45,24 @@ struct Editing {
             kernel.messages().publish(MouseMoved{static_cast<int>(at.x), static_cast<int>(at.y)});
         }
         button(which, false, to);
+    }
+    void move(Vec3 at) { kernel.messages().publish(MouseMoved{static_cast<int>(at.x), static_cast<int>(at.y)}); }
+    void click(Vec3 at, bool shift = false) {
+        move(at);
+        for (const bool down : {true, false}) {
+            kernel.messages().publish(MouseButtonChanged{MouseButton::left, down, static_cast<int>(at.x), static_cast<int>(at.y), shift});
+        }
+    }
+    // Keys by name, such as "g x 1 enter". A capital letter holds Shift.
+    void keys(const std::string& names) {
+        std::istringstream words(names);
+        for (std::string word; words >> word;) {
+            const bool ctrl = word.starts_with("ctrl+"), alt = word.starts_with("alt+");
+            if (ctrl || alt) word = word.substr(word.find('+') + 1);
+            const bool shift = word.size() == 1 && word[0] >= 'A' && word[0] <= 'Z';
+            if (shift) word[0] = static_cast<char>(word[0] - 'A' + 'a');
+            CHECK(view->key(word, shift, ctrl, alt));
+        }
     }
     // How many pixels are not background.
     int drawn() {
@@ -187,7 +205,7 @@ int main(int count, char** arguments) {
 
     test("dragging a side stretches only that side", [] {
         Editing e("block/Block_Base_Cube_1");
-        e.view->tool = Tool::resize;
+        e.view->setTool(Tool::resize);
         e.view->turnTo(30, 20);
         e.drag(e.view->onScreen({0, 1, 0}), e.view->onScreen({0, 1.5, 0}));
         CHECK(close(e.part("cube").size, {1, 1.5, 1}) && close(e.part("cube").position, {0, 0.75, 0}));
@@ -200,9 +218,201 @@ int main(int count, char** arguments) {
         CHECK(close(e.part("cube").size.x, 1.0 / 16) && close(e.part("cube").position.x, 0.5 - 1.0 / 32));
     });
 
+    test("G, R and S move, rotate and scale, with axis locks and typed numbers", [] {
+        Editing e("player/Block_Base_Model_6");
+        e.editor.select(0); // the head: position 0, 1.75, 0 and size 0.5
+        e.view->refresh();
+        e.keys("g x 1 period 5 enter");
+        CHECK(close(e.part("head").position, {1.5, 1.75, 0}));
+        e.keys("g y 2 minus enter");
+        CHECK(close(e.part("head").position, {1.5, -0.25, 0}));
+        e.editor.undo();
+        e.editor.undo();
+        CHECK(close(e.part("head").position, {0, 1.75, 0}) && !e.editor.canUndo());
+        e.keys("r z 4 5 enter");
+        CHECK(close(e.part("head").turn.z, 45) && close(e.part("head").turn.x, 0));
+        e.editor.undo();
+        e.keys("s 2 enter");
+        CHECK(close(e.part("head").size, {1, 1, 1}));
+        e.keys("s Z 2 enter"); // everything but z
+        CHECK(close(e.part("head").size, {2, 2, 1}));
+        e.editor.undo();
+        e.editor.undo();
+        // Escape puts it back, and leaves nothing to undo.
+        e.keys("g x 3 escape");
+        CHECK(!e.view->busy() && !e.editor.canUndo() && close(e.part("head").position.x, 0));
+
+        // With the mouse, along one direction only.
+        e.view->turnTo(0, 0);
+        e.move(e.view->onScreen({0, 1.75, 0}));
+        e.keys("g x");
+        e.move(e.view->onScreen({0.5, 2.5, 0}));
+        CHECK(e.view->status().starts_with("Move  x 0.5"));
+        e.click(e.view->onScreen({0.5, 2.5, 0}));
+        CHECK(!e.view->busy() && close(e.part("head").position, {0.5, 1.75, 0}));
+    });
+
+    test("several parts are selected and changed together", [] {
+        Editing e("player/Block_Base_Model_6");
+        e.view->turnTo(0, 0);
+        e.click(e.view->onScreen({0, 1.75, -0.25}));
+        e.click(e.view->onScreen({0, 1.1, -0.125}), true);
+        CHECK((e.editor.selection() == ModelEditor::Selection{0, 1}));
+        e.keys("g x 1 enter");
+        CHECK(close(e.part("head").position.x, 1) && close(e.part("torso").position.x, 1));
+        e.keys("r z 9 0 enter"); // around the middle of both
+        CHECK(close(e.part("head").position, {1 - 0.3125, 1.4375, 0}) && close(e.part("torso").position, {1 + 0.3125, 1.4375, 0}));
+        e.editor.undo();
+        e.editor.undo();
+        // A click chooses just one of them.
+        e.click(e.view->onScreen({0, 1.75, -0.25}));
+        CHECK((e.editor.selection() == ModelEditor::Selection{0}));
+        e.keys("alt+a a");
+        CHECK(e.editor.selection().size() == 6);
+        e.keys("D x 2 enter");
+        CHECK(e.editor.model().parts.size() == 12 && e.editor.selection().size() == 6 && close(e.editor.model().parts[6].position.x, 2));
+        e.keys("x");
+        CHECK(e.editor.model().parts.size() == 6);
+        e.keys("D escape");
+        CHECK(e.editor.model().parts.size() == 6);
+        // A box around the two arms and everything between them.
+        e.keys("alt+a b");
+        const Vec3 from = e.view->onScreen({-0.6, 1.55, 0}), to = e.view->onScreen({0.6, 0.8, 0});
+        e.move(from);
+        e.drag(from, to);
+        CHECK(!e.view->busy() && e.editor.selection().size() == 3 && !e.editor.isSelected(0));
+    });
+
+    test("the colored handles move and turn along one direction", [] {
+        Editing e("block/Block_Base_Cube_1");
+        e.view->turnTo(30, 20);
+        e.editor.select(0);
+        e.view->refresh();
+        const auto handle = [&](Vec3 way) {
+            const Vec3 middle = e.view->onScreen({0, 0.5, 0}), ahead = e.view->onScreen(geometry::plus({0, 0.5, 0}, geometry::times(way, 0.01)));
+            const Vec3 by = geometry::minus(ahead, middle);
+            return geometry::unit(Vec3{by.x, by.y, 0});
+        };
+        const Vec3 start = geometry::plus(e.view->onScreen({0, 0.5, 0}), geometry::times(handle({0, 1, 0}), 60));
+        e.drag(start, geometry::plus(start, {15, -40, 0}));
+        const Vec3 now = e.part("cube").position;
+        CHECK(now.y > 0.7 && now.x == 0 && now.z == 0);
+        e.editor.undo();
+        e.view->refresh();
+        e.view->setTool(Tool::rotate);
+        e.view->turnTo(0, 0);
+        const Vec3 middle = e.view->onScreen({0, 0.5, 0});
+        e.drag(geometry::plus(middle, {57, -57, 0}), geometry::plus(middle, {-57, -57, 0}));
+        CHECK(close(std::abs(e.part("cube").turn.z), 90));
+        // The top right went to the left, as the mouse did.
+        CHECK(geometry::apply(geometry::rotation(e.part("cube").turn), {1, 0, 0}).y > 0.99);
+    });
+
+    test("a shape is edited by its faces, edges and points", [] {
+        Editing e("block/Block_Base_Cube_1");
+        e.view->turnTo(30, 30);
+        e.keys("tab 3");
+        CHECK(e.view->editingShape());
+        const auto now = [&] { return meshOf(e.part("cube")); };
+        e.click(e.view->onScreen({0, 1, 0}));
+        CHECK(e.view->elementsSelected() == 1);
+        e.keys("i period 2 5 enter");
+        CHECK(now().faces.size() == 10 && closed(now()));
+        e.keys("e 1 enter"); // out of the new small face
+        CHECK(now().faces.size() == 14 && closed(now()) && close(volume(now()), 1.25));
+        CHECK(close(boundsOf(e.editor.model()).high.y, 2) && e.view->elementsSelected() == 1);
+        e.keys("s period 5 enter"); // makes it pointed
+        CHECK(closed(now()) && volume(now()) < 1.2);
+        e.keys("e escape");
+        CHECK(now().faces.size() == 14);
+        for (int i = 0; i < 3; ++i) e.editor.undo();
+        e.view->refresh();
+        CHECK(close(e.part("cube").size, {1, 1, 1}) && !e.part("cube").mesh);
+
+        e.keys("1");
+        e.click(e.view->onScreen({-0.5, 1, -0.5}));
+        CHECK(e.view->elementsSelected() == 1);
+        e.keys("g y 1 enter");
+        CHECK(close(boundsOf(e.editor.model()).high.y, 2) && closed(now()));
+        e.editor.undo();
+        e.view->refresh();
+
+        e.keys("alt+a 2");
+        e.click(e.view->onScreen({0, 1, -0.5}));
+        CHECK(e.view->elementsSelected() == 1);
+        e.keys("g y 1 enter"); // a roof
+        CHECK(close(volume(now()), 1.5) && closed(now()));
+        e.editor.undo();
+        e.view->refresh();
+
+        e.keys("ctrl+r");
+        e.move(e.view->onScreen({0, 1, -0.5}));
+        e.kernel.messages().publish(MouseWheelTurned{1});
+        e.click(e.view->onScreen({0, 1, -0.5}));
+        CHECK(!e.view->busy() && now().faces.size() == 14 && closed(now()) && e.view->elementsSelected() == 8);
+        e.keys("a");
+        e.view->subdivideSelected();
+        CHECK(now().faces.size() == 56 && closed(now()));
+        e.keys("3");
+        CHECK(e.view->elementsSelected() == 56);
+        e.click(e.view->onScreen({0.1, 1, 0.1}));
+        CHECK(e.view->elementsSelected() == 1);
+        e.keys("tab");
+        CHECK(!e.view->editingShape() && e.editor.selected());
+        // Changing which part is active leaves the shape alone.
+        e.keys("tab");
+        e.editor.add(shapeKinds().at(1));
+        e.view->refresh();
+        CHECK(!e.view->editingShape() && e.editor.selectedPart()->mesh);
+    });
+
+    test("Blender's view keys look straight at a model without perspective", [] {
+        Editing e("player/Block_Base_Model_6");
+        e.keys("num1");
+        CHECK(e.view->orbit().flat && close(e.view->orbit().across, 0));
+        // Things at different distances line up, and can still be clicked and moved.
+        CHECK(close(e.view->onScreen({0.2, 1.7, -0.25}).x, e.view->onScreen({0.2, 1.7, 5}).x));
+        e.drag(e.view->onScreen({0, 1.75, 0}), e.view->onScreen({0.5, 1.75, 0}));
+        CHECK(close(e.part("head").position, {0.5, 1.75, 0}));
+        CHECK(e.drawn() > 1000);
+        e.keys("num7");
+        CHECK(close(e.view->orbit().down, 89) && e.view->orbit().flat);
+        e.drag({5, 5, 0}, {55, 5, 0}, MouseButton::right);
+        CHECK(!e.view->orbit().flat);
+        e.keys("num5");
+        e.drag({5, 5, 0}, {55, 5, 0}, MouseButton::right);
+        CHECK(e.view->orbit().flat);
+        CHECK(!e.view->key("q", false, false, false));
+    });
+
+    test("other shapes and marks are drawn", [] {
+        Editing e("block/Block_Base_Cube_1");
+        e.view->turnTo(0, 0);
+        const int box = e.drawn();
+        ModelPart part = e.part("cube");
+        part.mesh = shapeKinds().at(3).mesh;
+        e.editor.select(0);
+        e.editor.change(part);
+        e.editor.select(std::nullopt);
+        e.view->refresh();
+        const int ball = e.drawn();
+        CHECK(ball > box / 2 && ball < box * 9 / 10);
+        // Handles are seen through the model.
+        const auto red = [&] {
+            const Vec3 at = e.view->onScreen({0, 0.75, 0});
+            const Image image = e.kernel.get<Rendering>().capture();
+            const auto i = static_cast<std::size_t>(static_cast<int>(at.y) * image.width + static_cast<int>(at.x)) * 4;
+            return std::array<int, 3>{image.pixels.at(i), image.pixels.at(i + 1), image.pixels.at(i + 2)};
+        };
+        const auto before = red();
+        e.editor.select(0);
+        e.view->refresh();
+        CHECK(red() != before);
+    });
+
     test("painting colors the part that was clicked", [] {
         Editing e("player/Block_Base_Model_6");
-        e.view->tool = Tool::paint;
+        e.view->setTool(Tool::paint);
         e.view->paint = {0, 1, 0};
         e.view->turnTo(0, 0);
         const Vec3 at = e.view->onScreen({0, 1.1, -0.125});

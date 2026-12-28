@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "accursed/rendering/mesh.hpp"
+
 namespace accursed {
 
 class RenderingError : public std::runtime_error {
@@ -23,8 +25,12 @@ using Matrix = std::array<float, 16>;
 
 struct Box {
     Matrix toScreen{}; // from the box's own corners (-0.5 to 0.5) to the screen
-    Matrix turn{};     // only the turning, used for light
+    Matrix turn{};     // from the way a side faces to the way it faces in the world, for light
     Color color;
+    // Another shape to draw in place of the box. It never changes, so a
+    // backend can keep it on the graphics card.
+    std::shared_ptr<const Mesh> mesh;
+    bool onTop = false; // drawn over everything before it, however near that is
 };
 
 // Everything a backend needs to draw one picture.
@@ -32,7 +38,7 @@ struct Frame {
     int width = 0, height = 0;
     Color background;
     // Flat pictures have no light, and later boxes cover earlier ones.
-    // Otherwise nearer boxes cover further ones.
+    // Otherwise nearer boxes cover further ones, and boxes on top come last.
     bool flat = false;
     std::array<float, 3> towardsLight{0, 1, 0};
     std::vector<Box> boxes;

@@ -230,9 +230,7 @@ ObjectData fitted(ObjectData object, bool zIsHeight) {
     const double height = zIsHeight ? size.z : size.y;
     Look look = lookOf(*object.model, {middle.x, bounds.low.y + height / 2, middle.z});
     if (zIsHeight) {
-        for (auto& part : look.parts) {
-            part = {swapUp(part.position), swapUp(part.turn), swapUp(part.size), part.color};
-        }
+        for (auto& part : look.parts) part = accursed::swapUp(part);
     }
     object.look->parts = std::move(look.parts);
     return object;

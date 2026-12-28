@@ -12,12 +12,14 @@
 
 namespace accursed {
 
-// One box of an object made of several, placed compared with the object.
+// One piece of an object made of several, placed compared with the object.
 struct LookPart {
     Vec3 position;
     Turn turn;
     Vec3 size{1, 1, 1};
     Color color;
+    std::shared_ptr<const Mesh> mesh; // empty for a box. Its points go from -0.5 to 0.5, and size stretches it
+    bool light = true;                // false for one even colour, however it is turned
 };
 
 // How an object is drawn: as one coloured box, or as several.
@@ -28,6 +30,7 @@ struct Look {
     // When there are any, these are drawn instead of the one box. Flat cameras
     // draw them in this order.
     std::vector<LookPart> parts;
+    bool onTop = false; // can be seen through everything else, for marks and handles
 };
 
 // The "rendering" contract. Objects stay invisible until they are given a look.

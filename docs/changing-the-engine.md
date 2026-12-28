@@ -35,7 +35,7 @@ rendering.show("my scene", "close-camera");
 
 A new environment can bring its own physics too. Add its rules with `physics.addRules(name, ...)` and use that name in the environment's `physics` setting.
 
-To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes.
+To use another graphics system, write a class based on `GraphicsBackend` and pass a function that makes it to `makeRendering`. It only has to do two things: start on a window and draw a list of boxes and other shapes.
 
 ## Swapping a whole module
 
@@ -54,8 +54,8 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 
 ## What is basic on purpose
 
-- Everything is drawn as coloured boxes. Models are made of several, but there are no pictures or shadows yet.
-- Each box is sent to the graphics card on its own, which is simple but will be slow with many thousands of boxes.
+- Everything is drawn as boxes and other shapes with flat sides, each in one color. There are no pictures or shadows yet.
+- Each box or shape is drawn on its own, which is simple but will be slow with many thousands of them.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.
 - Every solid object is a box that does not turn, and all moving objects weigh the same.
 - Platform and Rendering only run on Windows.

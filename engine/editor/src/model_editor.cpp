@@ -32,7 +32,17 @@ std::string otherSide(const std::string& name) {
     return name;
 }
 
-bool same(const Model& a, const Model& b) { return writeModel(a) == writeModel(b); }
+bool same(const std::shared_ptr<const Mesh>& a, const std::shared_ptr<const Mesh>& b) {
+    return a == b || (a && b && a->points == b->points && a->faces == b->faces);
+}
+
+bool same(const Model& a, const Model& b) {
+    return a.base == b.base && std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(), [](const ModelPart& p, const ModelPart& q) {
+        return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
+               p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
+               same(p.mesh, q.mesh);
+    });
+}
 
 } // namespace
 
@@ -81,23 +91,39 @@ std::string nameProblem(const std::string& name) {
 }
 
 void ModelEditor::start(Model model) {
-    history_ = {State{std::move(model), std::nullopt}};
+    history_ = {State{std::move(model), {}}};
     at_ = saved_ = 0;
     beforeDrag_.reset();
 }
 
-const ModelPart* ModelEditor::selectedPart() const {
-    return now().selected ? &now().model.parts.at(*now().selected) : nullptr;
+bool ModelEditor::isSelected(std::size_t part) const {
+    return std::find(selection().begin(), selection().end(), part) != selection().end();
 }
 
-void ModelEditor::select(std::optional<std::size_t> part) {
-    if (part && *part >= model().parts.size()) part.reset();
-    history_.at(at_).selected = part;
+std::optional<std::size_t> ModelEditor::selected() const {
+    return selection().empty() ? std::nullopt : std::optional(selection().back());
+}
+
+const ModelPart* ModelEditor::selectedPart() const {
+    return selection().empty() ? nullptr : &model().parts.at(selection().back());
+}
+
+void ModelEditor::select(std::optional<std::size_t> part) { select(part ? Selection{*part} : Selection{}); }
+
+void ModelEditor::select(Selection parts) {
+    std::erase_if(parts, [&](std::size_t part) { return part >= model().parts.size(); });
+    history_.at(at_).selection = std::move(parts);
+}
+
+void ModelEditor::toggle(std::size_t part) {
+    Selection parts = selection();
+    if (std::erase(parts, part) == 0) parts.push_back(part);
+    select(std::move(parts));
 }
 
 void ModelEditor::remember(State state) {
     if (same(state.model, model())) {
-        history_.at(at_).selected = state.selected;
+        history_.at(at_).selection = state.selection;
         return;
     }
     constexpr auto never = std::numeric_limits<std::size_t>::max();
@@ -113,15 +139,17 @@ void ModelEditor::remember(State state) {
 }
 
 void ModelEditor::change(const ModelPart& part) {
-    if (!now().selected) return;
+    if (selection().empty()) return;
     State state = now();
-    state.model.parts.at(*state.selected) = part;
+    state.model.parts.at(state.selection.back()) = part;
     remember(std::move(state));
 }
 
-void ModelEditor::add() {
+void ModelEditor::change(Model model) { remember({std::move(model), selection()}); }
+
+void ModelEditor::add(const ShapeKind& shape) {
     State state = now();
-    ModelPart part{.name = freeName(state.model, "part"), .size = {0.25, 0.25, 0.25}};
+    ModelPart part{.name = freeName(state.model, lowercase(shape.name)), .size = {0.25, 0.25, 0.25}, .mesh = shape.mesh};
     if (!state.model.parts.empty()) {
         // On top of everything, where it can be seen.
         const Bounds bounds = boundsOf(state.model);
@@ -130,53 +158,87 @@ void ModelEditor::add() {
         part.position.y = part.size.y / 2;
     }
     state.model.parts.push_back(part);
-    state.selected = state.model.parts.size() - 1;
+    state.selection = {state.model.parts.size() - 1};
     remember(std::move(state));
+}
+
+std::pair<Model, ModelEditor::Selection> ModelEditor::doubled() const {
+    std::pair<Model, Selection> result{model(), {}};
+    auto& parts = result.first.parts;
+    for (const auto i : selection()) {
+        ModelPart part = parts.at(i);
+        part.name = freeName(result.first, part.name);
+        parts.push_back(part);
+        result.second.push_back(parts.size() - 1);
+    }
+    return result;
 }
 
 void ModelEditor::copy() {
-    if (!now().selected) return;
-    State state = now();
-    ModelPart part = state.model.parts.at(*state.selected);
-    part.name = freeName(state.model, part.name);
-    part.position.x += part.size.x;
-    state.model.parts.push_back(part);
-    state.selected = state.model.parts.size() - 1;
-    remember(std::move(state));
+    if (selection().empty()) return;
+    auto [copied, chosen] = doubled();
+    Model only;
+    for (const auto i : chosen) only.parts.push_back(copied.parts.at(i));
+    const double across = boundsOf(only).size().x;
+    for (const auto i : chosen) copied.parts.at(i).position.x += across;
+    remember({std::move(copied), std::move(chosen)});
 }
 
 void ModelEditor::mirror() {
-    if (!now().selected) return;
-    State state = now();
-    ModelPart part = state.model.parts.at(*state.selected);
-    part.name = freeName(state.model, otherSide(part.name));
-    part.position.x = -part.position.x;
-    part.turn = {part.turn.x, -part.turn.y, -part.turn.z};
-    state.model.parts.push_back(part);
-    state.selected = state.model.parts.size() - 1;
+    if (selection().empty()) return;
+    State state{model(), {}};
+    for (const auto i : selection()) {
+        ModelPart part = model().parts.at(i);
+        part.name = freeName(state.model, otherSide(part.name));
+        part.position.x = -part.position.x;
+        part.turn = {part.turn.x, -part.turn.y, -part.turn.z};
+        if (part.mesh) {
+            Mesh mesh = *part.mesh;
+            for (auto& point : mesh.points) point.x = -point.x;
+            for (auto& face : mesh.faces) std::reverse(face.begin(), face.end()); // or it would be inside out
+            part.mesh = std::make_shared<const Mesh>(std::move(mesh));
+        }
+        state.model.parts.push_back(part);
+        state.selection.push_back(state.model.parts.size() - 1);
+    }
     remember(std::move(state));
 }
 
 void ModelEditor::remove() {
-    if (!now().selected || model().parts.size() < 2) return;
-    State state = now();
-    state.model.parts.erase(state.model.parts.begin() + static_cast<std::ptrdiff_t>(*state.selected));
-    state.selected.reset();
+    if (selection().empty() || selection().size() >= model().parts.size()) return;
+    State state;
+    state.model.base = model().base;
+    for (std::size_t i = 0; i < model().parts.size(); ++i) {
+        if (!isSelected(i)) state.model.parts.push_back(model().parts[i]);
+    }
     remember(std::move(state));
 }
 
 void ModelEditor::beginDrag() { beforeDrag_ = now(); }
 
 void ModelEditor::drag(const ModelPart& part) {
-    if (beforeDrag_ && now().selected) history_.at(at_).model.parts.at(*now().selected) = part;
+    if (beforeDrag_ && !selection().empty()) history_.at(at_).model.parts.at(selection().back()) = part;
+}
+
+void ModelEditor::drag(Model model) {
+    if (beforeDrag_) history_.at(at_).model = std::move(model);
+}
+
+void ModelEditor::drag(Model model, Selection selection) {
+    if (beforeDrag_) history_.at(at_) = {std::move(model), std::move(selection)};
 }
 
 void ModelEditor::endDrag() {
     if (!beforeDrag_) return;
     State result = now();
+    cancelDrag();
+    remember(std::move(result));
+}
+
+void ModelEditor::cancelDrag() {
+    if (!beforeDrag_) return;
     history_.at(at_) = std::move(*beforeDrag_);
     beforeDrag_.reset();
-    remember(std::move(result));
 }
 
 void ModelEditor::undo() {

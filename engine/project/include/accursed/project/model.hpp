@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -9,13 +10,15 @@
 
 namespace accursed {
 
-// One box of a model, such as an arm.
+// One piece of a model, such as an arm.
 struct ModelPart {
     std::string name;
     Vec3 position; // of its middle
     Vec3 size{1, 1, 1};
     Turn turn;
     Color color{0.8f, 0.8f, 0.8f};
+    // Empty for a plain box. Its points go from -0.5 to 0.5, and size stretches them.
+    std::shared_ptr<const Mesh> mesh;
 };
 
 // Something built from parts: a player, an enemy, an item, a block or a tile.
@@ -33,7 +36,10 @@ struct Bounds {
 };
 [[nodiscard]] Bounds boundsOf(const Model& model);
 
-// Models are text files, with one [part name] for each box.
+// The same look or shape for a world where z is height, and back again.
+[[nodiscard]] LookPart swapUp(const LookPart& part);
+
+// Models are text files, with one [part name] for each piece.
 [[nodiscard]] Model parseModel(const std::string& text, const std::string& file);
 [[nodiscard]] std::string writeModel(const Model& model);
 

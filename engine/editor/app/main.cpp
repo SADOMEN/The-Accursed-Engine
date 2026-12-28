@@ -52,6 +52,7 @@ enum Id : int {
     idName, idSave, idParts, idAdd, idCopy, idMirror, idDelete, idPartName,
     idMove = 300, idResize, idPaint, idUndo, idRedo, idStep,
     idCorner, idFront, idSide, idTop, idCompare, idPlay,
+    idRotate, idGrid, idShape, idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600
@@ -59,6 +60,27 @@ enum Id : int {
 
 constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
     {{L"1/16 block", 1.0 / 16}, {L"1/8 block", 1.0 / 8}, {L"1/4 block", 1.0 / 4}, {L"1/2 block", 1.0 / 2}, {L"Free", 0}}};
+
+// Keys by the names that Viewport::key knows. Empty for any other.
+std::string keyName(WPARAM code) {
+    if (code >= 'A' && code <= 'Z') return std::string(1, static_cast<char>(code - 'A' + 'a'));
+    if (code >= '0' && code <= '9') return std::string(1, static_cast<char>(code));
+    if (code >= VK_NUMPAD0 && code <= VK_NUMPAD9) return "num" + std::to_string(code - VK_NUMPAD0);
+    switch (code) {
+    case VK_TAB: return "tab";
+    case VK_ESCAPE: return "escape";
+    case VK_RETURN: return "enter";
+    case VK_SPACE: return "space";
+    case VK_BACK: return "backspace";
+    case VK_DELETE: return "delete";
+    case VK_HOME: return "home";
+    case VK_OEM_MINUS:
+    case VK_SUBTRACT: return "minus";
+    case VK_OEM_PERIOD: return "period";
+    case VK_DECIMAL: return "numperiod";
+    default: return "";
+    }
+}
 
 std::wstring wide(const std::string& text) {
     const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -129,6 +151,7 @@ public:
             while (!done_ && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 // While typing, Delete and Ctrl+Z belong to the text box.
                 const bool typing = typingIn(GetFocus());
+                if (!typing && pictureKey(message)) continue;
                 const bool saving = message.message == WM_KEYDOWN && message.wParam == 'S';
                 if ((!typing || saving) && TranslateAcceleratorW(window_, shortcuts, &message)) continue;
                 if (IsDialogMessageW(window_, &message)) continue;
@@ -142,6 +165,19 @@ public:
     }
 
 private:
+    // Gives a key to the picture. True when it was used there.
+    bool pictureKey(const MSG& message) {
+        const bool alt = message.message == WM_SYSKEYDOWN;
+        if (message.message != WM_KEYDOWN && !alt) return false;
+        if (SendMessageW(GetFocus(), CB_GETDROPPEDSTATE, 0, 0)) return false; // choosing from an open list
+        const std::string name = keyName(message.wParam);
+        const bool busy = view_->busy(), held = (message.lParam & (1 << 30)) != 0;
+        if (name.empty()) return busy && !alt;
+        if (held && name != "backspace") return busy;
+        const auto down = [](int key) { return GetKeyState(key) < 0; };
+        return view_->key(name, down(VK_SHIFT), down(VK_CONTROL), alt);
+    }
+
     // ---- Building the window ----
 
     void open() {
@@ -182,7 +218,8 @@ private:
         edit(idName);
         button("Save", idSave);
         label("Parts");
-        list(idParts);
+        control(L"LISTBOX", "", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_EXTENDEDSEL | WS_VSCROLL | WS_GROUP | WS_TABSTOP, idParts);
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idShape);
         button("Add", idAdd);
         button("Copy", idCopy);
         button("Mirror", idMirror);
@@ -197,12 +234,22 @@ private:
         button("More colors...", idMoreColors);
 
         control(L"BUTTON", "Move", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idMove);
+        control(L"BUTTON", "Rotate", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idRotate);
         control(L"BUTTON", "Resize", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idResize);
         control(L"BUTTON", "Paint", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPaint);
         button("Undo", idUndo);
         button("Redo", idRedo);
         label("Step");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idStep);
+        control(L"BUTTON", "Grid", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idGrid);
+        control(L"BUTTON", "Edit shape", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idEditShape);
+        control(L"BUTTON", "Points", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idPoints);
+        control(L"BUTTON", "Edges", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idEdges);
+        control(L"BUTTON", "Faces", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idFaces);
+        button("Extrude", idExtrude);
+        button("Inset", idInset);
+        button("Loop cut", idLoopCut);
+        button("Subdivide", idSubdivide);
         label("View");
         button("Corner", idCorner);
         button("Front", idFront);
@@ -216,6 +263,8 @@ private:
 
         for (const auto& [text, step] : steps) SendMessageW(item(idStep), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
         SendMessageW(item(idStep), CB_SETCURSEL, 0, 0);
+        for (const auto& shape : shapeKinds()) SendMessageW(item(idShape), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(shape.name).c_str()));
+        SendMessageW(item(idShape), CB_SETCURSEL, 0, 0);
         SendMessageW(item(idMove), BM_SETCHECK, BST_CHECKED, 0);
         SendMessageW(item(idKind), BM_SETCHECK, BST_CHECKED, 0);
     }
@@ -282,17 +331,18 @@ private:
         put(item(idName), x, y + 22, across - 64, row);
         put(item(idSave), x + across - 60, y + 22, 60, row);
         y += 22 + row + 8;
-        const int below = 22 + 2 * (row + 4) + 4 + 22 + row + 8 + 3 * (22 + row + 2) + 20 + 22 + 3 * 28 + row + 12;
+        const int below = 22 + 3 * (row + 4) + 4 + 22 + row + 8 + 3 * (22 + row + 2) + 20 + 22 + 3 * 28 + row + 12;
         const int partsHeight = std::max(height - y - below, 60);
         put(labels_["Parts"], x, y, across, 20);
         put(item(idParts), x, y + 22, across, partsHeight);
         y += 22 + partsHeight + 4;
         const int half = (across - 4) / 2;
-        put(item(idAdd), x, y, half, row);
-        put(item(idCopy), x + half + 4, y, half, row);
-        put(item(idMirror), x, y + row + 4, half, row);
-        put(item(idDelete), x + half + 4, y + row + 4, half, row);
-        y += 2 * (row + 4) + 4;
+        put(item(idShape), x, y, half, 300);
+        put(item(idAdd), x + half + 4, y, half, row);
+        put(item(idCopy), x, y + row + 4, half, row);
+        put(item(idMirror), x + half + 4, y + row + 4, half, row);
+        put(item(idDelete), x, y + 2 * (row + 4), across, row);
+        y += 3 * (row + 4) + 4;
         put(labels_["Part name"], x, y, across, 20);
         put(item(idPartName), x, y + 22, across, row);
         y += 22 + row + 8;
@@ -315,18 +365,20 @@ private:
         }
         put(item(idMoreColors), x, y + 3 * 28 + 2, across, row);
 
-        // Middle: two rows of buttons, the picture, and a line of help.
+        // Middle: three rows of buttons, the picture, and a line of help.
         int at = left;
         const auto next = [&](HWND child, int size, int top, int tall = 26) {
             put(child, at, top, size, tall);
             at += size + 4;
         };
-        for (const int id : {idMove, idResize, idPaint}) next(item(id), 64, gap);
+        for (const int id : {idMove, idRotate, idResize, idPaint}) next(item(id), 56, gap);
         at += 12;
-        for (const int id : {idUndo, idRedo}) next(item(id), 58, gap);
+        for (const int id : {idUndo, idRedo}) next(item(id), 50, gap);
         at += 12;
         next(labels_["Step"], 34, gap);
         next(item(idStep), 100, gap, 300);
+        at += 8;
+        next(item(idGrid), 50, gap);
         at = left;
         next(labels_["View"], 34, gap + row + 6);
         for (const int id : {idCorner, idFront, idSide, idTop}) next(item(id), 54, gap + row + 6);
@@ -335,7 +387,14 @@ private:
         next(item(idCompare), 200, gap + row + 6, 400);
         at += 8;
         next(item(idPlay), 84, gap + row + 6);
-        const int top = 2 * (gap + row) + 4;
+        const int third_ = gap + 2 * (row + 6);
+        at = left;
+        next(item(idEditShape), 84, third_);
+        at += 12;
+        for (const int id : {idPoints, idEdges, idFaces}) next(item(id), 54, third_);
+        at += 12;
+        for (const auto& [id, size] : {std::pair{idExtrude, 62}, {idInset, 50}, {idLoopCut, 66}, {idSubdivide, 72}}) next(item(id), size, third_);
+        const int top = third_ + row + 8;
         const HWND picture = view_ ? static_cast<HWND>(kernel_.get<Platform>().nativeWindow()) : nullptr;
         if (picture) put(picture, left, top, width - left - right, height - top - 30);
         put(status_, left, height - 24, width - left - right, 20);
@@ -347,8 +406,13 @@ private:
     void say(const std::string& text) { SetWindowTextW(status_, wide(text).c_str()); }
 
     void sayHelp() {
-        const char* tools[] = {"Drag a part to move it.", "Drag a side of a part to stretch it.", "Click a part to color it."};
-        say(std::string(tools[static_cast<int>(view_->tool)]) + " Drag the background to turn the view. The wheel zooms, and the middle button slides.");
+        if (view_->editingShape()) {
+            say("Click points, edges or faces, with Shift for more. G moves, R rotates, S scales, E extrudes, I insets, Ctrl+R cuts. Tab goes back.");
+            return;
+        }
+        const char* tools[] = {"Drag a part, or a colored handle, to move it.", "Drag a part, or a colored ring, to turn it.",
+                               "Drag a side of a part to stretch it.", "Click a part to color it."};
+        say(std::string(tools[static_cast<int>(view_->tool())]) + " Drag the background to turn the view, or hold Shift to slide it. The wheel zooms.");
     }
 
     [[nodiscard]] std::string textOf(HWND box) const {
@@ -380,7 +444,10 @@ private:
             fill(idParts, names);
             shownParts_ = names;
         }
-        SendMessageW(item(idParts), LB_SETCURSEL, editor_.selected() ? *editor_.selected() : static_cast<WPARAM>(-1), 0);
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const bool shown = SendMessageW(item(idParts), LB_GETSEL, i, 0) > 0;
+            if (shown != editor_.isSelected(i)) SendMessageW(item(idParts), LB_SETSEL, !shown, static_cast<LPARAM>(i));
+        }
 
         const auto* part = editor_.selectedPart();
         setText(idPartName, part ? part->name : "");
@@ -393,12 +460,30 @@ private:
             enable(idNumbers + i, part);
         }
         for (const int id : {idPartName, idCopy, idMirror}) enable(id, part);
-        enable(idDelete, part && parts.size() > 1);
+        const bool shaping = view_->editingShape(), chosen = view_->elementsSelected() > 0;
+        enable(idDelete, shaping ? chosen : part && editor_.selection().size() < parts.size());
+        enable(idEditShape, part || parts.size() == 1);
+        for (const int id : {idPoints, idEdges, idFaces, idLoopCut}) enable(id, shaping);
+        for (const int id : {idExtrude, idInset, idSubdivide}) enable(id, shaping && chosen);
+        check(idEditShape, shaping);
+        const int element = idPoints + static_cast<int>(view_->element());
+        for (const int id : {idPoints, idEdges, idFaces}) check(id, shaping && id == element);
+
+        // While something follows the mouse, the line below tells what it is doing.
+        const std::string doing = view_->status();
+        if (!doing.empty()) say(doing);
+        else if (!shownDoing_.empty() || shaping != shownShaping_) sayHelp();
+        shownDoing_ = doing;
+        shownShaping_ = shaping;
         enable(idUndo, editor_.canUndo());
         enable(idRedo, editor_.canRedo());
 
         const std::string title = (name_.empty() ? "New model" : name_) + (editor_.changed() ? " (not saved)" : "") + " - Model Editor";
         if (title != shownTitle_) SetWindowTextW(window_, wide(shownTitle_ = title).c_str());
+    }
+
+    void check(int id, bool on) {
+        if ((SendMessageW(item(id), BM_GETCHECK, 0, 0) == BST_CHECKED) != on) SendMessageW(item(id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
     }
 
     void enable(int id, bool on) {
@@ -478,6 +563,7 @@ private:
 
     // False when the person wants to stay with the current model.
     bool mayLeave() {
+        if (view_->busy()) view_->cancel();
         applyBoxes();
         if (!editor_.changed()) return true;
         const std::wstring question = L"Save the changes to " + (name_.empty() ? std::wstring(L"this new model") : L"\"" + wide(name_) + L"\"") + L"?";
@@ -579,20 +665,29 @@ private:
             else *values[static_cast<std::size_t>(i)] = value;
         }
         if (!any) return;
+        if (view_->busy()) { // something else is happening to the part, so put the boxes back
+            view_->cancel();
+            return;
+        }
         if (problem.empty()) editor_.change(part);
         view_->refresh();
         showModel(); // also puts back the old value after a mistake
         if (!problem.empty()) say(problem);
     }
 
+    // Zooms out when a new part would be outside the picture.
+    void showSelected() {
+        const Vec3 at = view_->onScreen(editor_.selectedPart()->position);
+        const WindowSize size = kernel_.get<Platform>().windowSize();
+        if (at.z <= 0 || at.x < 0 || at.y < 0 || at.x > size.width || at.y > size.height) view_->frame();
+    }
+
     void useColor(COLORREF color) {
         view_->paint = fromWindows(color);
-        if (const auto* chosen = editor_.selectedPart()) {
-            ModelPart part = *chosen;
-            part.color = view_->paint;
-            editor_.change(part);
-            view_->refresh();
-        }
+        Model model = editor_.model();
+        for (const auto i : editor_.selection()) model.parts.at(i).color = view_->paint;
+        editor_.change(std::move(model));
+        view_->refresh();
         showModel();
     }
 
@@ -623,6 +718,8 @@ private:
             if (notice == EN_KILLFOCUS) applyBoxes();
             return;
         }
+        // Pressing something else ends whatever follows the mouse. Higher notices only tell about the keyboard.
+        if (notice <= 2 && view_->busy()) view_->cancel();
         if (id >= idColors && id < idColors + static_cast<int>(palette.size())) {
             useColor(palette[static_cast<std::size_t>(id - idColors)]);
             return;
@@ -662,22 +759,40 @@ private:
         case idSave: save(); break;
         case idParts:
             if (notice == LBN_SELCHANGE) {
-                editor_.select(static_cast<std::size_t>(chosenIn(idParts)));
+                // Keep the order in which they were chosen, because the last one is the active part.
+                std::vector<int> lines(editor_.model().parts.size());
+                lines.resize(static_cast<std::size_t>(std::max<LRESULT>(SendMessageW(item(idParts), LB_GETSELITEMS, lines.size(), reinterpret_cast<LPARAM>(lines.data())), 0)));
+                auto selection = editor_.selection();
+                std::erase_if(selection, [&](std::size_t i) { return std::find(lines.begin(), lines.end(), static_cast<int>(i)) == lines.end(); });
+                for (const int line : lines) {
+                    if (std::find(selection.begin(), selection.end(), static_cast<std::size_t>(line)) == selection.end()) selection.push_back(static_cast<std::size_t>(line));
+                }
+                editor_.select(std::move(selection));
                 edited();
             }
             break;
-        case idAdd: editor_.add(); edited(); break;
+        case idAdd: editor_.add(shapeKinds().at(static_cast<std::size_t>(SendMessageW(item(idShape), CB_GETCURSEL, 0, 0)))); edited(); showSelected(); break;
         case idCopy: editor_.copy(); edited(); break;
         case idMirror: editor_.mirror(); edited(); break;
-        case idDelete: editor_.remove(); edited(); break;
+        case idDelete: view_->removeSelected(); break;
         case idUndo: editor_.undo(); edited(); break;
         case idRedo: editor_.redo(); edited(); break;
-        case idMove: view_->tool = Tool::move; sayHelp(); break;
-        case idResize: view_->tool = Tool::resize; sayHelp(); break;
-        case idPaint: view_->tool = Tool::paint; sayHelp(); break;
+        case idMove: view_->setTool(Tool::move); sayHelp(); break;
+        case idRotate: view_->setTool(Tool::rotate); sayHelp(); break;
+        case idResize: view_->setTool(Tool::resize); sayHelp(); break;
+        case idPaint: view_->setTool(Tool::paint); sayHelp(); break;
         case idStep:
             if (notice == CBN_SELCHANGE) editor_.step = steps.at(static_cast<std::size_t>(SendMessageW(item(idStep), CB_GETCURSEL, 0, 0))).second;
             break;
+        case idGrid: view_->showGrid(!view_->gridShown()); break;
+        case idEditShape: view_->editShape(!view_->editingShape()); break;
+        case idPoints: view_->setElement(Element::point); break;
+        case idEdges: view_->setElement(Element::edge); break;
+        case idFaces: view_->setElement(Element::face); break;
+        case idExtrude: view_->begin(Action::extrude, true); break;
+        case idInset: view_->begin(Action::inset, true); break;
+        case idLoopCut: view_->begin(Action::loopCut, true); break;
+        case idSubdivide: view_->subdivideSelected(); break;
         case idCorner: view_->turnTo(30, 20); view_->frame(); break;
         case idFront: view_->turnTo(0, 0); view_->frame(); break;
         case idSide: view_->turnTo(-90, 0); view_->frame(); break;
@@ -762,7 +877,8 @@ private:
     std::string name_; // of the open model, or empty while it has never been saved
     std::vector<fs::path> bases_;
     std::vector<std::string> models_, shownParts_;
-    std::string shownTitle_;
+    std::string shownTitle_, shownDoing_;
+    bool shownShaping_ = false;
     std::vector<std::pair<std::string, std::function<void()>>> comparisons_;
     std::array<COLORREF, 16> customColors_{};
 };
