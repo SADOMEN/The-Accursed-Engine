@@ -31,6 +31,7 @@ ObjectId Scene::add(const Placement& placement) {
     const ObjectId id = nextId_++;
     environment_.lookup->insert(id, allowed.position);
     objects_.emplace(id, allowed);
+    ++changes_;
     return id;
 }
 
@@ -39,7 +40,7 @@ void Scene::place(ObjectId id, const Placement& placement) {
     if (found == objects_.end()) throw WorldError("Scene '" + name_ + "' has no object " + std::to_string(id));
     const Placement allowed = limited(placement);
     if (!(allowed.position == found->second.position)) {
-        environment_.lookup->remove(id);
+        ++changes_;
         environment_.lookup->insert(id, allowed.position);
     }
     found->second = allowed;
@@ -48,6 +49,7 @@ void Scene::place(ObjectId id, const Placement& placement) {
 void Scene::remove(ObjectId id) {
     if (objects_.erase(id) == 0) throw WorldError("Scene '" + name_ + "' has no object " + std::to_string(id));
     environment_.lookup->remove(id);
+    ++changes_;
 }
 
 const Placement& Scene::placement(ObjectId id) const {

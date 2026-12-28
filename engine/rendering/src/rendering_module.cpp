@@ -58,6 +58,31 @@ Wide projection(const CameraView& view, double widthPerHeight) {
                     facing);
 }
 
+// Tells what cannot be in the picture, because it is beside, above or below it.
+class Edges {
+public:
+    Edges(const CameraView& view, double widthPerHeight) : view_(view) {
+        flat_ = view.heightShown > 0;
+        up_ = flat_ ? view.heightShown / 2 : std::tan(view.angleShown * std::numbers::pi / 360);
+        across_ = up_ * widthPerHeight;
+        if (flat_) return;
+        // How much further something round still reaches into the picture, because its edges are slanted.
+        upSpare_ = std::sqrt(1 + up_ * up_);
+        acrossSpare_ = std::sqrt(1 + across_ * across_);
+    }
+    // from is measured from the eye.
+    [[nodiscard]] bool outside(const Vec3& from, double ahead, double reach) const {
+        const double wide = std::abs(dot(from, view_.right)), high = std::abs(dot(from, view_.up));
+        if (flat_) return wide > across_ + reach || high > up_ + reach;
+        return wide > across_ * ahead + reach * acrossSpare_ || high > up_ * ahead + reach * upSpare_;
+    }
+
+private:
+    const CameraView& view_;
+    bool flat_ = false;
+    double across_ = 0, up_ = 0, acrossSpare_ = 1, upSpare_ = 1;
+};
+
 class RenderingModule final : public Module, public Rendering {
 public:
     explicit RenderingModule(PartShelf<GraphicsBackend>::Factory makeBackend) : makeBackend_(std::move(makeBackend)) {
@@ -201,6 +226,7 @@ private:
         if (frame.shadows) frame.toDaylight = narrow(seenByDaylight(view, towards));
         addLights(frame, scene, view);
         const Wide toScreen = projection(view, static_cast<double>(frame.width) / frame.height);
+        const Edges edges(view, static_cast<double>(frame.width) / frame.height);
 
         auto& looks = looks_[scene.name()];
         std::erase_if(looks, [&](const auto& entry) { return !scene.has(entry.first); });
@@ -222,10 +248,10 @@ private:
             const Rotation turn = rotation(placement.turn);
             // Measured from the eye before losing precision, so distant places stay steady.
             const Vec3 from = minus(placement.position, view.eye);
-            if (look->parts.empty()) drawBox(frame, view, toScreen, from, turn, look->size, look->color, nullptr, !bright);
+            if (look->parts.empty()) drawBox(frame, view, edges, toScreen, from, turn, look->size, look->color, nullptr, !bright);
             for (const auto& part : look->parts) {
                 const std::size_t before = frame.boxes.size();
-                drawBox(frame, view, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
+                drawBox(frame, view, edges, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
                         part.size, part.color, part.mesh, part.light && !bright, part.skin);
                 if (part.cutout && frame.boxes.size() > before) frame.boxes.back().cutout = true;
             }
@@ -238,7 +264,7 @@ private:
         }
         if (specks_.first == scene.name()) {
             for (const auto& speck : specks_.second) {
-                if (speck.size > 0) drawBox(frame, view, toScreen, minus(speck.position, view.eye), Rotation{}, {speck.size, speck.size, speck.size}, speck.color, nullptr, false);
+                if (speck.size > 0) drawBox(frame, view, edges, toScreen, minus(speck.position, view.eye), Rotation{}, {speck.size, speck.size, speck.size}, speck.color, nullptr, false);
             }
         }
         std::stable_partition(frame.boxes.begin(), frame.boxes.end(), [](const Box& box) { return !box.onTop; });
@@ -292,13 +318,13 @@ private:
         for (auto light = all.begin(); light != kept; ++light) frame.lights.push_back(light->second);
     }
 
-    static void drawBox(Frame& frame, const CameraView& view, const Wide& toScreen, const Vec3& from,
+    static void drawBox(Frame& frame, const CameraView& view, const Edges& edges, const Wide& toScreen, const Vec3& from,
                         const Rotation& turn, const Vec3& size, const Color& color,
                         const std::shared_ptr<const Mesh>& mesh = nullptr, bool light = true,
                         const std::shared_ptr<const Image>& skin = nullptr) {
         const double reach = std::sqrt(dot(size, size)) / 2;
         const double ahead = dot(from, view.forward);
-        const bool hidden = ahead + reach < view.nearest || ahead - reach > view.furthest;
+        const bool hidden = ahead + reach < view.nearest || ahead - reach > view.furthest || edges.outside(from, ahead, reach);
         if (hidden && (!frame.shadows || !light || dot(from, from) > 1e4)) return;
         const auto placed = [&](const Vec3& s, const Vec3& at) {
             const auto& [x, y, z] = turn;

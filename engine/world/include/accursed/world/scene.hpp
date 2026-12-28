@@ -1,6 +1,7 @@
 // Made by AI
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -39,14 +40,19 @@ public:
     // Sorted by id, so the result is the same every time.
     [[nodiscard]] std::vector<ObjectId> nearby(Vec3 position, double radius) const;
 
-private:
+    // Where something would end up when it is placed there.
     [[nodiscard]] Vec3 limited(Vec3 position) const;
+    // Goes up when anything is added, moved or taken away, so others know when to look again. Turning does not count.
+    [[nodiscard]] std::uint64_t changes() const { return changes_; }
+
+private:
     [[nodiscard]] Placement limited(const Placement& placement) const;
 
     std::string name_;
     Environment environment_;
     std::unordered_map<ObjectId, Placement> objects_;
     ObjectId nextId_ = 1;
+    std::uint64_t changes_ = 1;
 };
 
 } // namespace accursed

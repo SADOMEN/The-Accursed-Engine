@@ -146,7 +146,7 @@ watches = 8
 - Looking up and down stops at straight up and straight down. `0` is straight ahead, `90` is straight up and `270` is straight down. Anything between 90 and 270 is a mistake that the window's title tells you about.
 - With `turn = 0, 0, 0` they face the way the model does in the editor's **Front** view, which is towards you. `turn = 0, 90, 0` faces left, and `turn = 0, 270, 0` faces right.
 - Players and NPCs walk through each other, so nobody can block the way.
-- NPCs jump onto blocks one meter high. They stop at higher walls and at drops of more than 3 meters. They do not look for a way around things.
+- NPCs jump onto blocks one meter high. They stop at higher walls and at drops of more than 3 meters. With `chases`, they find a way around walls, up to about 20 meters.
 
 ### Enemies
 
@@ -167,7 +167,7 @@ when touched = send back
 
 ![A wendigo with dim glowing eyes](images/wendigo.png)
 
-It wanders at half its `speed` and chases at full speed. It gives up when the player is one and a half times as far away as `chases`. Its eyes are [glowing paint](model-editor.md#glowing-paint) with a low light strength, and `AI_lurk` is an animation of the game. Players have no health yet, so touching it can only do one of the things under `when touched`.
+It wanders at half its `speed` and chases at full speed. It gives up when the player is one and a half times as far away as `chases`. Its eyes are [glowing paint](model-editor.md#glowing-paint) with a low light strength, and `AI_lurk` is an animation of the game. What touching it does is one of the things under `when touched`, or any command from [the rules of a game](game-rules.md), such as losing health.
 
 ### Animations
 

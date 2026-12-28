@@ -7,13 +7,13 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <set>
 #include <utility>
 #include <vector>
 
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/world/world_module.hpp"
+#include "body_grid.hpp"
 
 namespace accursed {
 
@@ -33,20 +33,20 @@ double part(const Vec3& v, std::size_t direction) { return direction == 0 ? v.x 
 
 bool isNumber(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-struct Moving {
-    Body body;
-    bool onGround = false;
-};
-
 using Pair = std::pair<ObjectId, ObjectId>;
 
 struct SceneBodies {
+    explicit SceneBodies(const PhysicsRules& given) : rules(given), grid(given.collides) {}
     PhysicsRules rules;
     std::map<ObjectId, Moving> bodies; // in order, so the result is the same every time
-    std::set<Pair> touching;
+    std::vector<Moving*> movers;       // those that can move, also in order
+    std::vector<Pair> touching;        // sorted
     std::shared_ptr<const Terrain> terrain;
     bool paused = false;
-    double widest = 0; // the reach of the largest body
+    BodyGrid grid; // where they all are
+    std::uint64_t changes = 0; // of the scene, when the bodies were last put where their objects are
+    bool ordered = false;      // whether movers is right
+    std::vector<Moving*> found; // kept to save time
 };
 
 // How far two boxes overlap in one direction. Negative is the gap between them.
@@ -54,8 +54,6 @@ double overlap(const Vec3& a, const Vec3& aSize, const Vec3& b, const Vec3& bSiz
     return (part(aSize, direction) + part(bSize, direction)) / 2 -
            std::abs(part(a, direction) - part(b, direction));
 }
-
-double reach(const Vec3& size) { return std::sqrt(size.x * size.x + size.y * size.y + size.z * size.z) / 2; }
 
 class PhysicsModule final : public Module, public Physics {
 public:
@@ -92,8 +90,13 @@ public:
             waiting_ -= stepSeconds;
             for (auto& [name, bodies] : scenes_) {
                 Scene* scene = world_->findScene(name);
-                if (scene && !bodies.paused) step(*scene, bodies, touched, parted);
+                if (!scene || bodies.paused) continue;
+                follow(*scene, bodies);
+                step(*scene, bodies, touched, parted);
             }
+        }
+        for (auto& [name, bodies] : scenes_) {
+            if (Scene* scene = world_->findScene(name)) tell(*scene, bodies);
         }
         // Sent last, so a listener may freely change bodies and scenes.
         for (const auto& message : touched) kernel_->messages().publish(message);
@@ -109,7 +112,8 @@ public:
     }
 
     void setBody(const std::string& scene, ObjectId object, const Body& body) override {
-        if (!findScene(scene).has(object)) {
+        const Scene& found = findScene(scene);
+        if (!found.has(object)) {
             throw PhysicsError("Scene '" + scene + "' has no object " + std::to_string(object));
         }
         if (!isNumber(body.size) || body.size.x <= 0 || body.size.y <= 0 || body.size.z <= 0) {
@@ -120,12 +124,22 @@ public:
             throw PhysicsError("A body's friction, gravity or velocity is not usable");
         }
         SceneBodies& bodies = bodiesOf(scene);
-        bodies.bodies[object] = {body, false};
-        bodies.widest = std::max(bodies.widest, reach(body.size));
+        Moving& one = bodies.bodies[object];
+        one.id = object;
+        one.body = body;
+        one.onGround = false;
+        one.at = found.placement(object).position;
+        bodies.grid.put(one);
+        bodies.ordered = false;
     }
 
     void removeBody(const std::string& scene, ObjectId object) override {
-        if (bodiesOf(scene).bodies.erase(object) == 0) throw noBody(scene, object);
+        SceneBodies& bodies = bodiesOf(scene);
+        const auto found = bodies.bodies.find(object);
+        if (found == bodies.bodies.end()) throw noBody(scene, object);
+        bodies.grid.take(found->second);
+        bodies.bodies.erase(found);
+        bodies.ordered = false;
     }
 
     const Body& body(const std::string& scene, ObjectId object) const override { return find(scene, object).body; }
@@ -141,7 +155,8 @@ public:
         const Scene& scene = findScene(name);
         const auto found = scenes_.find(name);
         if (found == scenes_.end()) return false; // nothing in it has a body
-        const SceneBodies& state = found->second;
+        SceneBodies& state = found->second;
+        follow(scene, state);
         const Vec3 middle{(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2}, size{high.x - low.x, high.y - low.y, high.z - low.z};
         const auto inside = [&](const Vec3& other, const Vec3& otherSize) {
             for (std::size_t direction = 0; direction < 3; ++direction) {
@@ -149,9 +164,9 @@ public:
             }
             return true;
         };
-        for (const ObjectId other : scene.nearby(middle, reach(size) + state.widest)) {
-            const auto body = state.bodies.find(other);
-            if (body != state.bodies.end() && body->second.body.kind == BodyKind::still && inside(scene.placement(other).position, body->second.body.size)) return true;
+        state.grid.find(low, high, state.found);
+        for (const Moving* other : state.found) {
+            if (other->body.kind == BodyKind::still && inside(other->at, other->body.size)) return true;
         }
         bool solid = false;
         if (state.terrain) state.terrain->boxes(low, high, [&](const Vec3& other, const Vec3& otherSize) { solid = solid || inside(other, otherSize); });
@@ -164,7 +179,8 @@ public:
         if (!isNumber(from) || !isNumber(direction) || !(length > 1e-12) || !(meters >= 0)) throw PhysicsError("A line needs a direction and a length");
         const auto found = scenes_.find(name);
         if (found == scenes_.end()) return std::nullopt;
-        const SceneBodies& state = found->second;
+        SceneBodies& state = found->second;
+        follow(scene, state);
         const Vec3 way{direction.x / length, direction.y / length, direction.z / length};
         const auto along = [&](double far_) { return Vec3{from.x + way.x * far_, from.y + way.y * far_, from.z + way.z * far_}; };
         std::optional<RayHit> best;
@@ -186,20 +202,21 @@ public:
                 }
                 leaves = std::min(leaves, last);
             }
-            if (enters < 0 || enters > leaves || (best && enters >= nearest)) return;
+            if (enters < 0 || enters > leaves || (best && (enters > nearest || (enters == nearest && (object == 0 || best->object <= object))))) return;
             nearest = enters;
             RayHit hit{object, along(enters), {}, enters};
             part(hit.facing, side) = part(way, side) > 0 ? -1 : 1;
             best = hit;
         };
-        for (const auto& [id, other] : state.bodies) {
-            if (id != skip && other.body.kind != BodyKind::sensor && scene.has(id)) meet(id, scene.placement(id).position, other.body.size);
-        }
-        // The terrain can be endless, so only what is around the line is asked for, a piece at a time.
-        for (double start = 0; state.terrain && start < nearest; start += rayPiece) {
+        // Only what is around the line is asked for, a piece at a time. The terrain can be endless.
+        for (double start = 0; start < nearest; start += rayPiece) {
             const Vec3 a = along(start), b = along(std::min(start + rayPiece, nearest));
-            state.terrain->boxes({std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}, {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)},
-                                 [&](const Vec3& middle, const Vec3& size) { meet(0, middle, size); });
+            const Vec3 low{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}, high{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
+            state.grid.find(low, high, state.found);
+            for (const Moving* other : state.found) {
+                if (other->id != skip && other->body.kind != BodyKind::sensor) meet(other->id, other->at, other->body.size);
+            }
+            if (state.terrain) state.terrain->boxes(low, high, [&](const Vec3& middle, const Vec3& size) { meet(0, middle, size); });
         }
         return best;
     }
@@ -209,13 +226,16 @@ public:
         std::vector<ObjectId> all;
         const auto found = scenes_.find(name);
         if (found == scenes_.end()) return all;
+        SceneBodies& state = found->second;
+        follow(scene, state);
         const Vec3 middle{(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2}, size{high.x - low.x, high.y - low.y, high.z - low.z};
-        for (const auto& [id, other] : found->second.bodies) {
-            bool inside = scene.has(id);
+        state.grid.find(low, high, state.found);
+        for (const Moving* other : state.found) {
+            bool inside = true;
             for (std::size_t i = 0; inside && i < 3; ++i) {
-                if (found->second.rules.collides.at(i)) inside = overlap(middle, size, scene.placement(id).position, other.body.size, i) > touchGap;
+                if (state.rules.collides.at(i)) inside = overlap(middle, size, other->at, other->body.size, i) > touchGap;
             }
-            if (inside) all.push_back(id);
+            if (inside) all.push_back(other->id);
         }
         return all;
     }
@@ -265,40 +285,65 @@ private:
             throw PhysicsError("Environment '" + environment.names.name + "' asks for physics rules named '" +
                                environment.names.physics + "', which have not been added");
         }
-        SceneBodies made;
-        made.rules = rules->second(environment);
-        return scenes_.emplace(name, std::move(made)).first->second;
+        return scenes_.try_emplace(name, rules->second(environment)).first->second;
     }
 
-    static void step(Scene& scene, SceneBodies& state, std::vector<Touched>& touched, std::vector<Parted>& parted) {
-        std::erase_if(state.bodies, [&](const auto& entry) { return !scene.has(entry.first); });
-        double widest = 0;
-        for (const auto& [id, moving] : state.bodies) widest = std::max(widest, reach(moving.body.size));
-
-        state.widest = widest;
-
-        for (auto& [id, moving] : state.bodies) {
-            if (moving.body.kind == BodyKind::moving) move(scene, state, id, moving, widest);
+    // Puts bodies where their objects are, when anything in the scene was moved, added or taken away since.
+    static void follow(const Scene& scene, SceneBodies& state) {
+        if (state.changes == scene.changes()) return;
+        state.changes = scene.changes();
+        for (auto entry = state.bodies.begin(); entry != state.bodies.end();) {
+            Moving& one = entry->second;
+            if (!scene.has(one.id)) {
+                state.grid.take(one);
+                state.ordered = false;
+                entry = state.bodies.erase(entry);
+                continue;
+            }
+            one.at = scene.placement(one.id).position;
+            state.grid.put(one);
+            ++entry;
         }
+    }
 
-        std::set<Pair> now;
-        for (const auto& [id, moving] : state.bodies) {
-            if (moving.body.kind != BodyKind::moving) continue;
-            const Vec3 position = scene.placement(id).position;
-            for (const ObjectId other : scene.nearby(position, reach(moving.body.size) + widest + 2 * touchGap)) {
-                const auto found = state.bodies.find(other);
-                if (other == id || found == state.bodies.end()) continue;
-                if (touches(state.rules, position, moving.body.size, scene.placement(other).position,
-                            found->second.body.size)) {
-                    now.insert({std::min(id, other), std::max(id, other)});
-                }
+    // Puts the objects where their bodies are now.
+    static void tell(Scene& scene, SceneBodies& state) {
+        if (!state.ordered || state.changes != scene.changes()) return; // nothing moved since something else changed
+        for (const Moving* one : state.movers) {
+            Placement placement = scene.placement(one->id);
+            if (placement.position == one->at) continue;
+            placement.position = one->at;
+            scene.place(one->id, placement);
+        }
+        state.changes = scene.changes();
+    }
+
+    static void step(const Scene& scene, SceneBodies& state, std::vector<Touched>& touched, std::vector<Parted>& parted) {
+        if (!state.ordered) {
+            state.ordered = true;
+            state.movers.clear();
+            for (auto& [id, one] : state.bodies) {
+                if (one.body.kind == BodyKind::moving) state.movers.push_back(&one);
             }
         }
+        for (Moving* one : state.movers) move(scene, state, *one);
+
+        std::vector<Pair> now;
+        for (const Moving* one : state.movers) {
+            const Vec3 half{one->body.size.x / 2 + 2 * touchGap, one->body.size.y / 2 + 2 * touchGap, one->body.size.z / 2 + 2 * touchGap};
+            state.grid.find({one->at.x - half.x, one->at.y - half.y, one->at.z - half.z}, {one->at.x + half.x, one->at.y + half.y, one->at.z + half.z}, state.found);
+            for (const Moving* other : state.found) {
+                if (other != one && touches(state.rules, one->at, one->body.size, other->at, other->body.size)) now.push_back(std::minmax(one->id, other->id));
+            }
+        }
+        std::sort(now.begin(), now.end());
+        now.erase(std::unique(now.begin(), now.end()), now.end());
+        const auto in = [](const std::vector<Pair>& all, const Pair& pair) { return std::binary_search(all.begin(), all.end(), pair); };
         for (const auto& pair : now) {
-            if (!state.touching.contains(pair)) touched.push_back({scene.name(), pair.first, pair.second});
+            if (!in(state.touching, pair)) touched.push_back({scene.name(), pair.first, pair.second});
         }
         for (const auto& pair : state.touching) {
-            if (!now.contains(pair)) parted.push_back({scene.name(), pair.first, pair.second});
+            if (!in(now, pair)) parted.push_back({scene.name(), pair.first, pair.second});
         }
         state.touching = std::move(now);
     }
@@ -315,10 +360,20 @@ private:
         return barely <= 1;
     }
 
-    static void move(Scene& scene, SceneBodies& state, ObjectId id, Moving& moving, double widest) {
+    static void move(const Scene& scene, SceneBodies& state, Moving& moving) {
         Body& body = moving.body;
         const PhysicsRules& rules = state.rules;
         const bool wasOnGround = std::exchange(moving.onGround, false);
+
+        // Everything it could meet during this step, so it only has to be looked up once.
+        Vec3 from = moving.at, to = moving.at;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const double furthest = rules.moves.at(i) ? std::min(std::abs(part(body.velocity, i)) + std::abs(part(rules.gravity, i) * body.gravity) * stepSeconds, fastest) * stepSeconds : 0;
+            const double wide = part(body.size, i) / 2 + furthest + 2 * touchGap;
+            part(from, i) -= wide;
+            part(to, i) += wide;
+        }
+        state.grid.find(from, to, state.found);
 
         for (std::size_t direction = 0; direction < 3; ++direction) {
             double& speed = part(body.velocity, direction);
@@ -336,7 +391,6 @@ private:
             speed = std::clamp(speed, -fastest, fastest);
             if (speed == 0) continue;
 
-            Placement placement = scene.placement(id);
             const double wanted = speed * stepSeconds;
             const double sign = wanted > 0 ? 1 : -1;
             double allowed = std::abs(wanted);
@@ -346,25 +400,23 @@ private:
             const auto blocks = [&](const Vec3& position, const Vec3& size) {
                 for (std::size_t side = 0; side < 3; ++side) {
                     if (side == direction || !rules.collides.at(side)) continue;
-                    if (overlap(placement.position, body.size, position, size, side) <= touchGap) return false;
+                    if (overlap(moving.at, body.size, position, size, side) <= touchGap) return false;
                 }
-                const double ahead = (part(position, direction) - part(placement.position, direction)) * sign;
+                const double ahead = (part(position, direction) - part(moving.at, direction)) * sign;
                 const double gap = ahead - (part(body.size, direction) + part(size, direction)) / 2;
                 // Things that already overlap are ignored, so a stuck body can always get out.
                 if (gap < -touchGap || gap > allowed) return false;
                 allowed = std::max(gap, 0.0);
                 return true;
             };
-            const double searched = reach(body.size) + widest + allowed + touchGap;
-            for (const ObjectId other : scene.nearby(placement.position, searched)) {
-                const auto found = state.bodies.find(other);
-                if (other == id || found == state.bodies.end()) continue;
-                Moving& obstacle = found->second;
+            for (Moving* other : state.found) {
+                if (other == &moving) continue;
+                Moving& obstacle = *other;
                 if (obstacle.body.kind == BodyKind::sensor || (obstacle.body.passes && body.passes)) continue;
-                if (blocks(scene.placement(other).position, obstacle.body.size)) hit = &obstacle;
+                if (blocks(obstacle.at, obstacle.body.size)) hit = &obstacle;
             }
             if (state.terrain) {
-                Vec3 low = placement.position, high = placement.position;
+                Vec3 low = moving.at, high = moving.at;
                 for (std::size_t side = 0; side < 3; ++side) {
                     const double wide = part(body.size, side) / 2 + touchGap + (side == direction ? allowed : 0);
                     part(low, side) -= wide;
@@ -375,16 +427,18 @@ private:
                 });
                 if (hitTerrain) hit = nullptr; // it is at least as near as any body
             }
-            const double target = part(placement.position, direction) + sign * allowed;
-            part(placement.position, direction) = target;
-            scene.place(id, placement);
+            const double target = part(moving.at, direction) + sign * allowed;
+            Vec3 next = moving.at;
+            part(next, direction) = target;
+            moving.at = scene.limited(next);
             // The environment itself can also stop a body, such as the ground at height 0.
-            const bool stopped = part(scene.placement(id).position, direction) != target;
+            const bool stopped = part(moving.at, direction) != target;
             if (!hit && !hitTerrain && !stopped) continue;
 
             if (pull * sign > 0) moving.onGround = true;
             collide(body, hit && hit->body.kind == BodyKind::moving ? &hit->body : nullptr, direction);
         }
+        state.grid.put(moving);
     }
 
     // Bodies all weigh the same, so two that meet share their speed.
@@ -407,7 +461,7 @@ private:
     Kernel* kernel_ = nullptr;
     World* world_ = nullptr;
     std::map<std::string, RulesMaker> rules_;
-    std::map<std::string, SceneBodies> scenes_;
+    mutable std::map<std::string, SceneBodies> scenes_; // questions about a scene first follow its objects
     double waiting_ = 0;
     Subscription sceneRemoved_;
 };

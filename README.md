@@ -40,7 +40,7 @@ This engine is made with AI. The models, blocks, items, animations and structure
 - `games`: three sample games with no code
 - `examples`: small demos
 - `tests`: automatic checks
-- `docs`: the design, starting with the [module map](docs/module-map.md), a guide to [making a game without code](docs/making-a-game.md) and one to its [rules, menus and mods](docs/game-rules.md), and a guide to [changing the engine](docs/changing-the-engine.md)
+- `docs`: the design, starting with the [module map](docs/module-map.md), a guide to [making a game without code](docs/making-a-game.md) and one to its [rules, menus and mods](docs/game-rules.md), a guide to [changing the engine](docs/changing-the-engine.md), and [what it can handle](docs/what-it-can-handle.md)
 
 ## Building on Windows
 

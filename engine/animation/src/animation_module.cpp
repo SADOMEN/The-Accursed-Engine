@@ -18,7 +18,7 @@ struct Playing {
     std::string clip;
     double speed = 1, time = 0;
     double since = 0; // seconds since it took over from the last one
-    Pose before, now;
+    Pose before; // how it stood when this clip took over
 };
 
 class AnimationModule final : public Module, public Animation {
@@ -41,8 +41,7 @@ public:
             for (auto& [id, one] : objects) {
                 one.time += seconds * one.speed;
                 one.since += seconds;
-                one.now = mixed(one.before, poseAt(clips_.at(one.clip), one.time, *rigging_->rig(scene, id)), one.since / changeSeconds);
-                rigging_->setPose(scene, id, one.now);
+                rigging_->setPose(scene, id, poseOf(one, *rigging_->rig(scene, id)));
             }
         }
     }
@@ -74,7 +73,7 @@ public:
         Playing& one = found->second;
         one.speed = speed;
         if (one.clip == clip) return;
-        one.before = one.now;
+        one.before = isNew ? Pose{} : poseOf(one, *rigging_->rig(scene, object));
         one.clip = clip;
         one.time = 0;
         one.since = isNew ? changeSeconds : 0; // nothing to go over from yet
@@ -88,6 +87,11 @@ public:
     }
 
 private:
+    [[nodiscard]] Pose poseOf(const Playing& one, const Rig& rig) const {
+        Pose pose = poseAt(clips_.at(one.clip), one.time, rig);
+        return one.since < changeSeconds ? mixed(one.before, pose, one.since / changeSeconds) : pose;
+    }
+
     World* world_ = nullptr;
     Rigging* rigging_ = nullptr;
     std::map<std::string, Clip> clips_;

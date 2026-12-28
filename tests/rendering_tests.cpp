@@ -325,6 +325,45 @@ int main() {
         CHECK(look(engine.rendering().capture(), true).pixels > 100);
     });
 
+    test("what is beside the picture is left out, and what is partly in it is not", [] {
+        struct Counting final : GraphicsBackend {
+            explicit Counting(std::vector<ObjectId>& into) : seen(into) {}
+            void start(void*) override {}
+            Image draw(const Frame& frame, bool) override {
+                seen.clear();
+                for (const auto& box : frame.boxes) {
+                    if (!box.hidden) seen.push_back(box.owner);
+                }
+                return {};
+            }
+            std::vector<ObjectId>& seen;
+        };
+        for (const std::string environment : {"2D", "3D"}) {
+            std::vector<ObjectId> seen;
+            Kernel kernel;
+            kernel.add(makeWindowsPlatform({.width = 400, .height = 400, .visible = false}));
+            kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = environment}));
+            kernel.add(makeRendering([&] { return std::make_unique<Counting>(seen); }));
+            kernel.start();
+            Scene& scene = kernel.get<World>().createScene("a");
+            auto& rendering = kernel.get<Rendering>();
+            rendering.show("a");
+            // The flat camera shows 12 meters. In 3D, 12.5 meters away with 55 degrees is about 13 meters.
+            const auto add = [&](double x, double size) {
+                const auto id = scene.add({{x, 0, 0}, {}});
+                rendering.setLook("a", id, {.size = {size, size, size}});
+                return id;
+            };
+            const auto middle = add(0, 1), partly = add(-8.5, 6), beside = add(20, 1), other = add(-20, 1);
+            kernel.update(1.0 / 60);
+            const auto drawn = [&](ObjectId id) { return std::find(seen.begin(), seen.end(), id) != seen.end(); };
+            CHECK(drawn(middle) && drawn(partly) && !drawn(beside) && !drawn(other));
+            rendering.lookAt({20, 0, 0});
+            kernel.update(1.0 / 60);
+            CHECK(!drawn(middle) && drawn(beside));
+        }
+    });
+
     test("a camera can be swapped or added", [] {
         class FarCamera final : public Camera {
         public:

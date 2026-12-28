@@ -230,6 +230,62 @@ int main() {
         CHECK_FAILS((void)engine.physics().body("a", id), "has no body");
     });
 
+    test("only looking at what is near gives the same answers as looking at everything", [] {
+        Running engine({.environment = "3D"});
+        std::minstd_rand random(5);
+        const auto between = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
+        std::vector<std::pair<ObjectId, Body>> all;
+        const auto add = [&](Vec3 at, const Body& body) { all.push_back({engine.add(at, body), body}); };
+        add({0, -10, 0}, {.size = {300, 1, 300}}); // in far more cells than the others
+        for (int i = 0; i < 300; ++i) {
+            add({between(-20, 20), between(-9, 20), between(-20, 20)}, {.kind = i % 3 == 0 ? BodyKind::moving : i % 3 == 1 ? BodyKind::still : BodyKind::sensor, .size = {between(0.2, 5), between(0.2, 5), between(0.2, 5)}});
+        }
+        const auto compare = [&] {
+            for (int i = 0; i < 200; ++i) {
+                const Vec3 low{between(-25, 20), between(-12, 20), between(-25, 20)}, high{low.x + between(0.1, 9), low.y + between(0.1, 9), low.z + between(0.1, 9)};
+                std::vector<ObjectId> inside;
+                bool solid = false;
+                for (const auto& [id, body] : all) {
+                    if (!engine.scene().has(id)) continue;
+                    const Vec3 at = engine.at(id);
+                    const auto meets = [](double a, double b, double middle, double size) { return a < middle + size / 2 - 1e-4 && b > middle - size / 2 + 1e-4; };
+                    if (!meets(low.x, high.x, at.x, body.size.x) || !meets(low.y, high.y, at.y, body.size.y) || !meets(low.z, high.z, at.z, body.size.z)) continue;
+                    inside.push_back(id);
+                    solid = solid || body.kind == BodyKind::still;
+                }
+                CHECK(engine.physics().bodiesIn("a", low, high) == inside);
+                CHECK(engine.physics().solidIn("a", low, high) == solid);
+            }
+        };
+        compare();
+        engine.run(0.5);
+        compare();
+        // Moved and taken away by something else than physics, and asked about at once.
+        for (std::size_t i = 1; i < all.size(); i += 4) engine.scene().place(all[i].first, {{between(-20, 20), between(-9, 20), between(-20, 20)}, {}});
+        for (std::size_t i = 2; i < all.size(); i += 5) engine.scene().remove(all[i].first);
+        compare();
+        engine.run(0.5);
+        compare();
+        // A body that is taken away right before an update too short to move anything.
+        const auto last = engine.add({0, 50, 0}, mover);
+        engine.run(0.1);
+        engine.physics().removeBody("a", last);
+        engine.kernel.update(0.0001);
+        engine.run(0.1);
+        CHECK(engine.at(last).y > 45);
+    });
+
+    test("a thousand crates come to rest on a large floor", [] {
+        Running engine({.environment = "3D"});
+        engine.add({0, -0.5, 0}, {.size = {200, 1, 200}});
+        std::vector<ObjectId> crates;
+        for (int i = 0; i < 1000; ++i) crates.push_back(engine.add({i % 25 * 1.5 - 18, 0.6 + i / 625 * 1.2, i / 25 % 25 * 1.5 - 18}, mover));
+        engine.run(2);
+        bool rest = true;
+        for (std::size_t i = 0; i < crates.size(); ++i) rest = rest && close(engine.at(crates[i]).y, i < 625 ? 0.5 : 1.5) && engine.physics().onGround("a", crates[i]);
+        CHECK(rest);
+    });
+
     test("a mod can add rules for its own environment", [] {
         Running engine({.environment = "2D"});
         auto& world = engine.kernel.get<World>();

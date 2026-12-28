@@ -19,6 +19,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | What an object can look like | `Look` in `engine/rendering/include/accursed/rendering/rendering.hpp` |
 | Gravity, and which directions things move in, for each environment | the `PhysicsModule` constructor in `engine/physics/src/physics_module.cpp` |
 | Top speed and how small a bounce still counts | the numbers at the top of the same file |
+| How physics finds what is near, which decides how many bodies it can handle | `engine/physics/src/body_grid.hpp` |
 | What a solid object can do | `Body` in `engine/physics/include/accursed/physics/physics.hpp` |
 | How fast the demo's player walks and jumps | `DemoGame::update` in `examples/window_demo.cpp` |
 | Which settings a game's text files can use | `engine/project/src/game_files.cpp` |
