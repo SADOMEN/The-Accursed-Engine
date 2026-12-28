@@ -155,11 +155,11 @@ Painted pixels can glow and light up what is around them. Choose how under **Glo
 | Directional light | Shine one way, like a flashlight: **straight out** of the side they are on, or **up, down, left, right, front** or **back**. Left and right are as you see them in the Front view. The light turns along with the model |
 
 - **See it in the dark** shows the model at night, on a floor, so you can see its light.
-- The light has the color of the paint. Bright colors give more light than dark ones.
+- The color of each painted pixel decides the color of its light. A red and a blue pixel next to each other give a red and a blue light. Bright colors give more light than dark ones.
 - **Light strength** and **Reach** are for all glowing pixels of the part. Strength 2 is twice as bright, and reach is how many meters the light goes.
 - **Fill** makes the whole patch glow. **Erase** takes away the paint and its glow. **Pick** takes over both.
 - In the panel on the right, glowing pixels have a yellow line around them, or a blue one if they shine one way.
-- All pixels of a part that glow the same way share one light, from the middle of them. For two separate lamps, use two parts.
+- Pixels of a part with about the same color that glow the same way share one light, from the middle of them. For two separate lamps of one color, use two parts. A part has at most 8 lights. With more colors than that, the ones with the fewest pixels blend with the most similar ones.
 
 A skin stays in place when you change the shape later. When you edit the shape of a painted box, its six sides become grids, so they stay sharp. They no longer have names such as front and top.
 

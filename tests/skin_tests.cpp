@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -680,6 +681,35 @@ int main(int count, char** arguments) {
         CHECK(glowing() == 0 && e.seen({-0.3, 0.3, -0.5})[0] < 100);
     });
 
+    test("each glowing color gives its own light", [] {
+        ModelPart part = cube();
+        Image skin = clearSkin(part, 16);
+        const auto paint = [&](int x, int y, Rgba color) {
+            put(skin, x, y, color);
+            skin.setGlow(static_cast<std::size_t>(y * 48 + x), Glow::around);
+        };
+        const auto lights = [&] {
+            part.skin = std::make_shared<const Image>(skin);
+            return lightsOf({"", {part}}, {});
+        };
+        paint(2, 8, {255, 0, 0, 255});
+        paint(3, 8, {140, 10, 0, 255}); // a shaded pixel of the same lamp
+        paint(13, 8, {0, 0, 255, 255});
+        auto found = lights();
+        CHECK(found.size() == 2);
+        CHECK(found[0].color.red > 0.7f && found[0].color.blue == 0 && found[0].position.x < -0.2);
+        CHECK(alike(found[1].color, blue) && found[1].position.x > 0.2);
+        // A cell in the middle of others keeps its color too.
+        for (int x = 0; x < 16; ++x) paint(x, 3, {255, 200, 0, 255});
+        paint(7, 3, {0, 255, 0, 255});
+        found = lights();
+        CHECK(found.size() == 4);
+        CHECK(std::any_of(found.begin(), found.end(), [](const Light& light) { return alike(light.color, {0, 1, 0}); }));
+        // There is a limit, and nothing is lost to it.
+        for (int i = 0; i < 27; ++i) paint(i % 16, 10 + i / 16, {i % 3 * 127, i / 3 % 3 * 127, i / 9 * 127, 255});
+        CHECK(lights().size() == 8);
+    });
+
     test("painting both sides turns left and right around", [] {
         Editing e({"", {cube()}});
         e.view->paintSkins(true);
@@ -724,7 +754,10 @@ int main(int count, char** arguments) {
         const auto kind = [](Glow glow, std::set<int> sides) {
             ModelPart part = marked();
             Image skin = *part.skin;
-            for (const int s : sides) for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) skin.setGlow(static_cast<std::size_t>((s / 3 * 16 + y) * 48 + s % 3 * 16 + x), glow);
+            for (const int s : sides) for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
+                put(skin, s % 3 * 16 + x, s / 3 * 16 + y, {255, 200, 0, 255});
+                skin.setGlow(static_cast<std::size_t>((s / 3 * 16 + y) * 48 + s % 3 * 16 + x), glow);
+            }
             part.skin = std::make_shared<const Image>(skin);
             const Model model{"", {part}};
             return BlockKind{.name = "lamp", .parts = lookOf(model, {}).parts, .glow = lightsOf(model, {})};

@@ -1,5 +1,6 @@
-// Light from painted pixels. Pixels that glow the same way share one light, in
-// the middle of them, so a painted lamp costs no more than any other light.
+// Light from painted pixels. Pixels of about the same color that glow the same
+// way share one light, in the middle of them, so a painted lamp costs no more
+// than any other light. Every other color gets a light of its own.
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,8 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr double lift = 0.02;          // meters from the surface to the light
 constexpr double sameWay = 0.9;        // how alike faces are that share a beam: 1 is only the very same direction
-constexpr std::size_t mostBeams = 8;   // for each part. The ones with the most pixels stay
+constexpr double sameColor = 0.45;     // how far apart colors can be to share a light: 0 is only the very same
+constexpr std::size_t mostLights = 8;  // for each part. After that, the colors with the fewest pixels join others
 
 // How each kind looks in a picture, in the order of Glow. none is clear.
 constexpr std::array<std::array<std::uint8_t, 3>, 9> glowColors{
@@ -30,6 +32,22 @@ struct Patch {
     Vec3 point, normal;  // added up
     std::array<double, 3> color{};
     double count = 0;
+
+    // Whether light goes the same way from both.
+    [[nodiscard]] bool along(const Patch& other) const { return glow == other.glow && (glow != Glow::out || dot(way, other.way) > sameWay); }
+    // Bright and dark paint of one color is alike, so shading does not split a lamp.
+    [[nodiscard]] double farFrom(const Patch& other) const {
+        const double most = std::max({color[0], color[1], color[2], 1e-9}), theirs = std::max({other.color[0], other.color[1], other.color[2], 1e-9});
+        double sum = 0;
+        for (std::size_t d = 0; d < 3; ++d) sum += std::abs(color.at(d) / most - other.color.at(d) / theirs);
+        return sum;
+    }
+    void join(const Patch& other) {
+        point = plus(point, other.point);
+        normal = plus(normal, other.normal);
+        for (std::size_t d = 0; d < 3; ++d) color.at(d) += other.color.at(d);
+        count += other.count;
+    }
 };
 
 class Patches {
@@ -39,24 +57,30 @@ public:
     void add(const Image& image, std::size_t pixel, const Vec3& point, const Vec3& normal) {
         const Glow glow = image.glowAt(pixel);
         if (glow == Glow::none) return;
-        auto found = std::find_if(patches_.begin(), patches_.end(), [&](const Patch& p) { return p.glow == glow && (glow != Glow::out || dot(p.way, normal) > sameWay); });
-        if (found == patches_.end()) found = patches_.insert(patches_.end(), {.glow = glow, .way = normal});
-        found->point = plus(found->point, point);
-        found->normal = plus(found->normal, normal);
+        Patch one{.glow = glow, .way = normal, .point = point, .normal = normal, .count = 1};
         const auto* painted = &image.pixels[pixel * 4];
         const std::array<float, 3> under{part_.color.red, part_.color.green, part_.color.blue};
-        for (std::size_t d = 0; d < 3; ++d) found->color[d] += under[d] + (painted[d] / 255.0 - under[d]) * painted[3] / 255.0;
-        ++found->count;
+        for (std::size_t d = 0; d < 3; ++d) one.color[d] = under[d] + (painted[d] / 255.0 - under[d]) * painted[3] / 255.0;
+        const auto near_ = nearest(one, patches_.end());
+        if (near_ != patches_.end() && near_->farFrom(one) < sameColor) near_->join(one);
+        else patches_.push_back(one);
     }
 
     [[nodiscard]] std::vector<Light> lights() {
         std::stable_sort(patches_.begin(), patches_.end(), [](const Patch& a, const Patch& b) { return a.count > b.count; });
-        if (patches_.size() > mostBeams) patches_.resize(mostBeams);
+        while (patches_.size() > mostLights) {
+            const auto last = patches_.end() - 1;
+            if (const auto other = nearest(*last, last); other != last) other->join(*last);
+            patches_.pop_back();
+        }
         std::vector<Light> result;
         for (const auto& patch : patches_) {
+            // Several colors side by side are brighter together than one, but not that many times.
+            double all = 0;
+            for (const auto& other : patches_) all += patch.along(other) ? other.count : 0;
             const Vec3 normal = times(patch.normal, 1 / patch.count);
             const auto part = [&](std::size_t d) { return static_cast<float>(patch.color.at(d) / patch.count); };
-            Light light{.color = {part(0), part(1), part(2)}, .reach = part_.glowReach, .strength = part_.glowStrength,
+            Light light{.color = {part(0), part(1), part(2)}, .reach = part_.glowReach, .strength = part_.glowStrength * std::sqrt(patch.count / all),
                         .position = plus(times(patch.point, 1 / patch.count), times(normal, lift))};
             switch (patch.glow) {
             case Glow::out: light.towards = unit(patch.normal); break;
@@ -74,6 +98,16 @@ public:
     }
 
 private:
+    using Place = std::vector<Patch>::iterator;
+    // The one with the most similar color, of those before end that shine the same way.
+    [[nodiscard]] Place nearest(const Patch& patch, Place end) {
+        Place best = end;
+        for (auto other = patches_.begin(); other != end; ++other) {
+            if (other->along(patch) && (best == end || patch.farFrom(*other) < patch.farFrom(*best))) best = other;
+        }
+        return best;
+    }
+
     const ModelPart& part_;
     std::vector<Patch> patches_;
 };
