@@ -55,11 +55,20 @@ public:
         sounds_.importers[".wav"] = [](const fs::path& file, const std::string& name) { return readWav(readTextFile(file, name)); };
     }
 
-    ModuleInfo info() const override { return {"accursed-assets", {0, 1}, {{"assets", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"accursed-assets", {0, 1}, {{"assets", {1, 1}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Assets>(*this); }
+    void stop() noexcept override { more_.clear(); }
 
     void setFolders(std::vector<fs::path> folders) override { folders_ = std::move(folders); }
     const std::vector<fs::path>& folders() const override { return folders_; }
+    void addFolders(MoreFolders more) override { more_.push_back(std::move(more)); }
+    void openGame(const fs::path& game) override {
+        std::vector<fs::path> all{game};
+        for (const auto& more : more_) {
+            for (auto& folder : more(game)) all.push_back(std::move(folder));
+        }
+        folders_ = std::move(all);
+    }
 
     std::optional<fs::path> find(const std::string& name) const override {
         const fs::path inside = toPath(name);
@@ -96,6 +105,7 @@ public:
         for (const auto& folder : folders_) {
             note(folder / "game.txt");
             note(folder / "mod.txt");
+            note(folder / "mods" / "mods.txt");
             for (const char* within : watched) {
                 std::error_code none;
                 for (fs::recursive_directory_iterator entry(folder / within, none), end; !none && entry != end; entry.increment(none)) {
@@ -151,6 +161,7 @@ private:
     }
 
     std::vector<fs::path> folders_;
+    std::vector<MoreFolders> more_;
     Kept<Model> models_;
     Kept<Image> pictures_;
     Kept<SoundClip> sounds_;

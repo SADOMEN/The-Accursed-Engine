@@ -49,6 +49,11 @@ struct KeyChanged {
     DeviceId device = unknownDevice;
 };
 
+// What was typed, as UTF-8, with the keyboard's own layout and Shift. For writing, not for playing.
+struct TextTyped {
+    std::string text;
+};
+
 // The mouse, in pixels from the top left of the drawing area.
 struct MouseMoved {
     int x = 0, y = 0;

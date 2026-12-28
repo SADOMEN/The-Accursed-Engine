@@ -9,12 +9,15 @@
 #include "accursed/building/building.hpp"
 #include "accursed/captions/captions.hpp"
 #include "accursed/commands/commands.hpp"
+#include "accursed/console/console.hpp"
 #include "accursed/controls/controls.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/effects/sprites.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/interface/interface.hpp"
+#include "accursed/modding/modding.hpp"
+#include "accursed/modding/scripts.hpp"
 #include "accursed/music/music.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
@@ -37,7 +40,7 @@ public:
 // No window and no keys, so that checking a game disturbs nothing.
 class NoWindow final : public Module, public Platform {
 public:
-    ModuleInfo info() const override { return {"accursed-no-window", {0, 1}, {{"platform", {1, 3}}}, {}}; }
+    ModuleInfo info() const override { return {"accursed-no-window", {0, 1}, {{"platform", {1, 4}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Platform>(*this); }
 
     WindowSize windowSize() const override { return {320, 240}; }
@@ -75,9 +78,12 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeSprites());
     kernel.add(makeMusic());
     kernel.add(makeInterface());
+    if (options.usesMods) kernel.add(makeMods());
+    kernel.add(makeScripts());
     kernel.add(makeWorldBuilding());
     kernel.add(makeGameplay());
     kernel.add(makeNetwork());
+    kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);
     // The game comes last, so that everything it can use has started before its files are read.
     kernel.add(makeProject(options.game, options.extras));

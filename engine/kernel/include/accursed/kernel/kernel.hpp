@@ -18,6 +18,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// How long a module takes for one update, over the last second or so.
+struct ModuleTime {
+    std::string module;
+    double milliseconds = 0;
+};
+
 // The small core: checks that modules fit together, starts them in the right
 // order, updates them every frame and carries their messages.
 class Kernel {
@@ -40,6 +46,8 @@ public:
     [[nodiscard]] bool running() const { return running_; }
     // The names of the started modules, in the order they started.
     [[nodiscard]] std::vector<std::string> startOrder() const;
+    // In the same order.
+    [[nodiscard]] std::vector<ModuleTime> times() const;
     [[nodiscard]] MessageBus& messages() { return messages_; }
 
     // A module calls this in start() to offer the interface behind its contract.
@@ -77,6 +85,7 @@ private:
     std::vector<Entry> entries_;
     std::map<std::string, std::string> choices_;
     std::vector<const Entry*> started_;
+    std::vector<double> times_; // in milliseconds, for each of those
     std::unordered_map<std::type_index, void*> services_;
     bool running_ = false;
 };

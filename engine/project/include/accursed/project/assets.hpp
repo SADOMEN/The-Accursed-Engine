@@ -27,6 +27,12 @@ public:
     virtual void setFolders(std::vector<std::filesystem::path> folders) = 0;
     [[nodiscard]] virtual const std::vector<std::filesystem::path>& folders() const = 0;
 
+    // Asked for more folders each time that a game loads, such as those of its mods.
+    using MoreFolders = std::function<std::vector<std::filesystem::path>(const std::filesystem::path& game)>;
+    virtual void addFolders(MoreFolders more) = 0;
+    // Uses a game's folder, and those that belong to it.
+    virtual void openGame(const std::filesystem::path& game) = 0;
+
     // Names are compared with a game's folder, such as "sounds/step.wav". One that tries to leave
     // that folder is never found.
     [[nodiscard]] virtual std::optional<std::filesystem::path> find(const std::string& name) const = 0;

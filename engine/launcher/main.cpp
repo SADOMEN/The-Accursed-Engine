@@ -3,8 +3,12 @@
 //   accursed.exe                    asks for a game.txt
 //   accursed.exe <game folder>      plays it (dropping the folder on the program works too)
 //   accursed.exe --check <folder>   only looks for mistakes, for tests and tools
+//   accursed.exe --pack <folder> <new folder>   makes a folder to give to players
 //
-// A modder with their own C++ modules adds them in run(), next to the others.
+// After the game folder there can be --no-mods, --host, or --join <address>.
+// A game in a folder named game next to the program is played at once.
+//
+// To add C++ modules of your own, put them in chooseMods(), or make a mod with a DLL. See native.hpp.
 
 #include <windows.h>
 
@@ -15,6 +19,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,34 +27,82 @@
 #include "accursed/captions/captions.hpp"
 #include "accursed/controls/player_settings.hpp"
 #include "accursed/game/engine_modules.hpp"
+#include "accursed/game/packing.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/modding/modding.hpp"
+#include "accursed/modding/native.hpp"
+#include "accursed/network/network.hpp"
 #include "accursed/platform/platform.hpp"
 
 using namespace accursed;
 
 namespace {
 
-// Next to the program, so it counts for every game. The editor uses the same file.
-std::filesystem::path settingsFile() {
+std::wstring wide(const std::string& text) {
+    const int length = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+    std::wstring result(static_cast<std::size_t>(length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, result.data(), length);
+    return result;
+}
+
+std::filesystem::path thisProgram() {
     std::vector<wchar_t> file(32768);
     GetModuleFileNameW(nullptr, file.data(), static_cast<DWORD>(file.size()));
-    return std::filesystem::path(file.data()).parent_path() / "player-settings.txt";
+    return file.data();
 }
-void run(const std::filesystem::path& folder, bool onlyCheck) {
-    if (onlyCheck) return checkGame(folder);
+// Next to the program, so they count for every game. The editor uses the same settings.
+std::filesystem::path settingsFile() { return thisProgram().parent_path() / "player-settings.txt"; }
+// It is not in the folder of a game, because then a game could say yes for you.
+std::filesystem::path allowedFile() { return thisProgram().parent_path() / "allowed-modules.txt"; }
+
+// Whether the player trusts exactly this file. Asks once for each.
+bool allowed(const ModData& mod, const std::string& print) {
+    std::ifstream known(allowedFile());
+    for (std::string line; std::getline(known, line);) {
+        if (line.starts_with(print)) return true;
+    }
+    known.close();
+    const std::wstring question = L"The mod '" + wide(mod.title) + L"' wants to run a program of its own: " + wide(mod.module) +
+                                  L"\n\nA program like that can do anything on this computer that you can do. Only allow it when you know and trust who made it.\n\nAllow it? The game also starts without it.";
+    if (MessageBoxW(nullptr, question.c_str(), L"Allow a program from a mod?", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
+    std::ofstream(allowedFile(), std::ios::app) << print << " " << mod.module << "\n";
+    return true;
+}
+
+// Modules that are not part of the engine.
+void chooseMods(Kernel& kernel, const std::filesystem::path& folder) {
+    for (const auto& mod : readMods(folder)) {
+        if (!mod.active() || mod.module.empty()) continue;
+        const std::filesystem::path file = mod.folder / wide(mod.module).c_str();
+        const std::string print = fingerprint(file);
+        if (allowed(mod, print)) addNativeModules(kernel, file, print);
+    }
+}
+
+struct Choice {
+    std::filesystem::path folder;
+    bool usesMods = true, hosts = false;
+    std::string joins; // an address, or empty
+};
+
+void run(const Choice& choice) {
+    const std::filesystem::path& folder = choice.folder;
     const GameInfo game = readGameInfo(folder);
     PlayerSettings settings = loadPlayerSettings(settingsFile());
-
     Kernel kernel;
     addEngineModules(kernel, {.game = folder,
                               .window = {.title = game.title, .width = game.width, .height = game.height},
-                              .captions = settings.captions});
+                              .captions = settings.captions,
+                              .usesMods = choice.usesMods,
+                              .mods = [&](Kernel& more) { if (choice.usesMods) chooseMods(more, folder); }});
     chooseModules(kernel, game);
     kernel.start();
 
     auto& input = kernel.get<Input>();
     useSettings(settings, input, kernel.get<ControlsMenu>(), kernel.get<Platform>());
+    if (choice.hosts) kernel.get<Network>().host();
+    if (!choice.joins.empty()) kernel.get<Network>().join(choice.joins);
     bool quit = false;
     const auto quits = kernel.messages().subscribe<ActionChanged>(
         [&](const ActionChanged& change) { quit = quit || (change.down && change.action == "quit"); });
@@ -65,13 +118,6 @@ void run(const std::filesystem::path& folder, bool onlyCheck) {
             savePlayerSettings(settings, settingsFile());
         }
     }
-}
-
-std::wstring wide(const std::string& text) {
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
-    std::wstring result(static_cast<std::size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, result.data(), length);
-    return result;
 }
 
 // Empty when the person cancels.
@@ -95,22 +141,37 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const std::vector<std::wstring> words(arguments, arguments + count);
     LocalFree(arguments);
 
-    const bool onlyCheck = words.size() > 1 && words[1] == L"--check";
-    const std::size_t at = onlyCheck ? 2 : 1;
-    std::filesystem::path folder = words.size() > at ? std::filesystem::path(words[at]) : std::filesystem::path();
-    if (folder.empty() && !onlyCheck) folder = askForGame();
-    if (folder.empty()) return onlyCheck ? 2 : 0;
-    if (folder.filename() == L"game.txt") folder = std::filesystem::absolute(folder).parent_path();
-
-    for (;;) {
+    const std::wstring first = words.size() > 1 ? words[1] : L"";
+    if (first == L"--check" || first == L"--pack") {
+        const bool packs = first == L"--pack";
+        if (words.size() != (packs ? 4u : 3u)) return 2;
         try {
-            run(folder, onlyCheck);
+            const std::filesystem::path folder = words[2];
+            if (packs) std::printf("%s\n", packGame(folder, thisProgram(), words[3]).string().c_str());
+            else checkGame(folder);
             return 0;
         } catch (const std::exception& error) {
-            if (onlyCheck) {
-                std::fprintf(stderr, "%s\n", error.what());
-                return 1;
-            }
+            std::fprintf(stderr, "%s\n", error.what());
+            return 1;
+        }
+    }
+
+    Choice choice;
+    for (std::size_t i = 1; i < words.size(); ++i) {
+        if (words[i] == L"--no-mods") choice.usesMods = false;
+        else if (words[i] == L"--host") choice.hosts = true;
+        else if (words[i] == L"--join" && i + 1 < words.size()) choice.joins = std::filesystem::path(words[++i]).string();
+        else choice.folder = words[i];
+    }
+    if (choice.folder.empty()) choice.folder = packedGame(thisProgram());
+    if (choice.folder.empty()) choice.folder = askForGame();
+    if (choice.folder.empty()) return 0;
+    if (choice.folder.filename() == L"game.txt") choice.folder = std::filesystem::absolute(choice.folder).parent_path();
+    for (;;) {
+        try {
+            run(choice);
+            return 0;
+        } catch (const std::exception& error) {
             const std::wstring message = wide(error.what()) + L"\n\nFix it and press Retry, or press Cancel to quit.";
             if (MessageBoxW(nullptr, message.c_str(), L"This game has a problem", MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY) {
                 return 1;

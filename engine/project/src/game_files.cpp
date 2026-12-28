@@ -611,6 +611,28 @@ static GameInfo infoOf(const std::vector<Section>& sections, Fields& fields) {
     return info;
 }
 
+// Puts the sections of add/<name>.txt, from every folder, with those of a file. One with a name
+// that is there already only changes the settings it has.
+static void addTo(std::vector<Section>& sections, const Assets& assets, const std::string& name) {
+    for (const auto& folder : assets.folders()) {
+        const fs::path file = folder / "add" / toPath(name + ".txt");
+        std::error_code none;
+        if (!fs::is_regular_file(file, none)) continue;
+        const std::string shown = file.lexically_relative(assets.folders().front()).generic_string();
+        for (auto& more : parseText(readTextFile(file, shown), shown)) {
+            const auto same = std::find_if(sections.begin(), sections.end(), [&](const Section& one) { return one.kind == more.kind && one.name == more.name; });
+            if (same == sections.end() || (!more.kind.empty() && more.name.empty())) {
+                sections.push_back(std::move(more));
+                continue;
+            }
+            for (auto& setting : more.settings) {
+                std::erase_if(same->settings, [&](const Setting& old) { return old.key == setting.key; });
+                same->settings.push_back(std::move(setting));
+            }
+        }
+    }
+}
+
 GameInfo readGameInfo(const fs::path& folder) {
     if (!fs::exists(folder / "game.txt")) throw ProjectError("There is no game.txt in " + toText(folder));
     const auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
@@ -624,7 +646,8 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     }
     const std::shared_ptr<Assets> own = extras.assets ? nullptr : openAssets({folder});
     Assets& assets = extras.assets ? *extras.assets : *own;
-    const auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
+    auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
+    addTo(sections, assets, "game");
 
     GameData game;
     game.folder = folder;
@@ -647,6 +670,11 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
         if (!extras.scenes.contains(name)) scenes.push_back({name, parseText(readTextFile(*assets.find(file), file), file)});
     }
     for (const auto& [name, text] : extras.scenes) scenes.push_back({name, parseText(text, name)});
+    for (auto& scene : scenes) addTo(scene.sections, assets, scene.name);
+    for (const auto& file : assets.list("add", {".txt"})) {
+        const std::string name = toText(toPath(file).stem());
+        if (name != "game" && std::none_of(scenes.begin(), scenes.end(), [&](const SceneText& scene) { return scene.name == name; })) throw ProjectError(file, 1, "There is no scene named '" + name + "' to add to");
+    }
     Sounds sounds(assets);
     sounds.read(sections);
     for (const auto& scene : scenes) sounds.read(scene.sections);

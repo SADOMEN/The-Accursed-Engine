@@ -57,7 +57,7 @@ public:
     InterfaceModule() { painters_.add("windows", makeWindowsPainter); }
 
     ModuleInfo info() const override {
-        return {"accursed-interface", {0, 1}, {{"interface", {1, 0}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"accursed-interface", {0, 1}, {{"interface", {1, 1}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -130,6 +130,8 @@ public:
         else if (all.empty() && open_.back().data.canClose) close();
     }
     std::size_t chosen() const override { return open_.empty() ? 0 : open_.back().chosen; }
+
+    void lendKeys(bool lent) override { lent_ = lent; }
 
     void say(const std::string& text) override {
         if (!text.empty()) saying_.push_back({text, std::max(shortestSaid, static_cast<double>(text.size()) / readingSpeed)});
@@ -355,11 +357,11 @@ private:
         rows_.clear();
         const bool pauses = std::any_of(open_.begin(), open_.end(), [](const Open& one) { return one.data.pauses; });
         if (project_ && !pauses) project_->pause(false);
-        if (open_.empty() && !(controls_ && controls_->isOpen())) input_->onlyPresses(false);
+        if (open_.empty() && !lent_ && !(controls_ && controls_->isOpen())) input_->onlyPresses(false);
     }
 
     void press(const std::string& key) {
-        if (!project_ || settingsOpen_ || (controls_ && controls_->isOpen())) return;
+        if (!project_ || lent_ || settingsOpen_ || (controls_ && controls_->isOpen())) return;
         const auto is = [&](std::initializer_list<const char*> keys) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
         const auto pointer = input_->pointer();
         if (open_.empty()) {
@@ -656,6 +658,7 @@ private:
     std::vector<std::pair<Area, std::string>> buttons_; // on the screen, with their commands
     std::vector<std::pair<Area, std::size_t>> rows_;    // of the open menu
     std::pair<double, double> pointed_{-1, -1};
+    bool lent_ = false;
     bool settingsOpen_ = false;
     int letters_ = 16;
     Platform* platform_ = nullptr;

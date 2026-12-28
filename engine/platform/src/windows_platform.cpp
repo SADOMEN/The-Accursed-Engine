@@ -103,7 +103,7 @@ public:
     explicit WindowsPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~WindowsPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 3}}}, {}}; }
+    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 4}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -247,6 +247,17 @@ private:
     }
 
     // The usual messages only count when no device told about the same key.
+    // Some letters come as two halves.
+    void typed(wchar_t letter) {
+        if (letter >= 0xD800 && letter < 0xDC00) {
+            half_ = letter;
+            return;
+        }
+        std::wstring text(1, letter);
+        if (letter >= 0xDC00 && letter < 0xE000) text.insert(text.begin(), half_);
+        if (letter >= 32 && letter != 127) changes_.push_back(TextTyped{utf8(text)});
+    }
+
     void keyDown(WPARAM key) {
         const std::string name = keyName(key);
         if (name.empty()) return;
@@ -287,6 +298,7 @@ private:
             case WM_INPUT: self->deviceInput(second); break; // Windows still has to clean up
             case WM_KEYDOWN: self->keyDown(first); return 0;
             case WM_KEYUP: self->keyUp(first); return 0;
+            case WM_CHAR: self->typed(static_cast<wchar_t>(first)); return 0;
             case WM_KILLFOCUS: self->releaseAllKeys(); return 0; // the key-up would go to another window
             case WM_LBUTTONDOWN: self->mouse(MouseButton::left, true, second); return 0;
             case WM_LBUTTONUP: self->mouse(MouseButton::left, false, second); return 0;
@@ -318,7 +330,8 @@ private:
     std::vector<Device> devices_;
     DeviceId mouse_ = unknownDevice; // the one that was used last
     int buttonsDown_ = 0;
-    std::vector<std::variant<KeyChanged, MouseMoved, MouseButtonChanged, MouseWheelTurned>> changes_;
+    wchar_t half_ = 0;
+    std::vector<std::variant<KeyChanged, TextTyped, MouseMoved, MouseButtonChanged, MouseWheelTurned>> changes_;
 };
 
 } // namespace

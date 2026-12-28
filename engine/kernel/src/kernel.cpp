@@ -1,6 +1,7 @@
 #include "accursed/kernel/kernel.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <utility>
 
@@ -12,7 +13,7 @@ std::string text(const Version& version) {
     return std::to_string(version.major) + "." + std::to_string(version.minor);
 }
 
-std::string quoted(const std::string& name) { return "'" + name + "'"; }
+std::string inQuotes(const std::string& name) { return "'" + name + "'"; }
 
 } // namespace
 
@@ -24,7 +25,7 @@ void Kernel::add(std::unique_ptr<Module> module) {
     ModuleInfo info = module->info();
     if (info.name.empty()) throw KernelError("A module must have a name");
     for (const auto& entry : entries_) {
-        if (entry.info.name == info.name) throw KernelError("Two modules are named " + quoted(info.name));
+        if (entry.info.name == info.name) throw KernelError("Two modules are named " + inQuotes(info.name));
     }
     entries_.push_back({std::move(info), std::move(module)});
 }
@@ -46,7 +47,7 @@ std::map<std::string, const Kernel::Entry*> Kernel::pickProviders() const {
         const auto match = std::find_if(options.begin(), options.end(),
                                         [&](const Entry* entry) { return entry->info.name == module; });
         if (match == options.end()) {
-            throw KernelError("Module " + quoted(module) + " was chosen for " + quoted(contract) +
+            throw KernelError("Module " + inQuotes(module) + " was chosen for " + inQuotes(contract) +
                               ", but no module with that name provides it");
         }
         picked[contract] = *match;
@@ -55,8 +56,8 @@ std::map<std::string, const Kernel::Entry*> Kernel::pickProviders() const {
         if (picked.contains(contract) || options.empty()) continue;
         if (options.size() > 1) {
             std::string names;
-            for (const auto* option : options) names += (names.empty() ? "" : ", ") + quoted(option->info.name);
-            throw KernelError("More than one module provides " + quoted(contract) + " (" + names +
+            for (const auto* option : options) names += (names.empty() ? "" : ", ") + inQuotes(option->info.name);
+            throw KernelError("More than one module provides " + inQuotes(contract) + " (" + names +
                               "). Choose one of them");
         }
         picked[contract] = options.front();
@@ -75,7 +76,7 @@ std::vector<const Kernel::Entry*> Kernel::resolveOrder() const {
         });
         if (wins == 0 && !provides.empty()) continue;
         if (wins != std::ssize(provides)) {
-            throw KernelError("Module " + quoted(entry.info.name) +
+            throw KernelError("Module " + inQuotes(entry.info.name) +
                               " was chosen for only some of the contracts it provides. Choose it for all or none");
         }
         active.push_back(&entry);
@@ -91,21 +92,21 @@ std::vector<const Kernel::Entry*> Kernel::resolveOrder() const {
             if (mark->second == Mark::done) return;
             std::string circle;
             for (auto step = std::find(path.begin(), path.end(), entry); step != path.end(); ++step) {
-                circle += quoted((*step)->info.name) + " needs ";
+                circle += inQuotes((*step)->info.name) + " needs ";
             }
-            throw KernelError("Modules need each other in a circle: " + circle + quoted(entry->info.name));
+            throw KernelError("Modules need each other in a circle: " + circle + inQuotes(entry->info.name));
         }
         marks[entry] = Mark::visiting;
         path.push_back(entry);
         for (const auto& need : entry->info.needs) {
-            const std::string wanted = quoted(entry->info.name) + " needs " + quoted(need.name) + " " + text(need.version);
+            const std::string wanted = inQuotes(entry->info.name) + " needs " + inQuotes(need.name) + " " + text(need.version);
             const auto found = providers.find(need.name);
             if (found == providers.end()) throw KernelError("Module " + wanted + ", but no module provides it");
             const auto& offers = found->second->info.provides;
             const auto offer = std::find_if(offers.begin(), offers.end(),
                                             [&](const Contract& contract) { return contract.name == need.name; });
             if (!offer->version.satisfies(need.version)) {
-                throw KernelError("Module " + wanted + ", but " + quoted(found->second->info.name) + " provides " +
+                throw KernelError("Module " + wanted + ", but " + inQuotes(found->second->info.name) + " provides " +
                                   text(offer->version));
             }
             visit(found->second);
@@ -136,14 +137,27 @@ void Kernel::start() {
 
 void Kernel::update(double seconds) {
     if (!running_) throw KernelError("The kernel must be started before it can update");
-    for (const auto* entry : started_) entry->module->update(seconds);
+    times_.resize(started_.size());
+    for (std::size_t i = 0; i < started_.size(); ++i) {
+        const auto before = std::chrono::steady_clock::now();
+        started_[i]->module->update(seconds);
+        const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+        times_[i] += (took - times_[i]) * 0.05; // smooth enough to read
+    }
 }
 
 void Kernel::stop() noexcept {
     running_ = false;
     for (auto entry = started_.rbegin(); entry != started_.rend(); ++entry) (*entry)->module->stop();
     started_.clear();
+    times_.clear();
     services_.clear();
+}
+
+std::vector<ModuleTime> Kernel::times() const {
+    std::vector<ModuleTime> all;
+    for (std::size_t i = 0; i < std::min(started_.size(), times_.size()); ++i) all.push_back({started_[i]->info.name, times_[i]});
+    return all;
 }
 
 std::vector<std::string> Kernel::startOrder() const {

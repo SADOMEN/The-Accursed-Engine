@@ -54,6 +54,9 @@ public:
     virtual void choose() = 0;
     [[nodiscard]] virtual std::size_t chosen() const = 0;
 
+    // While this is on, the keys are for something else, such as the console.
+    virtual void lendKeys(bool lent) = 0;
+
     // Shows a line of text for a moment. More than one wait for each other.
     virtual void say(const std::string& text) = 0;
     [[nodiscard]] virtual const std::string& said() const = 0; // now, or empty
