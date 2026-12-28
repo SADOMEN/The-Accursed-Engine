@@ -65,6 +65,8 @@ struct Bounds {
 [[nodiscard]] Image skinsOf(const Model& model);
 
 [[nodiscard]] Model loadModel(const std::filesystem::path& path, const std::string& file);
+// The picture with the skins of a model, next to its file. There may be none.
+[[nodiscard]] std::filesystem::path pictureOf(const std::filesystem::path& model);
 // Replaces the file in one go, so a running game never reads half of it.
 void saveModel(const Model& model, const std::filesystem::path& path);
 

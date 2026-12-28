@@ -1,4 +1,5 @@
 // Made by AI
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -8,6 +9,8 @@
 #include <string>
 
 #include "accursed/editor/viewport.hpp"
+#include "accursed/project/game_files.hpp"
+#include "accursed/project/skin.hpp"
 #include "accursed/world/geometry.hpp"
 #include "check.hpp"
 #include "mesh_checks.hpp"
@@ -178,7 +181,12 @@ int main(int count, char** arguments) {
     test("names that Windows cannot use are refused", [] {
         // Every saved model of a game, and the games around a program.
         const auto saved = savedModels(root / "games/block-worlds");
-        CHECK(saved.size() == 10 && saved.front().name == "AI_explorer" && saved.front().kind == 0 && saved.back().name == "AI_stone" && modelKinds()[saved.back().kind].folder == "block");
+        // There can be more, because this is a game to try things in.
+        const auto has = [&](const std::string& kind, const std::string& name) {
+            return std::any_of(saved.begin(), saved.end(), [&](const SavedModel& one) { return modelKinds()[one.kind].folder == kind && one.name == name; });
+        };
+        CHECK(saved.size() >= 10 && has("player", "AI_explorer") && has("enemy", "AI_wendigo") && has("block", "AI_stone") && !has("player", "AI_stone"));
+        CHECK(std::is_sorted(saved.begin(), saved.end(), [](const SavedModel& a, const SavedModel& b) { return a.kind < b.kind; }));
         for (const auto& one : saved) CHECK(!loadModel(one.file, one.name).parts.empty());
         CHECK(savedModels({}).empty() && savedModels(root / "no such game").empty());
         const auto games = gamesNear(root / "engine/editor/app");
@@ -186,6 +194,54 @@ int main(int count, char** arguments) {
 
         for (const std::string bad : {"", "a/b", "..", "con", "LPT1", "what?", "end.", " a"}) CHECK(!nameProblem(bad).empty());
         for (const std::string good : {"hero", "My hero 2", "caf\xC3\xA9", "console", "com10"}) CHECK(nameProblem(good).empty());
+    });
+
+    test("a saved model can become another type", [] {
+        const fs::path game = ownFolder("accursed-move-test");
+        const auto write = [&](const std::string& file, const std::string& text) {
+            fs::create_directories((game / file).parent_path());
+            std::ofstream(game / file, std::ios::binary) << text;
+        };
+        const auto read = [&](const std::string& file) { return readTextFile(game / file, file); };
+        // A cube with its middle on the floor, as Add makes it, saved as a player by mistake.
+        Model sand = parseModel("[part Sand]\nposition = 0, 0, 0\nsize = 1, 1, 1\n", "Sand");
+        sand.parts[0].skin = std::make_shared<Image>(clearSkin(sand.parts[0], 16));
+        saveModel(sand, game / "models/player/Sand.txt");
+        saveModel(base("player/AI_Block_Base_Model_6"), game / "models/player/Sandy.txt");
+        write("game.txt", "title = a\r\n[block Sand]\r\n  model=player/Sand\r\n# model = player/Sand\r\n");
+        write("scenes/one.txt", "environment = 3D\n[object a]\nmodel = Player/sand\n[object b]\nmodel = player/Sandy\n# player/Sand");
+        const auto find = [&](const std::string& kind, const std::string& name) {
+            for (const auto& one : savedModels(game)) if (modelKinds()[one.kind].folder == kind && one.name == name) return one;
+            throw std::runtime_error("no " + kind + " " + name);
+        };
+        const auto kindOf = [](const std::string& folder) {
+            return static_cast<std::size_t>(std::find_if(modelKinds().begin(), modelKinds().end(), [&](const ModelKind& kind) { return kind.folder == folder; }) - modelKinds().begin());
+        };
+        const auto moved = moveModel(game, find("player", "Sand"), kindOf("block"));
+        CHECK(moved.followed == 2 && moved.shifted && moved.file == game / "models/block/Sand.txt");
+        CHECK(!fs::exists(game / "models/player/Sand.txt") && !fs::exists(game / "models/player/Sand.png"));
+        CHECK(boundsOf(loadModel(moved.file, "Sand")).low.y == 0); // it stands in its block now
+        CHECK(read("game.txt") == "title = a\r\n[block Sand]\r\n  model= block/Sand\r\n# model = player/Sand\r\n");
+        CHECK(read("scenes/one.txt") == "environment = 3D\n[object a]\nmodel = block/Sand\n[object b]\nmodel = player/Sandy\n# player/Sand");
+        CHECK(loadGame(game).scenes.size() == 1);
+
+        // Its skin goes along, and nothing is replaced unless that is asked for.
+        Model painted = base("player/AI_Block_Base_Model_6");
+        painted.parts[0].skin = std::make_shared<Image>(clearSkin(painted.parts[0], 16));
+        saveModel(painted, game / "models/player/Sandy.txt");
+        CHECK(fs::exists(game / "models/player/Sandy.png"));
+        const auto enemy = moveModel(game, find("player", "Sandy"), kindOf("enemy"));
+        CHECK(!enemy.shifted && enemy.followed == 1 && fs::exists(game / "models/enemy/Sandy.png") && !fs::exists(game / "models/player/Sandy.png"));
+        CHECK(writeModel(loadModel(enemy.file, "Sandy")) == writeModel(painted));
+        saveModel(painted, game / "models/player/Sandy.txt");
+        CHECK_FAILS((void)moveModel(game, find("player", "Sandy"), kindOf("enemy")), "already");
+        CHECK(fs::exists(game / "models/player/Sandy.txt") && fs::exists(game / "models/player/Sandy.png"));
+        (void)moveModel(game, find("player", "Sandy"), kindOf("enemy"), true);
+        CHECK(!fs::exists(game / "models/player/Sandy.txt"));
+        // Too large for a block, so it is left as it is.
+        Model large = base("player/AI_Block_Base_Model_6");
+        CHECK(!fitInBlock(large) && writeModel(large) == writeModel(base("player/AI_Block_Base_Model_6")));
+        fs::remove_all(game);
     });
 
     test("dragging a part moves it and leaves the rest", [] {

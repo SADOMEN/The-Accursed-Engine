@@ -42,6 +42,7 @@ public:
     [[nodiscard]] HWND window() const { return window_; }
     void focus(); // gives it the keyboard
     void lookAtDisk(); // call when it is seen again, because another program may have changed the file
+    [[nodiscard]] const std::filesystem::path& file() const { return file_; }
     [[nodiscard]] bool empty() const { return file_.empty() && title_.empty(); }
     [[nodiscard]] bool changed() const { return !readOnly_ && text() != loaded_; }
     // Reads the game's files again, such as after a model was saved.

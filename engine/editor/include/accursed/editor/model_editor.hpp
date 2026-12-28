@@ -31,6 +31,21 @@ struct SavedModel {
 };
 [[nodiscard]] std::vector<SavedModel> savedModels(const std::filesystem::path& game);
 
+// Blocks and tiles must stay inside one block. Moves the parts there when they stick out
+// but would fit. True when it moved them.
+bool fitInBlock(Model& model);
+[[nodiscard]] bool livesInBlock(const ModelKind& kind); // whether that counts for this kind
+
+// Gives a saved model another kind: its files go to the other folder, and every
+// model = ... in the game that names it follows. Fails when there is already one with
+// that name, unless it may be replaced.
+struct MovedModel {
+    std::filesystem::path file;
+    std::size_t followed = 0; // lines of the game that were changed
+    bool shifted = false;     // by fitInBlock
+};
+MovedModel moveModel(const std::filesystem::path& game, const SavedModel& model, std::size_t kind, bool replace = false);
+
 // The folders with a game.txt in the nearest folder called games, looking in
 // this folder and then in the ones around it.
 [[nodiscard]] std::vector<std::filesystem::path> gamesNear(std::filesystem::path folder);

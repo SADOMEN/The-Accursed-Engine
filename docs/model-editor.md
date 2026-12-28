@@ -40,6 +40,15 @@ Press **Models** in the bar. It opens with an empty scene.
 
 Models are saved in the `models` folder of the game chosen under **Game** in the bar. The list has the games in the nearest `games` folder, and **Another game...** opens any other `game.txt`. The editor remembers your choice for next time, in `editor-settings.txt` next to the program.
 
+**Made something as the wrong type?** A block that was made as a player, for example, can be changed in two ways:
+
+- **While it is open:** choose another **Type** under its name, and press **Save**. With the same name it moves to the new type. With a new name, the old one stays as well.
+- **From the list:** right-click it under **Saved models** and choose **Move to another type**.
+
+Its picture goes along, and so does every `model = ...` in the game's files that names it. A block or tile has to stay inside its own space of 1 x 1 x 1 meters. A model that sticks out of that but would fit is moved inside.
+
+To build with a block, the game also needs a few words about it. See [worlds of blocks and tiles](making-a-game.md#worlds-of-blocks-and-tiles).
+
 One unit is one meter, which is one block or tile. The full block is 1 x 1 x 1 meters, the full tile is 1 x 1 meters, and every base player is 2 meters tall. The front of a model faces you in the **Front** view.
 
 ## Tools
@@ -70,7 +79,7 @@ Right-click the picture for a menu, as in Blender. It selects what you clicked, 
 - **In the texture layer:** pick the color or fill right where you clicked, or insert a grid on that face.
 - **In the rig and animate layers:** their tools, and what can be done with the pose.
 - **With nothing selected:** add a shape or change the view.
-- **On the lists:** the names under **Parts** have the same menu. Those under **Saved models** can be opened, shown next to the open model, or found on your computer.
+- **On the lists:** the names under **Parts** have the same menu. Those under **Saved models** can be opened, shown next to the open model, moved to another type, or found on your computer.
 - **Layer** goes to another layer.
 - **See its code** shows the text behind a part, a model or the game. See [the code of anything](#the-code-of-anything).
 

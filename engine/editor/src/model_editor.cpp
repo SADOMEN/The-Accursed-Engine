@@ -3,9 +3,12 @@
 
 #include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/skin_tools.hpp"
+#include "accursed/project/game_files.hpp"
+#include "accursed/world/geometry.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <set>
 #include <system_error>
@@ -86,6 +89,99 @@ std::vector<SavedModel> savedModels(const std::filesystem::path& game) {
         for (const auto& name : modelNames(folder)) found.push_back({kind, name, folder / toPath(name + ".txt")});
     }
     return found;
+}
+
+bool livesInBlock(const ModelKind& kind) { return kind.folder == "block" || kind.folder == "tile"; }
+
+bool fitInBlock(Model& model) {
+    if (model.parts.empty()) return false;
+    constexpr double spare = 0.001; // as when the game is read
+    const Bounds bounds = boundsOf(model);
+    const Vec3 size = bounds.size();
+    if (std::max({size.x, size.y, size.z}) > 1 + 2 * spare) return false; // too large
+    const auto shift = [&](double low, double high, double from, double to) {
+        return low < from - spare ? from - low : high > to + spare ? to - high : 0.0;
+    };
+    const Vec3 by{shift(bounds.low.x, bounds.high.x, -0.5, 0.5), shift(bounds.low.y, bounds.high.y, 0, 1), shift(bounds.low.z, bounds.high.z, -0.5, 0.5)};
+    if (by == Vec3{}) return false;
+    for (auto& part : model.parts) part.position = geometry::plus(part.position, by);
+    return true;
+}
+
+namespace {
+
+// Changes model = before into model = after, and keeps everything else as it was written.
+std::size_t followModel(const std::filesystem::path& file, const std::string& before, const std::string& after) {
+    const std::string text = readTextFile(file, toText(file.filename()));
+    const auto clean = [](const std::string& piece) {
+        const auto first = piece.find_first_not_of(" \t\r");
+        return first == std::string::npos ? std::string() : piece.substr(first, piece.find_last_not_of(" \t\r") - first + 1);
+    };
+    std::string result;
+    std::size_t count = 0;
+    for (std::size_t start = 0; start < text.size();) {
+        const std::size_t end = std::min(text.find('\n', start), text.size() - 1) + 1;
+        std::string line = text.substr(start, end - start);
+        start = end;
+        const auto equals = line.find('=');
+        const std::string ending = line.ends_with("\r\n") ? "\r\n" : line.ends_with("\n") ? "\n" : "";
+        const std::string body = line.substr(0, line.size() - ending.size());
+        if (equals != std::string::npos && lowercase(clean(body.substr(0, equals))) == "model" && lowercase(clean(body.substr(equals + 1))) == lowercase(before)) {
+            line = body.substr(0, equals) + "= " + after + ending;
+            ++count;
+        }
+        result += line;
+    }
+    if (count == 0) return 0;
+    auto unfinished = file;
+    unfinished += ".saving";
+    {
+        std::ofstream stream(unfinished, std::ios::binary);
+        stream << result;
+        stream.flush();
+        if (!stream) throw ProjectError("Could not save " + toText(file));
+    }
+    std::filesystem::rename(unfinished, file);
+    return count;
+}
+
+} // namespace
+
+MovedModel moveModel(const std::filesystem::path& game, const SavedModel& model, std::size_t kind, bool replace) {
+    namespace fs = std::filesystem;
+    const ModelKind &from = modelKinds().at(model.kind), &to = modelKinds().at(kind);
+    MovedModel moved{.file = game / "models" / to.folder / toPath(model.name + ".txt")};
+    if (model.kind == kind) return moved;
+    const fs::path oldPicture = pictureOf(model.file), newPicture = pictureOf(moved.file);
+    if (!replace && (fs::exists(moved.file) || fs::exists(newPicture))) {
+        throw ProjectError("There is already something named '" + model.name + "' in the folder " + to.folder + ". Give one of them another name first");
+    }
+    Model loaded = loadModel(model.file, model.name + ".txt"); // a mistake in it comes up before anything moves
+    moved.shifted = livesInBlock(to) && fitInBlock(loaded);
+    fs::create_directories(moved.file.parent_path());
+    if (moved.shifted) {
+        saveModel(loaded, moved.file);
+        fs::remove(oldPicture);
+        fs::remove(model.file);
+    } else {
+        const bool picture = fs::exists(oldPicture);
+        if (picture) fs::rename(oldPicture, newPicture);
+        else fs::remove(newPicture); // of the one that is replaced
+        try {
+            fs::rename(model.file, moved.file);
+        } catch (...) {
+            std::error_code ignored;
+            if (picture) fs::rename(newPicture, oldPicture, ignored);
+            throw;
+        }
+    }
+    std::vector<fs::path> files;
+    for (fs::recursive_directory_iterator entry(game), end; entry != end; ++entry) {
+        if (entry->is_directory() && lowercase(toText(entry->path().filename())) == "models") entry.disable_recursion_pending();
+        else if (entry->is_regular_file() && lowercase(toText(entry->path().extension())) == ".txt") files.push_back(entry->path());
+    }
+    for (const auto& file : files) moved.followed += followModel(file, from.folder + "/" + model.name, to.folder + "/" + model.name);
+    return moved;
 }
 
 std::vector<std::filesystem::path> gamesNear(std::filesystem::path folder) {

@@ -69,6 +69,7 @@ enum Id : int {
     idRigLayer, idParent, idGuess, idClip,
     idJoint = 380, // three boxes
     idFacing = 384, // three boxes
+    idType = 477,
     idGoScene = 480, idGoModels, // the others in the bar are idCode, idTest and idPlay
     idCode = 390, idTest, idSound, idVolume, idCaptions, idRange,
     idNumbers = 400, // nine boxes: position, size and turn
@@ -84,6 +85,7 @@ enum Id : int {
     idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark, idPartCode, idSavedCode, idControls,
     idMenuAdd = 750, // one for each shape
     idMenuGlow = 780, // one for each kind
+    idMenuMoveTo = 790, // one for each mode
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
@@ -484,7 +486,11 @@ private:
             }
             Menu menu;
             menu.title(saved_.at(static_cast<std::size_t>(line)).name).line(idOpen, "&Open", "Enter");
-            menu.line(idBesideThis, "Show &next to the open model").gap().line(idSavedCode, "See the &code").line(idShowFile, "Show the &file");
+            menu.line(idBesideThis, "Show &next to the open model").gap();
+            Menu kinds;
+            const std::size_t now = saved_.at(static_cast<std::size_t>(line)).kind;
+            for (std::size_t i = 0; i < modelKinds().size(); ++i) kinds.line(idMenuMoveTo + static_cast<int>(i), "&" + modelKinds()[i].title, "", i != now, i == now);
+            menu.more("&Move to another type", kinds).gap().line(idSavedCode, "See the &code").line(idShowFile, "Show the &file");
             choose(menu, at);
             return true;
         }
@@ -542,6 +548,9 @@ private:
         label("Model name");
         edit(idName);
         button("Save", idSave);
+        label("Type");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idType);
+        for (const auto& each : modelKinds()) SendMessageW(item(idType), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(each.title).c_str()));
         label("Parts");
         control(L"LISTBOX", "", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_EXTENDEDSEL | WS_VSCROLL | WS_GROUP | WS_TABSTOP, idParts);
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idShape);
@@ -795,7 +804,10 @@ private:
         put(labels_["Model name"], x, y, across, 20);
         put(item(idName), x, y + 22, across - 64, row);
         put(item(idSave), x + across - 60, y + 22, 60, row);
-        y += 22 + row + 8;
+        y += 22 + row + 4;
+        put(labels_["Type"], x, y, 44, row);
+        put(item(idType), x + 48, y, across - 48, 300);
+        y += row + 6;
         const int below = 22 + 3 * (row + 4) + 4 + 22 + row + 8 + 3 * (22 + row + 2) + 20 + 22 + 3 * 28 + row + 12;
         const int partsHeight = std::max(height - y - below, 60);
         put(labels_["Parts"], x, y, across, 20);
@@ -964,8 +976,8 @@ private:
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) show(item(idKind + i), models);
         for (const auto& [id, name] : layerNames) show(item(id), models);
-        for (const int id : {idBases, idNew, idModels, idOpen, idEmpty, idName, idSave, idParts, idUndo, idRedo, idGrid, idCorner, idFront, idSide, idTop, idCompare}) show(item(id), models);
-        for (const char* text : {"Make a", "Layer: what to work on", "Start from", "Saved models", "Model name", "Parts", "View", "Next to"}) show(labels_[text], models);
+        for (const int id : {idBases, idNew, idModels, idOpen, idEmpty, idName, idSave, idType, idParts, idUndo, idRedo, idGrid, idCorner, idFront, idSide, idTop, idCompare}) show(item(id), models);
+        for (const char* text : {"Make a", "Layer: what to work on", "Start from", "Saved models", "Model name", "Type", "Parts", "View", "Next to"}) show(labels_[text], models);
         for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), world);
         for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], world);
         show(status_, place_ != Place::code); // which has a line of its own
@@ -1656,10 +1668,11 @@ private:
         enable(idUndo, view_->animating() ? view_->clips.canUndo() : editor_.canUndo());
         enable(idRedo, view_->animating() ? view_->clips.canRedo() : editor_.canRedo());
         enable(idSave, !parts.empty());
+        enable(idType, !parts.empty());
         enable(idEmpty, !parts.empty());
         enable(idPlay, !game_.empty());
 
-        const std::string open = (!name_.empty() ? name_ : parts.empty() ? "Models" : "New model") + (editor_.changed() ? " (not saved)" : "") + " - ";
+        const std::string open = (!name_.empty() ? name_ : parts.empty() ? "Models" : "New model") + (unsaved() ? " (not saved)" : "") + " - ";
         const std::string title = (place_ == Place::models ? open : place_ == Place::code ? "Code - " : place_ == Place::world ? "View in editor - " : "") + "The Accursed Engine";
         if (title != shownTitle_) SetWindowTextW(window_, wide(shownTitle_ = title).c_str());
     }
@@ -1911,7 +1924,7 @@ private:
     bool mayLeave() {
         if (view_->busy()) view_->cancel();
         applyBoxes();
-        if (!editor_.changed()) return true;
+        if (!unsaved()) return true;
         const std::wstring question = L"Save the changes to " + (name_.empty() ? std::wstring(L"this new model") : L"\"" + wide(name_) + L"\"") + L"?";
         const int answer = MessageBoxW(window_, question.c_str(), L"The Accursed Engine", MB_YESNOCANCEL | MB_ICONQUESTION);
         return answer == IDNO || (answer == IDYES && save());
@@ -1923,8 +1936,18 @@ private:
         startEmpty();
     }
 
+    // Choosing another type for the open model counts as a change.
+    [[nodiscard]] bool unsaved() const { return editor_.changed() || (saveKind_ != kind_ && !editor_.model().parts.empty()); }
+
+    // What the open model will be from the next time it is saved.
+    void chooseType(int kind) {
+        saveKind_ = kind;
+        SendMessageW(item(idType), CB_SETCURSEL, static_cast<WPARAM>(kind), 0);
+    }
+
     void useKind(int kind) {
         kind_ = kind;
+        chooseType(kind);
         view_->tiles = this->kind().folder == "tile";
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
             SendMessageW(item(idKind + i), BM_SETCHECK, i == kind_ ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1969,6 +1992,7 @@ private:
     }
 
     void showNewModel() {
+        chooseType(kind_);
         setText(idName, name_);
         markOpen();
         shownSheet_.clear();
@@ -1999,21 +2023,84 @@ private:
             if (game.empty()) return false;
             useGame(game);
         }
-        const fs::path path = savedFolder(kind()) / toPath(name + ".txt");
-        if (name != name_ && fs::exists(path) &&
-            MessageBoxW(window_, (L"There is already a model named \"" + wide(name) + L"\". Replace it?").c_str(), L"The Accursed Engine",
+        const bool changesType = saveKind_ != kind_;
+        const ModelKind& type = modelKinds().at(static_cast<std::size_t>(saveKind_));
+        const fs::path path = savedFolder(type) / toPath(name + ".txt"), old = savedFolder(kind()) / toPath(name_ + ".txt");
+        if ((name != name_ || changesType) && fs::exists(path) &&
+            MessageBoxW(window_, (L"There is already " + wide(type.folder == "enemy" || type.folder == "item" ? "an " : "a ") + wide(type.folder) + L" named \"" + wide(name) + L"\". Replace it?").c_str(), L"The Accursed Engine",
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             return false;
         }
         if (code_ && !code_->mayLeave()) return false; // it may be this file that was changed there
+        Model fitted = editor_.model();
+        const bool shifted = livesInBlock(type) && fitInBlock(fitted);
+        if (shifted) {
+            editor_.change(std::move(fitted));
+            view_->refresh();
+            view_->frame();
+        }
+        // With the same name it moves. With a new name, the old one stays as it is.
+        std::string moved;
+        if (changesType && !name_.empty() && name == name_ && fs::exists(old)) {
+            moved = movedText(moveModel(game_, {static_cast<std::size_t>(kind_), name, old}, static_cast<std::size_t>(saveKind_), true));
+        }
         saveModel(editor_.model(), path);
-        name_ = name;
         editor_.markSaved();
+        if (changesType) useKind(saveKind_);
+        name_ = name;
         showFiles();
         showModel();
+        if (!moved.empty()) forgetCode(old);
         if (code_) code_->refresh();
-        say("Saved. Use it in a scene with: model = " + kind().folder + "/" + name_);
+        say("Saved as " + type.folder + "/" + name_ + (shifted ? " and moved inside its block." : ".") + moved + usedWith(type, name_));
         return true;
+    }
+
+    // How to use a model in the game.
+    static std::string usedWith(const ModelKind& type, const std::string& name) {
+        if (livesInBlock(type)) return " To build with it, add [" + type.folder + " " + name + "] to the game's code.";
+        return " Use it in a scene with: model = " + type.folder + "/" + name;
+    }
+    static std::string movedText(const MovedModel& moved) {
+        if (moved.followed == 0) return "";
+        return moved.followed == 1 ? " The place that uses it follows." : " The " + std::to_string(moved.followed) + " places that use it follow.";
+    }
+
+    // The code must not bring back a file that has moved.
+    void forgetCode(const fs::path& file) {
+        if (code_ && code_->file() == file) code_->useGame(game_);
+    }
+
+    // Gives the model that is chosen in the list of saved ones another type.
+    void moveChosen(std::size_t to) {
+        const auto line = SendMessageW(item(idModels), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED);
+        if (line < 0 || (code_ && !code_->mayLeave())) return;
+        const SavedModel wanted = saved_.at(static_cast<std::size_t>(line));
+        if (wanted.kind == to) return;
+        MovedModel moved;
+        try {
+            moved = moveModel(game_, wanted, to);
+        } catch (const std::exception& error) {
+            MessageBoxW(window_, wide(error.what()).c_str(), L"The Accursed Engine", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        if (name_ == wanted.name && static_cast<std::size_t>(kind_) == wanted.kind) {
+            // It is the open one, which stays open with everything that was not saved yet.
+            useKind(static_cast<int>(to));
+            name_ = wanted.name;
+            if (moved.shifted && !editor_.changed()) {
+                editor_.start(loadModel(moved.file, wanted.name + ".txt"));
+                view_->refresh();
+                view_->frame();
+            }
+        }
+        showFiles();
+        markOpen();
+        showModel();
+        forgetCode(wanted.file);
+        if (code_) code_->refresh();
+        const ModelKind& type = modelKinds().at(to);
+        say("Moved to " + type.folder + "/" + wanted.name + (moved.shifted ? " and moved inside its block." : ".") + movedText(moved) + usedWith(type, wanted.name));
     }
 
     // Takes in a width and height typed for the pixels.
@@ -2423,6 +2510,10 @@ private:
             startTest(static_cast<std::size_t>(id - idMenuTest));
             return;
         }
+        if (id >= idMenuMoveTo && id < idMenuMoveTo + static_cast<int>(modelKinds().size())) {
+            moveChosen(static_cast<std::size_t>(id - idMenuMoveTo));
+            return;
+        }
         if (id >= idMenuGlow && id < idMenuGlow + glowKinds) {
             chooseGlow(static_cast<Glow>(id - idMenuGlow));
             return;
@@ -2467,6 +2558,12 @@ private:
             if (notice == CBN_SELCHANGE) chooseGame(static_cast<std::size_t>(SendMessageW(item(idGame), CB_GETCURSEL, 0, 0)));
             break;
         case idSave: save(); break;
+        case idType:
+            if (notice != CBN_SELCHANGE) break;
+            chooseType(static_cast<int>(SendMessageW(item(idType), CB_GETCURSEL, 0, 0)));
+            showModel();
+            say(saveKind_ == kind_ ? "The type stays as it was." : "Press Save to make this " + std::string(modelKinds()[static_cast<std::size_t>(saveKind_)].folder == "enemy" || modelKinds()[static_cast<std::size_t>(saveKind_)].folder == "item" ? "an " : "a ") + modelKinds()[static_cast<std::size_t>(saveKind_)].folder + ".");
+            break;
         case idParts:
             if (notice == LBN_SELCHANGE) {
                 // Keep the order in which they were chosen, because the last one is the active part.
@@ -2859,7 +2956,8 @@ private:
     std::string shownTest_;
     std::vector<std::string> shownSounds_; // to choose from, by name
 
-    int kind_ = 0;
+    int kind_ = 0;     // of the open model, and what is started next
+    int saveKind_ = 0; // what it will be once it is saved
     std::string name_; // of the open model, or empty while it has never been saved
     std::vector<fs::path> bases_;
     std::vector<SavedModel> saved_;

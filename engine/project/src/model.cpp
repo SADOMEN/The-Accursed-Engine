@@ -95,8 +95,6 @@ void writeMesh(std::ostream& text, const Mesh& mesh) {
     text << "\n";
 }
 
-std::filesystem::path pictureOf(const std::filesystem::path& model) { return std::filesystem::path(model).replace_extension(".png"); }
-
 // "skin glow = 32" tells how many pixels below the colors their glow is.
 std::optional<int> readGlowBelow(Fields& fields, const std::string& key) {
     const auto* setting = fields.find(key);
@@ -384,6 +382,8 @@ Model loadModel(const std::filesystem::path& path, const std::string& file) {
     const Image skins = readImage(picture);
     return parseModel(text, file, &skins);
 }
+
+std::filesystem::path pictureOf(const std::filesystem::path& model) { return std::filesystem::path(model).replace_extension(".png"); }
 
 void saveModel(const Model& model, const std::filesystem::path& path) {
     std::filesystem::create_directories(path.parent_path());
