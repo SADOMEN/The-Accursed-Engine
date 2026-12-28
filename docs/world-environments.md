@@ -2,7 +2,7 @@
 
 The World module gets a new sub-module called Environment, which decides what kind of space a game happens in. It comes with three choices: 2D, 2.5D and 3D. Picking one loads a working set of default sub-modules, and each of those can be swapped on its own.
 
-This is a proposed design. No engine code exists yet.
+A first version exists in C++, in the repository's [engine/world](../engine/world) folder. The Rendering and Physics modules it names do not exist yet.
 
 ## Default sub-modules for each environment
 
