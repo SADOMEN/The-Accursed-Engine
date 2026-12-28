@@ -146,6 +146,14 @@ Color Fields::color(const std::string& key, Color otherwise) {
                        "'" + setting->value + "' is not a colour. Use a code such as #FF8800, or one of: " + known);
 }
 
+std::vector<Setting> Fields::others() const {
+    std::vector<Setting> left;
+    for (const auto& setting : section_.settings) {
+        if (!asked_.contains(setting.key)) left.push_back(setting);
+    }
+    return left;
+}
+
 void Fields::finish() const {
     for (const auto& setting : section_.settings) {
         if (asked_.contains(setting.key)) continue;

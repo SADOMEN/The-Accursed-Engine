@@ -13,16 +13,18 @@
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/physics/physics.hpp"
+#include "accursed/project/assets.hpp"
 #include "accursed/project/model.hpp"
 #include "accursed/project/text_file.hpp"
 #include "accursed/rendering/rendering.hpp"
 
 namespace accursed {
 
-// What happens when a player touches an object.
-struct TouchAction {
-    enum class Kind { nothing, disappear, restart, sendBack, goTo } kind = Kind::nothing;
-    std::string scene; // for goTo
+// A line of commands from a file, such as "disappear". See commands.hpp for what it can say.
+struct CommandLine {
+    std::string text; // empty for nothing
+    std::string file;
+    int line = 0;
 };
 
 // One [object] in a scene file, or one [light], which is an object that only gives light.
@@ -40,7 +42,8 @@ struct ObjectData {
     std::array<int, 3> copies{1, 1, 1};
     Vec3 spacing{1, 1, 1};
     std::optional<bool> onGround; // height is measured from the landscape. Players do this unless told otherwise
-    TouchAction touched;
+    CommandLine touched, used; // when a player touches it, or stands near it and uses it
+    bool starts = true;        // false when it is not there until a command makes it
     bool player = false, npc = false;
     double speed = 6, jump = 11; // for players
     double watches = 8;          // NPCs turn to a player this many meters away, or 0 for never
@@ -53,6 +56,7 @@ struct ObjectData {
     std::string touchSound, stepSound, jumpSound, chaseSound;
     Facing facing;               // the way a player or NPC with a model faces at first
     std::shared_ptr<const Rig> rig; // for models that move. Filled in by fitted
+    std::vector<Setting> others; // settings for parts of the game. See game_part.hpp
     [[nodiscard]] bool moves() const { return model && look && (player || npc || !animation.empty()); }
 };
 
@@ -93,10 +97,19 @@ struct SceneData {
     double fallLimit = -30; // players below this start again
     std::optional<LandscapeData> landscape;
     std::vector<ObjectData> objects;
+    bool keeps = false;          // whether it is as the player left it when they come back
+    std::vector<Setting> others; // settings for parts of the game
+};
+
+// A [section] for a part of the game, from game.txt or from a scene.
+struct OtherSection {
+    std::string scene; // or empty
+    Section section;
 };
 
 // Everything in a game's folder.
 struct GameData {
+    std::filesystem::path folder;
     std::string title;
     std::string start; // the first scene
     int width = 1280, height = 720;
@@ -105,6 +118,7 @@ struct GameData {
     std::vector<Clip> clips; // from the animations folder
     std::vector<Sound> sounds; // from every [sound], wherever it is
     std::vector<GameAction> actions; // the usual ones, with the keys from [controls]
+    std::vector<OtherSection> others;
 };
 
 // What players can do in every game, and the keys for it.
@@ -116,7 +130,21 @@ struct GameExtras {
     std::map<std::string, std::shared_ptr<const Model>> models; // by names such as player/hero
     std::map<std::string, std::string> scenes;                  // the text of each
     std::string start;                                          // the first scene, or empty for the game's own
+    Assets* assets = nullptr; // reads the files, or null for the usual way
 };
+
+// Only the first lines of game.txt, for before the engine starts.
+struct GameInfo {
+    std::string title = "The Accursed Engine";
+    int width = 1280, height = 720;
+    std::map<std::string, std::string> modules; // contract to module name
+};
+[[nodiscard]] GameInfo readGameInfo(const std::filesystem::path& folder);
+
+[[nodiscard]] std::string sceneNames(const GameData& game); // with commas
+// The settings that every object and every scene can have, with commas.
+[[nodiscard]] std::string usualObjectSettings();
+[[nodiscard]] std::string usualSceneSettings();
 
 // Reads game.txt, every .txt file in the scenes folder, and the models they use.
 [[nodiscard]] GameData loadGame(const std::filesystem::path& folder, const GameExtras& extras = {});
@@ -124,11 +152,10 @@ struct GameExtras {
 // One animation, and all of a game's, by name.
 [[nodiscard]] Clip parseClip(const std::string& text, const std::string& name, const std::string& file);
 [[nodiscard]] std::vector<Clip> loadClips(const std::filesystem::path& game);
+[[nodiscard]] std::vector<Clip> loadClips(const Assets& assets);
 // Everything in a file. name is only for the message when it cannot be opened.
 [[nodiscard]] std::string readTextFile(const std::filesystem::path& path, const std::string& name);
 
-// When each of the game's files was last saved, to notice changes.
-using SaveTimes = std::map<std::filesystem::path, std::filesystem::file_time_type>;
 [[nodiscard]] SaveTimes saveTimes(const std::filesystem::path& folder);
 
 } // namespace accursed

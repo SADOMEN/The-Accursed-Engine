@@ -54,6 +54,9 @@ public:
 
     // Refuses settings nobody asked for, which are usually spelling mistakes.
     void finish() const;
+    // The settings nobody asked for, instead of refusing them.
+    [[nodiscard]] std::vector<Setting> others() const;
+    [[nodiscard]] const std::set<std::string>& asked() const { return asked_; }
 
 private:
     const Section& section_;

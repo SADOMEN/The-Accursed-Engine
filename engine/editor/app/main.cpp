@@ -1890,7 +1890,7 @@ private:
     CodeWindow& code() {
         if (!code_) {
             code_ = std::make_unique<CodeWindow>(theme_.dark());
-            code_->check = [this] { checkGame(game_, kernel_.get<World>(), kernel_.get<Rendering>()); };
+            code_->check = [this] { checkEverything(game_); };
             code_->onSaved = [this](const fs::path& file) { codeSaved(file); };
             code_->useGame(game_);
         }

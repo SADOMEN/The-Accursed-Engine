@@ -1,4 +1,5 @@
 #include "accursed/editor/game_code.hpp"
+#include "accursed/game/engine_modules.hpp"
 
 #include <algorithm>
 #include <array>
@@ -326,28 +327,8 @@ std::string engineFileFor(CodeKind kind) {
     }
 }
 
-void checkGame(const fs::path& folder, World& world, Rendering& rendering) {
-    const GameData game = loadGame(folder);
-    for (const auto& [name, scene] : game.scenes) {
-        EnvironmentChoice choice = scene.environment;
-        for (const auto& known : world.environments().environmentNames()) {
-            if (lowercase(known) == lowercase(choice.environment)) choice.environment = known;
-        }
-        const std::string trial = "editor check";
-        try {
-            world.createScene(trial, choice);
-            world.removeScene(trial);
-        } catch (const std::exception& error) {
-            if (world.findScene(trial)) world.removeScene(trial);
-            throw ProjectError(scene.file, 1, error.what());
-        }
-        if (!scene.camera.empty() && !rendering.cameras().has(scene.camera)) throw ProjectError(scene.file, 1, "There is no camera named '" + scene.camera + "'");
-        for (const auto& object : scene.objects) {
-            const auto called = [&](const Clip& clip) { return clip.name == object.animation; };
-            if (object.animation.empty() || std::any_of(game.clips.begin(), game.clips.end(), called) || std::any_of(usualClips().begin(), usualClips().end(), called)) continue;
-            throw ProjectError(object.file, object.line, "There is no animation named '" + object.animation + "'");
-        }
-    }
+void checkEverything(const fs::path& folder) {
+    checkGame(folder);
     // Also the models that no scene uses yet.
     for (const auto& saved : savedModels(folder)) (void)loadModel(saved.file, "models/" + modelKinds()[saved.kind].folder + "/" + saved.name + ".txt");
 }

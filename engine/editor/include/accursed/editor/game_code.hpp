@@ -43,7 +43,7 @@ struct CodeItem {
 [[nodiscard]] std::string engineFileFor(CodeKind kind);
 
 // Reads a whole game the way playing it does. Fails with the file and the line of the first mistake.
-void checkGame(const std::filesystem::path& game, World& world, Rendering& rendering);
+void checkEverything(const std::filesystem::path& game);
 
 // The line that a mistake in this file is on, or empty when it is about something else.
 [[nodiscard]] std::optional<int> lineOfProblem(const std::string& problem, const std::filesystem::path& file);

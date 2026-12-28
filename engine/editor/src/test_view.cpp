@@ -7,6 +7,7 @@
 
 #include "accursed/animation/animation.hpp"
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/game/engine_modules.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/rendering/rendering.hpp"
@@ -77,21 +78,12 @@ constexpr double ringStays = 8;    // seconds after a sound, so it does not flic
 
 TestView::TestView(const std::filesystem::path& game, void* inside, std::function<GameExtras()> extras, bool visible, bool captions, std::filesystem::path playerSettings)
     : settingsFile_(std::move(playerSettings)) {
-    const GameData data = loadGame(game, extras ? extras() : GameExtras{});
-    // The same modules as in engine/launcher/main.cpp.
-    kernel_.add(makeWindowsPlatform({.title = data.title, .width = 400, .height = 300, .visible = visible, .inside = inside}));
-    kernel_.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
-    kernel_.add(makePhysics());
-    kernel_.add(makeRendering());
-    kernel_.add(makeRigging());
-    kernel_.add(makeAnimation());
-    kernel_.add(makeBlocks());
-    kernel_.add(makeAudio());
-    kernel_.add(makeInput());
-    kernel_.add(makeControlsMenu());
-    kernel_.add(makeCaptions(captions));
-    kernel_.add(makeProject(game, std::move(extras)));
-    for (const auto& [contract, module] : data.modules) kernel_.choose(contract, module);
+    const GameInfo data = readGameInfo(game);
+    addEngineModules(kernel_, {.game = game,
+                               .window = {.title = data.title, .width = 400, .height = 300, .visible = visible, .inside = inside},
+                               .captions = captions,
+                               .extras = std::move(extras)});
+    chooseModules(kernel_, data);
 
     scenes_ = kernel_.messages().subscribe<SceneCreated>([this](const SceneCreated& made) {
         environments_[made.scene] = made.environment;

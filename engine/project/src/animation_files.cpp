@@ -49,16 +49,15 @@ Clip parseClip(const std::string& text, const std::string& name, const std::stri
     return clip;
 }
 
-std::vector<Clip> loadClips(const std::filesystem::path& game) {
+std::vector<Clip> loadClips(const Assets& assets) {
     std::vector<Clip> clips;
-    std::error_code problem;
-    for (std::filesystem::directory_iterator entry(game / "animations", problem), end; !problem && entry != end; entry.increment(problem)) {
-        if (lowercase(toText(entry->path().extension())) != ".txt") continue;
-        const std::string file = "animations/" + toText(entry->path().filename());
-        clips.push_back(parseClip(readTextFile(entry->path(), file), toText(entry->path().stem()), file));
+    for (const auto& file : assets.list("animations", {".txt"})) {
+        clips.push_back(parseClip(readTextFile(*assets.find(file), file), toText(toPath(file).stem()), file));
     }
     std::sort(clips.begin(), clips.end(), [](const Clip& a, const Clip& b) { return a.name < b.name; });
     return clips;
 }
+
+std::vector<Clip> loadClips(const std::filesystem::path& game) { return loadClips(*openAssets({game})); }
 
 } // namespace accursed

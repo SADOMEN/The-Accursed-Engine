@@ -72,6 +72,7 @@ public:
         world_ = &kernel.get<World>();
         physics_ = &kernel.get<Physics>();
         rendering_ = &kernel.get<Rendering>();
+        messages_ = &kernel.messages();
         sceneRemoved_ = kernel.messages().subscribe<SceneRemoved>([this](const SceneRemoved& m) { worlds_.erase(m.scene); });
         kernel.provide<Blocks>(*this);
     }
@@ -121,6 +122,7 @@ public:
         BlockWorld& blocks = get(scene);
         if (block > blocks.grid->kinds().count()) throw BlocksError("There is no block number " + std::to_string(block));
         blocks.grid->set(place, block, turn);
+        messages_->publish(BlockChanged{scene, place, block, turn});
         daylightChanged(blocks, place);
         // The chunks next to it may now show or hide a side.
         for (const BlockPlace& step : {BlockPlace{}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
@@ -228,6 +230,7 @@ private:
     World* world_ = nullptr;
     Physics* physics_ = nullptr;
     Rendering* rendering_ = nullptr;
+    MessageBus* messages_ = nullptr;
     std::map<std::string, ShapeMaker> shapes_;
     std::map<std::string, BlockWorld> worlds_;
     Subscription sceneRemoved_;

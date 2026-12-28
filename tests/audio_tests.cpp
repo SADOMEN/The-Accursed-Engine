@@ -10,6 +10,7 @@
 #include "accursed/animation/animation.hpp"
 #include "accursed/audio/audio.hpp"
 #include "accursed/captions/captions.hpp"
+#include "accursed/commands/commands.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/game_files.hpp"
@@ -219,6 +220,9 @@ int main() {
         kernel.add(makeAudio("silent"));
         kernel.add(makeInput());
         kernel.add(makeCaptions());
+        kernel.add(makeAssets());
+        kernel.add(makeCommands());
+        kernel.add(makeGameParts());
         kernel.add(makeProject(game.folder));
         kernel.start();
         auto& captions = kernel.get<Captions>();

@@ -19,19 +19,12 @@
 #include <string>
 #include <vector>
 
-#include "accursed/animation/animation.hpp"
-#include "accursed/audio/audio.hpp"
-#include "accursed/blocks/blocks.hpp"
 #include "accursed/captions/captions.hpp"
 #include "accursed/controls/player_settings.hpp"
+#include "accursed/game/engine_modules.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/kernel/kernel.hpp"
-#include "accursed/physics/physics.hpp"
 #include "accursed/platform/platform.hpp"
-#include "accursed/project/project.hpp"
-#include "accursed/rendering/rendering.hpp"
-#include "accursed/rigging/rigging.hpp"
-#include "accursed/world/world_module.hpp"
 
 using namespace accursed;
 
@@ -44,26 +37,16 @@ std::filesystem::path settingsFile() {
     return std::filesystem::path(file.data()).parent_path() / "player-settings.txt";
 }
 void run(const std::filesystem::path& folder, bool onlyCheck) {
-    const GameData game = loadGame(folder);
+    if (onlyCheck) return checkGame(folder);
+    const GameInfo game = readGameInfo(folder);
     PlayerSettings settings = loadPlayerSettings(settingsFile());
 
     Kernel kernel;
-    kernel.add(makeWindowsPlatform(
-        {.title = game.title, .width = game.width, .height = game.height, .visible = !onlyCheck}));
-    kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
-    kernel.add(makePhysics());
-    kernel.add(makeRendering());
-    kernel.add(makeRigging());
-    kernel.add(makeAnimation());
-    kernel.add(makeBlocks());
-    kernel.add(makeAudio());
-    kernel.add(makeInput());
-    kernel.add(makeControlsMenu());
-    kernel.add(makeCaptions(settings.captions));
-    kernel.add(makeProject(folder));
-    for (const auto& [contract, module] : game.modules) kernel.choose(contract, module);
+    addEngineModules(kernel, {.game = folder,
+                              .window = {.title = game.title, .width = game.width, .height = game.height},
+                              .captions = settings.captions});
+    chooseModules(kernel, game);
     kernel.start();
-    if (onlyCheck) return;
 
     auto& input = kernel.get<Input>();
     useSettings(settings, input, kernel.get<ControlsMenu>(), kernel.get<Platform>());

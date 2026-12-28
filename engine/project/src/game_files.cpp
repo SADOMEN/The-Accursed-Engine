@@ -10,6 +10,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <system_error>
 
 namespace accursed {
@@ -20,31 +21,31 @@ namespace fs = std::filesystem;
 
 using Templates = std::map<std::string, Section>;
 
-// Loads each model once, the first time something uses it.
+// The game's models, and the ones that take their place for now.
 class Models {
 public:
-    Models(fs::path folder, const GameExtras& extras) : folder_(std::move(folder)), loaded_(extras.models) {}
+    Models(Assets& assets, const GameExtras& extras) : assets_(&assets), extra_(&extras) {}
 
     std::shared_ptr<const Model> get(const Setting& setting) {
-        const auto& name = setting.value;
-        if (const auto found = loaded_.find(name); found != loaded_.end()) return found->second;
-        const std::string file = "models/" + name + ".txt";
-        const fs::path path = folder_ / "models" / toPath(name + ".txt");
-        if (name.find("..") != std::string::npos || !fs::exists(path)) {
-            throw ProjectError(setting.file, setting.line, "There is no model named '" + name + "'. Expected " + file);
+        if (const auto found = extra_->models.find(setting.value); found != extra_->models.end()) return found->second;
+        try {
+            return assets_->model(setting.value);
+        } catch (const ProjectError& error) {
+            // A mistake inside of the model already says where it is.
+            if (std::string(error.what()).starts_with("There is no model")) throw ProjectError(setting.file, setting.line, error.what());
+            throw;
         }
-        return loaded_[name] = std::make_shared<const Model>(loadModel(path, file));
     }
 
 private:
-    fs::path folder_;
-    std::map<std::string, std::shared_ptr<const Model>> loaded_;
+    Assets* assets_;
+    const GameExtras* extra_;
 };
 
 // Every [sound] of the game. They can be used in any scene, wherever they are written.
 class Sounds {
 public:
-    explicit Sounds(fs::path folder) : folder_(std::move(folder)) {}
+    explicit Sounds(Assets& assets) : assets_(&assets) {}
 
     void read(const std::vector<Section>& sections) {
         for (const auto& section : sections) {
@@ -67,7 +68,7 @@ public:
 private:
     void add(const Section& section);
 
-    fs::path folder_;
+    Assets* assets_;
 };
 
 // Settings on the object win over the ones from its template.
@@ -88,18 +89,9 @@ Section withTemplate(const Section& object, const Templates& templates) {
     return result;
 }
 
-TouchAction readTouch(Fields& fields) {
-    const auto* setting = fields.find("when touched");
-    if (!setting) return {};
-    const std::string value = lowercase(setting->value);
-    if (value == "disappear") return {TouchAction::Kind::disappear, {}};
-    if (value == "restart") return {TouchAction::Kind::restart, {}};
-    if (value == "send back") return {TouchAction::Kind::sendBack, {}};
-    if (value.starts_with("go to ")) {
-        const auto name = setting->value.find_first_not_of(" \t", 6);
-        return {TouchAction::Kind::goTo, setting->value.substr(name)};
-    }
-    throw ProjectError(setting->file, setting->line, "'when touched' should be disappear, restart, send back or go to <scene>");
+CommandLine readCommands(Fields& fields, const std::string& key) {
+    const auto* setting = fields.find(key);
+    return setting ? CommandLine{setting->value, setting->file, setting->line} : CommandLine{};
 }
 
 // The other settings are named start + reach and start + strength.
@@ -156,16 +148,11 @@ void Sounds::add(const Section& section) {
     if (sound.seconds <= 0) throw ProjectError(section.file, section.line, "'seconds' should be more than 0");
     const auto* given = fields.find("file");
     const std::string name = given ? given->value : section.name + ".wav";
-    const fs::path path = folder_ / "sounds" / toPath(name);
-    std::error_code problem;
-    const bool there = name.find("..") == std::string::npos && fs::is_regular_file(path, problem);
-    const int line = given ? given->line : section.line;
-    if (given && !there) throw ProjectError(section.file, line, "There is no file named sounds/" + name);
-    if (there) {
+    if (given || assets_->find("sounds/" + name)) {
         try {
-            sound.clip = std::make_shared<const SoundClip>(readWav(readTextFile(path, "sounds/" + name)));
-        } catch (const AudioError& error) {
-            throw ProjectError(section.file, line, "sounds/" + name + ": " + error.what());
+            sound.clip = assets_->sound(name);
+        } catch (const ProjectError& error) {
+            throw ProjectError(section.file, given ? given->line : section.line, error.what());
         }
     }
     fields.finish();
@@ -257,7 +244,7 @@ void readSounds(Fields& fields, const Section& section, ObjectData& object, cons
     if (!object.chaseSound.empty() && !object.npc && !isTemplate) throw ProjectError(section.file, section.line, "Only an NPC can have a 'chase sound'");
 }
 
-ObjectData readObject(const Section& section, Models& models, const Sounds& sounds, bool isTemplate = false) {
+ObjectData readObject(const Section& section, Models& models, const Sounds& sounds, bool isTemplate = false, std::set<std::string>* asked = nullptr) {
     Fields fields(section);
     ObjectData object{.name = section.name, .file = section.file, .line = section.line};
     (void)fields.find("template"); // already used by withTemplate
@@ -292,8 +279,10 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     if (fields.yes("visible", true)) object.look = look;
 
     readSounds(fields, section, object, sounds, isTemplate);
-    object.touched = readTouch(fields);
-    const bool touchable = object.touched.kind != TouchAction::Kind::nothing || !object.touchSound.empty();
+    object.touched = readCommands(fields, "when touched");
+    object.used = readCommands(fields, "when used");
+    object.starts = fields.yes("starts", true);
+    const bool touchable = !object.touched.text.empty() || !object.touchSound.empty();
     object.wanders = numberWithin(fields, "wanders", 0, 0, 1000);
     object.chases = numberWithin(fields, "chases", 0, 0, 1000);
     if ((object.wanders > 0 || object.chases > 0) && !object.npc && !isTemplate) {
@@ -329,7 +318,8 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     }
 
     readCopies(fields, object, size);
-    fields.finish();
+    object.others = fields.others();
+    if (asked) *asked = fields.asked();
     return object;
 }
 
@@ -416,7 +406,7 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
 }
 
 SceneData readScene(const std::vector<Section>& sections, const std::string& name, Templates templates,
-                    BlockKinds kinds, std::map<std::string, BlockSounds> kindSounds, Models& models, const Sounds& sounds) {
+                    BlockKinds kinds, std::map<std::string, BlockSounds> kindSounds, Models& models, const Sounds& sounds, std::vector<OtherSection>& others) {
     const Section& top = sections.front();
     Fields fields(top);
     SceneData scene{.name = name, .file = top.file};
@@ -440,7 +430,8 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     scene.lookAt = fields.vector("look at", {});
     const bool hasFallLimit = fields.find("fall limit") != nullptr;
     scene.fallLimit = fields.number("fall limit", scene.fallLimit);
-    fields.finish();
+    scene.keeps = fields.yes("keeps", false);
+    scene.others = fields.others();
 
     for (const auto& section : sections) {
         if (section.kind == "template") addTemplate(templates, section, models, sounds);
@@ -460,8 +451,8 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
             continue;
         }
         if (section.kind != "object") {
-            throw ProjectError(section.file, section.line,
-                               "A scene can only have [object ...], [light ...], [sound ...], [template ...], [block ...], [tile ...] and [landscape]");
+            others.push_back({name, section});
+            continue;
         }
         scene.objects.push_back(readObject(withTemplate(section, templates), models, sounds));
     }
@@ -478,24 +469,30 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     return scene;
 }
 
+
+} // namespace
+
 std::string sceneNames(const GameData& game) {
     std::string names;
     for (const auto& [name, scene] : game.scenes) names += (names.empty() ? "" : ", ") + name;
     return names;
 }
 
-std::vector<fs::path> sceneFiles(const fs::path& folder) {
-    std::vector<fs::path> files;
-    std::error_code problem;
-    for (fs::directory_iterator entry(folder / "scenes", problem), end; !problem && entry != end; entry.increment(problem)) {
-        const std::string ending = lowercase(toText(entry->path().extension()));
-        if (ending == ".txt" || ending == ".png") files.push_back(entry->path());
-    }
-    std::sort(files.begin(), files.end());
-    return files;
+std::string usualObjectSettings() {
+    const auto assets = openAssets({});
+    const GameExtras none;
+    Models models(*assets, none);
+    std::set<std::string> asked;
+    (void)readObject({}, models, Sounds(*assets), true, &asked); // it asks for each one it knows
+    std::string names;
+    for (const auto& name : asked) names += (names.empty() ? "" : ", ") + name;
+    return names;
 }
 
-} // namespace
+std::string usualSceneSettings() {
+    return "environment, style, space, layout, regions, lookup, camera, background, daylight, daylight strength, daylight from, "
+           "shade, shadows, gravity, look at, fall limit, keeps";
+}
 
 std::string readTextFile(const fs::path& path, const std::string& name) {
     std::ifstream file(path, std::ios::binary);
@@ -586,24 +583,48 @@ static void setKeys(std::vector<GameAction>& actions, const Setting& setting) {
     }
 }
 
-GameData loadGame(const fs::path& folder, const GameExtras& extras) {
-    if (!fs::exists(folder / "game.txt")) {
-        throw ProjectError("There is no game.txt in " + toText(folder));
-    }
-    const auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
-
-    GameData game;
-    game.actions = usualActions();
-    Fields fields(sections.front());
-    game.title = fields.text("title", "The Accursed Engine");
+static GameInfo infoOf(const std::vector<Section>& sections, Fields& fields) {
+    GameInfo info;
+    info.title = fields.text("title", info.title);
     if (const auto* setting = fields.find("window")) {
         const Vec3 window = fields.vector("window", {});
         if (window.x < 100 || window.y < 100 || window.x > 10000 || window.y > 10000) {
             throw ProjectError(setting->file, setting->line, "'window' should be a width and height such as 1280, 720");
         }
-        game.width = static_cast<int>(window.x);
-        game.height = static_cast<int>(window.y);
+        info.width = static_cast<int>(window.x);
+        info.height = static_cast<int>(window.y);
     }
+    for (const auto& section : sections) {
+        if (section.kind != "modules") continue;
+        for (const auto& setting : section.settings) info.modules[setting.key] = setting.value;
+    }
+    return info;
+}
+
+GameInfo readGameInfo(const fs::path& folder) {
+    if (!fs::exists(folder / "game.txt")) throw ProjectError("There is no game.txt in " + toText(folder));
+    const auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
+    Fields fields(sections.front());
+    return infoOf(sections, fields);
+}
+
+GameData loadGame(const fs::path& folder, const GameExtras& extras) {
+    if (!fs::exists(folder / "game.txt")) {
+        throw ProjectError("There is no game.txt in " + toText(folder));
+    }
+    const std::shared_ptr<Assets> own = extras.assets ? nullptr : openAssets({folder});
+    Assets& assets = extras.assets ? *extras.assets : *own;
+    const auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
+
+    GameData game;
+    game.folder = folder;
+    game.actions = usualActions();
+    Fields fields(sections.front());
+    const GameInfo info = infoOf(sections, fields);
+    game.title = info.title;
+    game.width = info.width;
+    game.height = info.height;
+    game.modules = info.modules;
 
     // Every file first, because sounds can be used before the place where they are written.
     struct SceneText {
@@ -611,39 +632,37 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
         std::vector<Section> sections;
     };
     std::vector<SceneText> scenes;
-    for (const auto& path : sceneFiles(folder)) {
-        const std::string file = "scenes/" + toText(path.filename()), name = toText(path.stem());
-        if (!extras.scenes.contains(name)) scenes.push_back({name, parseText(readTextFile(path, file), file)});
+    for (const auto& file : assets.list("scenes", {".txt"})) {
+        const std::string name = toText(toPath(file).stem());
+        if (!extras.scenes.contains(name)) scenes.push_back({name, parseText(readTextFile(*assets.find(file), file), file)});
     }
     for (const auto& [name, text] : extras.scenes) scenes.push_back({name, parseText(text, name)});
-    Sounds sounds(folder);
+    Sounds sounds(assets);
     sounds.read(sections);
     for (const auto& scene : scenes) sounds.read(scene.sections);
 
     Templates templates;
-    Models models(folder, extras);
+    Models models(assets, extras);
     BlockKinds kinds;
     std::map<std::string, BlockSounds> kindSounds;
     for (const auto& section : sections) {
-        if (section.kind.empty() || section.kind == "sound") continue;
+        if (section.kind.empty() || section.kind == "sound" || section.kind == "modules") continue;
         if (section.kind == "template") {
             addTemplate(templates, section, models, sounds);
         } else if (isBlock(section)) {
             addKind(kinds, kindSounds, section, models, sounds);
-        } else if (section.kind == "modules") {
-            for (const auto& setting : section.settings) game.modules[setting.key] = setting.value;
         } else if (section.kind == "controls") {
             for (const auto& setting : section.settings) setKeys(game.actions, setting);
         } else {
-            throw ProjectError(section.file, section.line, "game.txt can only have [modules], [controls], [sound ...], [template ...], [block ...] and [tile ...]");
+            game.others.push_back({"", section});
         }
     }
 
     for (const auto& scene : scenes) {
-        game.scenes.emplace(scene.name, readScene(scene.sections, scene.name, templates, kinds, kindSounds, models, sounds));
+        game.scenes.emplace(scene.name, readScene(scene.sections, scene.name, templates, kinds, kindSounds, models, sounds, game.others));
     }
     game.sounds = std::move(sounds.all);
-    game.clips = loadClips(folder);
+    game.clips = loadClips(assets);
     if (game.scenes.empty()) throw ProjectError("There are no scenes. Add a .txt file to the scenes folder");
 
     const auto* start = fields.find("start");
@@ -663,34 +682,7 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
         throw ProjectError("game.txt needs a line such as 'start = " + game.scenes.begin()->first + "'");
     }
 
-    for (const auto& [name, scene] : game.scenes) {
-        for (const auto& object : scene.objects) {
-            if (object.touched.kind == TouchAction::Kind::goTo && !game.scenes.contains(object.touched.scene)) {
-                throw ProjectError(object.file, object.line, "'when touched' goes to '" + object.touched.scene +
-                                                                 "', but the scenes are: " + sceneNames(game));
-            }
-        }
-    }
     return game;
-}
-
-SaveTimes saveTimes(const fs::path& folder) {
-    auto files = sceneFiles(folder);
-    files.push_back(folder / "game.txt");
-    for (const char* within : {"models", "animations", "sounds"}) {
-        std::error_code problem;
-        for (fs::recursive_directory_iterator entry(folder / within, problem), end; !problem && entry != end; entry.increment(problem)) {
-            const std::string ending = lowercase(toText(entry->path().extension()));
-            if (ending == ".txt" || ending == ".wav") files.push_back(entry->path());
-        }
-    }
-    SaveTimes times;
-    for (const auto& file : files) {
-        std::error_code gone;
-        const auto time = fs::last_write_time(file, gone);
-        if (!gone) times[file] = time;
-    }
-    return times;
 }
 
 } // namespace accursed

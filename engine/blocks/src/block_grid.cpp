@@ -69,6 +69,7 @@ void BlockGrid::set(const BlockPlace& place, BlockId block, BlockTurn turn) {
     if (changed.turns.empty() && turn.number != 0) changed.turns.resize(changed.blocks.size());
     if (!changed.turns.empty()) changed.turns[where] = turn;
     changed.changed = true;
+    changes_[place] = {block, turn};
     if (block == air) return;
     changed.empty = false;
     lowest_ = std::min(lowest_, place.y);

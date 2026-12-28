@@ -114,15 +114,10 @@ int main(int count, char** arguments) {
         CHECK(codeOf({}).empty());
     });
     test("mistakes are found with their file and line", [&] {
-        Kernel kernel;
-        kernel.add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
-        kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
-        kernel.add(makeRendering());
-        kernel.start();
         const Copy copy(sample);
         const auto problem = [&]() -> std::string {
             try {
-                checkGame(copy.folder, kernel.get<World>(), kernel.get<Rendering>());
+                checkEverything(copy.folder);
                 return "";
             } catch (const std::exception& error) {
                 return error.what();

@@ -1,0 +1,81 @@
+#include "accursed/game/engine_modules.hpp"
+
+#include <memory>
+
+#include "accursed/animation/animation.hpp"
+#include "accursed/audio/audio.hpp"
+#include "accursed/blocks/blocks.hpp"
+#include "accursed/captions/captions.hpp"
+#include "accursed/commands/commands.hpp"
+#include "accursed/controls/controls.hpp"
+#include "accursed/input/input.hpp"
+#include "accursed/physics/physics.hpp"
+#include "accursed/rendering/rendering.hpp"
+#include "accursed/rigging/rigging.hpp"
+#include "accursed/saves/saves.hpp"
+#include "accursed/work/work.hpp"
+#include "accursed/world/world_module.hpp"
+
+namespace accursed {
+
+namespace {
+
+class NoGraphics final : public GraphicsBackend {
+public:
+    void start(void*) override {}
+    Image draw(const Frame&, bool) override { return {}; }
+};
+
+// No window and no keys, so that checking a game disturbs nothing.
+class NoWindow final : public Module, public Platform {
+public:
+    ModuleInfo info() const override { return {"accursed-no-window", {0, 1}, {{"platform", {1, 3}}}, {}}; }
+    void start(Kernel& kernel) override { kernel.provide<Platform>(*this); }
+
+    WindowSize windowSize() const override { return {320, 240}; }
+    bool closeRequested() const override { return false; }
+    bool focused() const override { return true; }
+    std::vector<std::string> attachedKeyboards() const override { return {}; }
+    std::vector<Device> devices() const override { return {}; }
+    void setTitle(const std::string&) override {}
+    double secondsSinceStart() const override { return 0; }
+    void* nativeWindow() const override { return nullptr; }
+};
+
+} // namespace
+
+void addEngineModules(Kernel& kernel, const EngineOptions& options) {
+    if (options.draws) kernel.add(makeWindowsPlatform(options.window));
+    else kernel.add(std::make_unique<NoWindow>());
+    kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
+    kernel.add(makePhysics());
+    kernel.add(options.draws ? makeRendering() : makeRendering([] { return std::make_unique<NoGraphics>(); }));
+    kernel.add(makeRigging());
+    kernel.add(makeAnimation());
+    kernel.add(makeBlocks());
+    kernel.add(makeAudio(options.sound));
+    kernel.add(makeInput());
+    kernel.add(makeControlsMenu());
+    kernel.add(makeCaptions(options.captions));
+    kernel.add(makeWork());
+    kernel.add(makeAssets());
+    kernel.add(makeCommands());
+    kernel.add(makeGameParts());
+    kernel.add(makeSaves());
+    // The game comes last, so that everything it can use has started before its files are read.
+    kernel.add(makeProject(options.game, options.extras));
+}
+
+void chooseModules(Kernel& kernel, const GameInfo& game) {
+    for (const auto& [contract, module] : game.modules) kernel.choose(contract, module);
+}
+
+void checkGame(const std::filesystem::path& folder) {
+    const GameInfo game = readGameInfo(folder);
+    Kernel kernel;
+    addEngineModules(kernel, {.game = folder, .sound = "silent", .draws = false});
+    chooseModules(kernel, game);
+    kernel.start();
+}
+
+} // namespace accursed

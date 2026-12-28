@@ -5,6 +5,7 @@
 #include <string>
 
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/commands/commands.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/platform/platform.hpp"
@@ -51,6 +52,9 @@ struct Playing {
         kernel.add(makeAnimation());
         kernel.add(makeAudio("silent"));
         kernel.add(makeInput());
+        kernel.add(makeAssets());
+        kernel.add(makeCommands());
+        kernel.add(makeGameParts());
         kernel.add(makeProject(root / "games/block-worlds"));
         kernel.start();
         kernel.get<Project>().goTo(scene);

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -128,6 +129,13 @@ public:
     [[nodiscard]] BlockTurn turnAt(const BlockPlace& place) const;
     void set(const BlockPlace& place, BlockId block, BlockTurn turn = {});
 
+    // Every place that someone changed, and what is there now. For saved games.
+    struct Change {
+        BlockId block = air;
+        BlockTurn turn;
+    };
+    [[nodiscard]] const std::map<BlockPlace, Change>& changes() const { return changes_; }
+
     [[nodiscard]] const BlockKinds& kinds() const { return *kinds_; }
     [[nodiscard]] const Landscape& landscape() const { return *landscape_; }
     [[nodiscard]] bool flat() const { return flat_; }
@@ -173,6 +181,7 @@ private:
     bool flat_;
     double daylightReach_;
     int lowest_, highest_;
+    std::map<BlockPlace, Change> changes_;
     mutable std::unordered_map<BlockPlace, Chunk, Hash> chunks_;
 };
 

@@ -12,6 +12,7 @@
 #include "accursed/animation/animation.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/editor/model_editor.hpp"
+#include "accursed/commands/commands.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/project/joints.hpp"
@@ -80,6 +81,9 @@ struct Game {
         kernel->add(makeAnimation());
         kernel->add(makeAudio("silent"));
         kernel->add(makeInput());
+        kernel->add(makeAssets());
+        kernel->add(makeCommands());
+        kernel->add(makeGameParts());
         kernel->add(makeProject(folder));
         kernel->start();
         return *this;

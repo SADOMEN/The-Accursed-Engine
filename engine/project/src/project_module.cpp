@@ -9,11 +9,14 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
+#include <sstream>
 #include <utility>
 #include <vector>
 
 #include "accursed/animation/animation.hpp"
 #include "accursed/audio/audio.hpp"
+#include "accursed/commands/commands.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
@@ -37,6 +40,7 @@ constexpr double givesUp = 1.5;              // times how near a player had to c
 constexpr double eyeHeight = 0.375;          // above the middle, as a part of the whole height
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 constexpr double pointerSpeed = 0.9;         // of the window's height each second, with a controller
+constexpr double useReach = 2.5;             // meters from the player to something they can use
 constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
 
 // A player or an NPC.
@@ -68,9 +72,13 @@ struct Noise {
 // The parts of a running scene that the text files gave a behaviour.
 struct Behaviours {
     std::vector<Character> players, npcs;
-    std::map<ObjectId, TouchAction> touched;
+    std::map<ObjectId, std::string> touched, used; // lines of commands
     std::map<ObjectId, std::string> touchSounds;
     std::vector<Noise> noises;
+    std::vector<PlacedObject> objects;
+    std::set<std::string> names; // of every object there was
+    std::map<std::string, int> counts; // the last number of each name
+    std::map<std::string, std::pair<std::string, Vec3>> made; // by a command: from which object, and where
 };
 
 class ProjectModule final : public Module, public Project {
@@ -80,8 +88,8 @@ public:
     ModuleInfo info() const override {
         return {"accursed-project",
                 {0, 1},
-                {{"project", {1, 0}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}}};
+                {{"project", {1, 1}}},
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 3}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -94,19 +102,26 @@ public:
         blocks_ = &kernel.get<Blocks>();
         audio_ = &kernel.get<Audio>();
         input_ = &kernel.get<Input>();
+        assets_ = &kernel.get<Assets>();
+        commands_ = &kernel.get<Commands>();
+        parts_ = &kernel.get<GameParts>();
+        messages_ = &kernel.messages();
+        addCommands();
+        failures_ = kernel.messages().subscribe<CommandFailed>([this](const CommandFailed& failed) {
+            platform_->setTitle("PROBLEM: '" + failed.text + "': " + failed.problem);
+        });
         doings_ = kernel.messages().subscribe<ActionChanged>([this](const ActionChanged& change) {
-            if (change.down && !current_.empty()) act(change.action);
+            if (change.down && !current_.empty() && !paused_) act(change.action);
         });
         touches_ = kernel.messages().subscribe<Touched>([this](const Touched& message) { onTouched(message); });
 
-        saved_ = saveTimes(folder_);
-        GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
-        checkScenes(game);
-        game_ = std::move(game);
+        assets_->setFolders({folder_});
+        saved_ = assets_->times();
+        kernel.provide<Project>(*this);
+        game_ = read();
         for (const auto& action : game_.actions) input_->setAction(action);
         audio_->setSounds(game_.sounds);
         enter(game_.start);
-        kernel.provide<Project>(*this);
     }
 
     void update(double seconds) override {
@@ -116,6 +131,10 @@ public:
             reloadIfSaved();
         }
         if (!next_.empty()) enter(std::exchange(next_, {}));
+        if (paused_) {
+            updateParts(seconds);
+            return;
+        }
         point(seconds);
         control();
         roam(seconds);
@@ -129,11 +148,19 @@ public:
         makeNoises(seconds);
         hear();
         showSample();
+        updateParts(seconds);
     }
 
     void stop() noexcept override {
+        if (parts_ && !current_.empty()) {
+            for (auto* part : parts_->all()) part->leave();
+        }
         doings_.reset();
         touches_.reset();
+        failures_.reset();
+        kept_.clear();
+        restoring_.reset();
+        paused_ = false;
         pointer_.reset();
         sample_ = 0;
         running_ = {};
@@ -151,7 +178,320 @@ public:
         next_ = scene;
     }
 
+    const GameData& game() const override { return checking_ ? *checking_ : game_; }
+    const std::vector<PlacedObject>& objects() const override { return running_.objects; }
+    const PlacedObject* find(const std::string& name) const override {
+        const Scene* scene = world_->findScene(current_);
+        for (const auto& object : running_.objects) {
+            if (object.name == name && scene && scene->has(object.id)) return &object;
+        }
+        return nullptr;
+    }
+    ObjectId player() const override { return running_.players.empty() ? 0 : running_.players.front().id; }
+
+    ObjectId make(const std::string& name, const Vec3* at) override {
+        Scene& scene = *world_->findScene(current_);
+        const auto& all = game_.scenes.at(current_).objects;
+        const auto found = std::find_if(all.begin(), all.end(), [&](const ObjectData& object) { return object.name == name; });
+        if (found == all.end()) throw ProjectError("There is no object named '" + name + "' in this scene to make");
+        const BlockGrid* grid = blocks_->find(current_);
+        const auto object = std::make_shared<const ObjectData>(fitted(*found, tall(scene)));
+        Placement place = placesOf(*object, grid ? &grid->landscape() : nullptr).front();
+        if (at) place.position = *at;
+        const ObjectId id = add(scene, object, place, running_);
+        const PlacedObject& made = running_.objects.back();
+        running_.made[made.name] = {name, place.position};
+        for (auto* part : parts_->all()) part->added(made);
+        return id;
+    }
+
+    void pause(bool paused) override {
+        paused_ = paused;
+        if (!current_.empty()) physics_->setPaused(current_, paused);
+    }
+    bool paused() const override { return paused_; }
+
+    SaveData save() const override {
+        SaveData data;
+        sceneState(data);
+        data["game"]["scene"] = current_;
+        for (const auto& [name, state] : kept_) {
+            if (name == current_) continue;
+            for (const auto& [group, values] : state) data["kept " + name + "/" + group] = values;
+        }
+        for (const auto* part : parts_->all()) part->save(data);
+        return data;
+    }
+
+    void restore(SaveData data) override {
+        const auto game = data.find("game");
+        if (game == data.end() || !game_.scenes.contains(game->second["scene"])) throw ProjectError("This saved game is about a scene that is no longer there");
+        next_ = game->second["scene"];
+        restoring_ = std::move(data);
+    }
+
 private:
+    // Reads the files, and finds mistakes before anything of the running game changes.
+    GameData read() {
+        GameExtras extras = extras_ ? extras_() : GameExtras{};
+        extras.assets = assets_;
+        assets_->setFolders({folder_});
+        GameData game = loadGame(folder_, extras);
+        struct Checking {
+            const GameData*& now;
+            ~Checking() { now = nullptr; }
+        } checking{checking_ = &game};
+        checkNames(game);
+        for (auto* part : parts_->all()) part->load(game);
+        for (auto* part : parts_->all()) part->check(game);
+        for (const auto& [name, scene] : game.scenes) {
+            for (const auto& object : scene.objects) {
+                checkLine(object.touched, "'when touched'");
+                checkLine(object.used, "'when used'");
+            }
+        }
+        checkScenes(game);
+        return game;
+    }
+
+    void checkLine(const CommandLine& line, const std::string& what) const {
+        if (line.text.empty()) return;
+        try {
+            commands_->check(line.text);
+        } catch (const std::exception& error) {
+            throw ProjectError(line.file, line.line, what + " should be a command such as disappear, restart, send back or go to <scene>. " + error.what());
+        }
+    }
+
+    // Names that neither the engine nor any part knows are usually spelling mistakes.
+    void checkNames(const GameData& game) const {
+        std::set<std::string> sections, objects, scenes;
+        for (const auto* part : parts_->all()) {
+            for (const auto& name : part->sections()) sections.insert(name);
+            for (const auto& name : part->objectSettings()) objects.insert(name);
+            for (const auto& name : part->sceneSettings()) scenes.insert(name);
+        }
+        const auto listed = [](const std::set<std::string>& names) {
+            std::string text;
+            for (const auto& name : names) text += ", " + name;
+            return text;
+        };
+        const auto check = [&](const std::vector<Setting>& settings, const std::set<std::string>& known, const std::string& usual) {
+            for (const auto& setting : settings) {
+                if (!known.contains(setting.key)) throw ProjectError(setting.file, setting.line, "There is no setting named '" + setting.key + "' here. The choices are: " + usual + listed(known));
+            }
+        };
+        for (const auto& [scene, section] : game.others) {
+            if (sections.contains(section.kind)) continue;
+            throw ProjectError(section.file, section.line, "There is no [" + section.kind + "]. The choices are: " + (scene.empty() ? "modules, controls" : "object, light, landscape") + ", sound, template, block, tile" + listed(sections));
+        }
+        for (const auto& [name, scene] : game.scenes) {
+            check(scene.others, scenes, usualSceneSettings());
+            for (const auto& object : scene.objects) check(object.others, objects, usualObjectSettings());
+        }
+    }
+
+    void updateParts(double seconds) {
+        for (auto* part : parts_->all()) part->update(seconds);
+    }
+
+    // ---- Commands that every game has ----
+
+    void addCommands() {
+        const auto needsScene = [this](const std::string& name) {
+            if (!game().scenes.contains(name)) throw CommandError("There is no scene named '" + name + "', but the scenes are: " + sceneNames(game()));
+        };
+        const auto needsObject = [this](const std::string& name) {
+            for (const auto& [scene, data] : game().scenes) {
+                for (const auto& object : data.objects) {
+                    if (object.name == name) return;
+                }
+            }
+            throw CommandError("There is no object named '" + name + "'");
+        };
+        const auto needsNothing = [](const std::string& rest) {
+            if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
+        };
+        commands_->add({"disappear", "disappear: takes away what was touched or used", [this](const std::string&, const Doer& doer) { takeAway(doer.object); }, needsNothing});
+        commands_->add({"restart", "restart: starts the scene from the beginning", [this](const std::string&, const Doer&) {
+            kept_.erase(current_);
+            fresh_ = true;
+            next_ = current_;
+        }, needsNothing});
+        commands_->add({"send back", "send back: puts the player back where they started", [this](const std::string&, const Doer& doer) {
+            for (const auto& one : running_.players) {
+                if (doer.player == 0 || one.id == doer.player) toStart(one);
+            }
+        }, needsNothing});
+        commands_->add({"go to", "go to <scene>: starts another scene", [this](const std::string& rest, const Doer&) { goTo(rest); }, needsScene});
+        commands_->add({"make", "make <object>: adds an object of this scene. Add 'here' to put it where the command is done", [this](const std::string& rest, const Doer& doer) {
+            const auto [name, here] = nameAndHere(rest);
+            const Scene& scene = *world_->findScene(current_);
+            const ObjectId by = doer.object != 0 && scene.has(doer.object) ? doer.object : player();
+            if (here && by != 0 && scene.has(by)) {
+                const Vec3 at = scene.placement(by).position;
+                (void)make(name, &at);
+            } else (void)make(name, nullptr);
+        }, [needsObject](const std::string& rest) { needsObject(nameAndHere(rest).first); }});
+        commands_->add({"remove", "remove <object>: takes away an object, with all its copies", [this](const std::string& rest, const Doer&) {
+            for (const auto& object : std::vector<PlacedObject>(running_.objects)) {
+                if (object.data->name == rest || object.name == rest) takeAway(object.id);
+            }
+        }, needsObject});
+        commands_->add({"push", "push <x>, <y>, <z>: throws the player or an object that way, in meters per second. Such as 'push 0, 12'", [this](const std::string& rest, const Doer& doer) {
+            const Vec3 speed = vectorIn(rest);
+            const ObjectId who = doer.player != 0 ? doer.player : player();
+            if (who != 0 && world_->findScene(current_)->has(who)) physics_->setVelocity(current_, who, speed);
+        }, [](const std::string& rest) { (void)vectorIn(rest); }});
+        commands_->add({"play", "play <sound>: plays a sound", [this](const std::string& rest, const Doer& doer) {
+            const Scene& scene = *world_->findScene(current_);
+            const ObjectId by = doer.object != 0 && scene.has(doer.object) ? doer.object : player();
+            if (by != 0 && scene.has(by)) (void)audio_->play(rest, current_, by);
+        }, [this](const std::string& rest) {
+            const auto& sounds = game().sounds;
+            if (std::none_of(sounds.begin(), sounds.end(), [&](const Sound& sound) { return sound.name == rest; })) throw CommandError("There is no sound named '" + rest + "'");
+        }});
+        commands_->add({"animate", "animate <object> <animation>: what it does while it stands still", [this](const std::string& rest, const Doer&) {
+            const auto space = rest.rfind(' ');
+            const std::string name = rest.substr(0, space), clip = space == std::string::npos ? "" : rest.substr(space + 1);
+            const PlacedObject* object = find(name);
+            if (!object || !object->data->rig) throw CommandError("There is no object named '" + name + "' that can be animated");
+            animation_->play(current_, object->id, clip);
+            for (auto* all : {&running_.players, &running_.npcs}) {
+                for (auto& one : *all) {
+                    if (one.id == object->id) one.animation = clip;
+                }
+            }
+        }});
+        commands_->add({"pause", "pause: stops everything until 'go on'", [this](const std::string&, const Doer&) { pause(true); }, needsNothing});
+        commands_->add({"go on", "go on: ends a pause", [this](const std::string&, const Doer&) { pause(false); }, needsNothing});
+        commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
+            if (name == "scene") return current_;
+            // "left coins" is how many copies of an object there still are.
+            if (!name.starts_with("left ") || current_.empty()) return std::nullopt;
+            const std::string wanted = name.substr(5);
+            const Scene& scene = *world_->findScene(current_);
+            return std::to_string(std::count_if(running_.objects.begin(), running_.objects.end(), [&](const PlacedObject& object) { return object.data->name == wanted && scene.has(object.id); }));
+        });
+    }
+
+    static std::pair<std::string, bool> nameAndHere(const std::string& rest) {
+        const bool here = rest.size() > 5 && rest.ends_with(" here");
+        return {here ? trimmed(rest.substr(0, rest.size() - 5)) : rest, here};
+    }
+
+    static Vec3 vectorIn(const std::string& text) {
+        Section section{.settings = {{"push", text, "", 0}}};
+        try {
+            return Fields(section).vector("push", {});
+        } catch (const ProjectError&) {
+            throw CommandError("'" + text + "' should be two or three numbers, such as 0, 12");
+        }
+    }
+
+    void takeAway(ObjectId object) {
+        Scene* scene = world_->findScene(current_);
+        if (object == 0 || !scene || !scene->has(object)) return;
+        running_.touched.erase(object);
+        running_.used.erase(object);
+        scene->remove(object);
+    }
+
+    // ---- Saving ----
+
+    // Everything about the current scene that can be different from its file.
+    void sceneState(SaveData& data) const {
+        const Scene& scene = *world_->findScene(current_);
+        auto &gone = data["gone"], &made = data["made"], &places = data["places"], &blocks = data["blocks"];
+        for (const auto& [name, from] : running_.made) made[name] = from.first + "|" + words({from.second});
+        for (const auto& object : running_.objects) {
+            if (!scene.has(object.id)) {
+                gone[object.name] = "yes";
+                continue;
+            }
+            if (!object.data->body || object.data->body->kind != BodyKind::moving) continue;
+            const Placement& at = scene.placement(object.id);
+            places[object.name] = words({at.position, {at.turn.x, at.turn.y, at.turn.z}, physics_->body(current_, object.id).velocity});
+        }
+        if (const BlockGrid* grid = blocks_->find(current_)) {
+            for (const auto& [place, change] : grid->changes()) {
+                const Turn turn = degreesOf(change.turn);
+                blocks[words({{static_cast<double>(place.x), static_cast<double>(place.y), static_cast<double>(place.z)}})] = words({{turn.x, turn.y, turn.z}}) + "|" + (change.block == air ? "" : grid->kinds().kind(change.block).name);
+            }
+        }
+    }
+
+    // Names that are no longer in the files are skipped, so a save still works after a small change.
+    void restoreScene(const SaveData& data) {
+        Scene& scene = *world_->findScene(current_);
+        const auto group = [&](const std::string& name) -> const std::map<std::string, std::string>& {
+            static const std::map<std::string, std::string> none;
+            const auto found = data.find(name);
+            return found == data.end() ? none : found->second;
+        };
+        const auto& all = game_.scenes.at(current_).objects;
+        for (const auto& [name, from] : group("made")) {
+            const auto line = from.find('|');
+            const std::string source = from.substr(0, line);
+            const auto at = numbers(line == std::string::npos ? "" : from.substr(line + 1));
+            if (at.size() < 3 || std::none_of(all.begin(), all.end(), [&](const ObjectData& object) { return object.name == source; })) continue;
+            const Vec3 place{at[0], at[1], at[2]};
+            const ObjectId id = make(source, &place);
+            // It keeps the name it had, because the rest of the save uses that.
+            for (auto& object : running_.objects) {
+                if (object.id != id || object.name == name) continue;
+                running_.made.erase(object.name);
+                object.name = name;
+                running_.names.insert(name);
+                running_.made[name] = {source, place};
+            }
+        }
+        for (const auto& object : std::vector<PlacedObject>(running_.objects)) {
+            if (group("gone").contains(object.name)) {
+                takeAway(object.id);
+                continue;
+            }
+            const auto found = group("places").find(object.name);
+            if (found == group("places").end() || !object.data->body || object.data->body->kind != BodyKind::moving) continue;
+            const auto n = numbers(found->second);
+            if (n.size() < 9) continue;
+            scene.place(object.id, {{n[0], n[1], n[2]}, {n[3], n[4], n[5]}});
+            physics_->setVelocity(current_, object.id, {n[6], n[7], n[8]});
+        }
+        const BlockGrid* grid = blocks_->find(current_);
+        if (!grid) return;
+        for (const auto& [place, change] : group("blocks")) {
+            const auto line = change.find('|');
+            const auto at = numbers(place), turn = numbers(change.substr(0, line));
+            if (line == std::string::npos || at.size() < 3 || turn.size() < 3) continue;
+            const std::string name = change.substr(line + 1);
+            const auto block = name.empty() ? std::optional(air) : grid->kinds().find(name);
+            if (block) blocks_->setBlock(current_, {static_cast<int>(at[0]), static_cast<int>(at[1]), static_cast<int>(at[2])}, *block, blockTurn(Turn{turn[0], turn[1], turn[2]}));
+        }
+    }
+
+    static std::string words(const std::vector<Vec3>& all) {
+        std::string text;
+        for (const auto& v : all) {
+            for (const double number : {v.x, v.y, v.z}) text += (text.empty() ? "" : " ") + textOf(number);
+        }
+        return text;
+    }
+    static std::vector<double> numbers(const std::string& text) {
+        std::vector<double> all;
+        std::istringstream words(text);
+        for (std::string word; words >> word;) {
+            const auto number = numberIn(word);
+            if (!number || std::abs(*number) > Scene::furthest) return {};
+            all.push_back(*number);
+        }
+        return all;
+    }
+
+    [[nodiscard]] static bool tall(const Scene& scene) {
+        const auto& style = scene.environment().style;
+        return style && style->thirdDirection == "height";
+    }
     // Builds every scene once, so a mistake is found now and not halfway through the game.
     void checkScenes(const GameData& game) {
         for (const auto& clip : game.clips) animation_->setClip(clip);
@@ -194,19 +534,20 @@ private:
             }
         }
         Behaviours made;
-        const auto& style = scene.environment().style;
         for (const auto& given : data.objects) {
-            const ObjectData object = fitted(given, style && style->thirdDirection == "height");
+            const auto object = std::make_shared<const ObjectData>(fitted(given, tall(scene)));
+            if (!object->starts && name == data.name) continue; // while checking, it is built as well
             try {
-                for (const auto& place : placesOf(object, landscape)) add(scene, object, place, made);
+                for (const auto& place : placesOf(*object, landscape)) (void)add(scene, object, place, made);
             } catch (const std::exception& error) {
-                throw ProjectError(object.file, object.line, error.what());
+                throw ProjectError(object->file, object->line, error.what());
             }
         }
         return made;
     }
 
-    void add(Scene& scene, const ObjectData& object, const Placement& placement, Behaviours& made) {
+    ObjectId add(Scene& scene, const std::shared_ptr<const ObjectData>& data, const Placement& placement, Behaviours& made) {
+        const ObjectData& object = *data;
         const ObjectId id = scene.add(placement);
         const std::string animation = object.animation.empty() ? "stand" : object.animation;
         if (object.rig) {
@@ -223,14 +564,34 @@ private:
         if (object.player || object.npc) {
             (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound});
         }
-        if (object.touched.kind != TouchAction::Kind::nothing) made.touched[id] = object.touched;
+        if (!object.touched.text.empty()) made.touched[id] = object.touched.text;
+        if (!object.used.text.empty()) made.used[id] = object.used.text;
         if (!object.touchSound.empty()) made.touchSounds[id] = object.touchSound;
         if (!object.sound.empty()) made.noises.push_back({id, object.sound, object.soundEvery});
+        const std::string first = object.name.empty() ? "object" : object.name;
+        std::string own = first;
+        for (int number = 2; !made.names.insert(own).second; ++number) {
+            // Straight to about the right number, because there can be many copies.
+            if (number == 2) number = std::max(2, made.counts[first] + 1);
+            made.counts[first] = number;
+            own = first + " " + std::to_string(number);
+        }
+        made.objects.push_back({id, own, data});
+        return id;
     }
 
-    // Always starts the scene from the beginning.
+    // Starts the scene from the beginning, unless it is kept or a saved game is opened.
     void enter(const std::string& name) {
-        if (!current_.empty()) world_->removeScene(current_);
+        const bool opens = restoring_.has_value();
+        if (!current_.empty()) {
+            if (!opens && !std::exchange(fresh_, false) && game_.scenes.contains(current_) && game_.scenes.at(current_).keeps && name != current_) {
+                kept_[current_].clear();
+                sceneState(kept_[current_]);
+            }
+            for (auto* part : parts_->all()) part->leave();
+            commands_->forget(current_);
+            world_->removeScene(current_);
+        }
         current_.clear();
         sample_ = 0;
         const SceneData& data = game_.scenes.at(name);
@@ -244,6 +605,50 @@ private:
         look(data.lookAt);
         if (!running_.players.empty()) look(running_.players.front().start.position);
         showTitle();
+        pause(false);
+        const RunningScene scene{name, &data, running_.objects};
+        for (auto* part : parts_->all()) part->enter(*this, scene);
+        if (opens) {
+            const SaveData from = *std::exchange(restoring_, std::nullopt);
+            kept_.clear();
+            for (const auto& [group, values] : from) {
+                const auto slash = group.rfind('/');
+                if (group.starts_with("kept ") && slash != std::string::npos) kept_[group.substr(5, slash - 5)][group.substr(slash + 1)] = values;
+            }
+            restoreScene(from);
+            for (auto* part : parts_->all()) part->restore(from);
+        } else if (const auto kept = kept_.find(name); kept != kept_.end() && data.keeps) {
+            SaveData from = kept->second;
+            // The player comes in where they always start, instead of where they left.
+            for (const auto& object : running_.objects) {
+                if (object.data->player) from["places"].erase(object.name);
+            }
+            restoreScene(from);
+        }
+        messages_->publish(SceneEntered{name});
+    }
+
+    // Does what the nearest thing around the player is for.
+    void use() {
+        const Scene& scene = *world_->findScene(current_);
+        for (const auto& one : running_.players) {
+            if (!scene.has(one.id)) continue;
+            const Vec3 at = scene.placement(one.id).position, half = geometry::times(physics_->body(current_, one.id).size, 0.5);
+            double nearest = useReach;
+            ObjectId best = 0;
+            for (const auto& [object, line] : running_.used) {
+                if (!scene.has(object)) continue;
+                const Vec3 way = geometry::minus(scene.placement(object).position, at);
+                const double distance = std::max(std::sqrt(geometry::dot(way, way)) - std::max({half.x, half.y, half.z}), 0.0);
+                if (distance >= nearest) continue;
+                nearest = distance;
+                best = object;
+            }
+            if (best == 0) continue;
+            const std::string line = running_.used.at(best); // a copy, because it may take the object away
+            (void)commands_->run(line, {current_, one.id, best});
+            return;
+        }
     }
 
     void look(const Vec3& focus) {
@@ -253,6 +658,7 @@ private:
 
     // What happens once, when a key goes down. Walking and jumping are in control().
     void act(const std::string& action) {
+        if (action == "use") use();
         if (action == "dig" || action == "build") dig(action == "dig");
         if (!builds()) return;
         const int count = static_cast<int>(blocks_->find(current_)->kinds().count());
@@ -360,19 +766,20 @@ private:
         rendering_->setLook(current_, sample_, look);
     }
     void reloadIfSaved() {
-        const SaveTimes now = saveTimes(folder_);
+        const SaveTimes now = assets_->times();
         if (now == saved_) return;
         saved_ = now;
         try {
-            GameData game = loadGame(folder_, extras_ ? extras_() : GameExtras{});
-            checkScenes(game);
-            game_ = std::move(game);
+            game_ = read();
+            fresh_ = true;
+            kept_.clear();
             for (const auto& action : game_.actions) input_->setAction(action);
             audio_->setSounds(game_.sounds);
             problem_.clear();
             // Stay in the scene being worked on, if it still exists.
             next_ = game_.scenes.contains(current_) ? current_ : game_.start;
         } catch (const std::exception& error) {
+            for (auto* part : parts_->all()) part->load(game_); // as it was
             problem_ = error.what();
             showTitle();
         }
@@ -393,20 +800,8 @@ private:
         if (!isPlayer) return;
         if (const auto sound = running_.touchSounds.find(object); sound != running_.touchSounds.end()) play(object, sound->second);
         if (action == running_.touched.end()) return;
-        switch (action->second.kind) {
-        case TouchAction::Kind::disappear:
-            world_->findScene(current_)->remove(object);
-            running_.touched.erase(action);
-            break;
-        case TouchAction::Kind::restart: next_ = current_; break;
-        case TouchAction::Kind::sendBack:
-            for (const auto& one : running_.players) {
-                if (one.id == player) toStart(one);
-            }
-            break;
-        case TouchAction::Kind::goTo: next_ = action->second.scene; break;
-        case TouchAction::Kind::nothing: break;
-        }
+        const std::string line = action->second; // a copy, because it may take the object away
+        (void)commands_->run(line, {current_, player, object});
     }
 
     void toStart(const Character& one) {
@@ -729,6 +1124,15 @@ private:
     Blocks* blocks_ = nullptr;
     Audio* audio_ = nullptr;
     Input* input_ = nullptr;
+    Assets* assets_ = nullptr;
+    Commands* commands_ = nullptr;
+    GameParts* parts_ = nullptr;
+    MessageBus* messages_ = nullptr;
+    const GameData* checking_ = nullptr;      // files that were just read, while they are checked
+    bool paused_ = false;
+    bool fresh_ = false;                      // the next scene starts from the beginning, also when it is kept
+    std::map<std::string, SaveData> kept_;    // how the player left scenes with 'keeps = yes'
+    std::optional<SaveData> restoring_;       // a saved game to open with the next scene
     BlockId chosen_ = 1;
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0
@@ -738,7 +1142,7 @@ private:
     bool pointed_ = false;                             // whether it moved since the player last walked
     std::map<ObjectId, double> goal_;                  // the way each player was last turning to
     std::minstd_rand random_{7}; // the same every time, so a game can be tested
-    Subscription doings_, touches_;
+    Subscription doings_, touches_, failures_;
 };
 
 } // namespace

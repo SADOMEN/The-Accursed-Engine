@@ -15,6 +15,14 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Sent when someone digs or builds.
+struct BlockChanged {
+    std::string scene;
+    BlockPlace place;
+    BlockId block = air;
+    BlockTurn turn;
+};
+
 // The "blocks" contract. Gives a scene a world of blocks or tiles, which is
 // drawn near the point of interest and solid everywhere.
 class Blocks {
