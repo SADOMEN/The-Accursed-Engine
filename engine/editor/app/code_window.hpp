@@ -1,7 +1,7 @@
 // Made by AI
 #pragma once
 
-// The Code window: everything in a game in a list, and the text behind it.
+// The Code place of the engine's window: everything in a game in a list, and the text behind it.
 // What is in the list is decided in game_code.cpp.
 
 #include <windows.h>
@@ -27,14 +27,23 @@ public:
     std::function<void()> check;
     // A file was changed here.
     std::function<void(const std::filesystem::path&)> onSaved;
+    // It has something to show, and wants to be seen.
+    std::function<void()> onShow;
 
-    explicit CodeWindow(bool dark);
+    // Lies inside another window, hidden at first. That one gives it its place, and shows and hides it.
+    CodeWindow(bool dark, HWND inside);
     ~CodeWindow();
     CodeWindow(const CodeWindow&) = delete;
     CodeWindow& operator=(const CodeWindow&) = delete;
 
     void useGame(const std::filesystem::path& game);
     void useDark(bool dark);
+    void useNewSize(); // the sharpness of the screen changed
+    [[nodiscard]] HWND window() const { return window_; }
+    void focus(); // gives it the keyboard
+    void lookAtDisk(); // call when it is seen again, because another program may have changed the file
+    [[nodiscard]] bool empty() const { return file_.empty() && title_.empty(); }
+    [[nodiscard]] bool changed() const { return !readOnly_ && text() != loaded_; }
     // Reads the game's files again, such as after a model was saved.
     void refresh();
 
@@ -54,7 +63,7 @@ private:
         int line = 1;
     };
 
-    void open(bool dark);
+    void open(bool dark, HWND inside);
     HWND control(const wchar_t* type, const std::string& text, DWORD style, int id, DWORD more = 0);
     [[nodiscard]] HWND item(int id) const { return GetDlgItem(window_, id); }
     void makeFont();
@@ -72,7 +81,6 @@ private:
     void goToHeading(const std::string& heading);
     void back();
     void save();
-    void lookAtDisk(); // another program may have changed the file
     void typed();
     void colorLines(int first, int last);
     void showEngineCode();
@@ -84,7 +92,6 @@ private:
     void say(const std::string& text, bool wrong = false);
 
     [[nodiscard]] std::string text() const;
-    [[nodiscard]] bool changed() const { return !readOnly_ && text() != loaded_; }
     [[nodiscard]] int lines() const;
     [[nodiscard]] int caretLine() const;
 

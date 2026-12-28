@@ -68,6 +68,10 @@ public:
     [[nodiscard]] Tool tool() const { return tool_; }
     void setTool(Tool tool);
     void showGrid(bool show);
+    // An empty scene to start from, with only a floor and its own camera. The model waits
+    // unseen and unchanged, and the mouse and keys only move the camera.
+    void showBlank(bool blank);
+    [[nodiscard]] bool blank() const { return blank_; }
     [[nodiscard]] bool gridShown() const { return grid_; }
 
     // A key by name, such as "g", "tab" or "num7". False when it does nothing here.
@@ -320,6 +324,10 @@ private:
     std::optional<Model> beside_;
     bool inTerrain_ = false;
     bool grid_ = false, dark_ = false;
+    bool blank_ = false;
+    Orbit otherOrbit_; // of the blank scene, or of the model while the blank scene is shown
+    ObjectId blankFloor_ = 0;
+    const std::string blankScene_ = "blank scene";
 
     Tool tool_ = Tool::move;
     bool editing_ = false;

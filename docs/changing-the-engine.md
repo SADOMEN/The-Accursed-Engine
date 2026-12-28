@@ -60,6 +60,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | How hills and caves are shaped | `engine/blocks/src/landscapes.cpp` |
 | How much of a world is drawn at once, and how fast new land appears | the numbers at the top of `engine/blocks/src/blocks_module.cpp` |
 | How far the player can dig and build | `buildReach` in `engine/project/src/project_module.cpp` |
+| What is in the bar of the engine's window, and what opens first | `Place` and `go` in `engine/editor/app/main.cpp` |
+| What the blank scene looks like | `showBlank` and `blankOrbit` in `engine/editor/src/viewport.cpp` |
 | Base models, modes and tools in the model editor | see [the model editor](model-editor.md#for-modders) |
 | What the Code window lists, which engine file it opens for each thing, and its colors for words | `engine/editor/src/game_code.cpp` |
 | What is in the test world | `engine/editor/src/test_world.cpp` |

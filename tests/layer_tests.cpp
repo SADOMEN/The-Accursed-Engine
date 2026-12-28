@@ -2,6 +2,7 @@
 // The rig and animate layers of the editor, used with a mouse.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -209,7 +210,7 @@ int main(int count, char** arguments) {
     });
 
     test("an animation is the same after saving", [] {
-        const fs::path folder = fs::temp_directory_path() / ("accursed-layer-test-" + std::to_string(reinterpret_cast<std::uintptr_t>(&root)));
+        const fs::path folder = fs::temp_directory_path() / ("accursed-layer-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         for (Clip clip : usualClips()) {
             const std::string name = clip.name;
             saveClip(clip, folder / "animations" / (name + ".txt"));
@@ -415,6 +416,37 @@ int main(int count, char** arguments) {
             const Vec3 end = places[tip].of(hand.parts[tip].position);
             CHECK(end.z < -0.08 && end.y < 0.55); // in front of the palm, and down again
         }
+    });
+
+    test("the blank scene leaves the model alone, and the model's view comes back", [] {
+        Editing e;
+        const Model before = e.editor.model();
+        const Orbit view = e.view->orbit();
+        const Image shown = e.kernel.get<Rendering>().capture();
+        const Vec3 body = e.view->onScreen(e.part("torso").position);
+        e.view->showBlank(true);
+        CHECK(e.view->blank() && e.view->orbit().distance != view.distance);
+        const Image blank = e.kernel.get<Rendering>().capture();
+        CHECK(blank.pixels != shown.pixels);
+        // Neither the mouse nor the keys of the model do anything but look around.
+        const double across = e.view->orbit().across;
+        e.drag(body, {body.x + 60, body.y, 0});
+        CHECK(e.view->orbit().across != across && e.editor.selection().empty());
+        CHECK(!e.view->key("a", false, false, false) && !e.view->key("x", false, false, false) && !e.view->selectAt(static_cast<int>(body.x), static_cast<int>(body.y)));
+        e.view->editRig(true);
+        e.drag(body, {body.x + 60, body.y, 0});
+        CHECK(!e.view->bent());
+        e.view->editRig(false);
+        e.view->paintSkins(true);
+        e.drag(body, {body.x + 60, body.y, 0});
+        e.view->paintSkins(false);
+        e.editor.select(std::nullopt);
+        CHECK(e.view->key("home", false, false, false) && e.view->orbit().across == across);
+        CHECK(writeModel(e.editor.model()) == writeModel(before));
+        e.view->showBlank(false);
+        CHECK(e.view->orbit().distance == view.distance && e.view->orbit().across == view.across);
+        e.view->refresh();
+        CHECK(e.kernel.get<Rendering>().capture().pixels == shown.pixels);
     });
 
     test("a wave goes along a tail as time goes by", [] {

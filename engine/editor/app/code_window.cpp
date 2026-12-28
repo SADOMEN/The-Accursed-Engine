@@ -58,7 +58,7 @@ std::string bytesOf(const fs::path& file) { return readTextFile(file, toText(fil
 
 } // namespace
 
-CodeWindow::CodeWindow(bool dark) { open(dark); }
+CodeWindow::CodeWindow(bool dark, HWND inside) { open(dark, inside); }
 
 CodeWindow::~CodeWindow() {
     if (window_) SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
@@ -81,7 +81,7 @@ HWND CodeWindow::control(const wchar_t* type, const std::string& text, DWORD sty
     return made;
 }
 
-void CodeWindow::open(bool dark) {
+void CodeWindow::open(bool dark, HWND inside) {
     richText_ = LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!richText_) throw std::runtime_error("Windows has no text box for code (Msftedit.dll)");
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES};
@@ -96,11 +96,9 @@ void CodeWindow::open(bool dark) {
     description.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     description.lpszClassName = L"AccursedCode";
     RegisterClassExW(&description); // fails harmlessly the second time
-    window_ = CreateWindowExW(WS_EX_CONTROLPARENT, description.lpszClassName, L"Code", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
-                              CW_USEDEFAULT, 1080, 760, nullptr, nullptr, program, this);
+    window_ = CreateWindowExW(WS_EX_CONTROLPARENT, description.lpszClassName, L"Code", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0,
+                              inside, nullptr, program, this);
     if (!window_) throw std::runtime_error("Windows could not open the Code window");
-    const int dpi = static_cast<int>(GetDpiForWindow(window_));
-    SetWindowPos(window_, nullptr, 0, 0, MulDiv(1080, dpi, 96), MulDiv(760, dpi, 96), SWP_NOMOVE | SWP_NOZORDER);
 
     const DWORD stop = WS_GROUP | WS_TABSTOP;
     control(L"EDIT", "", ES_AUTOHSCROLL | stop, idSearch, WS_EX_CLIENTEDGE);
@@ -183,9 +181,14 @@ void CodeWindow::layOut() {
 }
 
 void CodeWindow::bringUp() {
-    if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
-    ShowWindow(window_, SW_SHOW);
-    SetForegroundWindow(window_);
+    if (onShow) onShow();
+}
+
+void CodeWindow::focus() { SetFocus(code_); }
+
+void CodeWindow::useNewSize() {
+    makeFont();
+    colorLines(0, lines() - 1);
 }
 
 void CodeWindow::useDark(bool dark) {
@@ -621,8 +624,6 @@ void CodeWindow::showWhere() {
     std::vector<wchar_t> old(1024);
     GetWindowTextW(item(idWhere), old.data(), 1024);
     if (wide(where) != old.data()) SetWindowTextW(item(idWhere), wide(where).c_str());
-    const std::wstring title = L"Code" + (game_.empty() ? std::wstring() : L" of " + game_.filename().wstring());
-    SetWindowTextW(window_, title.c_str());
     const CodeItem* shown = shownItem();
     std::error_code problem;
     EnableWindow(item(idSave), !file_.empty() && !readOnly_);
@@ -840,27 +841,9 @@ LRESULT CodeWindow::receive(UINT message, WPARAM first, LPARAM second) {
             return 0;
         }
         return DefWindowProcW(window_, message, first, second);
-    case WM_ACTIVATE:
-        if (LOWORD(first) != WA_INACTIVE) lookAtDisk();
-        return DefWindowProcW(window_, message, first, second);
-    case WM_CLOSE: // it is kept, so that it opens again in the same place
-        if (mayLeave()) ShowWindow(window_, SW_HIDE);
-        return 0;
     case WM_SIZE:
         if (code_ && first != SIZE_MINIMIZED) layOut();
         return 0;
-    case WM_GETMINMAXINFO: {
-        const int dpi = static_cast<int>(GetDpiForWindow(window_));
-        reinterpret_cast<MINMAXINFO*>(second)->ptMinTrackSize = {MulDiv(920, dpi, 96), MulDiv(420, dpi, 96)};
-        return 0;
-    }
-    case WM_DPICHANGED: {
-        const auto* area = reinterpret_cast<const RECT*>(second);
-        makeFont();
-        colorLines(0, lines() - 1);
-        SetWindowPos(window_, nullptr, area->left, area->top, area->right - area->left, area->bottom - area->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        return 0;
-    }
     default: return DefWindowProcW(window_, message, first, second);
     }
 }

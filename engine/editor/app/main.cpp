@@ -1,10 +1,12 @@
 // Made by AI
-// The model editor's window: lists and buttons around the picture.
+// The Accursed Engine's window. It opens on a blank scene, with a bar of places to go to:
+// the models, the code, and a world to try it all in.
 //
-//   accursed_editor.exe                 works on the game it had open last
-//   accursed_editor.exe <game folder>   works on that game's models
+//   accursed_engine.exe                 works on the game it had open last
+//   accursed_engine.exe <game folder>   works on that game
 //
-// It opens with an empty scene. The list of saved models has a picture of each.
+// To add a place: give it a name in Place, a button in open(), its controls in showLayer(),
+// where they go in layOut(), and a line in command() that calls go().
 //
 // What the buttons do to a model is in model_editor.cpp, and what the mouse
 // does in the picture is in viewport.cpp.
@@ -67,6 +69,7 @@ enum Id : int {
     idRigLayer, idParent, idGuess, idClip,
     idJoint = 380, // three boxes
     idFacing = 384, // three boxes
+    idGoScene = 480, idGoModels, // the others in the bar are idCode, idTest and idPlay
     idCode = 390, idTest, idSound, idVolume, idCaptions, idRange,
     idNumbers = 400, // nine boxes: position, size and turn
     idAnimateLayer = 420, idBend, idMoveJoints, idAttach, idStraight, idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual, idPoseHelp, idClipNote,
@@ -91,6 +94,7 @@ constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
 constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
 
 constexpr std::array<const char*, 3> bendings{"Each joint on its own", "Together, like a fist", "In a wave, like a fish tail"}; // as in Bending
+constexpr int barHeight = 38; // pixels on an ordinary screen
 constexpr int mostSplit = 12; // joints to split a part into
 constexpr double timeStep = 0.05; // seconds between two places of the slider in the animate layer
 
@@ -189,6 +193,8 @@ fs::path askForGame(HWND window) {
 }
 
 class EditorWindow {
+    // What fills the window under the bar.
+    enum class Place { scene, models, code, world };
     static constexpr std::array<std::pair<int, const char*>, 4> layerNames{{{idShapeLayer, "Model"}, {idSkinLayer, "Texture"}, {idRigLayer, "Rig"}, {idAnimateLayer, "Animate"}}};
 
 public:
@@ -207,7 +213,7 @@ public:
         layOut();
         showGames();
         chooseKind(0);
-        showLayer();
+        go(Place::scene);
         remember();
         ShowWindow(window_, SW_SHOW);
     }
@@ -221,9 +227,7 @@ public:
     EditorWindow& operator=(const EditorWindow&) = delete;
 
     void run() {
-        const std::array<ACCEL, 9> keys{{{FVIRTKEY, VK_F2, idRename},
-                                         {FVIRTKEY, VK_F5, idTest},
-                                         {FVIRTKEY | FSHIFT, VK_F11, idCode},
+        const std::array<ACCEL, 7> keys{{{FVIRTKEY, VK_F2, idRename},
                                          {FVIRTKEY | FCONTROL, 'S', idSave},
                                          {FVIRTKEY | FCONTROL, 'Z', idUndo},
                                          {FVIRTKEY | FCONTROL, 'Y', idRedo},
@@ -234,6 +238,7 @@ public:
         while (!done_) {
             MSG message;
             while (!done_ && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                if (placeKey(message)) continue;
                 if (code_ && code_->handles(message)) continue;
                 if (testKey(message)) continue;
                 // While typing, Delete and Ctrl+Z belong to the text box.
@@ -248,6 +253,7 @@ public:
             }
             if (IsIconic(window_)) Sleep(20);
             else if (test_) runTest();
+            else if (place_ == Place::code) MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT); // nothing moves there
             else {
                 kernel_.update(1.0 / 60);
                 const double now = kernel_.get<Platform>().secondsSinceStart();
@@ -268,6 +274,7 @@ private:
     bool pictureKey(const MSG& message) {
         const bool alt = message.message == WM_SYSKEYDOWN;
         if (message.message != WM_KEYDOWN && !alt) return false;
+        if (place_ != Place::scene && place_ != Place::models) return false;
         if (SendMessageW(GetFocus(), CB_GETDROPPEDSTATE, 0, 0)) return false; // choosing from an open list
         const std::string name = keyName(message.wParam);
         const bool busy = view_->busy(), held = (message.lParam & (1 << 30)) != 0;
@@ -283,7 +290,7 @@ private:
     bool menuKey(const MSG& message) {
         const bool pressed = (message.message == WM_KEYDOWN && message.wParam == VK_APPS) ||
                              (message.message == WM_SYSKEYDOWN && message.wParam == VK_F10 && GetKeyState(VK_SHIFT) < 0);
-        if (!pressed || view_->busy() || view_->painting()) return false;
+        if (!pressed || view_->busy() || view_->painting() || (place_ != Place::scene && place_ != Place::models)) return false;
         const HWND picture = static_cast<HWND>(kernel_.get<Platform>().nativeWindow());
         RECT area{};
         GetClientRect(picture, &area);
@@ -374,7 +381,16 @@ private:
             add.line(idMenuAdd + static_cast<int>(i), name);
         }
         look.line(idFront, "&Front", "Num 1").line(idSide, "&Side", "Num 3").line(idTop, "&Top", "Num 7").line(idCorner, "&Corner").gap();
-        look.line(idPerspective, "&Perspective", "Num 5", true, !view_->orbit().flat).line(idGrid, "Floor &grid", "", true, view_->gridShown());
+        look.line(idPerspective, "&Perspective", "Num 5", true, !view_->orbit().flat);
+        if (place_ == Place::scene) {
+            menu.title("Blank scene");
+            menu.line(idGoModels, "&Models").more("Models, in the la&yer", layers).line(idCode, "&Code", "Shift+F11");
+            menu.line(idTest, "View in ed&itor", "F5").line(idPlay, "&Play game", "", !game_.empty()).gap();
+            menu.line(idMenuFrameAll, "Loo&k from the start again", "Home").more("&View", look);
+            choose(menu, at);
+            return;
+        }
+        look.line(idGrid, "Floor &grid", "", true, view_->gridShown());
 
         if (view_->paintingSkins()) {
             const bool box = part && isCuboid(*part), grid = view_->activeGrid().has_value();
@@ -442,7 +458,6 @@ private:
 
     // A right click on one of the lists. (-1, -1) means that a key asked for it.
     bool listMenu(HWND list, POINT at) {
-        if (list == item(idParts) && test_) stopTest();
         if (list == item(idParts) && !editor_.model().parts.empty()) {
             POINT inside = at;
             ScreenToClient(list, &inside);
@@ -492,7 +507,7 @@ private:
         description.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
         description.lpszClassName = L"AccursedModelEditor";
         RegisterClassExW(&description);
-        window_ = CreateWindowExW(WS_EX_CONTROLPARENT, description.lpszClassName, L"Model Editor",
+        window_ = CreateWindowExW(WS_EX_CONTROLPARENT, description.lpszClassName, L"The Accursed Engine",
                                   WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 860, nullptr,
                                   nullptr, program, this);
         if (!window_) throw std::runtime_error("Windows could not open the editor");
@@ -501,8 +516,14 @@ private:
         makeFont();
 
         const DWORD group = WS_GROUP | WS_TABSTOP;
+        // The bar, which is the same in every place.
+        for (const auto& [id, text] : {std::pair{idGoScene, "Scene"}, {idGoModels, "Models"}, {idCode, "Code"}, {idTest, "View in editor"}}) {
+            control(L"BUTTON", text, BS_RADIOBUTTON | BS_PUSHLIKE | WS_TABSTOP | (id == idGoScene ? WS_GROUP : 0), id);
+        }
+        button("Play game", idPlay);
         label("Game");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP, idGame);
+        button("Settings", idSettings);
         label("Make a");
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
             control(L"BUTTON", modelKinds()[static_cast<std::size_t>(i)].title, BS_AUTORADIOBUTTON | BS_PUSHLIKE | (i == 0 ? group : 0), idKind + i);
@@ -626,7 +647,6 @@ private:
         label("Step");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idStep);
         control(L"BUTTON", "Grid", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idGrid);
-        button("Settings", idSettings);
         control(L"BUTTON", "Edit shape", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idEditShape);
         control(L"BUTTON", "Points", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idPoints);
         control(L"BUTTON", "Edges", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idEdges);
@@ -644,9 +664,6 @@ private:
         button("Top", idTop);
         label("Next to");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idCompare);
-        button("Play game", idPlay);
-        button("Code", idCode);
-        button("View in editor", idTest);
         label("Sound");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idSound);
         label("Volume");
@@ -711,11 +728,42 @@ private:
         const int width = MulDiv(area.right, 96, dpi), height = MulDiv(area.bottom, 96, dpi);
         constexpr int left = 230, right = 250, gap = 8, row = 26;
 
+        // The bar, with the place that is open under it.
+        int at = gap;
+        const auto next = [&](HWND child, int size, int top, int tall = 26) {
+            put(child, at, top, size, tall);
+            at += size + 4;
+        };
+        for (const auto& [id, size] : {std::pair{idGoScene, 70}, {idGoModels, 70}, {idCode, 70}, {idTest, 104}}) next(item(id), size, 6);
+        at += 12;
+        next(item(idPlay), 84, 6);
+        at = width - gap - 68 - 12 - 184 - 44;
+        next(labels_["Game"], 40, 6);
+        next(item(idGame), 180, 6, 400);
+        put(item(idSettings), width - gap - 68, 6, 68, 26);
+        constexpr int first = barHeight + 8;
+        const HWND picture = view_ ? static_cast<HWND>(kernel_.get<Platform>().nativeWindow()) : nullptr;
+        if (code_) put(code_->window(), 0, barHeight, width, height - barHeight);
+        put(status_, gap, height - 24, width - 2 * gap, 20);
+        if (place_ == Place::scene && picture) put(picture, 0, barHeight, width, height - barHeight - 30);
+        if (place_ == Place::world) {
+            at = gap; // the tools for sounds
+            next(labels_["Sound"], 40, first);
+            next(item(idSound), 160, first, 300);
+            at += 8;
+            next(labels_["Volume"], 46, first);
+            next(item(idVolume), 150, first);
+            next(labels_["Meters"], 70, first);
+            at += 4;
+            next(item(idCaptions), 64, first);
+            next(item(idRange), 80, first);
+            if (test_) put(static_cast<HWND>(test_->nativeWindow()), 0, first + row + 8, width, height - first - row - 8 - 30);
+        }
+        InvalidateRect(window_, nullptr, TRUE);
+        if (place_ != Place::models) return;
+
         // Left: modes, base models and saved models.
-        int y = gap;
-        put(labels_["Game"], gap, y, 40, row);
-        put(item(idGame), gap + 44, y, left - 2 * gap - 44, 400);
-        y += row + 8;
+        int y = first;
         put(labels_["Make a"], gap, y, 200, 20);
         y += 22;
         const int third = (left - 2 * gap - 2 * 4) / 3;
@@ -743,7 +791,7 @@ private:
 
         // Right: the model's name, its parts, and the chosen part.
         const int x = width - right + gap, across = right - 2 * gap;
-        y = gap;
+        y = first;
         put(labels_["Model name"], x, y, across, 20);
         put(item(idName), x, y + 22, across - 64, row);
         put(item(idSave), x + across - 60, y + 22, 60, row);
@@ -841,35 +889,26 @@ private:
         put(item(idMoreColors), x, y + 3 * 28 + 2, across, row);
 
         // Middle: three rows of buttons, the picture, and a line of help.
-        int at = left;
-        const auto next = [&](HWND child, int size, int top, int tall = 26) {
-            put(child, at, top, size, tall);
-            at += size + 4;
-        };
-        for (const int id : {idBrush, idErase, idFill, idPick}) next(item(id), 56, gap);
         at = left;
-        for (const int id : {idMove, idRotate, idResize, idPaint}) next(item(id), 56, gap);
-        at += 12;
-        for (const int id : {idUndo, idRedo}) next(item(id), 50, gap);
-        at += 12;
-        put(item(idInsertGrid), at, gap, 74, 26);
-        put(item(idRemoveGrid), at + 78, gap, 60, 26);
-        next(labels_["Step"], 34, gap);
-        next(item(idStep), 100, gap, 300);
-        at += 8;
-        next(item(idGrid), 50, gap);
-        put(item(idSettings), width - right - 68, gap, 68, 26);
+        for (const int id : {idBrush, idErase, idFill, idPick}) next(item(id), 56, first);
         at = left;
-        next(labels_["View"], 34, gap + row + 6);
-        for (const int id : {idCorner, idFront, idSide, idTop}) next(item(id), 54, gap + row + 6);
+        for (const int id : {idMove, idRotate, idResize, idPaint}) next(item(id), 56, first);
         at += 12;
-        next(labels_["Next to"], 48, gap + row + 6);
-        next(item(idCompare), std::min(200, width - left - right - 594), gap + row + 6, 400); // what the others leave
+        for (const int id : {idUndo, idRedo}) next(item(id), 50, first);
+        at += 12;
+        put(item(idInsertGrid), at, first, 74, 26);
+        put(item(idRemoveGrid), at + 78, first, 60, 26);
+        next(labels_["Step"], 34, first);
+        next(item(idStep), 100, first, 300);
         at += 8;
-        next(item(idPlay), 84, gap + row + 6);
-        next(item(idCode), 54, gap + row + 6);
-        next(item(idTest), 96, gap + row + 6);
-        const int third_ = gap + 2 * (row + 6);
+        next(item(idGrid), 50, first);
+        at = left;
+        next(labels_["View"], 34, first + row + 6);
+        for (const int id : {idCorner, idFront, idSide, idTop}) next(item(id), 54, first + row + 6);
+        at += 12;
+        next(labels_["Next to"], 48, first + row + 6);
+        next(item(idCompare), 240, first + row + 6, 400);
+        const int third_ = first + 2 * (row + 6);
         at = left;
         next(labels_["Brush size"], 62, third_);
         next(item(idBrushSize), 60, third_, 300);
@@ -899,17 +938,6 @@ private:
         next(item(idTimeline), width - left - right - 60 - 2 * 28 - 100 - 8 - 5 * 4, third_);
         next(item(idKeyAfter), 28, third_);
         next(item(idTime), 100, third_);
-        // Viewing a world has its own tools there, for sounds.
-        at = left;
-        next(labels_["Sound"], 40, third_);
-        next(item(idSound), 160, third_, 300);
-        at += 8;
-        next(labels_["Volume"], 46, third_);
-        next(item(idVolume), 150, third_);
-        next(labels_["Meters"], 70, third_);
-        at += 4;
-        next(item(idCaptions), 64, third_);
-        next(item(idRange), 80, third_);
         // Painting has a fourth row, for glowing paint.
         const int fourth = third_ + row + 6;
         at = left;
@@ -924,17 +952,23 @@ private:
         at += 8;
         next(item(idDarkness), 116, fourth);
         const int top = (view_ && view_->paintingSkins() ? fourth : third_) + row + 8;
-        const HWND picture = view_ ? static_cast<HWND>(kernel_.get<Platform>().nativeWindow()) : nullptr;
         if (picture) put(picture, left, top, width - left - right, height - top - 30);
-        if (test_) put(static_cast<HWND>(test_->nativeWindow()), left, top, width - left - right, height - top - 30);
         put(status_, left, height - 24, width - left - right, 20);
-        InvalidateRect(window_, nullptr, TRUE);
     }
 
-    // Each layer has its own tools, in the same places.
+    // Shows the tools of the place that is open. Among the models, each layer has its own, in the same places.
     void showLayer() {
-        const bool skin = view_->paintingSkins(), rig = view_->editingRig(), animate = view_->animating(), shape = !skin && !rig && !animate;
+        const bool models = place_ == Place::models, world = place_ == Place::world;
+        const bool skin = models && view_->paintingSkins(), rig = models && view_->editingRig(), animate = models && view_->animating();
+        const bool shape = models && !skin && !rig && !animate;
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
+        for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) show(item(idKind + i), models);
+        for (const auto& [id, name] : layerNames) show(item(id), models);
+        for (const int id : {idBases, idNew, idModels, idOpen, idEmpty, idName, idSave, idParts, idUndo, idRedo, idGrid, idCorner, idFront, idSide, idTop, idCompare}) show(item(id), models);
+        for (const char* text : {"Make a", "Layer: what to work on", "Start from", "Saved models", "Model name", "Parts", "View", "Next to"}) show(labels_[text], models);
+        for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), world);
+        for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], world);
+        show(status_, place_ != Place::code); // which has a line of its own
         for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idEditShape,
                              idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape);
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), shape);
@@ -953,18 +987,51 @@ private:
         for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
                              idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
         for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
-        const bool testing = test_ != nullptr;
-        for (const int id : {idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape && !testing);
-        for (const int id : {idBrushSize, idStrength, idSoft, idBothSides, idGuides}) show(item(id), skin && !testing);
-        for (const char* text : {"Brush size", "Strength"}) show(labels_[text], skin && !testing);
-        for (const int id : {idBend, idMoveJoints, idAttach, idStraight, idChain, idBending}) show(item(id), rig && !testing);
-        for (const int id : {idPlayClip, idKeyBefore, idTimeline, idKeyAfter, idTime}) show(item(id), animate && !testing);
-        for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), testing);
-        for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], testing);
+        for (const int id : {idBend, idMoveJoints, idAttach, idStraight, idChain, idBending}) show(item(id), rig);
+        for (const int id : {idPlayClip, idKeyBefore, idTimeline, idKeyAfter, idTime}) show(item(id), animate);
         layOut(); // the picture is less high while painting
         for (const auto& [id, name] : layerNames) check(id, id == layer());
         SetFocus(window_);
         InvalidateRect(window_, nullptr, TRUE);
+    }
+
+    // Opens a place. The model, the code and what is selected stay as they are in the others.
+    void go(Place place) {
+        if (view_->busy()) view_->cancel();
+        applyBoxes();
+        if (place != Place::world) test_.reset();
+        place_ = place;
+        view_->showBlank(place == Place::scene);
+        const bool picture = place == Place::scene || place == Place::models;
+        showLayer(); // also gives everything its size
+        ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), picture ? SW_SHOWNA : SW_HIDE);
+        if (code_) ShowWindow(code_->window(), place == Place::code ? SW_SHOWNA : SW_HIDE);
+        showBar();
+        shownAt_ = kernel_.get<Platform>().secondsSinceStart();
+        showModel();
+        if (picture) sayHelp();
+        if (place == Place::code) {
+            code_->focus();
+            code_->lookAtDisk();
+        }
+    }
+
+    void showBar() {
+        check(idGoScene, place_ == Place::scene);
+        check(idGoModels, place_ == Place::models);
+        check(idCode, place_ == Place::code);
+        check(idTest, place_ == Place::world);
+        const std::string text = test_ ? "Stop viewing" : "View in editor";
+        if (textOf(item(idTest)) != text) SetWindowTextW(item(idTest), wide(text).c_str());
+    }
+
+    // F5 and Shift+F11 work in every place, also while typing.
+    bool placeKey(const MSG& message) {
+        if (message.message != WM_KEYDOWN || (message.lParam & (1 << 30)) != 0) return false;
+        const bool code = message.wParam == VK_F11 && GetKeyState(VK_SHIFT) < 0;
+        if (message.wParam != VK_F5 && !code) return false;
+        PostMessageW(window_, WM_COMMAND, static_cast<WPARAM>(code ? idCode : idTest), 0);
+        return true;
     }
 
     [[nodiscard]] int layer() const {
@@ -972,6 +1039,7 @@ private:
     }
 
     void chooseLayer(int id) {
+        if (place_ != Place::models) go(Place::models);
         const bool skin = id == idSkinLayer;
         applyBoxes();
         if (id == idAnimateLayer) view_->animate(true);
@@ -1157,7 +1225,7 @@ private:
         if (!view_->clips.changed() || view_->clips.clip().joints.empty()) return true;
         const std::string& name = view_->clips.clip().name;
         const std::wstring question = L"Save the changes to " + (name.empty() ? std::wstring(L"the new animation") : L"the animation \"" + wide(name) + L"\"") + L"?";
-        const int answer = MessageBoxW(window_, question.c_str(), L"Model Editor", MB_YESNOCANCEL | MB_ICONQUESTION);
+        const int answer = MessageBoxW(window_, question.c_str(), L"The Accursed Engine", MB_YESNOCANCEL | MB_ICONQUESTION);
         return answer == IDNO || (answer == IDYES && saveAnimation());
     }
 
@@ -1165,7 +1233,7 @@ private:
         applyLength();
         const std::string name = textOf(item(idAnimationName));
         if (const std::string problem = nameProblem(name); !problem.empty()) {
-            MessageBoxW(window_, wide(name.empty() ? "Give the animation a name first." : problem).c_str(), L"Model Editor", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(window_, wide(name.empty() ? "Give the animation a name first." : problem).c_str(), L"The Accursed Engine", MB_OK | MB_ICONINFORMATION);
             if (view_->animating()) SetFocus(item(idAnimationName));
             return false;
         }
@@ -1177,7 +1245,7 @@ private:
         }
         const fs::path path = game_ / "animations" / toPath(name + ".txt");
         if (name != view_->clips.clip().name && fs::exists(path) &&
-            MessageBoxW(window_, (L"There is already an animation named \"" + wide(name) + L"\". Replace it?").c_str(), L"Model Editor", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+            MessageBoxW(window_, (L"There is already an animation named \"" + wide(name) + L"\". Replace it?").c_str(), L"The Accursed Engine", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             return false;
         }
         if (code_ && !code_->mayLeave()) return false; // it may be this file that was changed there
@@ -1465,6 +1533,10 @@ private:
     void say(const std::string& text) { SetWindowTextW(status_, wide(text).c_str()); }
 
     void sayHelp() {
+        if (place_ == Place::scene) {
+            say("Choose what to work on in the bar at the top, or right-click here. Drag to turn the view, hold Shift to slide it, and use the wheel to zoom.");
+            return;
+        }
         if (editor_.model().parts.empty()) {
             say(saved_.empty() ? "The scene is empty. Double-click a base model under Start from, or press Add for a first part."
                                : "The scene is empty. Double-click a saved model to open it, or start a new one from the list above.");
@@ -1587,7 +1659,8 @@ private:
         enable(idEmpty, !parts.empty());
         enable(idPlay, !game_.empty());
 
-        const std::string title = (!name_.empty() ? name_ : parts.empty() ? "Empty scene" : "New model") + (editor_.changed() ? " (not saved)" : "") + " - Model Editor";
+        const std::string open = (!name_.empty() ? name_ : parts.empty() ? "Models" : "New model") + (editor_.changed() ? " (not saved)" : "") + " - ";
+        const std::string title = (place_ == Place::models ? open : place_ == Place::code ? "Code - " : place_ == Place::world ? "View in editor - " : "") + "The Accursed Engine";
         if (title != shownTitle_) SetWindowTextW(window_, wide(shownTitle_ = title).c_str());
     }
 
@@ -1781,6 +1854,7 @@ private:
     void chooseGame(std::size_t line) {
         fs::path game = line < games_.size() ? games_[line] : askForGame(window_);
         if (!game.empty() && game != game_ && mayLeave() && mayLeaveAnimation() && (!code_ || code_->mayLeave())) {
+            stopTest();
             view_->showAlone(); // the terrain belongs to the other game
             useGame(game);
             startAnimation({}); // as do the animations
@@ -1839,7 +1913,7 @@ private:
         applyBoxes();
         if (!editor_.changed()) return true;
         const std::wstring question = L"Save the changes to " + (name_.empty() ? std::wstring(L"this new model") : L"\"" + wide(name_) + L"\"") + L"?";
-        const int answer = MessageBoxW(window_, question.c_str(), L"Model Editor", MB_YESNOCANCEL | MB_ICONQUESTION);
+        const int answer = MessageBoxW(window_, question.c_str(), L"The Accursed Engine", MB_YESNOCANCEL | MB_ICONQUESTION);
         return answer == IDNO || (answer == IDYES && save());
     }
 
@@ -1915,7 +1989,7 @@ private:
         }
         const std::string name = textOf(item(idName));
         if (const std::string problem = nameProblem(name); !problem.empty()) {
-            MessageBoxW(window_, wide(problem).c_str(), L"Model Editor", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(window_, wide(problem).c_str(), L"The Accursed Engine", MB_OK | MB_ICONINFORMATION);
             SetFocus(item(idName));
             return false;
         }
@@ -1927,7 +2001,7 @@ private:
         }
         const fs::path path = savedFolder(kind()) / toPath(name + ".txt");
         if (name != name_ && fs::exists(path) &&
-            MessageBoxW(window_, (L"There is already a model named \"" + wide(name) + L"\". Replace it?").c_str(), L"Model Editor",
+            MessageBoxW(window_, (L"There is already a model named \"" + wide(name) + L"\". Replace it?").c_str(), L"The Accursed Engine",
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             return false;
         }
@@ -2104,25 +2178,20 @@ private:
             if (world) result.scenes[scene] = testWorldText(game_, *world, open, result);
             return result;
         };
+        const Place from = place_;
         test_ = std::make_unique<TestView>(game_, window_, extras, true, settings_.captions, programFolder() / "player-settings.txt");
+        before_ = from;
         shownTest_.clear();
         shownSounds_.clear();
         SendMessageW(item(idSound), CB_RESETCONTENT, 0, 0);
-        ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), SW_HIDE);
-        SetWindowTextW(item(idTest), L"Stop viewing");
-        showLayer();
+        go(Place::world);
         showSounds();
         SetFocus(static_cast<HWND>(test_->nativeWindow()));
     }
 
+    // Goes back to where the viewing was started from.
     void stopTest() {
-        if (!test_) return;
-        test_.reset();
-        ShowWindow(static_cast<HWND>(kernel_.get<Platform>().nativeWindow()), SW_SHOWNA);
-        SetWindowTextW(item(idTest), L"View in editor");
-        showLayer();
-        shownAt_ = kernel_.get<Platform>().secondsSinceStart();
-        sayHelp();
+        if (test_) go(before_);
     }
 
     // The game has the keyboard again after a sound tool was used.
@@ -2207,24 +2276,31 @@ private:
     // Keys and clicks in the game belong to the game. True when it was one of those.
     bool testKey(MSG& message) {
         if (!test_ || message.hwnd != static_cast<HWND>(test_->nativeWindow())) return false;
-        if (message.message == WM_KEYDOWN && message.wParam == VK_F5) PostMessageW(window_, WM_COMMAND, idTest, 0);
-        else {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
         return true;
     }
 
-    // Working on the model again ends it. These go along with it.
-    [[nodiscard]] static bool goesWithTest(int id) {
-        return id == idTest || id == idCode || id == idSave || id == idSettings || id == idDark || id == idName || id == idModels || id == idSavedCode || id == idShowFile || id == idSound || id == idCaptions || id == idRange || id == idControls;
+    // Everything else is about the model that is open, and is left alone while that is not seen.
+    [[nodiscard]] bool worksHere(int id) const {
+        if (place_ == Place::models || id >= idMenuTest) return true;
+        for (const int each : {idGoScene, idGoModels, idCode, idTest, idPlay, idGame, idSettings, idDark, idCaptions}) {
+            if (id == each) return true;
+        }
+        if (place_ == Place::world) return id == idSound || id == idRange || id == idControls;
+        if (place_ != Place::scene) return false;
+        for (const int each : {idShapeLayer, idSkinLayer, idRigLayer, idAnimateLayer, idCorner, idFront, idSide, idTop, idPerspective, idMenuFrameAll}) {
+            if (id == each) return true;
+        }
+        return false;
     }
 
-    // ---- The Code window ----
+    // ---- Code ----
 
     CodeWindow& code() {
         if (!code_) {
-            code_ = std::make_unique<CodeWindow>(theme_.dark());
+            code_ = std::make_unique<CodeWindow>(theme_.dark(), window_);
+            code_->onShow = [this] { if (place_ != Place::code) go(Place::code); };
             code_->check = [this] { checkEverything(game_); };
             code_->onSaved = [this](const fs::path& file) { codeSaved(file); };
             code_->useGame(game_);
@@ -2239,8 +2315,13 @@ private:
         else code().show(savedFolder(kind()) / toPath(name_ + ".txt"), heading);
     }
 
-    // The open model, or else the terrain that is shown, or else the game.
+    // The model that is worked on, or else the terrain next to it, or else what was open there before, or else the game.
     void showCode() {
+        if (place_ == Place::code) return;
+        if (code_ && (code_->changed() || (place_ != Place::models && !code_->empty()))) {
+            go(Place::code);
+            return;
+        }
         if (!editor_.model().parts.empty()) {
             showModelCode();
             return;
@@ -2283,11 +2364,12 @@ private:
     }
 
     void play() {
+        stopTest();
         if (!mayLeave() || !mayLeaveAnimation() || (code_ && !code_->mayLeave())) return;
         const fs::path program = programFolder() / "accursed.exe";
         const std::wstring argument = L"\"" + game_.wstring() + L"\"";
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, nullptr, program.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
-            throw std::runtime_error("Could not start accursed.exe. It should be in the same folder as the editor.");
+            throw std::runtime_error("Could not start accursed.exe. It should be in the same folder as this program.");
         }
     }
 
@@ -2321,7 +2403,7 @@ private:
             if (notice == EN_KILLFOCUS) applyLength();
             return;
         }
-        if (test_ && notice <= 2 && !goesWithTest(id)) stopTest();
+        if (!worksHere(id)) return;
         // Pressing something else ends whatever follows the mouse. Higher notices only tell about the keyboard.
         if (notice <= 2 && view_->busy()) view_->cancel();
         if (id >= idColors && id < idColors + static_cast<int>(palette.size())) {
@@ -2633,6 +2715,8 @@ private:
             showSaved(); // its pictures have the color of the list behind them
             remember();
             break;
+        case idGoScene: go(Place::scene); break;
+        case idGoModels: go(Place::models); break;
         case idPlay: play(); break;
         case idCode: showCode(); break;
         case idTest: askForTest(); break;
@@ -2682,8 +2766,14 @@ private:
             RECT area{};
             GetClientRect(window_, &area);
             FillRect(reinterpret_cast<HDC>(first), &area, theme_.back());
+            area.bottom = MulDiv(barHeight, static_cast<int>(GetDpiForWindow(window_)), 96);
+            area.top = area.bottom - 1;
+            FillRect(reinterpret_cast<HDC>(first), &area, theme_.border());
             return 1;
         }
+        case WM_ACTIVATE:
+            if (code_ && place_ == Place::code && LOWORD(first) != WA_INACTIVE) code_->lookAtDisk();
+            return DefWindowProcW(window_, message, first, second);
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
         case WM_CTLCOLOREDIT:
@@ -2713,11 +2803,12 @@ private:
         case WM_DPICHANGED: {
             const auto* area = reinterpret_cast<const RECT*>(second);
             makeFont();
+            if (code_) code_->useNewSize();
             SetWindowPos(window_, nullptr, area->left, area->top, area->right - area->left, area->bottom - area->top, SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
         }
         case WM_MOUSEWHEEL: // the wheel zooms even while a list or button has the keyboard
-            if (view_) kernel_.messages().publish(MouseWheelTurned{GET_WHEEL_DELTA_WPARAM(first) / double{WHEEL_DELTA}});
+            if (view_ && (place_ == Place::scene || place_ == Place::models)) kernel_.messages().publish(MouseWheelTurned{GET_WHEEL_DELTA_WPARAM(first) / double{WHEEL_DELTA}});
             return 0;
         case WM_DRAWITEM: {
             const auto* draw = reinterpret_cast<const DRAWITEMSTRUCT*>(second);
@@ -2757,6 +2848,7 @@ private:
     POINT clicked_{};                           // where the open menu began, in the picture
     std::map<std::string, HWND> labels_;
     bool done_ = false;
+    Place place_ = Place::models, before_ = Place::scene; // before_ is where viewing a world was started from
     double shownAt_ = 0;
 
     ModelEditor editor_;
@@ -2808,7 +2900,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         EditorWindow(folder, settings).run();
         return 0;
     } catch (const std::exception& error) {
-        MessageBoxW(nullptr, wide(error.what()).c_str(), L"The editor has to close", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, wide(error.what()).c_str(), L"The Accursed Engine has to close", MB_OK | MB_ICONERROR);
         return 1;
     }
 }

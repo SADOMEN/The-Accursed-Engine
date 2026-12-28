@@ -7,6 +7,8 @@ add_executable(accursed_editor WIN32 app/main.cpp app/code_window.cpp app/theme.
 target_link_libraries(accursed_editor PRIVATE accursed_editor_parts comctl32 comdlg32 dwmapi ole32 uxtheme)
 target_compile_definitions(accursed_editor PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 
+set_target_properties(accursed_editor PROPERTIES OUTPUT_NAME accursed_engine)
+
 # The editor looks for its base models, and the program that plays games, next to itself.
 add_dependencies(accursed_editor accursed)
 add_custom_command(TARGET accursed_editor POST_BUILD

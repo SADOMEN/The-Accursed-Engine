@@ -1,7 +1,7 @@
 // Made by AI
 // The program that plays a game made of text files.
 //
-//   accursed.exe                    asks for a game.txt
+//   accursed.exe                    opens the engine when that is next to it, and otherwise asks for a game.txt
 //   accursed.exe <game folder>      plays it (dropping the folder on the program works too)
 //   accursed.exe --check <folder>   only looks for mistakes, for tests and tools
 //   accursed.exe --pack <folder> <new folder>   makes a folder to give to players
@@ -154,6 +154,13 @@ std::filesystem::path askForGame() {
     return GetOpenFileNameW(&question) ? std::filesystem::path(file.data()) : std::filesystem::path();
 }
 
+// Starts the program to make games with. False when it is not next to this one.
+bool openEngine() {
+    const std::filesystem::path engine = thisProgram().parent_path() / "accursed_engine.exe";
+    std::error_code none;
+    return std::filesystem::is_regular_file(engine, none) && reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, nullptr, engine.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -196,6 +203,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         else choice.folder = words[i];
     }
     if (choice.folder.empty()) choice.folder = packedGame(thisProgram());
+    if (choice.folder.empty() && openEngine()) return 0;
     if (choice.folder.empty()) choice.folder = askForGame();
     if (choice.folder.empty()) return 0;
     if (choice.folder.filename() == L"game.txt") choice.folder = std::filesystem::absolute(choice.folder).parent_path();

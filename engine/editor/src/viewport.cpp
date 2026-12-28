@@ -29,6 +29,7 @@ constexpr double scaleStep = 0.05;
 constexpr double pickReach = 12;          // pixels
 constexpr double handleLength = 80;       // pixels
 constexpr double handleStart = 0.28;      // of its length, so the middle is free for ordinary drags
+constexpr int blankFloorReach = 10;       // meters each way, in the blank scene
 constexpr int landscapeShown = 2;         // chunks each way when comparing with a landscape
 constexpr int dragStart = 3;              // pixels before a click becomes a drag
 constexpr std::size_t mostLines = 400;    // shapes with more edges are outlined as a box
@@ -39,6 +40,9 @@ constexpr std::array<Color, 3> axisColors{{{0.90f, 0.30f, 0.33f}, {0.50f, 0.80f,
 constexpr std::array<const char*, 3> axisNames{"x", "y", "z"};
 
 const double halfAngle = std::tan(angleShown * std::numbers::pi / 360);
+
+// Where the camera is at first in the blank scene.
+Orbit blankOrbit() { return {.focus = {0, 0.5, 0}, .across = 30, .down = 22, .distance = 11}; }
 
 } // namespace
 
@@ -134,6 +138,8 @@ Viewport::Viewport(Kernel& kernel, ModelEditor& editor)
     world_.createScene(previewScene_, {.environment = "3D"});
     rendering_.cameras().add("editor-camera", [orbit = orbit_] { return std::make_unique<OrbitCamera>(orbit); });
     rendering_.show(previewScene_, "editor-camera");
+    blankFloor_ = world_.createScene(blankScene_, {.environment = "3D"}).add({});
+    otherOrbit_ = blankOrbit();
     for (ObjectId* object : {&floorObject_, &gridObject_, &modelObject_, &linesObject_, &marksObject_}) *object = scene().add({});
     showDark(false);
 
@@ -154,6 +160,23 @@ void Viewport::showDark(bool dark) {
     rendering_.setLook(previewScene_, floorObject_, floor);
     refresh();
     tell();
+}
+
+void Viewport::showBlank(bool blank) {
+    if (blank == blank_) return;
+    cancel();
+    looking_ = Looking::no;
+    if (std::exchange(flatForNow_, false)) orbit_->flat = false;
+    blank_ = blank;
+    std::swap(*orbit_, otherOrbit_);
+    rendering_.show(blank ? blankScene_ : previewScene_, "editor-camera");
+    if (blank) {
+        rendering_.setDaylight({.strength = 1, .shadows = false});
+        rendering_.setBackground(background);
+        drawMarks();
+    } else {
+        showDark(dark_);
+    }
 }
 
 // Only in the dark, because it takes a while to work out and would not be seen anyway.
@@ -198,6 +221,18 @@ void Viewport::refresh() {
 void Viewport::drawMarks() {
     Look lines, marks, floor;
     lines.size = marks.size = floor.size = {};
+    const auto drawFloor = [&](int reach) {
+        const double wide = orbit_->distance * 0.0015;
+        for (int i = -reach; i <= reach; ++i) {
+            floor.parts.push_back(bar({-1.0 * reach, 0, 1.0 * i}, {1.0 * reach, 0, 1.0 * i}, wide, i == 0 ? axisColors[0] : gridColor));
+            floor.parts.push_back(bar({1.0 * i, 0, -1.0 * reach}, {1.0 * i, 0, 1.0 * reach}, wide, i == 0 ? axisColors[2] : gridColor));
+        }
+    };
+    if (blank_) {
+        drawFloor(blankFloorReach);
+        rendering_.setLook(blankScene_, blankFloor_, floor);
+        return;
+    }
     marks.onTop = true;
     const auto thick = [&](const Vec3& at, double pixels) { return unitsPerPixel(at) * pixels; };
 
@@ -291,14 +326,7 @@ void Viewport::drawMarks() {
         }
     }
     // An empty scene shows the floor as well, or there would be nothing at all.
-    if ((grid_ || editor_.model().parts.empty()) && !inTerrain_) {
-        for (int i = -4; i <= 4; ++i) {
-            const Color xLine = i == 0 ? axisColors[0] : gridColor, zLine = i == 0 ? axisColors[2] : gridColor;
-            const double wide = orbit_->distance * 0.0015;
-            floor.parts.push_back(bar({-4, 0, i * 1.0}, {4, 0, i * 1.0}, wide, xLine));
-            floor.parts.push_back(bar({i * 1.0, 0, -4}, {i * 1.0, 0, 4}, wide, zLine));
-        }
-    }
+    if ((grid_ || editor_.model().parts.empty()) && !inTerrain_) drawFloor(4);
     rendering_.setLook(previewScene_, linesObject_, lines);
     rendering_.setLook(previewScene_, marksObject_, marks);
     rendering_.setLook(previewScene_, gridObject_, floor);
@@ -318,6 +346,11 @@ void Viewport::setTool(Tool tool) {
 // ---- The camera ----
 
 void Viewport::frame() {
+    if (blank_) {
+        *orbit_ = blankOrbit();
+        drawMarks();
+        return;
+    }
     Bounds bounds = boundsOf(editor_.model());
     if (editor_.model().parts.empty()) bounds = {{-1.5, 0, -1.5}, {1.5, 1, 1.5}};
     if (beside_) {
@@ -336,7 +369,7 @@ void Viewport::frame() {
 }
 
 void Viewport::frameSelected() {
-    if (!anythingSelected()) {
+    if (blank_ || !anythingSelected()) {
         frame();
         return;
     }
@@ -981,6 +1014,7 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         return true; // nothing else happens until this is done
     }
 
+    if (blank_ && name != "home" && !name.starts_with("num")) return false; // the rest is about the model
     const std::string held = std::string(ctrl ? "ctrl+" : "") + (shift ? "shift+" : "") + (alt ? "alt+" : "") + name;
     const auto look = [&](double across, double down) {
         const bool wasFlat = orbit_->flat && !flatForNow_;
@@ -989,7 +1023,7 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         flatForNow_ = !wasFlat;
         drawMarks();
     };
-    if (skinning_) {
+    if (!blank_ && skinning_) {
         const auto choose = [&](SkinTool tool) { chooseSkinTool(tool); };
         if (held == "escape") cancel();
         else if (held == "b") choose(SkinTool::brush);
@@ -1003,7 +1037,7 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
             return true;
         }
     }
-    if (rigging_ && held != "home" && held != "period" && held.find("num") == std::string::npos) {
+    if (!blank_ && rigging_ && held != "home" && held != "period" && held.find("num") == std::string::npos) {
         if (animating_ && held == "space") {
             play(!playing_);
             return true;
@@ -1045,6 +1079,7 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
 // ---- The mouse ----
 
 bool Viewport::selectAt(int x, int y) {
+    if (blank_) return false;
     bool found = false;
     if (editing_) {
         found = pickElement(x, y, false);
@@ -1122,8 +1157,8 @@ void Viewport::press(const MouseButtonChanged& button) {
         }
         return;
     }
-    if (skinning_ && pressSkin(button)) return;
-    if (rigging_ && pressRig(button)) return;
+    if (!blank_ && skinning_ && pressSkin(button)) return;
+    if (!blank_ && rigging_ && pressRig(button)) return;
     if (!button.down) {
         if (stretch_ && button.button == MouseButton::left) {
             stretch_.reset();
@@ -1143,6 +1178,11 @@ void Viewport::press(const MouseButtonChanged& button) {
         if (button.button == MouseButton::right) rightClick_ = {button.x, button.y};
         looking_ = button.shift ? Looking::sliding : Looking::turning;
         lookButton_ = button.button;
+        return;
+    }
+    if (blank_) {
+        looking_ = button.shift ? Looking::sliding : Looking::turning;
+        lookButton_ = MouseButton::left;
         return;
     }
 
@@ -1233,7 +1273,7 @@ void Viewport::moved(int x, int y) {
         return;
     }
     const int dx = x - std::exchange(lastX_, x), dy = y - std::exchange(lastY_, y);
-    if (skinning_ && looking_ == Looking::no) hover(x, y);
+    if (!blank_ && skinning_ && looking_ == Looking::no) hover(x, y);
     if (operation_) {
         Operation& op = *operation_;
         if (op.waiting) {

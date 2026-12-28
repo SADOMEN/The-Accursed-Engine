@@ -1,4 +1,24 @@
-# The model editor
+# The engine's window and the model editor
+
+The Accursed Engine is one program, `accursed_engine.exe`. It opens on a blank scene, and everything with a window of its own is a click away in the bar at the top.
+
+![The blank scene that the engine opens with](images/start.png)
+
+| In the bar | What it opens |
+| --- | --- |
+| Scene | The blank scene. Drag to look around, and right-click for a menu with all of these. Home looks from the start again |
+| Models | The model editor below, with its layers for models, textures, rigs and animations |
+| Code | [The text behind everything](#the-code-of-anything) in the game. Shift+F11 does the same |
+| View in editor | [A test world or a scene](#viewing-a-world-in-the-editor) to walk around in, with tools for sounds. F5 starts and stops it |
+| Play game | The whole game, in a window of its own |
+| Game | Which game you are working on |
+| Settings | Dark mode, captions and keys |
+
+You can go back and forth as you like. The open model stays open, and so does text you have not saved.
+
+The blank scene is only a starting place for now. Nothing can be put in it yet.
+
+## The model editor
 
 The model editor makes the players, enemies, items, blocks and tiles for a game, with no code. Each model is a set of parts. A part starts as a box or another simple shape, and can be edited into any shape. The tools and their keys work like Blender's.
 
@@ -6,7 +26,7 @@ The model editor makes the players, enemies, items, blocks and tiles for a game,
 
 ## Starting
 
-Run `accursed_editor.exe`. It opens with an empty scene.
+Press **Models** in the bar. It opens with an empty scene.
 
 ![The editor with an empty scene](images/empty-scene.png)
 
@@ -18,7 +38,7 @@ Run `accursed_editor.exe`. It opens with an empty scene.
 2. Under **Start from**, double-click a base model. The number at the end of its name is how many parts it has. `AI_` in front means that it was made by AI. What you save gets the name you give it. `AI_Block_Base_Model_6` has a head, a torso, two arms and two legs.
 3. Change it, type a name at the top right and press **Save**.
 
-Models are saved in the `models` folder of the game chosen under **Game**. The list has the games in the nearest `games` folder, and **Another game...** opens any other `game.txt`. The editor remembers your choice for next time, in `editor-settings.txt` next to the program.
+Models are saved in the `models` folder of the game chosen under **Game** in the bar. The list has the games in the nearest `games` folder, and **Another game...** opens any other `game.txt`. The editor remembers your choice for next time, in `editor-settings.txt` next to the program.
 
 One unit is one meter, which is one block or tile. The full block is 1 x 1 x 1 meters, the full tile is 1 x 1 meters, and every base player is 2 meters tall. The front of a model faces you in the **Front** view.
 
@@ -58,7 +78,7 @@ Holding the right button and dragging still turns the view. The menu key on the 
 
 ## Dark mode
 
-The editor starts in dark mode. To make it light, press **Settings** above the picture and choose **Dark mode** to turn it off. The editor remembers your choice for next time. If you chose a color for title bars in Windows, the title bar keeps that color.
+The editor starts in dark mode. To make it light, press **Settings** at the top right and choose **Dark mode** to turn it off. The editor remembers your choice for next time. If you chose a color for title bars in Windows, the title bar keeps that color.
 
 ## Keys, as in Blender
 
@@ -80,7 +100,7 @@ Press a key, move the mouse, then click to finish. A right click or Esc puts eve
 | Ctrl+S, Ctrl+Z, Ctrl+Y | Save, undo, redo |
 | Ctrl+D, Ctrl+M | Copy next to it, mirror |
 | F2 | Rename the part |
-| Shift+F11 | Open the Code window |
+| Shift+F11 | Go to the code |
 | F5 | View a world in the editor |
 
 ## Editing a shape
@@ -240,7 +260,7 @@ A model is shown alone at first. **Next to** puts it beside a plain block, a pla
 
 ## Viewing a world in the editor
 
-**View in editor**, or F5, runs the game right in the editor, in place of the picture. It asks what to view:
+**View in editor**, or F5, runs the game right in the engine's window. It asks what to view:
 
 - **A test world**, in 3D or 2D, by day or at night. It has one of everything in the game: its items, blocks, characters, enemies and other templates, and each animation. There are also crates to push, a ball that bounces, steps to climb and a coin to pick up. At night there are colored lights. Nothing is added to the game's own files.
 - **One of the game's scenes.**
@@ -259,11 +279,11 @@ The model you are working on is in it too, also when you have not saved it. A pl
 | Escape | Open the [settings](making-a-game.md#keys-and-controllers), to change keys or the default keyboard |
 | F5 | Stop |
 
-Everything really runs, so what works here works in the game. When a file of the game is saved, such as in the Code window, the world starts again with the change. Using a tool of the editor stops it. There is no test world for 2.5D, but the 2.5D scenes of a game can be viewed.
+Everything really runs, so what works here works in the game. When a file of the game is saved, such as in the Code window, the world starts again with the change. **Stop viewing** or F5 goes back to where you were, and going anywhere else in the bar stops it too. There is no test world for 2.5D, but the 2.5D scenes of a game can be viewed.
 
 ### Testing sounds
 
-While you view a world, the third row of buttons is for sounds:
+While you view a world, the row of tools above it is for sounds:
 
 - **Sound** chooses one of the game's sounds.
 - **Volume** sets how many meters away it can be heard, right while the game runs. To keep it, write the number in the game's text, as the line at the bottom says.
@@ -275,6 +295,7 @@ While you view a world, the third row of buttons is for sounds:
 Captions tell more here than in a game: how far away each sound is, how far it reaches, and how loud it is for you. Sounds that are too far away are listed in gray. The test world has a yellow box to the right of the player that makes a test sound all the time. None of this needs sound files. [Sounds](making-a-game.md#sounds) explains how to add your own.
 
 ## The code of anything
+
 Everything in a level is made of text, and the **Code** button shows it. Shift+F11 does the same, and so does **See its code** in the right-click menus.
 
 ![The Code window](images/code-window.png)
@@ -312,6 +333,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. `bends with = tail` makes it copy the bending of another part, and `bend style` is `together` or `wave`. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
+- **Places in the bar:** the top of [main.cpp](../engine/editor/app/main.cpp) says how to add one, such as a window for a module of your own.
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 - **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.
 - **Colors of dark mode:** change `darkColors` in [theme.cpp](../engine/editor/app/theme.cpp).
@@ -322,4 +344,4 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **More for skins:** layers of paint, materials that shine or have bumps, and patterns.
 - **Structures:** buildings made from your blocks and tiles, placed into worlds as they are generated.
 - **Landscapes:** a mode for shaping the [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles) here instead of in a text file.
-- **Animation:** making animations with the mouse. For now they are text files, and the editor plays them.
+- **Building scenes with the mouse:** the blank scene stays blank, and the scenes of a game are text files.

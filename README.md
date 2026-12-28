@@ -34,8 +34,8 @@ This engine is made with AI. The models, blocks, items, animations and structure
 - `engine/console`: commands, values and times while a game runs
 - `engine/work`: jobs on other processor cores
 - `engine/game`: the list of all these modules, and packing a game for players
-- `engine/launcher`: the program that opens a game
-- `engine/editor`: the model editor, a window with the code of everything in a game, and a test world to try it all in
+- `engine/launcher`: the program that plays a game
+- `engine/editor`: the engine's own window, which opens on a blank scene and goes to the model editor, the code of everything in a game, and a test world to try it all in
 - `base-models`: the models the editor offers to start from
 - `games`: three sample games with no code
 - `examples`: small demos
@@ -60,10 +60,10 @@ To play the sample game, which is made only of text files:
 
 Reach the purple door in each scene. For a 3D world of blocks and a 2D world of tiles to walk, dig and build in, open `games\block-worlds` instead. `games\village` has a bit of everything: somebody to talk to, a quest, things to make, wolves, menus and a mod. To make your own, see [making a game without code](docs/making-a-game.md).
 
-To make players, enemies, items, blocks and tiles with the mouse, open the [model editor](docs/model-editor.md). It starts with an empty scene and a list of the game's saved models:
+To make things, open [the engine's window](docs/model-editor.md). It starts with a blank scene, and the bar at the top goes to the model editor, the code of the game, and a world to try it all in:
 
 ```powershell
-.\build\engine\editor\Release\accursed_editor.exe games\first-game
+.\build\engine\editor\Release\accursed_engine.exe games\first-game
 ```
 
 To see the C++ demo:
