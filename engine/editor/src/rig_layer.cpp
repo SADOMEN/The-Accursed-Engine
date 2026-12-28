@@ -8,6 +8,7 @@
 #include <numbers>
 
 #include "accursed/editor/viewport.hpp"
+#include "accursed/editor/chain_tools.hpp"
 #include "accursed/project/joints.hpp"
 #include "accursed/world/geometry.hpp"
 
@@ -226,6 +227,26 @@ void Viewport::placeJoint(JointSpot spot) {
     tell();
 }
 
+void Viewport::splitPart(int pieces) {
+    if (!editor_.selected()) return;
+    Chain chain = splitInChain(editor_.model(), *editor_.selected(), pieces);
+    straighten();
+    const std::string name = chain.model.parts.at(chain.parts.front()).name;
+    editor_.change(std::move(chain.model));
+    editor_.select(chain.parts.front());
+    refresh();
+    note(name + " now bends in " + std::to_string(pieces) + " places. Drag a piece to try it, or turn on Curl and drag the first one to bend them all.");
+}
+
+void Viewport::chainSelected() {
+    Chain chain = joinInChain(editor_.model(), editor_.selection());
+    straighten();
+    const std::string first = chain.model.parts.at(chain.parts.front()).name;
+    editor_.change(std::move(chain.model));
+    refresh();
+    note("These parts are now a chain that begins with " + first + ". Each one moves the ones after it.");
+}
+
 std::string Viewport::setRole(const std::string& name) {
     if (!editor_.selected()) return "Choose a part first.";
     const std::size_t chosen = *editor_.selected();
@@ -329,6 +350,16 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
             const double away = std::hypot(at.x - button.x, at.y - button.y) - (i == editor_.selected() ? 2 : 0);
             if (at.z > 0 && away < least) least = away, nearest = i;
         }
+        if (button.shift) {
+            // One more for a chain, or one less.
+            const auto hit = hitBy(rayAt(button.x + 0.5, button.y + 0.5));
+            if (const auto chosen = nearest ? nearest : hit ? std::optional(hit->part) : std::nullopt) {
+                editor_.toggle(*chosen);
+                refresh();
+                tell();
+                return true;
+            }
+        }
         if (nearest) {
             editor_.select(*nearest);
             if (tool == RigTool::joint) {
@@ -338,10 +369,10 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
             }
         } else if (const auto hit = hitBy(rayAt(button.x + 0.5, button.y + 0.5))) {
             editor_.select(hit->part);
-        } else {
+        } else if (!button.shift) {
             editor_.select(std::nullopt);
         }
-        if (const auto chosen = editor_.selected()) {
+        if (const auto chosen = button.shift ? std::nullopt : editor_.selected()) {
             lastX_ = button.x;
             lastY_ = button.y;
             if (tool == RigTool::attach) attachDrag_ = chosen;
@@ -351,10 +382,22 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
                 const auto places = placesOf(rig, pose);
                 const int parent = rig.joints.at(*chosen).parent;
                 const Vec3 at = onScreen(jointOf(model.parts.at(*chosen)));
-                BendDrag drag{.part = *chosen, .x = at.x, .y = at.y, .start = places[*chosen].turn};
+                BendDrag drag{.part = *chosen, .x = at.x, .y = at.y};
                 drag.angle = std::atan2(at.y - button.y, button.x - at.x);
                 if (parent >= 0) drag.parent = places[static_cast<std::size_t>(parent)].turn;
-                if (const auto found = pose.find(rig.joints[*chosen].name); found != pose.end()) drag.before = found->second;
+                const auto add = [&](std::size_t part, std::size_t after, int depth) {
+                    const auto found = pose.find(rig.joints[part].name);
+                    drag.moved.push_back({rig.joints[part].name, after, depth, places[part].turn, found == pose.end() ? JointPose{} : found->second});
+                };
+                add(*chosen, 0, 1);
+                std::vector<std::size_t> parts{*chosen};
+                for (std::size_t i = 0; curl && i < parts.size(); ++i) {
+                    for (std::size_t k = 0; k < rig.joints.size(); ++k) {
+                        if (rig.joints[k].parent != static_cast<int>(parts[i])) continue;
+                        add(k, i, drag.moved[i].depth + 1);
+                        parts.push_back(k);
+                    }
+                }
                 bendDrag_ = drag;
                 if (animating_) clips.beginDrag();
             }
@@ -380,20 +423,24 @@ void Viewport::dragBend(int x, int y) {
     drag.turned += step;
 
     const CameraView view = viewFrom(*orbit_);
-    const double c = std::cos(drag.turned), s = std::sin(drag.turned);
-    const auto around = [&](const Vec3& v) {
-        const double right = dot(v, view.right), up = dot(v, view.up);
+    const auto around = [&](const Vec3& v, double by) {
+        const double c = std::cos(by), s = std::sin(by), right = dot(v, view.right), up = dot(v, view.up);
         return plus(v, plus(times(view.right, right * c - up * s - right), times(view.up, right * s + up * c - up)));
     };
-    const Rotation turned{around(drag.start.x), around(drag.start.y), around(drag.start.z)};
-    const Rotation own{undo(drag.parent, turned.x), undo(drag.parent, turned.y), undo(drag.parent, turned.z)};
-    Turn turn = nearestTo(turnOf(own), drag.before.turn);
-    for (double* each : {&turn.x, &turn.y, &turn.z}) *each = std::round(*each * 10) / 10;
-
-    const std::string name = editor_.model().parts.at(drag.part).name;
-    const JointPose pose{turn, drag.before.move};
-    if (animating_) clips.setPose(name, pose, clipTime_);
-    else bend_[name] = pose;
+    std::vector<Rotation> now;
+    Pose turns;
+    for (const auto& each : drag.moved) {
+        const double by = drag.turned * each.depth; // turned along with the ones before, and as far again itself
+        now.push_back({around(each.start.x, by), around(each.start.y, by), around(each.start.z, by)});
+        const Rotation& parent = now.size() == 1 ? drag.parent : now[each.after];
+        Turn turn = nearestTo(turnOf({undo(parent, now.back().x), undo(parent, now.back().y), undo(parent, now.back().z)}), each.before.turn);
+        for (double* angle_ : {&turn.x, &turn.y, &turn.z}) *angle_ = std::round(*angle_ * 10) / 10;
+        turns[each.name] = {turn, each.before.move};
+    }
+    const std::string name = drag.moved.front().name;
+    const Turn turn = turns.at(name).turn;
+    if (animating_) clips.setPoses(turns, clipTime_);
+    else for (const auto& [part, pose] : turns) bend_[part] = pose;
     refresh();
     note(name + " is turned " + shortNumber(turn.x) + ", " + shortNumber(turn.y) + ", " + shortNumber(turn.z) + " degrees." +
          (animating_ ? "" : " This is only to try it. Stand straight puts it back."));

@@ -71,7 +71,8 @@ enum Id : int {
     idNumbers = 400, // nine boxes: position, size and turn
     idAnimateLayer = 420, idBend, idMoveJoints, idAttach, idStraight, idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual, idPoseHelp, idClipNote,
     idAnimation = 440, idAnimationName, idAnimationSave, idLength, idRepeat, idKeys, idKeyCopy, idKeyPaste, idKeyDelete, idKeyStraight,
-    idPlayClip, idTimeline, idKeyBefore, idKeyAfter, idTime,
+    idPlayClip, idTimeline, idKeyBefore, idKeyAfter, idTime, idCurl, idChain, idMenuJoin,
+    idMenuSplit = 460, // plus the number of joints, up to mostSplit
     idColors = 500,  // the palette
     idMoreColors = 600,
     // Only in menus, or on keys.
@@ -88,6 +89,7 @@ constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
 // The slider for the volume of a sound, which is how many meters away it can be heard.
 constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
 
+constexpr int mostSplit = 12; // joints to split a part into
 constexpr double timeStep = 0.05; // seconds between two places of the slider in the animate layer
 
 constexpr int glowKinds = static_cast<int>(Glow::back) + 1;
@@ -330,6 +332,17 @@ private:
         HMENU menu_;
     };
 
+    // Ways to make a chain of joints, such as a tail.
+    void addChainLines(Menu& menu) {
+        const auto* part = editor_.selectedPart();
+        const std::size_t count = editor_.selection().size();
+        Menu split;
+        for (int i = 2; i <= mostSplit; ++i) split.line(idMenuSplit + i, std::to_string(i) + " joints");
+        if (count == 1) menu.more("Split " + part->name + " in&to", split);
+        else menu.line(idMenuSplit, "Split in&to joints", "", false);
+        menu.line(idMenuJoin, count > 1 ? "Make a &chain of these " + std::to_string(count) + " parts" : "Make a &chain of the selected parts", "", count > 1);
+    }
+
     void choose(const Menu& menu, POINT at) {
         if (const int id = menu.ask(window_, at)) SendMessageW(window_, WM_COMMAND, static_cast<WPARAM>(id), 0);
     }
@@ -379,12 +392,14 @@ private:
             menu.title(part ? "Rig of " + part->name : "Rig");
             menu.line(idGuess, "&Rig it for me", "", all > 0).line(idStraight, "&Stand straight", "", view_->bent() || view_->previewing()).gap();
             menu.line(idBend, "&Bend parts", "", true, tool == RigTool::bend).line(idMoveJoints, "&Move joints", "", true, tool == RigTool::joint).line(idAttach, "&Attach", "", true, tool == RigTool::attach).gap();
+            addChainLines(menu);
+            menu.line(idCurl, "Cur&l", "", true, view_->curl).gap();
             menu.line(idJointUsual, "&Usual place for its joint", "", part).line(idPartCode, "See its c&ode", "", part).gap();
             menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().more("La&yer", layers);
         } else if (view_->animating()) {
             menu.title("Animation at " + number(view_->time()) + " seconds");
             menu.line(idPlayClip, view_->playing() ? "&Stop" : "&Play", "Space", all > 0).gap();
-            menu.line(idKeyCopy, "&Copy pose", "", all > 0).line(idKeyPaste, "Paste p&ose", "", !copied_.empty()).line(idKeyStraight, "Stand s&traight here", "", !view_->clips.clip().joints.empty()).gap();
+            menu.line(idKeyCopy, "&Copy pose", "", all > 0).line(idKeyPaste, "Paste p&ose", "", !copied_.empty()).line(idKeyStraight, "Stand s&traight here", "", !view_->clips.clip().joints.empty()).line(idCurl, "Cur&l", "", true, view_->curl).gap();
             menu.line(idKeyDelete, "&Delete key", "Delete", keyHere()).gap();
             menu.more("&View", look).line(idMenuFrame, "&Look at it", ".", part).gap().more("La&yer", layers);
         } else if (view_->editingShape()) {
@@ -544,6 +559,8 @@ private:
         control(L"BUTTON", "Bend parts", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idBend);
         control(L"BUTTON", "Move joints", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idMoveJoints);
         control(L"BUTTON", "Attach", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idAttach);
+        button("Chain...", idChain);
+        control(L"BUTTON", "Curl", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idCurl);
         button("Stand straight", idStraight);
         label("See it move");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idClip);
@@ -678,6 +695,7 @@ private:
 
     // Every size here is in pixels on an ordinary screen, and grows on a sharper one.
     void layOut() {
+        const bool animate = view_ && view_->animating();
         RECT area{};
         GetClientRect(window_, &area);
         const int dpi = static_cast<int>(GetDpiForWindow(window_));
@@ -864,12 +882,15 @@ private:
         at = left;
         for (const auto& [id, size] : {std::pair{idBend, 84}, {idMoveJoints, 84}, {idAttach, 84}}) next(item(id), size, third_);
         at += 12;
+        next(item(idChain), 70, third_);
+        at += 12;
         next(item(idStraight), 96, third_);
+        put(item(idCurl), animate ? width - right - 56 : at + 8, third_, 56, 26);
         at = left;
         next(item(idPlayClip), 60, third_);
         at += 8;
         next(item(idKeyBefore), 28, third_);
-        next(item(idTimeline), width - left - right - 60 - 2 * 28 - 100 - 8 - 5 * 4, third_);
+        next(item(idTimeline), width - left - right - 60 - 2 * 28 - 100 - 8 - 60 - 5 * 4, third_);
         next(item(idKeyAfter), 28, third_);
         next(item(idTime), 100, third_);
         // Viewing a world has its own tools there, for sounds.
@@ -930,7 +951,8 @@ private:
         for (const int id : {idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape && !testing);
         for (const int id : {idBrushSize, idStrength, idSoft, idBothSides, idGuides}) show(item(id), skin && !testing);
         for (const char* text : {"Brush size", "Strength"}) show(labels_[text], skin && !testing);
-        for (const int id : {idBend, idMoveJoints, idAttach, idStraight}) show(item(id), rig && !testing);
+        for (const int id : {idBend, idMoveJoints, idAttach, idStraight, idChain}) show(item(id), rig && !testing);
+        show(item(idCurl), (rig || animate) && !testing);
         for (const int id : {idPlayClip, idKeyBefore, idTimeline, idKeyAfter, idTime}) show(item(id), animate && !testing);
         for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), testing);
         for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], testing);
@@ -997,12 +1019,14 @@ private:
                        : "Each key is a time when something is bent. Move the slider and drag a part to make one, or click a key below to change it. The model moves smoothly between them.";
         } else if (view_->previewing()) {
             text = "This only shows how the model moves. Press Stand straight, above the picture, to work on the rig again.";
+        } else if (editor_.selection().size() > 1) {
+            text = "To make these " + std::to_string(editor_.selection().size()) + " parts bend like a tail, press Chain. The one you chose first is the base. Hold Shift and click to add more.";
         } else if (view_->rigTool() == RigTool::joint) {
             text = part ? "Drag the blue dot of " + part->name + " to the place where it should bend, such as the shoulder of an arm." : "A blue dot is where a part bends. Drag one to move it.";
         } else if (view_->rigTool() == RigTool::attach) {
             text = "Drag a part onto the one that carries it. Drag a hand onto an arm, for example, and the hand goes along when the arm moves.";
         } else {
-            text = "1. Press Rig it for me.\n2. Drag an arm or a leg to try it.\n3. If it bends in the wrong place, press Move joints and drag its blue dot.";
+            text = "1. Press Rig it for me.\n2. Drag an arm or a leg to try it.\n3. Wrong place? Drag its dot in Move joints.\n4. For a tail, click it and press Chain.";
         }
         if (text != shownPoseHelp_) SetWindowTextW(item(idPoseHelp), wide(shownPoseHelp_ = text).c_str());
     }
@@ -1013,6 +1037,8 @@ private:
         const std::array<int, 3> tools{idBend, idMoveJoints, idAttach};
         for (std::size_t i = 0; i < tools.size(); ++i) check(tools[i], static_cast<std::size_t>(view_->rigTool()) == i);
         enable(idStraight, view_->previewing() || view_->bent());
+        enable(idChain, part);
+        check(idCurl, view_->curl);
         for (const int id : {idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual}) enable(id, ready);
         if (!view_->previewing() && SendMessageW(item(idClip), CB_GETCURSEL, 0, 0) != 0) SendMessageW(item(idClip), CB_SETCURSEL, 0, 0);
 
@@ -1063,6 +1089,7 @@ private:
 
     void showAnimation() {
         const Clip& clip = view_->clips.clip();
+        check(idCurl, view_->curl);
         const bool any = !editor_.model().parts.empty(), keys = !clip.joints.empty();
         if (!typedIn(idLength)) setText(idLength, number(clip.length));
         check(idRepeat, clip.repeat);
@@ -2256,6 +2283,15 @@ private:
         }
     }
 
+    void makeChain(const std::function<void()>& make) {
+        try {
+            make();
+            showModel();
+        } catch (const std::exception& error) {
+            say(error.what());
+        }
+    }
+
     void command(int id, int notice) {
         if (!view_) return;
         const auto chosenIn = [&](int listId) { return SendMessageW(item(listId), LB_GETCURSEL, 0, 0); };
@@ -2305,6 +2341,10 @@ private:
             editor_.add(shapeKinds()[static_cast<std::size_t>(id - idMenuAdd)]);
             edited();
             showSelected();
+            return;
+        }
+        if (id >= idMenuSplit + 2 && id <= idMenuSplit + mostSplit) {
+            makeChain([&] { view_->splitPart(id - idMenuSplit); });
             return;
         }
         switch (id) {
@@ -2385,6 +2425,20 @@ private:
         case idAttach:
             view_->setRigTool(static_cast<RigTool>(id - idBend));
             sayHelp();
+            break;
+        case idChain: {
+            RECT place{};
+            GetWindowRect(item(idChain), &place);
+            Menu menu;
+            addChainLines(menu);
+            choose(menu, {place.left, place.bottom});
+            break;
+        }
+        case idMenuJoin: makeChain([&] { view_->chainSelected(); }); break;
+        case idCurl:
+            view_->curl = !view_->curl;
+            showModel();
+            say(view_->curl ? "Bending a part now also bends everything it moves, so a tail curls. Drag the part at its base." : "Bending a part now moves the rest of its chain along without bending it.");
             break;
         case idStraight:
             view_->straighten();

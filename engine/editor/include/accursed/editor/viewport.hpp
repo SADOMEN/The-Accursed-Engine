@@ -141,6 +141,10 @@ public:
     // with the name. Says what is wrong, or nothing.
     std::string setRole(const std::string& name);
     void placeJoint(JointSpot spot);
+    // Chains, such as a tail: from the active part, or from the selected ones in the order they were chosen.
+    void splitPart(int pieces);
+    void chainSelected();
+    bool curl = false; // bending a part also bends everything it moves, each as far again
 
     // The animate layer, where bending a part makes a key at the current time.
     ClipEditor clips;
@@ -341,8 +345,16 @@ private:
         std::size_t part = 0;
         double x = 0, y = 0; // the joint in the picture
         double angle = 0, turned = 0;
-        geometry::Rotation parent, start; // how both were turned at first
-        JointPose before;
+        geometry::Rotation parent; // how what it goes along with is turned
+        // The part, and with curl also the ones it moves. Each comes after the one it goes along with.
+        struct Moved {
+            std::string name;
+            std::size_t after = 0; // which of these it goes along with
+            int depth = 1;
+            geometry::Rotation start; // how it was turned at first
+            JointPose before;
+        };
+        std::vector<Moved> moved;
     };
     std::optional<BendDrag> bendDrag_;
     std::optional<std::size_t> attachDrag_;

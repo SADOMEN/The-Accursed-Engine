@@ -2,6 +2,7 @@
 #include "accursed/project/joints.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -39,7 +40,31 @@ Vec3 endOf(const Bounds& box, const Vec3& parent) {
     return at;
 }
 
+// ---- Numbered parts with one of these words form a chain, each moving the next one ----
+constexpr std::array<const char*, 6> chainWords{"joint", "tail", "neck", "spine", "trunk", "tentacle"};
+
+// The names that the part before "tail 3" can have, best one first. Empty for a part that is not in a chain.
+std::vector<std::string> namesBefore(const std::string& name) {
+    const auto space = name.rfind(' ');
+    if (space == std::string::npos || space + 1 == name.size() || name.size() - space > 4) return {};
+    if (name.find_first_not_of("0123456789", space + 1) != std::string::npos) return {};
+    const int number = std::stoi(name.substr(space + 1));
+    std::string stem = name.substr(0, space);
+    if (number < 2 || std::none_of(chainWords.begin(), chainWords.end(), [&](const char* word) { return has(stem, word); })) return {};
+    std::vector<std::string> before{stem + " " + std::to_string(number - 1)};
+    if (number == 2) {
+        before.push_back(stem);
+        if (stem.ends_with(" joint")) before.push_back(stem.substr(0, stem.size() - 6)); // "tail joint 2" comes after "tail"
+    }
+    return before;
+}
+
 } // namespace
+
+Vec3 nearestInside(const ModelPart& part, const Vec3& place) {
+    const Vec3 at = asJoint(part, place), half = times(part.size, 0.5);
+    return closestIn({times(half, -1), half}, at);
+}
 
 Vec3 jointOf(const ModelPart& part) { return part.joint ? plus(part.position, apply(rotation(part.turn), *part.joint)) : part.position; }
 Vec3 asJoint(const ModelPart& part, const Vec3& place) { return undo(rotation(part.turn), minus(place, part.position)); }
@@ -97,12 +122,17 @@ Model withJoints(Model model) {
         if (part.joint) continue; // chosen by hand
         const std::string& name = names[i];
         const Vec3 middle = boxes[i].middle();
-        std::size_t parent = none;
+        std::size_t parent = none, before = none;
+        for (const auto& each : namesBefore(name)) {
+            if (before == none) before = named(each);
+        }
         if (!part.attachedTo.empty()) {
             const int chosen = parentOf(model, i);
             parent = chosen < 0 ? none : static_cast<std::size_t>(chosen);
         } else if (i == body) {
             parent = none;
+        } else if (before != none) {
+            parent = before;
         } else if (isLimb(name) && has(name, "lower")) {
             parent = named(with(name, "lower", "upper"));
         } else if (has(name, "hand") || has(name, "foot")) {
@@ -127,7 +157,7 @@ Model withJoints(Model model) {
             place = isLimb(name) && !has(name, "lower") ? endOf(boxes[i], to) : closestIn(boxes[i], to);
             part.attachedTo = parts[parent].name;
         }
-        part.joint = asJoint(part, place);
+        part.joint = parent != none && parent == before ? nearestInside(part, parts[parent].position) : asJoint(part, place);
     }
     return model;
 }

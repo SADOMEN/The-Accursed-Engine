@@ -190,6 +190,18 @@ Animations find parts by their names. If you made your own model, its parts may 
 - **See it turn** faces the model up or down, around and leaning, in the steps of 1.5 degrees that players and NPCs use. Up stops at 90 and down stops at 270.
 - **Undo** works for all of this, apart from bending, which changes nothing.
 
+### Tails, tentacles and other chains
+
+A chain is a row of joints where each one moves all the ones after it. The first one goes along with the part that carries it, such as the body.
+
+![The tail of a lizard, curled](images/chains.png)
+
+- **One long part:** click it, press **Chain...** and choose how many joints it should have, from 2 to 12. It is cut into that many pieces and keeps its skin. The base is the end where it is attached.
+- **Parts that are there already:** click the one at the base, then the next ones in order while holding Shift. Press **Chain...** and choose **Make a chain of these parts**.
+- **Curl** makes a part bend everything after it as well, so a tail rolls up when you drag its base. Without it, the rest of the chain moves along and stays straight. It works in the Animate layer too, and makes a key for every joint at once.
+
+The pieces get names such as `tail`, `tail joint 2` and `tail joint 3`, and **Rig it for me** finds the chain again by those names. You can move the joints and attach other parts to any piece, so a chain can have branches. A part named `tail` and its pieces sway when the model stands and walks. `AI_Block_Base_Lizard_11`, under **Enemy**, is an example to start from.
+
 ## Animating
 
 Press **Animate** under **Layer** to make a model move.
@@ -287,7 +299,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Glow in model files:** `skin glow = 32` means that the glow of the part's skin is in the same picture, 32 pixels below its colors. `grid glow` does the same for grids. Each kind of glow has its own color there: white is all around, yellow is straight out, green is up, magenta is down, red is left, cyan is right, blue is front and orange is back. `glow strength` and `glow reach` set the light. How it is made from the pixels is in [glow.cpp](../engine/project/src/glow.cpp).
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
-- **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
+- **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 - **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.
 - **Colors of dark mode:** change `darkColors` in [theme.cpp](../engine/editor/app/theme.cpp).

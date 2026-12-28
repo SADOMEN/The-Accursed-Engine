@@ -1,3 +1,4 @@
+| Which words make numbered parts a chain | `chainWords` in `engine/project/src/joints.cpp` |
 | Which names a part can have in the Rig layer | `partRoles` in `engine/editor/src/rig_layer.cpp` |
 # Changing the engine
 

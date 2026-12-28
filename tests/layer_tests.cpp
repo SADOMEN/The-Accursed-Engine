@@ -6,11 +6,13 @@
 #include <memory>
 #include <string>
 
+#include "accursed/editor/chain_tools.hpp"
 #include "accursed/editor/viewport.hpp"
 #include "accursed/project/joints.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/world/geometry.hpp"
 #include "check.hpp"
+#include "mesh_checks.hpp"
 
 using namespace accursed;
 using namespace accursed::geometry;
@@ -226,6 +228,126 @@ int main(int count, char** arguments) {
         CHECK_FAILS(saveClip({.name = "bad", .length = 0}, folder / "bad.txt"), "more than 0");
         std::error_code ignored;
         fs::remove_all(folder, ignored);
+    });
+
+    test("one part is split into a chain of joints", [] {
+        Model model;
+        model.parts.push_back({.name = "torso", .position = {0, 1, 0}, .size = {0.5, 0.75, 0.25}});
+        model.parts.push_back({.name = "tail", .position = {0, 0.7, 0.725}, .size = {0.1, 0.1, 1.2}});
+        model.parts.push_back({.name = "tuft", .position = {0, 0.7, 1.35}, .size = {0.2, 0.2, 0.1}, .attachedTo = "tail"});
+        const Vec3 base = jointOf(withJoints(model).parts[1]);
+        const Chain chain = splitInChain(model, 1, 4);
+        const auto& parts = chain.model.parts;
+        CHECK(parts.size() == 6 && chain.parts == (std::vector<std::size_t>{1, 2, 3, 4}));
+        CHECK(parts[1].name == "tail" && parts[1].attachedTo == "torso" && close(jointOf(parts[1]).z, base.z, 1e-9) && base.z < 0.3);
+        for (std::size_t i = 2; i <= 4; ++i) {
+            CHECK(parts[i].name == "tail joint " + std::to_string(i) && parts[i].attachedTo == parts[i - 1].name);
+            CHECK(close(parts[i].size.z, 0.3, 1e-9) && close(jointOf(parts[i]).z, 0.125 + 0.3 * static_cast<double>(i - 1), 1e-9) && close(jointOf(parts[i]).y, 0.7, 1e-9));
+        }
+        CHECK(parts[5].attachedTo == "tail joint 4"); // the tip carries it
+        // A joint moves the ones after it, and none before it.
+        const auto places = placesOf(rigOf(chain.model, {}), Pose{{"tail joint 3", {{0, 90, 0}, {}}}});
+        CHECK(places[1].of(parts[1].position) == parts[1].position && places[2].of(parts[2].position) == parts[2].position);
+        CHECK(std::abs(places[4].of(parts[4].position).x) > 0.4 && std::abs(places[5].of(parts[5].position).x) > 0.5);
+        // The names are enough to find the chain again.
+        Model names = chain.model;
+        for (auto& part : names.parts) part.joint.reset(), part.attachedTo.clear();
+        names = withJoints(names);
+        for (std::size_t i = 1; i <= 4; ++i) CHECK(names.parts[i].attachedTo == parts[i].attachedTo && close(jointOf(names.parts[i]).z, jointOf(parts[i]).z, 1e-6));
+        CHECK_FAILS((void)splitInChain(chain.model, 1, 2), "already a part named tail joint 2");
+    });
+
+    test("a turned shape is split without holes, and keeps its skin", [] {
+        for (const auto& shape : shapeKinds()) {
+            Model model;
+            model.parts.push_back({.name = "body", .size = {1, 1, 1}});
+            ModelPart part{.name = "tentacle", .position = {0, 1.6, 0}, .size = {0.3, 1.4, 0.3}, .turn = {20, 30, 0}, .mesh = shape.mesh};
+            Image skin = clearSkin(part, detailOf(part));
+            for (std::size_t i = 0; i < skin.pixels.size(); i += 4) skin.pixels[i] = 200, skin.pixels[i + 3] = 255;
+            part.skin = std::make_shared<const Image>(std::move(skin));
+            model.parts.push_back(part);
+            const Chain chain = splitInChain(model, 1, 5);
+            double sum = 0;
+            for (const auto i : chain.parts) {
+                const Mesh piece = meshOf(chain.model.parts[i]);
+                CHECK(closed(piece));
+                sum += volume(piece);
+                CHECK(chain.model.parts[i].skin);
+            }
+            CHECK(close(sum, volume(meshOf(part)), 1e-6));
+            CHECK(jointOf(chain.model.parts[chain.parts[1]]).y < jointOf(chain.model.parts[chain.parts[4]]).y); // it grows upwards
+        }
+    });
+
+    test("parts that are there already become a chain", [] {
+        Model model;
+        model.parts.push_back({.name = "c", .position = {2.5, 0, 0}});
+        model.parts.push_back({.name = "body", .position = {0, 0, 0}});
+        model.parts.push_back({.name = "a", .position = {1, 0, 0}});
+        model.parts.push_back({.name = "b", .position = {1.9, 0, 0}});
+        const Chain chain = joinInChain(model, {2, 3, 0});
+        const auto& parts = chain.model.parts;
+        CHECK(parts[2].attachedTo == "body" && parts[3].attachedTo == "a" && parts[0].attachedTo == "b");
+        CHECK(close(jointOf(parts[3]).x, 1.4, 1e-9) && close(jointOf(parts[0]).x, 2, 1e-9));
+        // The other way round, without going in a circle.
+        const Chain back = joinInChain(chain.model, {0, 3, 2});
+        CHECK(back.model.parts[2].attachedTo == "b" && back.model.parts[3].attachedTo == "c" && parentOf(back.model, 0) < 0);
+        CHECK_FAILS((void)joinInChain(model, {1}), "at least 2");
+    });
+
+    test("parts are chosen for a chain with Shift", [] {
+        Editing e;
+        e.view->editRig(true);
+        const auto click = [&](const std::string& name, bool shift) {
+            const Vec3 at = e.view->onScreen(e.part(name).position);
+            MouseButtonChanged button{MouseButton::left, true, static_cast<int>(at.x), static_cast<int>(at.y)};
+            button.shift = shift;
+            e.kernel.messages().publish(button);
+            button.down = false;
+            e.kernel.messages().publish(button);
+        };
+        click("left arm", false);
+        click("right leg", true);
+        click("left leg", true);
+        CHECK(e.editor.selection() == (ModelEditor::Selection{e.index("left arm"), e.index("right leg"), e.index("left leg")}));
+        click("left leg", true); // and out again
+        CHECK(e.editor.selection().size() == 2);
+        e.view->chainSelected();
+        CHECK(e.part("right leg").attachedTo == "left arm" && e.part("left arm").attachedTo == "torso");
+        e.editor.undo();
+        CHECK(e.part("right leg").attachedTo != "left arm");
+    });
+
+    test("a tail curls with the mouse", [] {
+        Editing e;
+        Model model = e.editor.model();
+        model.parts.push_back({.name = "tail", .position = {1.2, 0.8, 0}, .size = {1.6, 0.1, 0.1}});
+        e.editor.start(model);
+        e.view->frame();
+        e.view->editRig(true);
+        e.editor.select(e.index("tail"));
+        e.view->splitPart(4);
+        CHECK(e.editor.model().parts.size() == 10 && e.editor.selectedPart()->name == "tail");
+        const Vec3 at = e.part("tail joint 2").position, joint = e.joint("tail joint 2");
+        const Vec3 up = plus(joint, times(Vec3{std::cos(0.5), std::sin(0.5), 0}, at.x - joint.x));
+        e.drag(e.view->onScreen(at), e.view->onScreen(up));
+        CHECK(e.view->poseNow().size() == 1); // only the one that was dragged
+        e.view->straighten();
+        e.view->curl = true;
+        e.drag(e.view->onScreen(at), e.view->onScreen(up));
+        const Pose pose = e.view->poseNow();
+        CHECK(pose.size() == 3 && !pose.contains("tail"));
+        for (const auto& [name, each] : pose) CHECK(close(std::abs(each.turn.z), 28.6, 4) && close(each.turn.z, pose.at("tail joint 2").turn.z, 0.2));
+        // The same makes keys, as one step to undo.
+        e.view->animate(true);
+        e.view->clips.start({.name = "curl", .length = 1});
+        e.view->goTo(0.5);
+        e.drag(e.view->onScreen(at), e.view->onScreen(up));
+        CHECK(e.view->clips.clip().joints.size() == 3);
+        e.view->clips.undo();
+        CHECK(e.view->clips.clip().joints.empty());
+        e.editor.undo();
+        CHECK(e.editor.model().parts.size() == 7);
     });
 
     return failures == 0 ? 0 : 1;
