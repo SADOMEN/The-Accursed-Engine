@@ -1,0 +1,272 @@
+# A small game that uses most of the engine: trees, houses and biomes, things to
+# collect and make, somebody to talk to, a quest, wolves, a night, and a mod.
+# Walk with WASD, jump with Space, E uses what is near, Tab opens your bag,
+# F1 opens the console, and Escape the settings.
+# Change anything here and save it while the game runs, and it changes at once.
+
+title = Village
+start = village
+
+# ---- Numbers the game remembers ----
+
+# After a bite the player is safe for a moment. It counts down to 0 by itself.
+[value safe]
+start = 0
+least = 0
+each second = -1
+
+[value hearts]
+start = 5
+least = 0
+most = 5
+when least = say You wake up in the village; set hearts to 5; send back
+
+[value friends]
+
+# ---- Things to carry and to make ----
+
+[item gem]
+text = It shines in the dark
+
+[item wood]
+
+[item torch]
+text = Light for the night. Use it to place one
+when used = make torch here
+
+[recipe torch]
+needs = 1 wood, 1 gem
+makes = 2 torch
+
+[item apple]
+text = Gives back a heart
+when used = add 1 hearts; effect hearts
+
+# ---- What there is to do ----
+
+[quest gems]
+title = Shiny things
+text = Bring 3 gems to Ada
+starts = no
+
+[talk hello]
+who = Ada
+text = Welcome! The wolves scattered my gems all around the village. Will you find 3 of them?
+answer 1 = Of course: start quest gems; add 1 friends
+answer 2 = Who are the wolves?: talk wolves
+answer 3 = Not now
+
+[talk wolves]
+who = Ada
+text = Two grey ones, behind the houses. They only see you when nothing is in between, and one calls the other.
+then = talk hello
+
+[talk waiting]
+who = Ada
+text = You have {gem} of the 3 gems. Look for the sparkles!
+
+[talk thanks]
+who = Ada
+text = All of them! Take these apples. You can also make torches from a gem and some wood.
+then = take 3 gem; give 3 apple; give 2 wood; give 1 gem; finish quest gems; effect party
+
+[talk done]
+who = Ada
+text = It is a lovely day, isn't it?
+
+[ability dash]
+key = q
+wait = 2
+do = push 0, 9, 0; effect dust
+
+# ---- On the screen ----
+
+[bar hearts]
+value = hearts
+most = 5
+place = top left
+color = #E0506A
+
+[text gems]
+text = Gems: {gem}   Wood: {wood}
+place = top left
+
+[text quest]
+text = Bring 3 gems to Ada ({gem}/3)
+place = top right
+shown when = quest gems = open
+
+[text help]
+text = E: talk     Tab: bag     Q: leap     Escape: settings     F1: console
+place = bottom
+size = 0.8
+
+[menu bag]
+title = Bag
+key = tab
+
+[button carry]
+menu = bag
+text = What I carry
+do = inventory
+
+[button make]
+menu = bag
+text = Make something
+do = crafting
+
+[button quests]
+menu = bag
+text = What I have to do
+do = quests
+
+[button together]
+menu = bag
+text = Play together
+do = play together
+
+[button mods]
+menu = bag
+text = Mods
+do = mods
+
+[button save]
+menu = bag
+text = Save the game
+do = close; save
+
+[button open]
+menu = bag
+text = Go back to the saved game
+do = close; open save
+
+# ---- Looks ----
+
+[material shiny]
+shine = 1
+glow = yes
+
+[effect sparkle]
+each second = 7
+life = 1.2
+speed = 0.6
+gravity = -0.3
+size = 0.12
+end size = 0
+color = #9FF3FF
+area = 0.8, 0.8, 0.8
+
+[effect fire]
+each second = 24
+life = 0.7
+speed = 1.2
+spread = 25
+gravity = -1
+size = 0.22
+end size = 0.03
+color = #FFD060
+end color = #D03010
+
+[effect party]
+count = 80
+life = 1.6
+speed = 7
+spread = 60
+gravity = 9
+size = 0.16
+color = #FFD24A
+end color = #FF5AA0
+
+[effect hearts]
+count = 14
+life = 1
+speed = 3
+size = 0.18
+color = #FF6A88
+
+[effect dust]
+count = 24
+life = 0.6
+speed = 2.5
+spread = 180
+size = 0.25
+end size = 0.02
+color = #D8D0C0
+
+# ---- Playing together, with 'Play together' in the bag ----
+
+[network]
+players = 4
+
+# ---- Blocks ----
+
+[block grass]
+model = block/grass
+
+[block dirt]
+model = block/dirt
+
+[block stone]
+model = block/stone
+
+[block planks]
+model = block/planks
+
+[block lantern]
+model = block/lantern
+
+[block log]
+color = #6B4A2C
+
+[block leaves]
+color = #3E7D34
+
+[block pine]
+color = #24563A
+
+[block roof]
+color = #9C4B3A
+
+[block sand]
+color = #DCC98A
+
+[block flower]
+color = #E86FA0
+
+# ---- Things that happen by themselves. The scripts are in the folder scripts ----
+
+[rule welcome]
+do = run welcome
+
+[rule heal]
+when = hearts < 5
+every = 15
+do = add 1 hearts; effect hearts
+
+# ---- Kinds of objects ----
+
+[template gem]
+size = 0.5, 0.7, 0.5
+color = #5FD8FF
+material = shiny
+effect = sparkle
+body = sensor
+on ground = yes
+when touched = give 1 gem; effect party; disappear
+
+[template wood]
+size = 0.8, 0.3, 0.3
+color = #8A6238
+on ground = yes
+when touched = give 1 wood; disappear
+
+[template wolf]
+controls = npc
+model = enemy/wolf
+speed = 4
+jump = 8
+wanders = 8
+chases = 12
+needs to see = yes
+group = wolves
+when touched = if safe <= 0: set safe to 1.5; add -1 hearts; effect hearts; push 0, 6, 6

@@ -181,7 +181,7 @@ int main(int count, char** arguments) {
         for (const auto& one : saved) CHECK(!loadModel(one.file, one.name).parts.empty());
         CHECK(savedModels({}).empty() && savedModels(root / "no such game").empty());
         const auto games = gamesNear(root / "engine/editor/app");
-        CHECK(games.size() == 2 && games[0].filename() == "block-worlds" && games[1].filename() == "first-game");
+        CHECK(games.size() == 3 && games[0].filename() == "block-worlds" && games[1].filename() == "first-game" && games[2].filename() == "village");
 
         for (const std::string bad : {"", "a/b", "..", "con", "LPT1", "what?", "end.", " a"}) CHECK(!nameProblem(bad).empty());
         for (const std::string good : {"hero", "My hero 2", "caf\xC3\xA9", "console", "com10"}) CHECK(nameProblem(good).empty());

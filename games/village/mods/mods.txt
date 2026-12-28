@@ -1,0 +1,2 @@
+# Which mods are used. Later ones in 'order' win when two change the same thing.
+off = golden-gems

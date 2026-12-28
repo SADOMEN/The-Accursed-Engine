@@ -1,0 +1,7 @@
+# These only change the settings that are here. Everything else stays as it is in the game.
+
+[template gem]
+color = #FFC93A
+
+[effect sparkle]
+color = #FFE9A0

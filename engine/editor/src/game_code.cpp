@@ -22,7 +22,7 @@ struct EngineFile {
     const char* what;
     const char* file;
 };
-constexpr std::array<EngineFile, 21> engineFiles{{
+constexpr std::array<EngineFile, 34> engineFiles{{
     {"What players and NPCs do", "engine/project/src/project_module.cpp"},
     {"Settings in game files", "engine/project/src/game_files.cpp"},
     {"Environments", "engine/world/src/default_environments.cpp"},
@@ -43,6 +43,19 @@ constexpr std::array<EngineFile, 21> engineFiles{{
     {"Moving and falling", "engine/physics/src/physics_module.cpp"},
     {"Cameras", "engine/rendering/src/cameras.cpp"},
     {"Lights and shadows", "engine/rendering/src/direct3d11_backend.cpp"},
+    {"How NPCs think", "engine/ai/src/ai_module.cpp"},
+    {"Trees, structures and biomes", "engine/building/src/building_module.cpp"},
+    {"Values, items, quests and talks", "engine/gameplay/src/gameplay_module.cpp"},
+    {"Commands", "engine/commands/src/commands_module.cpp"},
+    {"Rules and scripts", "engine/modding/src/scripts.cpp"},
+    {"Mods", "engine/modding/src/mods.cpp"},
+    {"Texts, buttons and menus", "engine/interface/src/interface_module.cpp"},
+    {"Particles and materials", "engine/effects/src/effects_module.cpp"},
+    {"Music", "engine/music/src/music_module.cpp"},
+    {"Saved games", "engine/saves/src/saves_module.cpp"},
+    {"Playing together", "engine/network/src/network_module.cpp"},
+    {"The console", "engine/console/src/console_module.cpp"},
+    {"Which modules there are", "engine/game/src/engine_modules.cpp"},
     {"Starting a game", "engine/launcher/main.cpp"},
 }};
 
@@ -117,7 +130,7 @@ public:
             }
             for (std::size_t i = 1; i < parts.size(); ++i) addPart(scene, place, parts[i], templates);
         }
-        for (const auto& [title, kinds] : {std::pair<std::string, std::vector<std::string>>{"Templates", {"template"}}, {"Blocks", {"block", "tile"}}, {"Sounds", {"sound"}}, {"Controls", {"controls"}}, {"Modules", {"modules"}}}) {
+        for (const auto& [title, kinds] : {std::pair<std::string, std::vector<std::string>>{"Templates", {"template"}}, {"Blocks", {"block", "tile"}}, {"Sounds", {"sound"}}, {"Rules", {"value", "item", "recipe", "quest", "talk", "ability", "rule"}}, {"On the screen", {"text", "bar", "image", "button", "menu", "theme", "language"}}, {"Looks", {"effect", "material", "screen"}}, {"Nature", {"biome", "plant", "structure"}}, {"Settings", {"saves", "save", "network", "console"}}, {"Controls", {"controls"}}, {"Modules", {"modules"}}}) {
             if (std::none_of(shared.begin(), shared.end(), [&](const Part& part) { return std::find(kinds.begin(), kinds.end(), part.kind) != kinds.end(); })) continue;
             const int under = group(-1, title);
             for (const auto& part : shared) {
@@ -147,6 +160,20 @@ public:
             animations_[name] = animation;
             for (std::size_t i = 1; i < parts.size(); ++i) add(animation, CodeKind::joint, parts[i].name, place, parts[i]);
         }
+        for (const auto& [title, folder] : {std::pair<std::string, std::string>{"Structures", "structures"}, {"Scripts", "scripts"}, {"Languages", "languages"}, {"Additions", "add"}}) addFiles(-1, title, game_ / folder);
+        std::vector<fs::path> mods;
+        std::error_code none;
+        for (fs::directory_iterator entry(game_ / "mods", none), end; !none && entry != end; entry.increment(none)) {
+            std::error_code gone;
+            if (fs::is_regular_file(entry->path() / "mod.txt", gone)) mods.push_back(entry->path());
+        }
+        std::sort(mods.begin(), mods.end());
+        const int allMods = mods.empty() ? -1 : group(-1, "Mods");
+        for (const auto& folder : mods) {
+            const auto parts = partsOf(folder / "mod.txt");
+            const int mod = add(allMods, CodeKind::game, toText(folder.filename()), folder / "mod.txt", parts.front());
+            for (const char* within : {"add", "scenes", "structures", "scripts", "languages"}) addFiles(mod, within, folder / within);
+        }
         if (!engine_.empty()) {
             const int code = group(-1, "The engine's own code (C++)");
             for (const auto& [what, path] : engineFiles) {
@@ -175,6 +202,19 @@ private:
         return static_cast<int>(items_.size()) - 1;
     }
 
+    // A list of whole files.
+    void addFiles(int parent, const std::string& title, const fs::path& folder) {
+        const auto names = modelNames(folder);
+        if (names.empty()) return;
+        const int under = group(parent, title);
+        for (const auto& name : names) {
+            const fs::path file = folder / toPath(name + ".txt");
+            const auto parts = partsOf(file);
+            const int item = add(under, CodeKind::game, name, file, parts.front());
+            items_[static_cast<std::size_t>(item)].last = parts.back().last;
+        }
+    }
+
     // One [heading] of game.txt or of a scene, and links to what it uses.
     void addPart(int parent, const fs::path& file, const Part& part, const std::map<std::string, const Part*>& templates) {
         CodeKind kind = CodeKind::object;
@@ -186,7 +226,7 @@ private:
         else if (part.kind == "landscape") kind = CodeKind::landscape, name = "landscape";
         else if (part.kind == "controls") kind = CodeKind::game, name = "controls";
         else if (part.kind == "modules") kind = CodeKind::game, name = "modules";
-        else if (part.kind != "object") name = part.kind + " " + name;
+        else if (part.kind != "object") kind = CodeKind::game, name = trim(part.kind + " " + name);
         if (kind == CodeKind::object) {
             std::string controls = part.get("controls");
             if (const auto from = templates.find(part.get("template")); controls.empty() && from != templates.end()) controls = from->second->get("controls");

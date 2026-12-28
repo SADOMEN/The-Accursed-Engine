@@ -5,6 +5,8 @@
 //   accursed.exe --check <folder>   only looks for mistakes, for tests and tools
 //   accursed.exe --pack <folder> <new folder>   makes a folder to give to players
 //
+//   accursed.exe --picture <folder> <new .png> [seconds] [commands]   plays unseen, and then takes a picture
+//
 // After the game folder there can be --no-mods, --host, or --join <address>.
 // A game in a folder named game next to the program is played at once.
 //
@@ -25,6 +27,7 @@
 #include <vector>
 
 #include "accursed/captions/captions.hpp"
+#include "accursed/console/console.hpp"
 #include "accursed/controls/player_settings.hpp"
 #include "accursed/game/engine_modules.hpp"
 #include "accursed/game/packing.hpp"
@@ -34,6 +37,8 @@
 #include "accursed/modding/native.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/platform/platform.hpp"
+#include "accursed/rendering/image_file.hpp"
+#include "accursed/rendering/rendering.hpp"
 
 using namespace accursed;
 
@@ -120,6 +125,21 @@ void run(const Choice& choice) {
     }
 }
 
+// The commands are done halfway, so that their effects can be seen.
+void takePicture(const std::filesystem::path& folder, const std::filesystem::path& to, double seconds, const std::string& commands) {
+    const GameInfo game = readGameInfo(folder);
+    Kernel kernel;
+    addEngineModules(kernel, {.game = folder, .window = {.title = game.title, .width = game.width, .height = game.height, .visible = false}, .sound = "silent"});
+    chooseModules(kernel, game);
+    kernel.start();
+    const int count = static_cast<int>(std::clamp(seconds, 0.1, 600.0) * 60);
+    for (int i = 0; i < count; ++i) {
+        if (i == count / 2 && !commands.empty()) kernel.get<Console>().enter(commands);
+        kernel.update(1.0 / 60);
+    }
+    writeImage(kernel.get<Rendering>().capture(), to);
+}
+
 // Empty when the person cancels.
 std::filesystem::path askForGame() {
     std::vector<wchar_t> file(32768);
@@ -149,6 +169,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             const std::filesystem::path folder = words[2];
             if (packs) std::printf("%s\n", packGame(folder, thisProgram(), words[3]).string().c_str());
             else checkGame(folder);
+            return 0;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "%s\n", error.what());
+            return 1;
+        }
+    }
+
+    if (first == L"--picture") {
+        if (words.size() < 4) return 2;
+        try {
+            takePicture(words[2], words[3], words.size() > 4 ? std::wcstod(words[4].c_str(), nullptr) : 1, words.size() > 5 ? std::filesystem::path(words[5]).string() : std::string());
             return 0;
         } catch (const std::exception& error) {
             std::fprintf(stderr, "%s\n", error.what());

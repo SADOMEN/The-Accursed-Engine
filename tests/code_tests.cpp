@@ -89,7 +89,15 @@ int main(int count, char** arguments) {
             CHECK(file.empty() || fs::exists(root / file));
         }
         const auto items = codeOf(sample, root);
-        CHECK(std::count_if(items.begin(), items.end(), [](const CodeItem& item) { return item.kind == CodeKind::engine && !item.link; }) == 21);
+        CHECK(std::count_if(items.begin(), items.end(), [](const CodeItem& item) { return item.kind == CodeKind::engine && !item.link; }) == 34);
+    });
+    test("rules, menus, scripts, structures and mods are listed too", [&] {
+        const fs::path village = root / "games" / "village";
+        const auto items = codeOf(village);
+        for (const char* name : {"value hearts", "talk hello", "rule heal", "menu bag", "effect fire", "plant tree", "network", "house", "welcome", "golden-gems"}) CHECK(find(items, CodeKind::game, name) != nullptr);
+        const auto* hearts = find(items, CodeKind::game, "value hearts");
+        CHECK(hearts && lineOf(hearts->file, hearts->line) == "[value hearts]");
+        checkEverything(village);
     });
     test("a line belongs to the smallest thing around it", [&] {
         const auto items = codeOf(sample);

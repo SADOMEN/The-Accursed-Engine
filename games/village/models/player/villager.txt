@@ -1,0 +1,61 @@
+# A model. Edit it with the model editor, or by hand.
+
+base = Block_Base_Model_6
+
+[part head]
+position = 0, 1.75, 0
+size = 0.5, 0.5, 0.5
+color = #C98F6B
+
+[part torso]
+position = 0, 1.125, 0
+size = 0.5, 0.75, 0.25
+color = #7A4E9E
+
+[part left arm]
+position = -0.375, 1.125, 0
+size = 0.25, 0.75, 0.25
+color = #7A4E9E
+
+[part right arm]
+position = 0.375, 1.125, 0
+size = 0.25, 0.75, 0.25
+color = #7A4E9E
+
+[part left leg]
+position = -0.125, 0.375, 0
+size = 0.25, 0.75, 0.25
+color = #4A3B2A
+
+[part right leg]
+position = 0.125, 0.375, 0
+size = 0.25, 0.75, 0.25
+color = #4A3B2A
+
+[part nose]
+position = 0, 1.6875, -0.3125
+size = 0.125, 0.1875, 0.125
+color = #B57A58
+joint = 0, 0, 0.0625
+attached to = head
+
+[part left eye]
+position = -0.125, 1.8125, -0.25
+size = 0.09, 0.09, 0.02
+color = #20242C
+joint = 0, 0, 0
+attached to = head
+
+[part right eye]
+position = 0.125, 1.8125, -0.25
+size = 0.09, 0.09, 0.02
+color = #20242C
+joint = 0, 0, 0
+attached to = head
+
+[part hat]
+position = 0, 2.04, 0
+size = 0.6, 0.08, 0.6
+color = #D9B44A
+joint = 0, -0.04, 0
+attached to = head

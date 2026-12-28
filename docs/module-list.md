@@ -1,20 +1,22 @@
 # Module/Submodule List
 
-1. **Platform:** window, files, clock, background work
-2. **Input:** devices, action mapping, rebinding, touch gestures
-3. **World:** environments ([2D, 2.5D, 3D](world-environments.md)), objects and their parts, scenes, templates, level streaming
-4. **Assets:** importers, cache, live reload, content packs
-5. **Saves:** save format, storage, version upgrades, autosave
-6. **Rendering:** graphics backend, 2D, 3D, camera, lighting, materials, particles, screen effects
-7. **Animation:** clips, blending, skeletons, sprite animation, foot and hand placement
-8. **Physics:** collision shapes, movement and forces, character movement, ray tests, triggers
-9. **Audio:** playback, mixer, 3D sound, music, effects
-10. **Interface:** layout, controls, text, themes, translation, in-game display
-11. **AI:** pathfinding, senses, decision making, group behaviour
-12. **World Building:** terrain, blocks, generators, biomes, plants and props
-13. **Gameplay:** stats, items, abilities, quests, dialogue, crafting, factions
-14. **Networking:** connections, object syncing, lag handling, lobbies, voice
-15. **Modding:** mod loader, script runner, permissions, load order, conflict checks
-16. **Tools:** editor, inspector, console, profiler, packaging
+Every module has a first version, kept simple so that it is easy to change. What is not built yet is named at the end of its line.
 
-They all sit on the **kernel**, the small core that handles module loading, the main loop and messages between modules.
+1. **Platform** (`engine/platform`, `engine/work`): window, files, clock, background work
+2. **Input** (`engine/input`, `engine/controls`): devices, action mapping, rebinding. *Not built: touch gestures*
+3. **World** (`engine/world`, `engine/project`): environments ([2D, 2.5D, 3D](world-environments.md)), objects and their parts, scenes, templates, level streaming. *Level streaming only works for worlds of blocks*
+4. **Assets** (`engine/project`): importers, cache, live reload, content packs. *Importers for other 3D programs can be added, but there are none yet*
+5. **Saves** (`engine/saves`): save format, storage, version upgrades, autosave
+6. **Rendering** (`engine/rendering`, `engine/effects`): graphics backend, 2D, 3D, camera, lighting, materials, particles, screen effects
+7. **Animation** (`engine/animation`, `engine/rigging`, `engine/effects`): clips, blending, skeletons, sprite animation. *Not built: foot and hand placement*
+8. **Physics** (`engine/physics`): collision shapes (boxes only), movement and forces, character movement, ray tests, triggers
+9. **Audio** (`engine/audio`, `engine/music`, `engine/captions`): playback, mixer, 3D sound, music, captions. *Not built: effects such as an echo*
+10. **Interface** (`engine/interface`): layout, controls, text, themes, translation, in-game display
+11. **AI** (`engine/ai`): pathfinding, senses (sight only), decision making, group behaviour
+12. **World Building** (`engine/blocks`, `engine/building`): terrain, blocks, generators, biomes, plants and props
+13. **Gameplay** (`engine/gameplay`): stats, items, abilities, quests, dialogue, crafting. *Not built: factions, apart from groups of NPCs that call each other*
+14. **Networking** (`engine/network`): connections, object syncing, lag handling, finding games nearby. *Not built: voice, and lobbies over the internet*
+15. **Modding** (`engine/modding`): mod loader, script runner, permissions, load order, conflict checks
+16. **Tools** (`engine/editor`, `engine/console`, `engine/launcher`): editor, inspector, console, profiler, packaging
+
+They all sit on the **kernel** (`engine/kernel`), the small core that handles module loading, the main loop and messages between modules. `engine/commands` joins them together: a command from one module works in the files, menus and scripts of all the others.

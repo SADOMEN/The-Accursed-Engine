@@ -436,7 +436,7 @@ private:
         for (auto& [name, drawn] : drawn_) drawn.now = false;
         letters_ = std::max(static_cast<int>(window.height * textPart * theme_.textSize), 11);
         drawItems(window);
-        if (!saying_.empty()) drawSaid(window);
+        if (!saying_.empty() && (open_.empty() || !open_.back().data.atBottom)) drawSaid(window);
         if (!open_.empty()) drawMenu(window);
         std::erase_if(drawn_, [&](const auto& entry) {
             if (!entry.second.now) rendering_->setPicture(entry.first, nullptr, 0, 0);

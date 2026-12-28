@@ -16,7 +16,11 @@ my-game/
         dance.txt     only if you make your own
     sounds/
         bell.wav      only if you have sound files
+    pictures/, structures/, scripts/, languages/, mods/
+                      see the page about rules
 ```
+
+When you know this page, go on with [rules, menus, saves, playing together and mods](game-rules.md).
 
 ## Playing it
 
@@ -430,13 +434,15 @@ Three keys turn the next block by 90 degrees. Together they reach all 24 ways a 
 
 Everything about a block turns along: its skin, its shape, what it blocks and the light of its glowing paint.
 
-Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
+To keep what the player builds, use the commands `save` and `open save`, or [autosave](game-rules.md#saving). Trees, houses and biomes are in [the next page](game-rules.md#trees-houses-and-biomes). Landscapes do not work in 2.5D yet.
 
 ## For modders
 
 These files are read by the Project module in [engine/project](../engine/project), which is a module like any other. To add a setting, read it in `src/game_files.cpp` and use it in `src/project_module.cpp`.
 
-To use your own C++ modules, add them in [engine/launcher/main.cpp](../engine/launcher/main.cpp). When two modules do the same job, `game.txt` picks one by name:
+New sections and settings can also come from a module of their own, without changing this one. See [changing the engine](changing-the-engine.md#adding-something-to-game-files).
+
+To use your own C++ modules, add them in [engine/game/src/engine_modules.cpp](../engine/game/src/engine_modules.cpp), or bring them in [a mod](changing-the-engine.md#a-mod-with-c-modules). When two modules do the same job, `game.txt` picks one by name:
 
 ```
 [modules]

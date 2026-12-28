@@ -17,14 +17,26 @@ Using AI to make a custom game engine as a tool for personal use. Highly modifia
 - `engine/controls`: the settings that players open with Escape, to change their keys
 - `engine/audio`: sounds that fade with distance, from `.wav` files or silent ones for testing
 - `engine/captions`: shows sounds as text, for players who cannot hear well
-- `engine/project`: plays a game made of text files
+- `engine/project`: plays a game made of text files, and finds its models, pictures and sounds
+- `engine/commands`: short lines such as `add 1 coins`, which every other module can use and add to
+- `engine/gameplay`: values, items, recipes, quests, conversations and abilities
+- `engine/interface`: texts, bars, buttons, menus, themes and translation
+- `engine/effects` and `engine/music`: particles, materials, moving pictures, screen effects and music
+- `engine/ai`: how NPCs decide and find their way
+- `engine/building`: trees, structures and biomes
+- `engine/saves`: saved games
+- `engine/network`: playing together
+- `engine/modding`: mods, scripts and rules
+- `engine/console`: commands, values and times while a game runs
+- `engine/work`: jobs on other processor cores
+- `engine/game`: the list of all these modules, and packing a game for players
 - `engine/launcher`: the program that opens a game
 - `engine/editor`: the model editor, a window with the code of everything in a game, and a test world to try it all in
 - `base-models`: the models the editor offers to start from
-- `games`: two sample games with no code
+- `games`: three sample games with no code
 - `examples`: small demos
 - `tests`: automatic checks
-- `docs`: the design, starting with the [module map](docs/module-map.md), a guide to [making a game without code](docs/making-a-game.md), and a guide to [changing the engine](docs/changing-the-engine.md)
+- `docs`: the design, starting with the [module map](docs/module-map.md), a guide to [making a game without code](docs/making-a-game.md) and one to its [rules, menus and mods](docs/game-rules.md), and a guide to [changing the engine](docs/changing-the-engine.md)
 
 ## Building on Windows
 
@@ -42,7 +54,7 @@ To play the sample game, which is made only of text files:
 .\build\engine\launcher\Release\accursed.exe games\first-game
 ```
 
-Reach the purple door in each scene. For a 3D world of blocks and a 2D world of tiles to walk, dig and build in, open `games\block-worlds` instead. To make your own, see [making a game without code](docs/making-a-game.md).
+Reach the purple door in each scene. For a 3D world of blocks and a 2D world of tiles to walk, dig and build in, open `games\block-worlds` instead. `games\village` has a bit of everything: somebody to talk to, a quest, things to make, wolves, menus and a mod. To make your own, see [making a game without code](docs/making-a-game.md).
 
 To make players, enemies, items, blocks and tiles with the mouse, open the [model editor](docs/model-editor.md). It starts with an empty scene and a list of the game's saved models:
 

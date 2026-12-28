@@ -1,0 +1,92 @@
+# The village. Everything that is not here is in game.txt, structures and scripts.
+
+environment = 3D
+background = #9CCBEA
+biome size = 60
+
+[landscape]
+seed = 11
+hills = 5
+hill width = 70
+depth = 20
+surface = grass
+under = dirt
+deep = stone
+view = 72
+
+[biome meadow]
+
+[biome beach]
+surface = sand
+under = sand
+
+[plant tree]
+every = 9
+chance = 0.8
+biomes = meadow
+
+[plant pine]
+every = 13
+chance = 0.7
+biomes = meadow
+
+[plant flowers]
+block = flower
+every = 6
+chance = 0.6
+biomes = meadow
+
+[structure house]
+at = 9, 0, 12
+
+[structure house again]
+structure = house
+at = -10, 0, 14
+
+[object ada]
+model = player/villager
+controls = npc
+watches = 8
+animation = greet
+position = 3, 0, 6
+when used = run ada
+
+[object gem]
+template = gem
+position = 7, 0, 3
+
+[object gem]
+template = gem
+position = -8, 0, 7
+
+[object gem]
+template = gem
+position = -3, 0, 17
+
+[object torch]
+starts = no
+size = 0.2, 1.8, 0.2
+color = #7A5230
+effect = fire
+light = #FFB050
+light reach = 9
+
+[object wood]
+template = wood
+position = -4, 0, -5
+
+[object wood]
+template = wood
+position = 6, 0, -7
+
+[object wolf]
+template = wolf
+position = 14, 0, 26
+copies = 2, 1, 1
+spacing = 3, 1, 1
+
+[object player]
+model = player/explorer
+controls = player
+speed = 6
+jump = 9.5

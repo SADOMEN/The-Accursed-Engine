@@ -1,0 +1,6 @@
+# What the player reads at the start.
+
+wait 1
+say Ada is waiting for you, near the houses
+wait 6
+say Press E when you are close to her

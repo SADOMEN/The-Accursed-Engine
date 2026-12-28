@@ -1,0 +1,48 @@
+# Seen from the front, one wall at a time from the nearest back. _ makes a hole.
+
+[blocks]
+p = planks
+s = stone
+r = roof
+l = lantern
+
+[wall]
+1 = ...r...
+2 = ..rrr..
+3 = .rrrrr.
+4 = rpppppr
+5 = .pp_pp.
+6 = .pl_lp.
+7 = .ss_ss.
+[wall]
+1 = ...r...
+2 = ..rrr..
+3 = .r___r.
+4 = rp___pr
+5 = .p___p.
+6 = .p___p.
+7 = .s___s.
+[wall]
+1 = ...r...
+2 = ..rlr..
+3 = .r___r.
+4 = rp___pr
+5 = ._____.
+6 = .p___p.
+7 = .s___s.
+[wall]
+1 = ...r...
+2 = ..rrr..
+3 = .r___r.
+4 = rp___pr
+5 = .p___p.
+6 = .p___p.
+7 = .s___s.
+[wall]
+1 = ...r...
+2 = ..rrr..
+3 = .rrrrr.
+4 = rpppppr
+5 = .pp_pp.
+6 = .ppppp.
+7 = .sssss.

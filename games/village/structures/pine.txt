@@ -1,0 +1,32 @@
+# From the lowest layer up.
+
+[blocks]
+l = log
+g = pine
+
+[layer]
+1 = ..l..
+[layer]
+1 = ..l..
+[layer]
+1 = ..g..
+2 = .ggg.
+3 = gglgg
+4 = .ggg.
+5 = ..g..
+[layer]
+1 = .....
+2 = .ggg.
+3 = .glg.
+4 = .ggg.
+5 = .....
+[layer]
+1 = .....
+2 = ..g..
+3 = .glg.
+4 = ..g..
+5 = .....
+[layer]
+1 = ..g..
+[layer]
+1 = ..g..

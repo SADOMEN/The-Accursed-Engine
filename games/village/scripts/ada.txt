@@ -1,0 +1,6 @@
+# What Ada says depends on how far you are.
+
+if quest gems = hidden: talk hello
+if quest gems = done: talk done
+if quest gems = open and gem < 3: talk waiting
+if quest gems = open and gem >= 3: talk thanks

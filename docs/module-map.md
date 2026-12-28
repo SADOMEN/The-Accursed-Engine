@@ -2,7 +2,7 @@
 
 The engine splits into 16 modules that sit on one small core, called the kernel. Each module does one job and is built from smaller sub-modules. You can replace a whole module, change one sub-module inside it, or add a new one beside it.
 
-The kernel, World, Platform, Rendering, Physics, Audio and Input have a first version in C++. So does the block and tile part of World Building, along with a Project module that plays games made of [text files](making-a-game.md) and a [model editor](model-editor.md), the first part of Tools. The rest is a proposed design. For the plain list of modules and sub-modules, see [module-list.md](module-list.md).
+All 16 have a first version in C++, along with a Project module that plays games made of [text files](making-a-game.md). [module-list.md](module-list.md) says where each one is, and which sub-modules are not built yet.
 
 ## Every aspect of a game engine
 
@@ -91,5 +91,5 @@ There are two limits. Replacing the kernel means updating every module, so it is
 The module list holds whichever way these go. They decide what gets built first and how deep each module needs to be.
 
 - **First game:** a block world would put World Building and Rendering first. A story game would put Gameplay and Interface first.
-- **Form of mods:** data files are easiest to make and safest to run, scripts allow new behaviour, and full code allows anything but carries the most risk. The suggestion so far is data files plus scripts for players, and full code for engine modules.
+- **Form of mods:** the first version has all three. Data files and scripts can only use what the engine offers. Full code in a DLL can do anything, so the player is asked first.
 - **Programming language:** settled. The engine is written in C++.

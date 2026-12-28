@@ -24,7 +24,23 @@ Each module has an `include` folder with its contract, which is what other modul
 | What inventory pictures look like | `inventoryPicture` in the same file |
 | How grids on single faces are stored and drawn | `engine/project/src/face_grids.cpp` |
 | The steps players and NPCs turn in, and how far they can look up and down | `facingStep` and `furthestLook` in `engine/rigging/include/accursed/rigging/rig.hpp` |
-| How NPCs rest, wander, chase and give up | the numbers at the top of `engine/project/src/project_module.cpp`, and `roam` in the same file |
+| How NPCs rest, wander, chase and give up | the minds in `engine/ai/src/ai_module.cpp` |
+| How NPCs find their way | `findPath` in the same file |
+| Which modules every game has, and their order | `engine/game/src/engine_modules.cpp` |
+| How lines of commands are read | `engine/commands/src/commands_module.cpp` |
+| What `[value]`, `[item]`, `[recipe]`, `[quest]`, `[talk]` and `[ability]` do | `engine/gameplay/src/gameplay_module.cpp` |
+| Texts, bars, buttons and menus | `engine/interface/src/interface_module.cpp`, and how letters are drawn in the painter next to it |
+| Particles, materials and the look of the screen | `engine/effects/src/effects_module.cpp` |
+| Flat pictures with frames | `engine/effects/src/sprites_module.cpp` |
+| Music | `engine/music/src/music_module.cpp` |
+| Saved games, and where they are kept | `engine/saves/src/saves_module.cpp` |
+| Plants, structures and biomes | `engine/building/src/building_module.cpp` |
+| What computers tell each other, and how often | `engine/network/src/network_module.cpp` |
+| How messages get from one computer to another | `engine/network/src/tcp_transport.cpp`, or add your own to `Network::transports()` |
+| How mods are found and ordered | `engine/modding/src/mods.cpp` |
+| What scripts and rules can do | `engine/modding/src/scripts.cpp`, or add another language with `Scripts::addLanguage` |
+| The console, and what it shows | `engine/console/src/console_module.cpp` |
+| What is in a packed game | `engine/game/src/packing.cpp` |
 | How fast an NPC turns | `npcTurnSpeed` in `engine/project/src/project_module.cpp` |
 | How joints are made from the names of parts | `engine/project/src/joints.cpp` |
 | How standing, walking, jumping and falling look | `engine/animation/src/usual_clips.cpp` |
@@ -40,7 +56,6 @@ Each module has an `include` folder with its contract, which is what other modul
 | How hills and caves are shaped | `engine/blocks/src/landscapes.cpp` |
 | How much of a world is drawn at once, and how fast new land appears | the numbers at the top of `engine/blocks/src/blocks_module.cpp` |
 | How far the player can dig and build | `buildReach` in `engine/project/src/project_module.cpp` |
-| Which modules the program starts with | `run` in `engine/launcher/main.cpp` |
 | Base models, modes and tools in the model editor | see [the model editor](model-editor.md#for-modders) |
 | What the Code window lists, which engine file it opens for each thing, and its colors for words | `engine/editor/src/game_code.cpp` |
 | What is in the test world | `engine/editor/src/test_world.cpp` |
@@ -83,6 +98,39 @@ To use another graphics system, write a class based on `GraphicsBackend` and pas
 
 `kernel.get<Input>().setAction({"wave", "Wave", {"v", "pad x"}})` adds an action that players find in the settings. Listen to `ActionChanged` for the moment it is pressed, which also says on which keyboard or controller, or ask `held("wave")` while the game runs.
 
+## Adding something to game files
+
+A `GamePart` gives text files new `[sections]`, new settings for objects and scenes, and something that happens every frame. The values, menus, particles and mods of the engine are all made this way, so any of them is an example. Write a class based on `Module` and `GamePart`, and add it with `kernel.get<GameParts>().add(*this)`:
+
+```cpp
+std::vector<std::string> sections() const override { return {"weather"}; }
+void load(const GameData& game) override { /* read each [weather] */ }
+void tick(double seconds) override { /* every frame */ }
+```
+
+A new command works everywhere at once: in buttons, rules, scripts, conversations and the console.
+
+```cpp
+kernel.get<Commands>().add({"rain", "rain <0 to 1>: how hard it rains", [this](const std::string& rest, const Doer&) { setRain(rest); }});
+```
+
+`addReader` does the same for words that stand for a value, such as `{weather}`.
+
+These shelves take parts of your own by name: `Ai::minds()`, `Interface::painters()`, `Saves::storages()`, `Network::transports()`, `Rendering::cameras()`, `Audio::outputs()` and `Input::controllers()`. `Assets` takes importers, such as `addModelImporter(".obj", ...)`, and the same for pictures and sounds.
+
+## A mod with C++ modules
+
+A mod can bring modules in a DLL, so that neither the game nor the engine has to be built again. Link it with the engine's libraries, and build it with the same compiler and settings:
+
+```cpp
+#include "accursed/modding/native.hpp"
+ACCURSED_MODULE { kernel.add(std::make_unique<MyModule>()); }
+```
+
+Put the DLL next to the mod's `mod.txt`, with `module = my-mod.dll`. [tests/test_mod.cpp](../tests/test_mod.cpp) is a whole one.
+
+A DLL can do anything that the player can. That is why the engine asks before it loads one, and remembers the answer only for exactly that file. To take a yes back, delete its line in `allowed-modules.txt`, next to the program.
+
 ## Swapping a whole module
 
 Write a class based on `Module` that provides the same contract, such as `"rendering"` 1.0, and offers the same interface in `start()`. Then add it to the kernel instead of the old one. If you add both, pick one with `kernel.choose("rendering", "your-module-name")`.
@@ -106,5 +154,10 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.
 - Every solid object is a box that does not turn, so a player who leans over still takes up the same room, and all moving objects weigh the same.
 - Only Xbox controllers and ones that work like them can be used. The game does not pause while the settings are open.
-- Only `.wav` files can be played, there is no music yet, and walls do not make sounds quieter.
+- Only `.wav` files can be played, and walls do not make sounds quieter. There are no effects for sounds, such as an echo.
+- Feet and hands do not reach for stairs or handles.
+- When playing together, each computer moves its own player and is believed about that, so somebody with a changed program can cheat. Nothing is encrypted, and there is no voice.
+- Values that objects change by themselves, with `each second`, are not the same for everybody who plays together.
+- Levels are loaded as a whole. Only worlds of blocks load a piece at a time.
+- There is no input for touch screens.
 - Platform, Rendering, Captions and the speakers only run on Windows.

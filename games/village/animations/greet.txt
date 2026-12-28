@@ -1,0 +1,19 @@
+# An animation. Each line is a time in seconds, and how far the joint is turned then:
+# forwards and up, around, and sideways, in degrees.
+
+length = 6
+repeat = yes
+
+[joint right arm]
+0 = 0, 0, 0
+0.4 = 0, 0, 150
+0.8 = 0, 0, 120
+1.2 = 0, 0, 150
+1.6 = 0, 0, 120
+2.0 = 0, 0, 0
+6 = 0, 0, 0
+
+[joint left arm]
+0 = 0, 0, 0
+3 = 4, 0, -3
+6 = 0, 0, 0
