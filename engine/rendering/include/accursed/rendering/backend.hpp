@@ -39,6 +39,8 @@ struct Box {
     // Painted over the color, where the mesh says. Never changes either.
     std::shared_ptr<const Image> skin;
     bool onTop = false; // drawn over everything before it, however near that is
+    bool hidden = false; // out of the camera's sight, and only there to cast a shadow
+    std::uint64_t owner = 0; // the object it is part of
     std::vector<std::uint32_t> lights; // which of the frame's lights reach it, mostLightsOnBox at most
 };
 
@@ -47,6 +49,7 @@ struct FrameLight {
     std::array<float, 3> place{}; // measured from the camera's eye
     float reach = 0;
     std::array<float, 3> color{}; // already multiplied by its strength, so it can be more than 1
+    std::uint64_t inside = 0; // an object that does not block it, because the light is inside, or 0
 };
 
 // Everything a backend needs to draw one picture.
@@ -57,9 +60,16 @@ struct Frame {
     // Otherwise nearer boxes cover further ones, and boxes on top come last.
     bool flat = false;
     static constexpr std::size_t mostLights = 256, mostLightsOnBox = 64;
+    static constexpr std::size_t lightsWithShadows = 8; // the first ones, because each is a lot of work
+    static constexpr int daylightPixels = 2048, lightPixels = 256; // how sharp the shadows are
     std::array<float, 3> towardsLight{0, 1, 0};
     std::array<float, 3> forward{0, 0, 1}; // the way the camera looks. Flat pictures ignore how deep a light is
-    Color daylight; // shines everywhere
+    std::array<float, 3> daylight{1, 1, 1}; // shines everywhere. Already multiplied by its strength
+    float shade = 0.4f; // the part of the daylight that is left on sides it does not shine on
+    // Whether things block the light of others. Boxes that glow, whose turn is all zeros, block nothing.
+    bool shadows = false;
+    // From a place measured from the eye to the picture of what the daylight can see, from -1 to 1.
+    Matrix toDaylight{};
     std::vector<FrameLight> lights; // on top of the daylight
     std::vector<Box> boxes;
 };

@@ -28,6 +28,8 @@ struct Mesh {
     std::vector<Color> faceColors;
     // Empty, or whether each face gives light itself, so that it is never dark.
     std::vector<bool> faceGlows;
+    // Empty, or how much daylight reaches each point, from 0 to 1. For places deep in the ground.
+    std::vector<float> pointDaylight;
     // Empty, or where each corner of each face is in the shape's skin.
     std::vector<std::vector<PicturePoint>> facePicture;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,16 @@ struct Light {
     double reach = 8;    // meters. It fades away until nothing is left there
     double strength = 1; // 2 is twice as bright
     Vec3 position;       // compared with the object it belongs to
+    bool insideOwner = true; // shines out of the object it belongs to, instead of being blocked by it
+};
+
+// The natural light of a scene, such as the sun or the moon.
+struct Daylight {
+    Color color;
+    double strength = 1;      // 2 is twice as bright, and 0 is no light at all
+    std::optional<Vec3> from; // which way it comes from. The camera has a usual one
+    double shade = 0.4;       // the part that is left where it does not shine: 0 is black, 1 is no shading
+    bool shadows = true;      // for the daylight and for the nearest lights. Flat cameras never have any
 };
 
 // A straight line into the scene. direction has length 1.
@@ -60,10 +71,9 @@ public:
     virtual void show(const std::string& scene, const std::string& camera) = 0;
     virtual void setLook(const std::string& scene, ObjectId object, const Look& look) = 0;
     // The lights an object carries. They move with it, also when it has no look.
-    // An empty list takes them away. They do not cast shadows.
+    // An empty list takes them away.
     virtual void setLights(const std::string& scene, ObjectId object, std::vector<Light> lights) = 0;
-    // The color of the light that shines everywhere. White is a normal day, and black is no light at all.
-    virtual void setDaylight(Color color) = 0;
+    virtual void setDaylight(const Daylight& daylight) = 0;
     virtual void lookAt(Vec3 focus) = 0;
     virtual void setBackground(Color color) = 0;
     // What is behind a pixel of the picture, counted from the top left.

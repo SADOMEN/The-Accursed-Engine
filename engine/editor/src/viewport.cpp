@@ -129,6 +129,7 @@ Viewport::Viewport(Kernel& kernel, ModelEditor& editor)
     rendering_.cameras().add("editor-camera", [orbit = orbit_] { return std::make_unique<OrbitCamera>(orbit); });
     rendering_.show(previewScene, "editor-camera");
     rendering_.setBackground(background);
+    rendering_.setDaylight({.shadows = false}); // they would hide what is being worked on
     for (ObjectId* object : {&gridObject_, &modelObject_, &linesObject_, &marksObject_}) *object = scene().add({});
 
     buttons_ = kernel.messages().subscribe<MouseButtonChanged>([this](const MouseButtonChanged& m) { press(m); });

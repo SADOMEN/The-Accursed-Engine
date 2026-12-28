@@ -2,6 +2,11 @@
 
 environment = 3D
 
+# A low evening sun, from the left and a little from the front.
+daylight = #FFD9A8
+daylight strength = 1.1
+daylight from = -3, 2, -1.5
+
 [object floor]
 position = -14, -1, -14
 size = 1.9, 1, 1.9

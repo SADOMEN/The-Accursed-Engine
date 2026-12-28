@@ -156,7 +156,7 @@ int main() {
                 }
                 throw std::runtime_error("not in the picture");
             };
-            rendering.setDaylight(black);
+            rendering.setDaylight({.color = black});
             CHECK((at(0, 0) == std::array<int, 3>{0, 0, 0}));
             const auto lamp = [&](double x, Color color, double reach) {
                 const auto id = engine.scene().add({{x, 0, -2}, {}});
@@ -185,7 +185,7 @@ int main() {
             rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {40, 40, 1}, .glow = true});
             CHECK((at(0, 0) == std::array<int, 3>{255, 255, 255}));
             rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {40, 40, 1}});
-            rendering.setDaylight({0, 0, 1});
+            rendering.setDaylight({.color = {0, 0, 1}});
             CHECK(at(0, 0)[2] > 100 && at(0, 0)[0] == 0);
             CHECK_FAILS(rendering.setLights("a", two, {{}}), "has no object");
             CHECK_FAILS(rendering.setLights("a", one, {{.reach = 0}}), "has to reach more than 0");
@@ -193,11 +193,73 @@ int main() {
         }
     });
 
+    test("things cast shadows, and the daylight has a strength, a direction and a shade", [] {
+        Running engine({.environment = "3D"});
+        Rendering& rendering = engine.rendering();
+        const auto floor = engine.scene().add({{0, -0.5, 0}, {}});
+        rendering.setLook("a", floor, {.color = {1, 1, 1}, .size = {60, 1, 60}});
+        // The brightness of a place on the floor.
+        const auto at = [&](double x, double z) {
+            const Image image = rendering.capture();
+            double best = 1e9;
+            int found = -1;
+            for (int py = 0; py < image.height; ++py) {
+                for (int px = 0; px < image.width; ++px) {
+                    const Sight sight = rendering.sightAt(px + 0.5, py + 0.5);
+                    if (sight.direction.y >= 0) continue;
+                    const double ahead = -sight.from.y / sight.direction.y;
+                    const double off = std::hypot(sight.from.x + sight.direction.x * ahead - x, sight.from.z + sight.direction.z * ahead - z);
+                    if (off < best) best = off, found = image.pixels[static_cast<std::size_t>(py * image.width + px) * 4];
+                }
+            }
+            if (best > 0.2) throw std::runtime_error("not in the picture");
+            return found;
+        };
+        const auto near_ = [](int a, int b) { return std::abs(a - b) <= 3; };
+        rendering.setDaylight({.from = Vec3{0, 5, 0}});
+        CHECK(at(2, 0) == 255);
+        rendering.setDaylight({.strength = 0.5, .from = Vec3{0, 5, 0}});
+        CHECK(near_(at(2, 0), 128));
+
+        // A roof with the light straight above it, and then from the side.
+        const auto roof = engine.scene().add({{2, 4, 0}, {}});
+        rendering.setLook("a", roof, {.color = {1, 1, 1}, .size = {1.5, 0.2, 1.5}});
+        rendering.setDaylight({.from = Vec3{0, 1, 0}, .shade = 0.25});
+        CHECK(near_(at(2, 0), 64) && at(-2, 0) == 255);
+        rendering.setDaylight({.from = Vec3{1, 1, 0}, .shade = 0});
+        CHECK(at(-2, 0) == 0 && at(2, 0) > 150);
+        rendering.setDaylight({.from = Vec3{1, 1, 0}, .shade = 0, .shadows = false});
+        CHECK(at(-2, 0) > 150);
+        // What glows does not block light.
+        rendering.setLook("a", roof, {.color = {1, 1, 1}, .size = {1.5, 0.2, 1.5}, .glow = true});
+        rendering.setDaylight({.from = Vec3{1, 1, 0}, .shade = 0});
+        CHECK(at(-2, 0) > 150);
+
+        // A lamp behind a wall. The object that holds the lamp does not block it.
+        engine.scene().remove(roof);
+        rendering.setDaylight({.color = black});
+        const auto lamp = engine.scene().add({{-2, 1, 0}, {}});
+        rendering.setLook("a", lamp, {.color = {1, 1, 1}, .size = {0.5, 0.5, 0.5}});
+        rendering.setLights("a", lamp, {{.reach = 12, .strength = 3}});
+        const int before = at(2, 0), other = at(-3.5, 0);
+        CHECK(before > 40 && other > 40);
+        const auto wall = engine.scene().add({{0, 1, 0}, {}});
+        rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {0.3, 4, 6}});
+        CHECK(at(2, 0) == 0 && near_(at(-3.5, 0), other));
+        rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {0.3, 1.2, 6}}); // low enough to look over
+        rendering.setDaylight({.color = black, .shadows = false});
+        CHECK(near_(at(2, 0), before));
+
+        CHECK_FAILS(rendering.setDaylight({.strength = -1}), "strength has to be");
+        CHECK_FAILS(rendering.setDaylight({.shade = 2}), "shade has to be");
+        CHECK_FAILS(rendering.setDaylight({.from = Vec3{}}), "has to come from somewhere");
+    });
+
     test("hundreds of lights still draw, and the nearest ones win", [] {
         Running engine({.environment = "3D"});
         const auto floor = engine.scene().add({{0, -1, 0}, {}});
         engine.rendering().setLook("a", floor, {.color = {1, 1, 1}, .size = {400, 1, 400}});
-        engine.rendering().setDaylight(black);
+        engine.rendering().setDaylight({.color = black});
         for (int i = 0; i < 600; ++i) {
             const auto id = engine.scene().add({{i % 30 * 10.0 + 60, 1, i / 30 * 10.0 + 60}, {}});
             engine.rendering().setLights("a", id, {{.color = green, .reach = 6}});

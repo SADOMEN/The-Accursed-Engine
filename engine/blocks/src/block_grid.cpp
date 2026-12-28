@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 #include "accursed/world/geometry.hpp"
 
@@ -28,8 +29,8 @@ float shadeOf(const BlockPlace& p) {
 
 } // namespace
 
-BlockGrid::BlockGrid(std::shared_ptr<const BlockKinds> kinds, std::shared_ptr<const Landscape> landscape, bool flat)
-    : kinds_(std::move(kinds)), landscape_(std::move(landscape)), flat_(flat), lowest_(landscape_->lowest()),
+BlockGrid::BlockGrid(std::shared_ptr<const BlockKinds> kinds, std::shared_ptr<const Landscape> landscape, bool flat, double daylightReach)
+    : kinds_(std::move(kinds)), landscape_(std::move(landscape)), flat_(flat), daylightReach_(daylightReach), lowest_(landscape_->lowest()),
       highest_(landscape_->highest()) {}
 
 BlockPlace BlockGrid::chunkOf(const BlockPlace& place) { return {chunkIndex(place.x), chunkIndex(place.y), chunkIndex(place.z)}; }
@@ -84,6 +85,41 @@ int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y,
     return hidden;
 }
 
+std::vector<float> BlockGrid::daylightIn(const BlockPlace& at) const {
+    constexpr int around = chunkSize + 2; // the chunk and one more tile on every side
+    const int spare = static_cast<int>(std::ceil(daylightReach_)) + 1, wide = around + 2 * spare;
+    const int left = at.x * chunkSize - 1 - spare, low = at.y * chunkSize - 1 - spare;
+    const auto index = [&](int x, int y) { return static_cast<std::size_t>(y) * static_cast<std::size_t>(wide) + static_cast<std::size_t>(x); };
+    // How far each tile is from the open sky. Everything above the highest tile is sky.
+    std::vector<float> far(static_cast<std::size_t>(wide) * static_cast<std::size_t>(wide), 1e6f);
+    for (int x = 0; x < wide; ++x) {
+        int top = std::max(highest_, low) - 1;
+        while (top >= low && top >= lowest_ && this->at({left + x, top, 0}) == air) --top;
+        for (int y = std::max(top + 1 - low, 0); y < wide; ++y) far[index(x, y)] = 0;
+    }
+    // Once from the bottom left and once from the top right finds the shortest way to every tile.
+    const auto shorten = [&](int x, int y, int way) {
+        float& own = far[index(x, y)];
+        for (const auto& [dx, dy, step] : {std::tuple{-1, 0, 1.0f}, {0, -1, 1.0f}, {-1, -1, 1.414f}, {1, -1, 1.414f}}) {
+            const int nx = x + dx * way, ny = y + dy * way;
+            if (nx >= 0 && ny >= 0 && nx < wide && ny < wide) own = std::min(own, far[index(nx, ny)] + step);
+        }
+    };
+    for (int y = 0; y < wide; ++y) {
+        for (int x = 0; x < wide; ++x) shorten(x, y, 1);
+    }
+    for (int y = wide - 1; y >= 0; --y) {
+        for (int x = wide - 1; x >= 0; --x) shorten(x, y, -1);
+    }
+    std::vector<float> light;
+    for (int y = 0; y < around; ++y) {
+        for (int x = 0; x < around; ++x) {
+            light.push_back(std::clamp(1 - (far[index(x + spare, y + spare)] - 1) / static_cast<float>(daylightReach_), 0.0f, 1.0f));
+        }
+    }
+    return light;
+}
+
 std::vector<Light> BlockGrid::chunkLights(const BlockPlace& at) const {
     std::vector<Light> lights;
     if (!kinds_->anyLight()) return lights;
@@ -97,6 +133,7 @@ std::vector<Light> BlockGrid::chunkLights(const BlockPlace& at) const {
                 if (id == air || !kinds_->kind(id).light || hiddenSides(own, at, x, y, z) == 63) continue;
                 Light light = *kinds_->kind(id).light;
                 const Vec3 inWorld{static_cast<double>(at.x * chunkSize + x), at.y * chunkSize + y + 0.5, static_cast<double>(at.z * chunkSize + z)};
+                light.insideOwner = false; // its own chunk can block it, but the lamp itself does not
                 light.position = plus(light.position, minus(inWorld, middle));
                 lights.push_back(light);
             }
@@ -109,6 +146,15 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
     const Chunk& own = chunk(at); // stays where it is, even if a neighbour is made
     if (own.empty) return nullptr;
     const Vec3 middle = chunkMiddle(at);
+    const std::vector<float> daylight = daylightReach() > 0 ? daylightIn(at) : std::vector<float>{};
+    // Blends between the middles of the four tiles around a place, so the ground gets darker smoothly.
+    const auto daylightAt = [&](const Vec3& inWorld) {
+        const double x = std::clamp(inWorld.x - (at.x * chunkSize - 1), 0.0, chunkSize + 0.999), y = std::clamp(inWorld.y - 0.5 - (at.y * chunkSize - 1), 0.0, chunkSize + 0.999);
+        const auto column = static_cast<std::size_t>(x), row = static_cast<std::size_t>(y);
+        const auto right = static_cast<float>(x - static_cast<double>(column)), up = static_cast<float>(y - static_cast<double>(row));
+        const auto one = [&](std::size_t dx, std::size_t dy) { return daylight.at((row + dy) * (chunkSize + 2) + column + dx); };
+        return (one(0, 0) * (1 - right) + one(1, 0) * right) * (1 - up) + (one(0, 1) * (1 - right) + one(1, 1) * right) * up;
+    };
     Mesh mesh;
     for (int z = 0; z < (flat_ ? 1 : chunkSize); ++z) {
         for (int x = 0; x < chunkSize; ++x) {
@@ -126,6 +172,7 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                         corners.push_back(static_cast<std::uint32_t>(mesh.points.size()));
                         const Vec3 inWorld{place.x + point.x, place.y + point.y, place.z + point.z};
                         mesh.points.push_back(times(minus(inWorld, middle), 1.0 / chunkSize));
+                        if (!daylight.empty()) mesh.pointDaylight.push_back(daylightAt(inWorld));
                     }
                     mesh.faces.push_back(std::move(corners));
                     const float shade = face.skin.empty() ? shadeOf(place) : 1; // a skin has its own shades

@@ -1,9 +1,11 @@
 # A 2D world of tiles. The purple door goes to the 3D world at night.
 
 environment = 2D
+shade = 0.1
 background = #8FC1E8
 
 [landscape]
+daylight reach = 8
 seed = 3
 hills = 8
 hill width = 50

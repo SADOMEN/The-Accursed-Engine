@@ -103,6 +103,9 @@ int main() {
         CHECK(refused("environment = 2D\nenvironment = 3D\n", "already set on line 1"));
         CHECK(refused("environment = 2D\n[object x]\nlight = orang\n", "line 3: 'orang' is not a colour"));
         CHECK(refused("environment = 2D\n[object x]\nlight reach = 5\n", "line 3: 'light reach' also needs a color"));
+        CHECK(refused("environment = 2D\ndaylight strength = 101\n", "line 2: 'daylight strength' should be from 0 to 100"));
+        CHECK(refused("environment = 2D\nshade = 2\n", "line 2: 'shade' should be from 0 to 1"));
+        CHECK(refused("environment = 3D\ndaylight from = 0, 0, 0\n", "line 2: 'daylight from' cannot be 0, 0, 0"));
         CHECK(refused("environment = 2D\n[light x]\nreach = 0\n", "line 3: 'reach' should be more than 0 and at most 200"));
         CHECK(refused("environment = 2D\n[light x]\nstrength = 101\n", "line 3: 'strength' should be from 0 to 100"));
         CHECK(refused("environment = 2D\n[light x]\nbody = still\n", "There is no setting named 'body'"));
@@ -133,7 +136,7 @@ int main() {
                 "[object t]\ntemplate = torch\n[object dim]\ntemplate = torch\nglows = no\n[object plain]\n[object own]\ntemplate = any\nlight = green\n"
                 "[light sky]\nposition = 1, 2, 3\ncolor = #0000FF\nreach = 20\ncopies = 3, 1\nspacing = 5, 0\non ground = yes\n");
         const SceneData scene = loadGame(game.folder).scenes.at("a");
-        CHECK(scene.daylight.red == 0 && scene.objects.size() == 5);
+        CHECK(scene.daylight.color.red == 0 && scene.objects.size() == 5);
         CHECK(scene.objects[0].light->strength == 2 && scene.objects[0].light->reach == 8 && scene.objects[0].look->glow);
         CHECK(scene.objects[1].light && !scene.objects[1].look->glow);
         CHECK(!scene.objects[2].light && !scene.objects[2].look->glow);
@@ -155,6 +158,40 @@ int main() {
         CHECK(mesh->faceGlows.size() == mesh->faces.size() && mesh->faceGlows[0]);
         for (const BlockPlace& p : {BlockPlace{2, 0, 0}, {4, 0, 0}, {3, 1, 0}, {3, 0, 1}, {3, 0, -1}}) grid.set(p, 2);
         CHECK(grid.chunkLights({0, 0, 0}).empty());
+        Running engine(game.folder);
+        engine.run(0.1);
+    });
+
+    test("the daylight is read, and it fades in the ground of a 2D world", [] {
+        TestGame game;
+        game.write("game.txt", "start = a\n[block rock]\n")
+            .write("scenes/a.txt", "environment = 2D\ndaylight = #FF8000\ndaylight strength = 1.5\ndaylight from = 1, 2, 0\nshade = 0.1\nshadows = no\n"
+                "[landscape]\nshape = level\nsurface = rock\ndepth = 40\ndaylight reach = 5\n")
+            .write("scenes/b.txt", "environment = 2D\n");
+        const auto scenes = loadGame(game.folder).scenes;
+        const Daylight& light = scenes.at("a").daylight;
+        CHECK(light.strength == 1.5 && light.from->y == 2 && light.shade == 0.1 && !light.shadows && light.color.red == 1);
+        const Daylight& usual = scenes.at("b").daylight;
+        CHECK(usual.strength == 1 && !usual.from && usual.shade == 0.4 && usual.shadows);
+
+        const auto& land = *scenes.at("a").landscape;
+        BlockGrid grid(land.kinds, makeLandscape(land.settings), true, land.settings.daylightReach);
+        const auto darkest = [&](int y) { // of the tile at 4, y
+            const BlockPlace chunk = BlockGrid::chunkOf({4, y, 0});
+            const auto mesh = grid.chunkMesh(chunk, false);
+            float least = 2;
+            for (std::size_t i = 0; i < mesh->points.size(); ++i) {
+                const Vec3 at = geometry::plus(geometry::times(mesh->points[i], chunkSize), grid.chunkMiddle(chunk));
+                if (std::abs(at.x - 4) < 0.6 && at.y > y - 0.1 && at.y < y + 1.1) least = std::min(least, mesh->pointDaylight.at(i));
+            }
+            return least;
+        };
+        int ground = 60;
+        while (grid.at({4, ground, 0}) == air) --ground;
+        CHECK(darkest(ground) > 0.8f && darkest(ground - 2) < 0.8f && darkest(ground - 2) > 0.3f && darkest(ground - 9) == 0);
+        // A shaft lets the daylight in.
+        for (int y = ground; y > ground - 9; --y) grid.set({4, y, 0}, air);
+        CHECK(darkest(ground - 9) > 0.8f);
         Running engine(game.folder);
         engine.run(0.1);
     });

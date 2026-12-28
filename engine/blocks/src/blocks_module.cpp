@@ -63,7 +63,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 5}}}};
+        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 6}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -104,7 +104,7 @@ public:
         if (!landscape) throw BlocksError("There is no landscape shape named '" + settings.shape + "'");
 
         BlockWorld made;
-        made.grid = std::make_shared<BlockGrid>(std::move(kinds), landscape, settings.flat);
+        made.grid = std::make_shared<BlockGrid>(std::move(kinds), landscape, settings.flat, settings.daylightReach);
         made.view = std::max(static_cast<int>(std::ceil(view / chunkSize)), 1);
         physics_->setTerrain(name, std::make_shared<SolidBlocks>(made.grid));
         worlds_[name] = std::move(made);
@@ -119,9 +119,20 @@ public:
         BlockWorld& blocks = get(scene);
         if (block > blocks.grid->kinds().count()) throw BlocksError("There is no block number " + std::to_string(block));
         blocks.grid->set(place, block);
+        daylightChanged(blocks, place);
         // The chunks next to it may now show or hide a side.
         for (const BlockPlace& step : {BlockPlace{}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
             blocks.stale.insert(BlockGrid::chunkOf({place.x + step.x, place.y + step.y, place.z + step.z}));
+        }
+    }
+
+    // Digging lets daylight in, all the way down.
+    static void daylightChanged(BlockWorld& blocks, const BlockPlace& place) {
+        if (blocks.grid->daylightReach() <= 0) return;
+        const int near_ = static_cast<int>(std::ceil((blocks.grid->daylightReach() + 1) / chunkSize));
+        const BlockPlace middle = BlockGrid::chunkOf(place);
+        for (const auto& [chunk, object] : blocks.shown) {
+            if (std::abs(chunk.x - middle.x) <= near_ && chunk.y <= middle.y + near_) blocks.stale.insert(chunk);
         }
     }
 

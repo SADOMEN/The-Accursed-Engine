@@ -18,6 +18,11 @@ namespace {
 using namespace geometry;
 using Wide = std::array<double, 16>;
 
+// ---- Numbers worth changing ----
+constexpr double shadowReach = 48;  // how far around the point of interest the daylight casts shadows
+constexpr double shadowAhead = 16;  // moves that area into the picture
+constexpr double shadowDepth = 150; // how far towards the daylight something can be and still cast one
+
 Wide multiply(const Wide& a, const Wide& b) {
     Wide result{};
     for (std::size_t row = 0; row < 4; ++row) {
@@ -59,7 +64,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 5}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 6}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -119,7 +124,13 @@ public:
         else lights_[scene][object] = std::move(lights);
     }
 
-    void setDaylight(Color color) override { daylight_ = color; }
+    void setDaylight(const Daylight& daylight) override {
+        if (!(daylight.strength >= 0 && daylight.strength <= 100)) throw RenderingError("The daylight's strength has to be from 0 to 100");
+        if (!(daylight.shade >= 0 && daylight.shade <= 1)) throw RenderingError("The daylight's shade has to be from 0 to 1");
+        if (daylight.from && !(dot(*daylight.from, *daylight.from) > 1e-12)) throw RenderingError("The daylight has to come from somewhere, so not from 0, 0, 0");
+        daylight_ = daylight;
+        if (daylight_.from) daylight_.from = unit(*daylight_.from);
+    }
     void lookAt(Vec3 focus) override { focus_ = focus; }
     void setBackground(Color color) override { background_ = color; }
     Sight sightAt(double x, double y) const override {
@@ -152,10 +163,14 @@ private:
     void fill(Frame& frame, const Scene& scene) {
         const CameraView view = camera_->look(focus_);
         frame.flat = view.flat;
-        frame.towardsLight = {static_cast<float>(view.towardsLight.x), static_cast<float>(view.towardsLight.y),
-                              static_cast<float>(view.towardsLight.z)};
+        const Vec3 towards = daylight_.from.value_or(view.towardsLight);
+        frame.towardsLight = {static_cast<float>(towards.x), static_cast<float>(towards.y), static_cast<float>(towards.z)};
         frame.forward = {static_cast<float>(view.forward.x), static_cast<float>(view.forward.y), static_cast<float>(view.forward.z)};
-        frame.daylight = daylight_;
+        const auto strength = static_cast<float>(daylight_.strength);
+        frame.daylight = {daylight_.color.red * strength, daylight_.color.green * strength, daylight_.color.blue * strength};
+        frame.shade = static_cast<float>(daylight_.shade);
+        frame.shadows = daylight_.shadows && !view.flat;
+        if (frame.shadows) frame.toDaylight = narrow(seenByDaylight(view, towards));
         addLights(frame, scene, view);
         const Wide toScreen = projection(view, static_cast<double>(frame.width) / frame.height);
 
@@ -179,9 +194,25 @@ private:
                 drawBox(frame, view, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
                         part.size, part.color, part.mesh, part.light && !look->glow, part.skin);
             }
-            for (std::size_t i = first; i < frame.boxes.size(); ++i) frame.boxes[i].onTop = look->onTop;
+            for (std::size_t i = first; i < frame.boxes.size(); ++i) {
+                frame.boxes[i].onTop = look->onTop;
+                frame.boxes[i].owner = id;
+            }
         }
         std::stable_partition(frame.boxes.begin(), frame.boxes.end(), [](const Box& box) { return !box.onTop; });
+    }
+
+    // Looks at the point of interest from where the daylight comes, without perspective.
+    [[nodiscard]] Wide seenByDaylight(const CameraView& view, const Vec3& towards) const {
+        const Vec3 forward = times(towards, -1);
+        const Vec3 right = unit(cross(std::abs(forward.y) > 0.9 ? Vec3{0, 0, 1} : Vec3{0, 1, 0}, forward)), up = cross(forward, right);
+        const Vec3 middle = plus(focus_, times(view.forward, shadowAhead));
+        // Moves in whole steps of the shadow's own pixels, so its edges do not crawl while walking.
+        constexpr double step = 2 * shadowReach / Frame::daylightPixels;
+        const auto along = [&](const Vec3& way) { return (dot(view.eye, way) - std::floor(dot(middle, way) / step) * step) / shadowReach; };
+        constexpr double wide = 1 / shadowReach, deep = 1 / (2 * shadowDepth);
+        return {right.x * wide, right.y * wide, right.z * wide, along(right), up.x * wide, up.y * wide, up.z * wide, along(up),
+                forward.x * deep, forward.y * deep, forward.z * deep, dot(minus(view.eye, middle), forward) * deep + 0.5, 0, 0, 0, 1};
     }
 
     // The lights nearest to what the camera looks at, the nearest one first.
@@ -198,7 +229,8 @@ private:
                 const auto strength = static_cast<float>(light.strength);
                 all.push_back({std::sqrt(dot(away, away)) - light.reach,
                                {{static_cast<float>(from.x), static_cast<float>(from.y), static_cast<float>(from.z)}, static_cast<float>(light.reach),
-                                {light.color.red * strength, light.color.green * strength, light.color.blue * strength}}});
+                                {light.color.red * strength, light.color.green * strength, light.color.blue * strength},
+                                light.insideOwner ? id : 0}});
             }
         }
         const auto kept = all.begin() + static_cast<std::ptrdiff_t>(std::min(all.size(), Frame::mostLights));
@@ -212,7 +244,8 @@ private:
                         const std::shared_ptr<const Image>& skin = nullptr) {
         const double reach = std::sqrt(dot(size, size)) / 2;
         const double ahead = dot(from, view.forward);
-        if (ahead + reach < view.nearest || ahead - reach > view.furthest) return;
+        const bool hidden = ahead + reach < view.nearest || ahead - reach > view.furthest;
+        if (hidden && (!frame.shadows || !light || dot(from, from) > 1e4)) return;
         const auto placed = [&](const Vec3& s, const Vec3& at) {
             const auto& [x, y, z] = turn;
             return Wide{x.x * s.x, y.x * s.y, z.x * s.z, at.x, x.y * s.x, y.y * s.y, z.y * s.z, at.y,
@@ -221,7 +254,7 @@ private:
         // Stretching a shape tilts its slopes the opposite way. No turn at all means no light.
         const Vec3 facing = !light ? Vec3{} : mesh ? Vec3{1 / size.x, 1 / size.y, 1 / size.z} : Vec3{1, 1, 1};
         const Wide place = placed(size, from);
-        Box box{.toScreen = narrow(multiply(toScreen, place)), .turn = narrow(placed(facing, {})), .place = narrow(place), .color = color, .mesh = mesh, .skin = skin};
+        Box box{.toScreen = narrow(multiply(toScreen, place)), .turn = narrow(placed(facing, {})), .place = narrow(place), .color = color, .mesh = mesh, .skin = skin, .hidden = hidden};
         for (std::uint32_t i = 0; light && i < frame.lights.size() && box.lights.size() < Frame::mostLightsOnBox; ++i) {
             const FrameLight& one = frame.lights[i];
             Vec3 away = minus({one.place[0], one.place[1], one.place[2]}, from);
@@ -242,7 +275,7 @@ private:
     std::map<std::string, std::map<ObjectId, Look>> looks_;
     std::map<std::string, std::map<ObjectId, std::vector<Light>>> lights_;
     Vec3 focus_;
-    Color daylight_;
+    Daylight daylight_;
     Color background_{0.09f, 0.10f, 0.14f};
     Subscription sceneRemoved_;
 };

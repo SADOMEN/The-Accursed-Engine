@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <map>
@@ -43,10 +44,17 @@ cbuffer FrameData : register(b1) {
     float4 towardsLight; // where the daylight comes from. w is 1 for a flat picture
     float4 daylight;
     float4 forward;
+    float4 shading; // the shade, whether there are shadows, and how many lamps cast them
+    row_major float4x4 toDaylight;
     Lamp lamps[256];
 };
+Texture2D<float> daylightSees : register(t1); // how far the daylight gets
+TextureCubeArray<float> lampSees : register(t2);
+SamplerComparisonState nearer : register(s1);
 Texture2D skin : register(t0);
 SamplerState reading : register(s0);
+
+static const float lampNearest = 0.05; // the same as below
 
 struct Corner {
     float4 position : SV_Position;
@@ -54,6 +62,7 @@ struct Corner {
     float3 tint : COLOR;
     float2 inSkin : TEXCOORD0; // less than 0 is no skin here
     float3 place : TEXCOORD1;
+    float open : TEXCOORD2; // how much daylight reaches it
 };
 
 static const float3 sides[6] = {
@@ -72,25 +81,51 @@ Corner vertexMain(uint id : SV_VertexID) {
     result.normal = mul((float3x3)turn, side);
     result.tint = 1;
     result.inSkin = -1;
+    result.open = 1;
     result.place = mul(place, float4(position, 1)).xyz;
     return result;
 }
 
 // The same, for a shape that was loaded.
-Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR, float2 inSkin : TEXCOORD) {
+Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR, float2 inSkin : TEXCOORD, float open : DAYLIGHT) {
     Corner result;
     result.position = mul(toScreen, float4(position, 1));
     result.normal = mul((float3x3)turn, normal);
     result.tint = tint;
     result.inSkin = inSkin;
+    result.open = open;
     result.place = mul(place, float4(position, 1)).xyz;
     return result;
 }
 
+// From 0 in the shadow to 1 in the daylight.
+float daylightReaches(float3 place, float3 normal) {
+    // Starts a little off the surface, so that it does not cast a shadow on itself.
+    float3 at = mul(toDaylight, float4(place + normal * 0.07, 1)).xyz;
+    float edge = max(max(abs(at.x), abs(at.y)), abs(at.z * 2 - 1));
+    if (edge >= 1) return 1;
+    float2 pixel = float2(at.x, -at.y) * 0.5 + 0.5;
+    float seen = 0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) seen += daylightSees.SampleCmpLevelZero(nearer, pixel, at.z - 0.0001, int2(x, y));
+    }
+    return lerp(seen / 9, 1, saturate(edge * 10 - 9)); // fades out where the shadows end
+}
+
+float lampReaches(uint which, Lamp lamp, float3 place, float3 normal) {
+    float3 from = place - lamp.place;
+    from += normal * (0.02 + 0.015 * length(from));
+    float far = max(max(abs(from.x), abs(from.y)), abs(from.z));
+    float deep = lamp.reach / (lamp.reach - lampNearest) * (1 - lampNearest / max(far, lampNearest));
+    return lampSees.SampleCmpLevelZero(nearer, float4(from, which), deep - 0.0002);
+}
+
 // How much light falls on a place, in each color.
-float3 lightAt(float3 place, float3 normal) {
+float3 lightAt(float3 place, float3 normal, float open) {
     bool flat = towardsLight.w > 0;
-    float3 light = daylight.rgb * (flat ? 1 : 0.4 + 0.6 * saturate(dot(normal, towardsLight.xyz)));
+    float direct = flat ? 1 : saturate(dot(normal, towardsLight.xyz));
+    if (shading.y > 0 && direct > 0) direct *= daylightReaches(place, normal);
+    float3 light = daylight.rgb * lerp(shading.x, 1, direct * open);
     for (uint i = 0; i < use.y; ++i) {
         Lamp lamp = lamps[which[i / 4][i % 4]];
         float3 away = lamp.place - place;
@@ -98,6 +133,7 @@ float3 lightAt(float3 place, float3 normal) {
         float far = length(away);
         float left = saturate(1 - (far * far) / (lamp.reach * lamp.reach));
         float facing = flat ? 1 : saturate(dot(normal, away / max(far, 0.0001)));
+        if (which[i / 4][i % 4] < (uint)shading.z && left * facing > 0) facing *= lampReaches(which[i / 4][i % 4], lamp, place, normal);
         light += lamp.color.rgb * left * left * facing;
     }
     return light;
@@ -105,12 +141,63 @@ float3 lightAt(float3 place, float3 normal) {
 
 float4 pixelMain(Corner corner) : SV_Target {
     float size = length(corner.normal); // zero for something that is always fully bright
-    float3 light = size > 0 ? lightAt(corner.place, corner.normal / size) : 1;
+    float3 light = size > 0 ? lightAt(corner.place, corner.normal / size, corner.open) : 1;
     float4 painted = skin.Sample(reading, corner.inSkin);
     float amount = use.x > 0 && corner.inSkin.x >= 0 ? painted.a : 0;
     return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * light, 1);
 }
 )";
+
+// Draws what a light can see. Only how far away things are is kept.
+constexpr char shadowShader[] = R"(
+cbuffer ShadowData : register(b0) {
+    row_major float4x4 toLight;
+};
+static const float3 sides[6] = {
+    float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1)
+};
+static const float2 corners[6] = {
+    float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1)
+};
+float4 vertexShadow(uint id : SV_VertexID) : SV_Position {
+    float3 side = sides[id / 6];
+    float2 corner = corners[id % 6];
+    return mul(toLight, float4(0.5 * (side + corner.x * side.yzx + corner.y * side.zxy), 1));
+}
+float4 meshShadow(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR, float2 inSkin : TEXCOORD, float open : DAYLIGHT) : SV_Position {
+    // Faces that glow have no normal. All their corners go to one place, so nothing is drawn.
+    return dot(normal, normal) > 0 ? mul(toLight, float4(position, 1)) : float4(0, 0, -1, 1);
+}
+)";
+
+constexpr float lampNearest = 0.05f; // a lamp does not notice anything closer
+
+Matrix multiply(const Matrix& a, const Matrix& b) {
+    Matrix result{};
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 4; ++column) {
+            for (std::size_t i = 0; i < 4; ++i) result[row * 4 + column] += a[row * 4 + i] * b[i * 4 + column];
+        }
+    }
+    return result;
+}
+
+// What a lamp sees in one of six directions, in the order that Direct3D wants for a cube.
+Matrix seenByLamp(const FrameLight& lamp, std::size_t direction) {
+    using Three = std::array<float, 3>;
+    constexpr std::array<Three, 6> forwards{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+    constexpr std::array<Three, 6> rights{{{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}}};
+    constexpr std::array<Three, 6> ups{{{0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}}};
+    const Three &f = forwards.at(direction), &r = rights.at(direction), &u = ups.at(direction), &p = lamp.place;
+    const auto back = [&](const Three& way) { return -(way[0] * p[0] + way[1] * p[1] + way[2] * p[2]); };
+    const float stretch = lamp.reach / (lamp.reach - lampNearest);
+    return {r[0], r[1], r[2], back(r), u[0], u[1], u[2], back(u), f[0] * stretch, f[1] * stretch, f[2] * stretch,
+            back(f) * stretch - lampNearest * stretch, f[0], f[1], f[2], back(f)};
+}
+
+struct ShadowData {
+    Matrix toLight;
+};
 
 struct BoxData {
     Matrix toScreen;
@@ -124,6 +211,8 @@ struct FrameData {
     float towardsLight[4];
     float daylight[4];
     float forward[4];
+    float shading[4];
+    Matrix toDaylight;
     struct Lamp {
         float place[3], reach, color[4];
     } lamps[Frame::mostLights];
@@ -137,9 +226,9 @@ void check(HRESULT result, const char* doing) {
     throw RenderingError(std::string("Direct3D failed while ") + doing + " (" + code + ")");
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* target) {
+ComPtr<ID3DBlob> compile(const char* entry, const char* target, const std::string& source = shader) {
     ComPtr<ID3DBlob> code, problems;
-    const HRESULT result = D3DCompile(shader, sizeof(shader) - 1, "box", nullptr, nullptr, entry, target,
+    const HRESULT result = D3DCompile(source.data(), source.size(), "box", nullptr, nullptr, entry, target,
                                       D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &problems);
     if (FAILED(result) && problems) {
         throw RenderingError("The box shader has a mistake: " +
@@ -185,8 +274,9 @@ public:
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
             {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
             {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
-            {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0}};
-        check(device_->CreateInputLayout(inputs, 4, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
+            {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"DAYLIGHT", 0, DXGI_FORMAT_R32_FLOAT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+        check(device_->CreateInputLayout(inputs, 5, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
               "describing shapes");
 
         const CD3D11_BUFFER_DESC data(sizeof(BoxData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC,
@@ -214,6 +304,8 @@ public:
 
     Image draw(const Frame& frame, bool capture) override {
         resize(frame.width, frame.height);
+        std::erase_if(loaded_, [](const auto& entry) { return entry.second.mesh.expired(); });
+        if (frame.shadows) drawShadows(frame);
 
         const float background[4] = {frame.background.red, frame.background.green, frame.background.blue, 1};
         context_->ClearRenderTargetView(target_.Get(), background);
@@ -230,12 +322,17 @@ public:
         context_->VSSetConstantBuffers(0, 2, buffers);
         context_->PSSetConstantBuffers(0, 2, buffers);
         sendLights(frame);
+        if (frame.shadows) {
+            ID3D11ShaderResourceView* const seen[] = {daylightSees_.Get(), lampSees_.Get()};
+            context_->PSSetShaderResources(1, 2, seen);
+            context_->PSSetSamplers(1, 1, nearer_.GetAddressOf());
+        }
 
-        std::erase_if(loaded_, [](const auto& entry) { return entry.second.mesh.expired(); });
         std::erase_if(skins_, [](const auto& entry) { return entry.second.image.expired(); });
         const Image* skinNow = nullptr;
         bool onTop = false, first = true, wasMesh = false;
         for (const auto& box : frame.boxes) {
+            if (box.hidden) continue;
             if (box.onTop && !onTop) {
                 context_->OMSetDepthStencilState(laterWins_.Get(), 0);
                 onTop = true;
@@ -274,7 +371,7 @@ public:
     }
 
 private:
-    using MeshCorner = std::array<float, 11>; // position, normal, color and place in the skin
+    using MeshCorner = std::array<float, 12>; // position, normal, color, place in the skin and daylight
     struct Loaded {
         std::weak_ptr<const Mesh> mesh;
         ComPtr<ID3D11Buffer> buffer;
@@ -285,10 +382,123 @@ private:
         ComPtr<ID3D11ShaderResourceView> view;
     };
 
+    static std::size_t lampsWithShadows(const Frame& frame) {
+        return frame.shadows ? std::min(frame.lights.size(), Frame::lightsWithShadows) : 0;
+    }
+
+    // Made the first time something has a shadow.
+    void prepareShadows() {
+        if (daylightSees_) return;
+        const auto code = compile("vertexShadow", "vs_5_0", shadowShader), meshCode = compile("meshShadow", "vs_5_0", shadowShader);
+        check(device_->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shadowVertices_), "loading the shadow shader");
+        check(device_->CreateVertexShader(meshCode->GetBufferPointer(), meshCode->GetBufferSize(), nullptr, &shadowMesh_), "loading the shadow shader");
+        const CD3D11_BUFFER_DESC data(sizeof(ShadowData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+        check(device_->CreateBuffer(&data, nullptr, &shadowData_), "making the shadow buffer");
+
+        constexpr UINT both = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, lamps = Frame::lightsWithShadows;
+        ComPtr<ID3D11Texture2D> picture, cubes;
+        const CD3D11_TEXTURE2D_DESC large(DXGI_FORMAT_R32_TYPELESS, Frame::daylightPixels, Frame::daylightPixels, 1, 1, both);
+        check(device_->CreateTexture2D(&large, nullptr, &picture), "making shadows");
+        const CD3D11_DEPTH_STENCIL_VIEW_DESC drawing(D3D11_DSV_DIMENSION_TEXTURE2D, DXGI_FORMAT_D32_FLOAT);
+        check(device_->CreateDepthStencilView(picture.Get(), &drawing, &daylightDepth_), "making shadows");
+        const CD3D11_TEXTURE2D_DESC manySides(DXGI_FORMAT_R32_TYPELESS, Frame::lightPixels, Frame::lightPixels, lamps * 6, 1, both,
+                                          D3D11_USAGE_DEFAULT, 0, 1, 0, D3D11_RESOURCE_MISC_TEXTURECUBE);
+        check(device_->CreateTexture2D(&manySides, nullptr, &cubes), "making shadows");
+        for (UINT i = 0; i < lamps * 6; ++i) {
+            const CD3D11_DEPTH_STENCIL_VIEW_DESC side(D3D11_DSV_DIMENSION_TEXTURE2DARRAY, DXGI_FORMAT_D32_FLOAT, 0, i, 1);
+            check(device_->CreateDepthStencilView(cubes.Get(), &side, &lampDepth_[i]), "making shadows");
+        }
+        const CD3D11_SHADER_RESOURCE_VIEW_DESC lampView(D3D11_SRV_DIMENSION_TEXTURECUBEARRAY, DXGI_FORMAT_R32_FLOAT, 0, 1, 0, lamps);
+        check(device_->CreateShaderResourceView(cubes.Get(), &lampView, &lampSees_), "making shadows");
+
+        CD3D11_SAMPLER_DESC nearer{CD3D11_DEFAULT{}};
+        nearer.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+        nearer.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+        check(device_->CreateSamplerState(&nearer, &nearer_), "setting up shadows");
+        const CD3D11_SHADER_RESOURCE_VIEW_DESC view(D3D11_SRV_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_FLOAT, 0, 1);
+        check(device_->CreateShaderResourceView(picture.Get(), &view, &daylightSees_), "making shadows");
+    }
+
+    // Draws the scene once for the daylight, and six times for each lamp that casts shadows.
+    void drawShadows(const Frame& frame) {
+        prepareShadows();
+        ID3D11ShaderResourceView* const none[] = {nullptr, nullptr};
+        context_->PSSetShaderResources(1, 2, none); // cannot be read and drawn at the same time
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context_->PSSetShader(nullptr, nullptr, 0);
+        context_->RSSetState(rasterizer_.Get());
+        context_->OMSetDepthStencilState(nearerWins_.Get(), 0);
+        context_->VSSetConstantBuffers(0, 1, shadowData_.GetAddressOf());
+
+        // What can cast a shadow, with its middle and how far it reaches from there.
+        struct Caster {
+            const Box* box;
+            std::array<float, 3> middle;
+            float reach;
+        };
+        std::vector<Caster> casters;
+        for (const auto& box : frame.boxes) {
+            const auto& m = box.place;
+            const auto& turn = box.turn;
+            if (box.onTop || std::all_of(turn.begin(), turn.begin() + 12, [](float value) { return value == 0; })) continue;
+            float size = 0;
+            for (std::size_t i = 0; i < 12; ++i) size += i % 4 == 3 ? 0 : m[i] * m[i];
+            casters.push_back({&box, {m[3], m[7], m[11]}, std::sqrt(size) / 2});
+        }
+
+        const auto draw = [&](ID3D11DepthStencilView* depth, int pixels, const Matrix& toLight, const auto& wanted) {
+            context_->OMSetRenderTargets(0, nullptr, depth);
+            context_->ClearDepthStencilView(depth, D3D11_CLEAR_DEPTH, 1, 0);
+            const CD3D11_VIEWPORT area(0.0f, 0.0f, static_cast<float>(pixels), static_cast<float>(pixels));
+            context_->RSSetViewports(1, &area);
+            for (const auto& caster : casters) {
+                if (wanted(caster)) drawShadow(*caster.box, toLight);
+            }
+        };
+
+        const auto& d = frame.toDaylight;
+        draw(daylightDepth_.Get(), Frame::daylightPixels, frame.toDaylight, [&](const Caster& c) {
+            const auto place = [&](std::size_t row) { return d[row] * c.middle[0] + d[row + 1] * c.middle[1] + d[row + 2] * c.middle[2] + d[row + 3]; };
+            const float reach = 1 + c.reach * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            return std::abs(place(0)) < reach && std::abs(place(4)) < reach;
+        });
+        for (std::size_t i = 0; i < lampsWithShadows(frame); ++i) {
+            const FrameLight& lamp = frame.lights[i];
+            for (std::size_t side = 0; side < 6; ++side) {
+                const Matrix toLight = seenByLamp(lamp, side);
+                draw(lampDepth_[i * 6 + side].Get(), Frame::lightPixels, toLight, [&](const Caster& c) {
+                    if (lamp.inside != 0 && c.box->owner == lamp.inside) return false;
+                    const auto place = [&](std::size_t row) { return toLight[row] * c.middle[0] + toLight[row + 1] * c.middle[1] + toLight[row + 2] * c.middle[2] + toLight[row + 3]; };
+                    const float ahead = place(12), spare = ahead + c.reach * 1.42f;
+                    return ahead + c.reach > 0 && ahead - c.reach < lamp.reach && std::abs(place(0)) < spare && std::abs(place(4)) < spare;
+                });
+            }
+        }
+    }
+
+    void drawShadow(const Box& box, const Matrix& toLight) {
+        const Loaded* shape = box.mesh ? &load(box.mesh) : nullptr;
+        if (shape && shape->corners == 0) return;
+        const ShadowData data{multiply(toLight, box.place)};
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(context_->Map(shadowData_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "sending a shadow");
+        std::memcpy(mapped.pData, &data, sizeof(data));
+        context_->Unmap(shadowData_.Get(), 0);
+        context_->IASetInputLayout(shape ? meshLayout_.Get() : nullptr);
+        context_->VSSetShader(shape ? shadowMesh_.Get() : shadowVertices_.Get(), nullptr, 0);
+        if (shape) {
+            const UINT stride = sizeof(MeshCorner), offset = 0;
+            context_->IASetVertexBuffers(0, 1, shape->buffer.GetAddressOf(), &stride, &offset);
+        }
+        context_->Draw(shape ? shape->corners : 36, 0);
+    }
+
     void sendLights(const Frame& frame) {
         FrameData data{{frame.towardsLight[0], frame.towardsLight[1], frame.towardsLight[2], frame.flat ? 1.0f : 0.0f},
-                       {frame.daylight.red, frame.daylight.green, frame.daylight.blue, 1},
-                       {frame.forward[0], frame.forward[1], frame.forward[2], 0}, {}};
+                       {frame.daylight[0], frame.daylight[1], frame.daylight[2], 1},
+                       {frame.forward[0], frame.forward[1], frame.forward[2], 0},
+                       {frame.shade, frame.shadows ? 1.0f : 0.0f, static_cast<float>(lampsWithShadows(frame)), 0},
+                       frame.toDaylight, {}};
         for (std::size_t i = 0; i < std::min(frame.lights.size(), Frame::mostLights); ++i) {
             const FrameLight& light = frame.lights[i];
             data.lamps[i] = {{light.place[0], light.place[1], light.place[2]}, light.reach, {light.color[0], light.color[1], light.color[2], 1}};
@@ -353,7 +563,8 @@ private:
                 const Vec3& p = mesh->points.at(face[i]);
                 corners.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z),
                                    static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z),
-                                   tint.red, tint.green, tint.blue, at.x, at.y});
+                                   tint.red, tint.green, tint.blue, at.x, at.y,
+                                   mesh->pointDaylight.empty() ? 1.0f : mesh->pointDaylight.at(face[i])});
             };
             for (std::size_t i = 2; i < face.size(); ++i) {
                 add(0);
@@ -414,7 +625,12 @@ private:
     ComPtr<IDXGISwapChain> swapChain_;
     ComPtr<ID3D11RenderTargetView> target_;
     ComPtr<ID3D11DepthStencilView> depth_;
-    ComPtr<ID3D11VertexShader> vertexShader_, meshShader_;
+    ComPtr<ID3D11VertexShader> vertexShader_, meshShader_, shadowVertices_, shadowMesh_;
+    ComPtr<ID3D11Buffer> shadowData_;
+    ComPtr<ID3D11DepthStencilView> daylightDepth_;
+    std::array<ComPtr<ID3D11DepthStencilView>, Frame::lightsWithShadows * 6> lampDepth_;
+    ComPtr<ID3D11ShaderResourceView> daylightSees_, lampSees_;
+    ComPtr<ID3D11SamplerState> nearer_;
     ComPtr<ID3D11InputLayout> meshLayout_;
     std::map<const Mesh*, Loaded> loaded_;
     std::map<const Image*, LoadedSkin> skins_;

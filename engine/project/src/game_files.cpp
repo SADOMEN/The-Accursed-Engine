@@ -106,6 +106,32 @@ std::optional<Light> readOwnLight(Fields& fields, bool isTemplate = false) {
     return std::nullopt;
 }
 
+// A number that has to be from least to most.
+double numberWithin(Fields& fields, const std::string& key, double usual, double least, double most) {
+    const double value = fields.number(key, usual);
+    if (value < least || value > most) {
+        const auto* setting = fields.find(key);
+        throw ProjectError(setting->file, setting->line, "'" + key + "' should be from " + std::to_string(static_cast<int>(least)) + " to " +
+                                                             std::to_string(static_cast<int>(most)));
+    }
+    return value;
+}
+
+// The natural light, at the top of a scene.
+Daylight readDaylight(Fields& fields) {
+    Daylight daylight;
+    daylight.color = fields.color("daylight", daylight.color);
+    daylight.strength = numberWithin(fields, "daylight strength", daylight.strength, 0, 100);
+    daylight.shade = numberWithin(fields, "shade", daylight.shade, 0, 1);
+    daylight.shadows = fields.yes("shadows", daylight.shadows);
+    if (const auto* setting = fields.find("daylight from")) {
+        const Vec3 from = fields.vector("daylight from", {});
+        if (from == Vec3{}) throw ProjectError(setting->file, setting->line, "'daylight from' cannot be 0, 0, 0");
+        daylight.from = from;
+    }
+    return daylight;
+}
+
 void readCopies(Fields& fields, ObjectData& object, const Vec3& usualSpacing) {
     if (const auto* setting = fields.find("copies")) {
         const Vec3 copies = fields.vector("copies", {1, 1, 1});
@@ -266,6 +292,7 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
     s.deep = block("deep", s.under);
     data.view = whole("view", static_cast<int>(data.view), 16, 256);
     data.build = fields.yes("build", data.build);
+    s.daylightReach = numberWithin(fields, "daylight reach", 8, 0, 64);
     fields.finish();
     return data;
 }
@@ -290,7 +317,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     scene.environment.lookup = optional("lookup");
     scene.camera = fields.text("camera", "");
     scene.background = fields.color("background", scene.background);
-    scene.daylight = fields.color("daylight", scene.daylight);
+    scene.daylight = readDaylight(fields);
     if (fields.find("gravity")) scene.gravity = fields.vector("gravity", {});
     scene.lookAt = fields.vector("look at", {});
     const bool hasFallLimit = fields.find("fall limit") != nullptr;

@@ -109,6 +109,7 @@ struct LandscapeSettings {
     int topsoil = 3;    // how many blocks of under there are
     bool caves = true;
     bool flat = false;  // a 2D world
+    double daylightReach = 0; // 2D: how many meters into the ground the daylight goes, or 0 for everywhere
     BlockId surface = 1, under = 1, deep = 1;
 };
 // "hills" or "level". Null for any other shape.
@@ -117,7 +118,7 @@ struct LandscapeSettings {
 // All the blocks of one world. It has no edges: each part is made when it is first needed.
 class BlockGrid {
 public:
-    BlockGrid(std::shared_ptr<const BlockKinds> kinds, std::shared_ptr<const Landscape> landscape, bool flat);
+    BlockGrid(std::shared_ptr<const BlockKinds> kinds, std::shared_ptr<const Landscape> landscape, bool flat, double daylightReach = 0);
 
     [[nodiscard]] BlockId at(const BlockPlace& place) const;
     void set(const BlockPlace& place, BlockId block);
@@ -125,6 +126,7 @@ public:
     [[nodiscard]] const BlockKinds& kinds() const { return *kinds_; }
     [[nodiscard]] const Landscape& landscape() const { return *landscape_; }
     [[nodiscard]] bool flat() const { return flat_; }
+    [[nodiscard]] double daylightReach() const { return flat_ ? daylightReach_ : 0; }
     // The heights that can have blocks in them, including changes.
     [[nodiscard]] int lowest() const { return lowest_; }
     [[nodiscard]] int highest() const { return highest_; }
@@ -154,12 +156,15 @@ private:
         }
     };
     [[nodiscard]] Chunk& chunk(const BlockPlace& chunk) const;
+    // 2D: how much daylight reaches each tile of a chunk and the ones right around it, row by row.
+    [[nodiscard]] std::vector<float> daylightIn(const BlockPlace& chunk) const;
     // Which sides of a block in this chunk are hidden behind a neighbour, one bit for each.
     [[nodiscard]] int hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const;
 
     std::shared_ptr<const BlockKinds> kinds_;
     std::shared_ptr<const Landscape> landscape_;
     bool flat_;
+    double daylightReach_;
     int lowest_, highest_;
     mutable std::unordered_map<BlockPlace, Chunk, Hash> chunks_;
 };

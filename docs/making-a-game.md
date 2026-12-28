@@ -67,7 +67,11 @@ These go at the top of a scene file, before any `[object]`.
 | `environment` | `2D`, `2.5D` or `3D` | Must be there |
 | `style` | For 2.5D: `side-view-with-depth` or `angled-view` | `side-view-with-depth` |
 | `background` | The colour behind everything | Dark blue |
-| `daylight` | The color of the light that shines everywhere. A dark color makes it night | White |
+| `daylight` | The color of the natural light, which shines everywhere. A dark color makes it night | White |
+| `daylight strength` | How bright the natural light is, from 0 to 100. `0.5` is half as bright | `1` |
+| `daylight from` | Which way it comes from. `-3, 2, 0` is a low sun on the left | High, from the side |
+| `shade` | How light it stays where the daylight does not shine: `0` is black, `1` is no shading | `0.4` |
+| `shadows` | `no` turns all shadows off | `yes` |
 | `gravity` | Which way things fall, and how fast | `0, -25` (`0, 0, -25` in the angled view) |
 | `camera` | `flat-camera`, `side-camera`, `angled-camera` or `perspective-camera` | The environment's own |
 | `look at` | Where the camera points when there is no player | `0, 0, 0` |
@@ -163,8 +167,24 @@ color = #3060FF
 
 - The sample scenes `lanterns` in `first-game` and `night` in `block-worlds` show all of this. To start there, set `start` in `game.txt`.
 - Things keep their own color under a light. Green grass has little red in it, so a red light looks brown there.
-- Lights do not cast shadows yet, so they also shine through walls.
 - The 256 lights nearest to the player are drawn, and at most 64 on one object or on one piece of land of 16 x 16 x 16 blocks.
+
+### Natural light and shadows
+
+The natural light has the same choices as other lights, at the top of a scene:
+
+```
+daylight = #FFD9A8
+daylight strength = 1.1
+daylight from = -3, 2, -1.5
+shade = 0.4
+```
+
+![Long shadows in the evening](images/shadows.png)
+
+- In 3D and 2.5D, things block the natural light and the 8 lights nearest to the player. Lights further away shine through walls. Shadows of the natural light reach about 48 meters around the player.
+- Things that glow cast no shadow, and an object does not block its own light.
+- In 2D there are no shadows, and only the natural light notices the ground. It gets darker further from the open sky. `daylight reach` in `[landscape]` sets how many meters the daylight gets into the ground, and `shade` how dark it is below that. Digging lets the light in.
 
 ![Colored lights in a 2D world of tiles](images/lights-2d.png)
 
@@ -218,6 +238,7 @@ deep = stone
 | `deep` | Everything below that | The same as `under` |
 | `caves` | `yes` or `no` | `yes` |
 | `view` | How far away you can see, in meters | `64` |
+| `daylight reach` | 2D: how many meters the daylight gets into the ground, up to 64. `0` is everywhere | `8` |
 | `build` | Whether the player can dig and build | `yes` |
 
 While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp. Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
