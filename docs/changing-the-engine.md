@@ -16,6 +16,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Which settings a game's text files can use | `engine/project/src/game_files.cpp` |
 | What a player can do, and what happens when things are touched | `engine/project/src/project_module.cpp` |
 | Which modules the program starts with | `run` in `engine/launcher/main.cpp` |
+| Base models, modes and tools in the model editor | see [the model editor](model-editor.md#for-modders) |
 | Which keys are reported | `keyName` in `engine/platform/src/windows_platform.cpp` |
 | The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
 | Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |
@@ -53,7 +54,7 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 
 ## What is basic on purpose
 
-- Every object is drawn as a coloured box. There are no pictures, models or shadows yet.
+- Everything is drawn as coloured boxes. Models are made of several, but there are no pictures or shadows yet.
 - Each box is sent to the graphics card on its own, which is simple but will be slow with many thousands of boxes.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.
 - Every solid object is a box that does not turn, and all moving objects weigh the same.

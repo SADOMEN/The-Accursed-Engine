@@ -3,6 +3,8 @@
 
 #include "accursed/project/game_files.hpp"
 
+#include "accursed/world/geometry.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -17,16 +19,32 @@ namespace fs = std::filesystem;
 
 using Templates = std::map<std::string, Section>;
 
-std::string toText(const fs::path& path) {
-    const auto text = path.u8string();
-    return {text.begin(), text.end()};
-}
-
 std::string readFile(const fs::path& path, const std::string& name) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw ProjectError("Could not open " + name);
     return {std::istreambuf_iterator<char>(file), {}};
 }
+
+// Loads each model once, the first time something uses it.
+class Models {
+public:
+    explicit Models(fs::path folder) : folder_(std::move(folder)) {}
+
+    std::shared_ptr<const Model> get(const Setting& setting) {
+        const auto& name = setting.value;
+        if (const auto found = loaded_.find(name); found != loaded_.end()) return found->second;
+        const std::string file = "models/" + name + ".txt";
+        const fs::path path = folder_ / "models" / toPath(name + ".txt");
+        if (name.find("..") != std::string::npos || !fs::exists(path)) {
+            throw ProjectError(setting.file, setting.line, "There is no model named '" + name + "'. Expected " + file);
+        }
+        return loaded_[name] = std::make_shared<const Model>(loadModel(path, file));
+    }
+
+private:
+    fs::path folder_;
+    std::map<std::string, std::shared_ptr<const Model>> loaded_;
+};
 
 // Settings on the object win over the ones from its template.
 Section withTemplate(const Section& object, const Templates& templates) {
@@ -59,7 +77,7 @@ TouchAction readTouch(Fields& fields) {
     throw ProjectError(setting->file, setting->line, "'when touched' should be disappear, restart or go to <scene>");
 }
 
-ObjectData readObject(const Section& section) {
+ObjectData readObject(const Section& section, Models& models) {
     Fields fields(section);
     ObjectData object{.name = section.name, .file = section.file, .line = section.line};
     (void)fields.find("template"); // already used by withTemplate
@@ -67,7 +85,10 @@ ObjectData readObject(const Section& section) {
     object.placement.position = fields.vector("position", {});
     const Vec3 turn = fields.vector("turn", {});
     object.placement.turn = {turn.x, turn.y, turn.z};
-    const Vec3 size = fields.vector("size", {1, 1, 1});
+    if (const auto* model = fields.find("model")) object.model = models.get(*model);
+    object.ownSize = fields.find("size") != nullptr;
+    object.ownSpacing = fields.find("spacing") != nullptr;
+    const Vec3 size = fields.vector("size", object.model ? boundsOf(*object.model).size() : Vec3{1, 1, 1});
 
     Look look{.color = fields.color("color", {0.8f, 0.8f, 0.8f}), .size = size};
     look.layer = static_cast<int>(std::clamp(fields.number("layer", 0), -1e6, 1e6));
@@ -124,20 +145,21 @@ ObjectData readObject(const Section& section) {
     return object;
 }
 
-void addTemplate(Templates& templates, const Section& section) {
+void addTemplate(Templates& templates, const Section& section, Models& models) {
     if (section.name.empty()) throw ProjectError(section.file, section.line, "A template needs a name");
     for (const auto& setting : section.settings) {
         if (setting.key == "template") {
             throw ProjectError(setting.file, setting.line, "A template cannot use another template");
         }
     }
-    (void)readObject(section); // so mistakes show even before it is used
+    (void)readObject(section, models); // so mistakes show even before it is used
     if (!templates.emplace(section.name, section).second) {
         throw ProjectError(section.file, section.line, "There is already a template named '" + section.name + "'");
     }
 }
 
-SceneData readScene(const std::vector<Section>& sections, const std::string& name, Templates templates) {
+SceneData readScene(const std::vector<Section>& sections, const std::string& name, Templates templates,
+                    Models& models) {
     const Section& top = sections.front();
     Fields fields(top);
     SceneData scene{.name = name, .file = top.file};
@@ -162,14 +184,14 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     fields.finish();
 
     for (const auto& section : sections) {
-        if (section.kind == "template") addTemplate(templates, section);
+        if (section.kind == "template") addTemplate(templates, section, models);
     }
     for (const auto& section : sections) {
         if (section.kind.empty() || section.kind == "template") continue;
         if (section.kind != "object") {
             throw ProjectError(section.file, section.line, "A scene can only have [object ...] and [template ...]");
         }
-        scene.objects.push_back(readObject(withTemplate(section, templates)));
+        scene.objects.push_back(readObject(withTemplate(section, templates), models));
     }
     return scene;
 }
@@ -192,6 +214,46 @@ std::vector<fs::path> sceneFiles(const fs::path& folder) {
 
 } // namespace
 
+ObjectData fitted(ObjectData object, bool zIsHeight) {
+    if (!object.model || !object.look) return object;
+    using namespace geometry;
+    if (zIsHeight && !object.ownSize) {
+        object.look->size = swapUp(object.look->size);
+        if (object.body) object.body->size = object.look->size;
+    }
+    if (!object.ownSpacing) object.spacing = object.look->size;
+    const Vec3 size = object.look->size;
+
+    const Bounds bounds = boundsOf(*object.model);
+    const Vec3 middle = bounds.middle();
+    // Measured from the middle of the body, which reaches down half its height.
+    const double height = zIsHeight ? size.z : size.y;
+    Look look = lookOf(*object.model, {middle.x, bounds.low.y + height / 2, middle.z});
+    if (zIsHeight) {
+        for (auto& part : look.parts) {
+            part = {swapUp(part.position), swapUp(part.turn), swapUp(part.size), part.color};
+        }
+    }
+    object.look->parts = std::move(look.parts);
+    return object;
+}
+
+std::vector<Placement> placesOf(const ObjectData& object) {
+    std::vector<Placement> places;
+    for (int x = 0; x < object.copies.at(0); ++x) {
+        for (int y = 0; y < object.copies.at(1); ++y) {
+            for (int z = 0; z < object.copies.at(2); ++z) {
+                Placement place = object.placement;
+                place.position.x += x * object.spacing.x;
+                place.position.y += y * object.spacing.y;
+                place.position.z += z * object.spacing.z;
+                places.push_back(place);
+            }
+        }
+    }
+    return places;
+}
+
 GameData loadGame(const fs::path& folder) {
     if (!fs::exists(folder / "game.txt")) {
         throw ProjectError("There is no game.txt in " + toText(folder));
@@ -211,10 +273,11 @@ GameData loadGame(const fs::path& folder) {
     }
 
     Templates templates;
+    Models models(folder);
     for (const auto& section : sections) {
         if (section.kind.empty()) continue;
         if (section.kind == "template") {
-            addTemplate(templates, section);
+            addTemplate(templates, section, models);
         } else if (section.kind == "modules") {
             for (const auto& setting : section.settings) game.modules[setting.key] = setting.value;
         } else {
@@ -225,7 +288,7 @@ GameData loadGame(const fs::path& folder) {
     for (const auto& path : sceneFiles(folder)) {
         const std::string file = "scenes/" + toText(path.filename());
         const std::string name = toText(path.stem());
-        game.scenes.emplace(name, readScene(parseText(readFile(path, file), file), name, templates));
+        game.scenes.emplace(name, readScene(parseText(readFile(path, file), file), name, templates, models));
     }
     if (game.scenes.empty()) throw ProjectError("There are no scenes. Add a .txt file to the scenes folder");
 
@@ -257,11 +320,16 @@ GameData loadGame(const fs::path& folder) {
 SaveTimes saveTimes(const fs::path& folder) {
     auto files = sceneFiles(folder);
     files.push_back(folder / "game.txt");
+    std::error_code problem;
+    for (fs::recursive_directory_iterator entry(folder / "models", problem), end; !problem && entry != end;
+         entry.increment(problem)) {
+        if (lowercase(toText(entry->path().extension())) == ".txt") files.push_back(entry->path());
+    }
     SaveTimes times;
     for (const auto& file : files) {
-        std::error_code problem;
-        const auto time = fs::last_write_time(file, problem);
-        if (!problem) times[file] = time;
+        std::error_code gone;
+        const auto time = fs::last_write_time(file, gone);
+        if (!gone) times[file] = time;
     }
     return times;
 }

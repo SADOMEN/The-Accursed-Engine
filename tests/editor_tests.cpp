@@ -1,0 +1,264 @@
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+
+#include "accursed/editor/viewport.hpp"
+#include "accursed/world/geometry.hpp"
+#include "check.hpp"
+
+using namespace accursed;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path root; // the engine's folder
+
+bool close(double a, double b) { return std::abs(a - b) < 1e-4; }
+bool close(Vec3 a, Vec3 b) { return close(a.x, b.x) && close(a.y, b.y) && close(a.z, b.z); }
+
+Model base(const std::string& name) { return loadModel(root / "base-models" / (name + ".txt"), name); }
+
+// The editor's picture, with a mouse that tests can move.
+struct Editing {
+    Kernel kernel;
+    ModelEditor editor;
+    std::unique_ptr<Viewport> view;
+    explicit Editing(const std::string& model) {
+        kernel.add(makeWindowsPlatform({.width = 400, .height = 300, .visible = false}));
+        kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
+        kernel.add(makeRendering());
+        kernel.start();
+        editor.start(base(model));
+        view = std::make_unique<Viewport>(kernel, editor);
+        view->frame();
+    }
+    ~Editing() { view.reset(); }
+    void button(MouseButton which, bool down, Vec3 at) {
+        kernel.messages().publish(MouseButtonChanged{which, down, static_cast<int>(at.x), static_cast<int>(at.y)});
+    }
+    void drag(Vec3 from, Vec3 to, MouseButton which = MouseButton::left) {
+        button(which, true, from);
+        for (int i = 1; i <= 10; ++i) {
+            const Vec3 at = geometry::plus(from, geometry::times(geometry::minus(to, from), i / 10.0));
+            kernel.messages().publish(MouseMoved{static_cast<int>(at.x), static_cast<int>(at.y)});
+        }
+        button(which, false, to);
+    }
+    // How many pixels are not background.
+    int drawn() {
+        const Image image = kernel.get<Rendering>().capture();
+        int count = 0;
+        for (std::size_t i = 0; i < image.pixels.size(); i += 4) {
+            if (image.pixels[i] != image.pixels[0] || image.pixels[i + 1] != image.pixels[1] || image.pixels[i + 2] != image.pixels[2]) ++count;
+        }
+        return count;
+    }
+    const ModelPart& part(const std::string& name) {
+        for (const auto& piece : editor.model().parts) {
+            if (piece.name == name) return piece;
+        }
+        throw std::runtime_error("no part named " + name);
+    }
+};
+
+} // namespace
+
+int main(int count, char** arguments) {
+    if (count != 2) return 2;
+    root = arguments[1];
+
+    test("every base model has as many parts as its name says", [] {
+        int found = 0;
+        for (const auto& kind : modelKinds()) {
+            const auto names = modelNames(root / "base-models" / kind.folder);
+            CHECK(!names.empty());
+            for (const auto& name : names) {
+                const Model model = base(kind.folder + "/" + name);
+                CHECK(model.base == name);
+                CHECK(name.ends_with("_" + std::to_string(model.parts.size())));
+                CHECK(boundsOf(model).low.y >= -0.05);
+                if (kind.folder == "block" || kind.folder == "tile") {
+                    const Bounds bounds = boundsOf(model);
+                    CHECK(bounds.low.x >= -0.5 && bounds.high.x <= 0.5 && bounds.high.y <= 1 && bounds.high.z <= 0.5);
+                }
+                ++found;
+            }
+        }
+        CHECK(found >= 20);
+        CHECK((modelNames(root / "base-models/player") ==
+               std::vector<std::string>{"Block_Base_Model_2", "Block_Base_Model_4", "Block_Base_Model_6", "Block_Base_Model_10", "Block_Base_Model_14"}));
+        const Model six = base("player/Block_Base_Model_6");
+        CHECK(six.parts.at(0).name == "head" && six.parts.at(1).name == "torso");
+        CHECK(close(boundsOf(six).size(), {1, 2, 0.5}));
+    });
+
+    test("a model is the same after saving and opening", [] {
+        const fs::path folder = fs::temp_directory_path() / ("accursed-editor-test-" + std::to_string(std::hash<std::string>{}(root.string())));
+        for (const std::string name : {"enemy/Block_Base_Crawler_10", "item/Item_Base_Gem_1", "player/Block_Base_Model_14"}) {
+            const Model before = base(name);
+            const fs::path file = folder / "models" / toPath("caf\xC3\xA9.txt");
+            saveModel(before, file);
+            const Model after = loadModel(file, "caf\xC3\xA9");
+            CHECK(writeModel(after) == writeModel(before) && after.base == before.base);
+        }
+        fs::remove_all(folder);
+        CHECK_FAILS((void)parseModel("[part a]\nsize = 0, 1, 1\n", "a.txt"), "a.txt, line 1: A part's size");
+        CHECK_FAILS((void)parseModel("# nothing\n", "a.txt"), "at least one [part");
+    });
+
+    test("turning sums agree with each other", [] {
+        using namespace geometry;
+        for (const Turn turn : {Turn{20, 30, 40}, Turn{-70, 10, 170}, Turn{0, 90, 25}, Turn{15, -90, 0}}) {
+            const Rotation r = rotation(turn), again = rotation(turnOf(r));
+            CHECK(close(r.x, again.x) && close(r.y, again.y) && close(r.z, again.z));
+            const Vec3 v{1, 2, 3};
+            CHECK(close(undo(r, apply(r, v)), v));
+            // Swapping up before or after turning gives the same place.
+            CHECK(close(apply(rotation(swapUp(turn)), swapUp(v)), swapUp(apply(r, v))));
+        }
+    });
+
+    test("changes can be undone, and saving is noticed", [] {
+        ModelEditor editor;
+        editor.start(base("player/Block_Base_Model_6"));
+        CHECK(!editor.changed() && !editor.canUndo() && !editor.selectedPart());
+        editor.copy();
+        editor.remove();
+        CHECK(!editor.changed());
+        editor.select(2);
+        editor.mirror();
+        CHECK(editor.model().parts.size() == 7 && editor.selectedPart()->name == "right arm 2");
+        CHECK(close(editor.selectedPart()->position.x, 0.375));
+        editor.markSaved();
+        editor.remove();
+        CHECK(editor.changed() && editor.model().parts.size() == 6);
+        editor.undo();
+        CHECK(!editor.changed());
+        editor.undo();
+        CHECK(editor.changed() && editor.canRedo());
+        editor.add();
+        CHECK(!editor.canRedo() && editor.selectedPart()->position.y > 2);
+        editor.undo();
+        CHECK(editor.changed()); // the saved version is gone for good
+        editor.start(base("block/Block_Base_Cube_1"));
+        editor.select(0);
+        editor.remove();
+        CHECK(editor.model().parts.size() == 1);
+        for (int i = 0; i < 700; ++i) editor.add();
+        int undone = 0;
+        while (editor.canUndo()) editor.undo(), ++undone;
+        CHECK(undone == 499 && editor.changed());
+    });
+
+    test("names that Windows cannot use are refused", [] {
+        for (const std::string bad : {"", "a/b", "..", "con", "LPT1", "what?", "end.", " a"}) CHECK(!nameProblem(bad).empty());
+        for (const std::string good : {"hero", "My hero 2", "caf\xC3\xA9", "console", "com10"}) CHECK(nameProblem(good).empty());
+    });
+
+    test("dragging a part moves it and leaves the rest", [] {
+        Editing e("player/Block_Base_Model_6");
+        e.view->turnTo(0, 0);
+        const Vec3 grab{0, 1.75, -0.25};
+        e.drag(e.view->onScreen(grab), e.view->onScreen({0.5, 2.0, -0.25}));
+        CHECK(e.editor.selectedPart() && e.editor.selectedPart()->name == "head");
+        CHECK(close(e.part("head").position, {0.5, 2.0, 0}));
+        CHECK(close(e.part("torso").position, {0, 1.125, 0}));
+        e.editor.undo();
+        CHECK(close(e.part("head").position, {0, 1.75, 0}) && !e.editor.changed());
+
+        // From above, a drag moves it sideways and back.
+        e.view->turnTo(0, 89);
+        e.drag(e.view->onScreen({0, 2, 0}), e.view->onScreen({0, 2, 0.5}));
+        CHECK(close(e.part("head").position, {0, 1.75, 0.5}));
+        // Letting go counts, even if the mouse was never seen moving there.
+        e.view->turnTo(0, 0);
+        e.button(MouseButton::left, true, e.view->onScreen({0, 1.75, 0.25}));
+        e.button(MouseButton::left, false, e.view->onScreen({0.25, 1.75, 0.25}));
+        CHECK(close(e.part("head").position, {0.25, 1.75, 0.5}));
+        e.editor.undo();
+        e.view->turnTo(0, 89);
+        // A click changes nothing.
+        e.editor.markSaved();
+        e.drag(e.view->onScreen({0, 2, 0.5}), e.view->onScreen({0, 2, 0.5}));
+        CHECK(!e.editor.changed());
+    });
+
+    test("dragging a side stretches only that side", [] {
+        Editing e("block/Block_Base_Cube_1");
+        e.view->tool = Tool::resize;
+        e.view->turnTo(30, 20);
+        e.drag(e.view->onScreen({0, 1, 0}), e.view->onScreen({0, 1.5, 0}));
+        CHECK(close(e.part("cube").size, {1, 1.5, 1}) && close(e.part("cube").position, {0, 0.75, 0}));
+        // Straight on, the nearest edge is pulled instead.
+        e.view->turnTo(0, 0);
+        e.drag(e.view->onScreen({-0.45, 0.8, -0.5}), e.view->onScreen({-0.7, 0.8, -0.5}));
+        CHECK(close(e.part("cube").size, {1.25, 1.5, 1}) && close(e.part("cube").position, {-0.125, 0.75, 0}));
+        // It can be pushed in, but never through itself.
+        e.drag(e.view->onScreen({-0.7, 0.8, -0.5}), e.view->onScreen({3, 0.8, -0.5}));
+        CHECK(close(e.part("cube").size.x, 1.0 / 16) && close(e.part("cube").position.x, 0.5 - 1.0 / 32));
+    });
+
+    test("painting colors the part that was clicked", [] {
+        Editing e("player/Block_Base_Model_6");
+        e.view->tool = Tool::paint;
+        e.view->paint = {0, 1, 0};
+        e.view->turnTo(0, 0);
+        const Vec3 at = e.view->onScreen({0, 1.1, -0.125});
+        e.drag(at, at);
+        CHECK(e.part("torso").color.green == 1 && e.part("head").color.green < 1);
+    });
+
+    test("the view turns and zooms without changing the model", [] {
+        Editing e("player/Block_Base_Model_6");
+        const double before = e.view->orbit().across, distance = e.view->orbit().distance;
+        e.drag({5, 5, 0}, {55, 5, 0});
+        e.drag({200, 150, 0}, {200, 170, 0}, MouseButton::right);
+        CHECK(close(e.view->orbit().across, before + 20) && e.view->orbit().down > 25);
+        e.kernel.messages().publish(MouseWheelTurned{2});
+        CHECK(e.view->orbit().distance < distance && !e.editor.changed());
+    });
+
+    test("a model is seen alone, next to a block, or in the terrain", [] {
+        Editing e("player/Block_Base_Model_6");
+        const int alone = e.drawn();
+        CHECK(alone > 2000);
+        e.view->showBeside(base("block/Block_Base_Cube_1"));
+        // The block is there, and both fit in the picture.
+        const Vec3 middle = e.view->onScreen({1.5, 0.5, 0}), head = e.view->onScreen({0, 1.75, 0});
+        const Image image = e.kernel.get<Rendering>().capture();
+        for (const Vec3 at : {middle, head}) {
+            CHECK(at.x > 0 && at.y > 0 && at.x < image.width && at.y < image.height);
+            CHECK(image.pixels.at(static_cast<std::size_t>(static_cast<int>(at.y) * image.width + static_cast<int>(at.x)) * 4) != image.pixels[0]);
+        }
+        const GameData game = loadGame(root / "games/first-game");
+        for (const auto& [name, scene] : game.scenes) {
+            e.view->showIn(scene);
+            CHECK(e.drawn() > alone + 1000);
+        }
+        e.view->showAlone();
+        CHECK(e.drawn() == alone);
+    });
+
+    test("scenes can use models, standing on the ground in every kind of world", [] {
+        const std::string text = "[part a]\nposition = 0, 0.5, 0\nsize = 1, 1, 0.5\n[part b]\nposition = 0, 1.5, 0\nturn = 0, 20, 10\nsize = 0.5, 0.5, 0.25\n";
+        ObjectData object;
+        object.model = std::make_shared<const Model>(parseModel(text, "a"));
+        object.look = Look{.size = boundsOf(*object.model).size()};
+        object.body = Body{.size = object.look->size};
+        for (const bool zIsHeight : {false, true}) {
+            const ObjectData ready = fitted(object, zIsHeight);
+            CHECK(ready.look->parts.size() == 2);
+            for (const auto& part : ready.look->parts) {
+                const Vec3 p = zIsHeight ? geometry::swapUp(part.position) : part.position;
+                const double floor = -(zIsHeight ? ready.body->size.z : ready.body->size.y) / 2;
+                if (part.size.x == 1) CHECK(close(p.y - 0.5, floor));
+            }
+            CHECK((ready.body->size.z > ready.body->size.y) == zIsHeight);
+            CHECK(close(ready.spacing, ready.body->size));
+        }
+    });
+
+    return failures == 0 ? 0 : 1;
+}

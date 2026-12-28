@@ -8,6 +8,9 @@ my-game/
     scenes/
         meadow.txt    one file for each scene
         cliffs.txt
+    models/
+        player/
+            hero.txt  made with the model editor
 ```
 
 ## Playing it
@@ -77,9 +80,10 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | Setting | What it does | If left out |
 | --- | --- | --- |
 | `position` | Where its middle is: right, up, and depth or height | `0, 0, 0` |
-| `size` | Width, height and depth | `1, 1, 1` |
+| `model` | A model from the `models` folder, such as `player/hero`. Make one with the [model editor](model-editor.md) | One plain box |
+| `size` | Width, height and depth | The model's size, or `1, 1, 1` |
 | `turn` | Degrees around each direction, for looks only | `0, 0, 0` |
-| `color` | A name such as `red`, or a code such as `#FF8800` | Light gray |
+| `color` | A name such as `red`, or a code such as `#FF8800`. Models use their own colors | Light gray |
 | `visible` | `yes` or `no` | `yes` |
 | `layer` | In 2D, higher numbers are drawn in front | `0` |
 | `body` | `none` is only for show, `still` blocks, `moving` falls and can be pushed, `sensor` only notices touches | `none`, or what `controls` and `when touched` need |

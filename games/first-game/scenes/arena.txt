@@ -42,4 +42,4 @@ when touched = go to meadow
 
 [object player]
 template = player
-position = 0, 0, -4
+position = 0, 0.5, -4

@@ -39,7 +39,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 0}}}};
+                {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -123,19 +123,11 @@ private:
 
         Scene& scene = *world_->findScene(name);
         Behaviours made;
-        for (const auto& object : data.objects) {
+        const auto& style = scene.environment().style;
+        for (const auto& given : data.objects) {
+            const ObjectData object = fitted(given, style && style->thirdDirection == "height");
             try {
-                for (int x = 0; x < object.copies.at(0); ++x) {
-                    for (int y = 0; y < object.copies.at(1); ++y) {
-                        for (int z = 0; z < object.copies.at(2); ++z) {
-                            Placement placement = object.placement;
-                            placement.position.x += x * object.spacing.x;
-                            placement.position.y += y * object.spacing.y;
-                            placement.position.z += z * object.spacing.z;
-                            add(scene, object, placement, made);
-                        }
-                    }
-                }
+                for (const auto& place : placesOf(object)) add(scene, object, place, made);
             } catch (const std::exception& error) {
                 throw ProjectError(object.file, object.line, error.what());
             }

@@ -1,8 +1,11 @@
 #include <windows.h>
 
+#include <windowsx.h>
+
 #include <chrono>
 #include <set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "accursed/kernel/kernel.hpp"
@@ -43,7 +46,7 @@ public:
     explicit WindowsPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~WindowsPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"windows-platform", {0, 1}, {{"platform", {1, 1}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -60,8 +63,10 @@ public:
             DispatchMessageW(&message);
         }
         // Sent from here, not from inside Windows' own callback, so a listener may safely fail.
-        const auto changes = std::exchange(keyChanges_, {});
-        for (const auto& change : changes) kernel_->messages().publish(change);
+        const auto changes = std::exchange(changes_, {});
+        for (const auto& change : changes) {
+            std::visit([this](const auto& message) { kernel_->messages().publish(message); }, change);
+        }
         // Nothing can be seen while minimised, so do not keep the processor busy.
         if (IsIconic(window_)) Sleep(10);
     }
@@ -99,11 +104,13 @@ private:
             throw PlatformError("Windows refused to register the window");
         }
 
+        const auto outer = static_cast<HWND>(settings_.inside);
+        const DWORD style = outer ? WS_CHILD : WS_OVERLAPPEDWINDOW;
+        const int corner = outer ? 0 : CW_USEDEFAULT;
         RECT area{0, 0, settings_.width, settings_.height};
-        AdjustWindowRect(&area, WS_OVERLAPPEDWINDOW, FALSE);
-        window_ = CreateWindowExW(0, windowClass, wide(settings_.title).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                                  CW_USEDEFAULT, area.right - area.left, area.bottom - area.top, nullptr, nullptr,
-                                  program, this);
+        AdjustWindowRect(&area, style, FALSE);
+        window_ = CreateWindowExW(0, windowClass, wide(settings_.title).c_str(), style, corner, corner,
+                                  area.right - area.left, area.bottom - area.top, outer, nullptr, program, this);
         if (!window_) throw PlatformError("Windows could not open the window");
         if (settings_.visible) ShowWindow(window_, SW_SHOW);
     }
@@ -111,23 +118,34 @@ private:
     void closeWindow() noexcept {
         if (window_) DestroyWindow(std::exchange(window_, nullptr));
         held_.clear();
-        keyChanges_.clear();
+        changes_.clear();
     }
 
     void keyDown(WPARAM key) {
         const std::string name = keyName(key);
         // Windows repeats a held key, so only the first press counts.
-        if (!name.empty() && held_.insert(name).second) keyChanges_.push_back({name, true});
+        if (!name.empty() && held_.insert(name).second) changes_.push_back(KeyChanged{name, true});
     }
 
     void keyUp(WPARAM key) {
         const std::string name = keyName(key);
-        if (held_.erase(name) > 0) keyChanges_.push_back({name, false});
+        if (held_.erase(name) > 0) changes_.push_back(KeyChanged{name, false});
     }
 
     void releaseAllKeys() {
-        for (const auto& name : held_) keyChanges_.push_back({name, false});
+        for (const auto& name : held_) changes_.push_back(KeyChanged{name, false});
         held_.clear();
+    }
+
+    void mouse(MouseButton button, bool down, LPARAM at) {
+        if (down) {
+            ++buttonsDown_;
+            SetFocus(window_);
+            SetCapture(window_); // so a drag may leave the window
+        } else if (buttonsDown_ > 0 && --buttonsDown_ == 0) {
+            ReleaseCapture();
+        }
+        changes_.push_back(MouseButtonChanged{button, down, GET_X_LPARAM(at), GET_Y_LPARAM(at)});
     }
 
     static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM first, LPARAM second) {
@@ -142,6 +160,18 @@ private:
             case WM_KEYDOWN: self->keyDown(first); return 0;
             case WM_KEYUP: self->keyUp(first); return 0;
             case WM_KILLFOCUS: self->releaseAllKeys(); return 0; // the key-up would go to another window
+            case WM_LBUTTONDOWN: self->mouse(MouseButton::left, true, second); return 0;
+            case WM_LBUTTONUP: self->mouse(MouseButton::left, false, second); return 0;
+            case WM_MBUTTONDOWN: self->mouse(MouseButton::middle, true, second); return 0;
+            case WM_MBUTTONUP: self->mouse(MouseButton::middle, false, second); return 0;
+            case WM_RBUTTONDOWN: self->mouse(MouseButton::right, true, second); return 0;
+            case WM_RBUTTONUP: self->mouse(MouseButton::right, false, second); return 0;
+            case WM_MOUSEMOVE:
+                self->changes_.push_back(MouseMoved{GET_X_LPARAM(second), GET_Y_LPARAM(second)});
+                return 0;
+            case WM_MOUSEWHEEL:
+                self->changes_.push_back(MouseWheelTurned{GET_WHEEL_DELTA_WPARAM(first) / double{WHEEL_DELTA}});
+                return 0;
             case WM_ERASEBKGND: return 1; // Rendering covers the whole window
             default: break;
             }
@@ -155,7 +185,8 @@ private:
     bool closeRequested_ = false;
     std::chrono::steady_clock::time_point startTime_;
     std::set<std::string> held_;
-    std::vector<KeyChanged> keyChanges_;
+    int buttonsDown_ = 0;
+    std::vector<std::variant<KeyChanged, MouseMoved, MouseButtonChanged, MouseWheelTurned>> changes_;
 };
 
 } // namespace

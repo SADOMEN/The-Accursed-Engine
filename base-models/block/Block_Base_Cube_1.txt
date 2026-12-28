@@ -1,0 +1,8 @@
+# A base model to start from. Add your own files here to offer more.
+
+base = Block_Base_Cube_1
+
+[part cube]
+position = 0, 0.5, 0
+size = 1, 1, 1
+color = #8B909C

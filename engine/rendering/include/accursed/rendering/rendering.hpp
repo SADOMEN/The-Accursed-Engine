@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "accursed/kernel/module.hpp"
 #include "accursed/kernel/part_shelf.hpp"
@@ -11,11 +12,22 @@
 
 namespace accursed {
 
-// How an object is drawn. Every object is a coloured box for now.
+// One box of an object made of several, placed compared with the object.
+struct LookPart {
+    Vec3 position;
+    Turn turn;
+    Vec3 size{1, 1, 1};
+    Color color;
+};
+
+// How an object is drawn: as one coloured box, or as several.
 struct Look {
     Color color;
     Vec3 size{1, 1, 1};
     int layer = 0; // only used by flat cameras: higher layers cover lower ones
+    // When there are any, these are drawn instead of the one box. Flat cameras
+    // draw them in this order.
+    std::vector<LookPart> parts;
 };
 
 // The "rendering" contract. Objects stay invisible until they are given a look.

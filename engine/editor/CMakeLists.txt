@@ -1,0 +1,14 @@
+add_library(accursed_editor_parts STATIC src/model_editor.cpp src/viewport.cpp)
+target_include_directories(accursed_editor_parts PUBLIC include)
+target_link_libraries(accursed_editor_parts PUBLIC accursed_project)
+
+add_executable(accursed_editor WIN32 app/main.cpp)
+target_link_libraries(accursed_editor PRIVATE accursed_editor_parts comctl32 comdlg32)
+target_compile_definitions(accursed_editor PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+
+# The editor looks for its base models, and the program that plays games, next to itself.
+add_dependencies(accursed_editor accursed)
+add_custom_command(TARGET accursed_editor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/base-models $<TARGET_FILE_DIR:accursed_editor>/base-models
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:accursed> $<TARGET_FILE_DIR:accursed_editor>
+)

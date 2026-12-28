@@ -3,16 +3,19 @@
 #include <map>
 #include <numbers>
 #include <utility>
+#include <vector>
 
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/rendering/rendering.hpp"
+#include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
 
 namespace accursed {
 
 namespace {
 
+using namespace geometry;
 using Wide = std::array<double, 16>;
 
 Wide multiply(const Wide& a, const Wide& b) {
@@ -29,20 +32,6 @@ Matrix narrow(const Wide& wide) {
     Matrix result{};
     std::transform(wide.begin(), wide.end(), result.begin(), [](double value) { return static_cast<float>(value); });
     return result;
-}
-
-double dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-
-// Turns around x first, then y, then z.
-Wide turning(const Turn& turn) {
-    const auto radians = [](double degrees) { return degrees * std::numbers::pi / 180; };
-    const double cx = std::cos(radians(turn.x)), sx = std::sin(radians(turn.x));
-    const double cy = std::cos(radians(turn.y)), sy = std::sin(radians(turn.y));
-    const double cz = std::cos(radians(turn.z)), sz = std::sin(radians(turn.z));
-    return {cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, 0,
-            sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, 0,
-            -sy,     cy * sx,                cy * cx,                0,
-            0,       0,                      0,                      1};
 }
 
 // From a position measured from the camera's eye to the screen.
@@ -70,7 +59,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 0}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 1}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -151,27 +140,29 @@ private:
 
         for (const auto& [id, look] : order) {
             const Placement& placement = scene.placement(id);
-            const Vec3& p = placement.position;
+            const Rotation turn = rotation(placement.turn);
             // Measured from the eye before losing precision, so distant places stay steady.
-            const Vec3 from{p.x - view.eye.x, p.y - view.eye.y, p.z - view.eye.z};
-            const double reach = std::sqrt(dot(look->size, look->size)) / 2;
-            const double ahead = dot(from, view.forward);
-            if (ahead + reach < view.nearest || ahead - reach > view.furthest) continue;
-
-            const Wide turn = turning(placement.turn);
-            Wide place = turn;
-            for (std::size_t row = 0; row < 3; ++row) {
-                place[row * 4] *= look->size.x;
-                place[row * 4 + 1] *= look->size.y;
-                place[row * 4 + 2] *= look->size.z;
+            const Vec3 from = minus(placement.position, view.eye);
+            if (look->parts.empty()) drawBox(frame, view, toScreen, from, turn, look->size, look->color);
+            for (const auto& part : look->parts) {
+                drawBox(frame, view, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
+                        part.size, part.color);
             }
-            place[3] = from.x;
-            place[7] = from.y;
-            place[11] = from.z;
-            frame.boxes.push_back({narrow(multiply(toScreen, place)), narrow(turn), look->color});
         }
     }
 
+    static void drawBox(Frame& frame, const CameraView& view, const Wide& toScreen, const Vec3& from,
+                        const Rotation& turn, const Vec3& size, const Color& color) {
+        const double reach = std::sqrt(dot(size, size)) / 2;
+        const double ahead = dot(from, view.forward);
+        if (ahead + reach < view.nearest || ahead - reach > view.furthest) return;
+        const auto placed = [&](const Vec3& s, const Vec3& at) {
+            const auto& [x, y, z] = turn;
+            return Wide{x.x * s.x, y.x * s.y, z.x * s.z, at.x, x.y * s.x, y.y * s.y, z.y * s.z, at.y,
+                        x.z * s.x, y.z * s.y, z.z * s.z, at.z, 0,         0,         0,         1};
+        };
+        frame.boxes.push_back({narrow(multiply(toScreen, placed(size, from))), narrow(placed({1, 1, 1}, {})), color});
+    }
     PartShelf<GraphicsBackend>::Factory makeBackend_;
     PartShelf<Camera> cameras_{"camera"};
     Platform* platform_ = nullptr;

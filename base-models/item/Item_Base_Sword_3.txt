@@ -1,0 +1,18 @@
+# A base model to start from. Add your own files here to offer more.
+
+base = Item_Base_Sword_3
+
+[part grip]
+position = 0, 0.125, 0
+size = 0.0625, 0.25, 0.0625
+color = #8A5A34
+
+[part guard]
+position = 0, 0.28125, 0
+size = 0.3125, 0.0625, 0.125
+color = #E2B33C
+
+[part blade]
+position = 0, 0.65625, 0
+size = 0.125, 0.6875, 0.0625
+color = #C9D1DC

@@ -1,0 +1,51 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "accursed/project/text_file.hpp"
+#include "accursed/rendering/rendering.hpp"
+
+namespace accursed {
+
+// One box of a model, such as an arm.
+struct ModelPart {
+    std::string name;
+    Vec3 position; // of its middle
+    Vec3 size{1, 1, 1};
+    Turn turn;
+    Color color{0.8f, 0.8f, 0.8f};
+};
+
+// Something built from parts: a player, an enemy, an item, a block or a tile.
+// 1 unit is as long as one block. y is up, and the front faces towards -z.
+struct Model {
+    std::string base; // the base model it started from, if any
+    std::vector<ModelPart> parts;
+};
+
+// The smallest box that fits the whole model.
+struct Bounds {
+    Vec3 low, high;
+    [[nodiscard]] Vec3 size() const { return {high.x - low.x, high.y - low.y, high.z - low.z}; }
+    [[nodiscard]] Vec3 middle() const { return {(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2}; }
+};
+[[nodiscard]] Bounds boundsOf(const Model& model);
+
+// Models are text files, with one [part name] for each box.
+[[nodiscard]] Model parseModel(const std::string& text, const std::string& file);
+[[nodiscard]] std::string writeModel(const Model& model);
+
+[[nodiscard]] Model loadModel(const std::filesystem::path& path, const std::string& file);
+// Replaces the file in one go, so a running game never reads half of it.
+void saveModel(const Model& model, const std::filesystem::path& path);
+
+// How to draw a model so that offset, measured in the model, sits at the object's position.
+[[nodiscard]] Look lookOf(const Model& model, Vec3 offset);
+
+// Text from a file name and back, whatever language it is in.
+[[nodiscard]] std::string toText(const std::filesystem::path& path);
+[[nodiscard]] std::filesystem::path toPath(const std::string& text);
+
+} // namespace accursed

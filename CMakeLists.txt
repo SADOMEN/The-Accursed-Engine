@@ -19,6 +19,7 @@ if(WIN32)
     add_subdirectory(engine/rendering)
     add_subdirectory(engine/project)
     add_subdirectory(engine/launcher)
+    add_subdirectory(engine/editor)
 endif()
 add_subdirectory(examples)
 

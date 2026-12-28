@@ -12,6 +12,8 @@ Using AI to make a custom game engine as a tool for personal use. Highly modifia
 - `engine/rendering`: basic drawing, with swappable cameras and graphics backend (Direct3D 11)
 - `engine/project`: plays a game made of text files
 - `engine/launcher`: the program that opens a game
+- `engine/editor`: the model editor
+- `base-models`: the models the editor offers to start from
 - `games`: a sample game with no code
 - `examples`: small demos
 - `tests`: automatic checks
@@ -34,6 +36,12 @@ To play the sample game, which is made only of text files:
 ```
 
 Reach the purple door in each scene. To make your own, see [making a game without code](docs/making-a-game.md).
+
+To make players, enemies, items, blocks and tiles with the mouse, open the [model editor](docs/model-editor.md):
+
+```powershell
+.\build\engine\editor\Release\accursed_editor.exe games\first-game
+```
 
 To see the C++ demo:
 

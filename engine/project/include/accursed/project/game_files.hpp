@@ -3,11 +3,13 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "accursed/physics/physics.hpp"
+#include "accursed/project/model.hpp"
 #include "accursed/project/text_file.hpp"
 #include "accursed/rendering/rendering.hpp"
 
@@ -27,12 +29,21 @@ struct ObjectData {
     Placement placement;
     std::optional<Look> look; // empty when it is invisible
     std::optional<Body> body; // empty when nothing bumps into it
+    std::shared_ptr<const Model> model; // empty when it is one plain box
+    bool ownSize = false, ownSpacing = false; // false when they come from the model
     std::array<int, 3> copies{1, 1, 1};
     Vec3 spacing{1, 1, 1};
     TouchAction touched;
     bool player = false;
     double speed = 6, jump = 11; // for players
 };
+
+// The same object, ready for a world where z is height or a world where it is
+// not. Its model stands at the bottom of its body.
+[[nodiscard]] ObjectData fitted(ObjectData object, bool zIsHeight);
+
+// The place of every copy, starting with the first.
+[[nodiscard]] std::vector<Placement> placesOf(const ObjectData& object);
 
 // One file in the scenes folder.
 struct SceneData {
@@ -56,7 +67,7 @@ struct GameData {
     std::map<std::string, SceneData> scenes;
 };
 
-// Reads game.txt and every .txt file in the scenes folder.
+// Reads game.txt, every .txt file in the scenes folder, and the models they use.
 [[nodiscard]] GameData loadGame(const std::filesystem::path& folder);
 
 // When each of the game's files was last saved, to notice changes.

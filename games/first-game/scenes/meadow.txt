@@ -23,7 +23,7 @@ body = still
 copies = 8, 1
 
 [object ledges]
-position = 5, 1.5
+position = 5, 2.5
 size = 2, 0.5
 color = gray
 body = still
@@ -32,7 +32,7 @@ spacing = 4, 0
 
 [object coins]
 template = coin
-position = 5, 2.3
+position = 5, 3.3
 copies = 2, 1
 spacing = 4, 0
 
@@ -51,4 +51,4 @@ when touched = go to cliffs
 
 [object player]
 template = player
-position = -3, 0
+position = -3, 0.5

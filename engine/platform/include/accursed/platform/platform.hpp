@@ -18,6 +18,8 @@ struct WindowSettings {
     int width = 1280;
     int height = 720;
     bool visible = true;
+    // Another window to live inside, such as an editor's. An HWND on Windows.
+    void* inside = nullptr;
 };
 
 struct WindowSize {
@@ -32,6 +34,20 @@ struct WindowSize {
 struct KeyChanged {
     std::string key;
     bool down = false;
+};
+
+// The mouse, in pixels from the top left of the drawing area.
+struct MouseMoved {
+    int x = 0, y = 0;
+};
+enum class MouseButton { left, middle, right };
+struct MouseButtonChanged {
+    MouseButton button = MouseButton::left;
+    bool down = false;
+    int x = 0, y = 0;
+};
+struct MouseWheelTurned {
+    double steps = 0; // positive is away from you
 };
 
 // The "platform" contract: everything the engine asks of the operating system.

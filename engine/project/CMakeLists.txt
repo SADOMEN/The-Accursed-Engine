@@ -1,5 +1,6 @@
 add_library(accursed_project STATIC
     src/game_files.cpp
+    src/model.cpp
     src/project_module.cpp
     src/text_file.cpp
 )

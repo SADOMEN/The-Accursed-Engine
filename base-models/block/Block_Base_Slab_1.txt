@@ -1,0 +1,8 @@
+# A base model to start from. Add your own files here to offer more.
+
+base = Block_Base_Slab_1
+
+[part slab]
+position = 0, 0.25, 0
+size = 1, 0.5, 1
+color = #8B909C

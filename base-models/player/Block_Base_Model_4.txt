@@ -1,0 +1,23 @@
+# A base model to start from. Add your own files here to offer more.
+
+base = Block_Base_Model_4
+
+[part head]
+position = 0, 1.75, 0
+size = 0.5, 0.5, 0.5
+color = #D8A47F
+
+[part torso]
+position = 0, 1.125, 0
+size = 0.5, 0.75, 0.25
+color = #3F8FB5
+
+[part left leg]
+position = -0.125, 0.375, 0
+size = 0.25, 0.75, 0.25
+color = #3B4A7A
+
+[part right leg]
+position = 0.125, 0.375, 0
+size = 0.25, 0.75, 0.25
+color = #3B4A7A
