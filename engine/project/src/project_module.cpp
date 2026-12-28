@@ -41,7 +41,7 @@ public:
         return {"accursed-project",
                 {0, 1},
                 {{"project", {1, 0}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 6}}, {"blocks", {1, 0}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 0}}, {"rendering", {1, 7}}, {"blocks", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -153,7 +153,9 @@ private:
     void add(Scene& scene, const ObjectData& object, const Placement& placement, Behaviours& made) {
         const ObjectId id = scene.add(placement);
         if (object.look) rendering_->setLook(scene.name(), id, *object.look);
-        if (object.light) rendering_->setLights(scene.name(), id, {*object.light});
+        std::vector<Light> lights = object.glow;
+        if (object.light) lights.push_back(*object.light);
+        if (!lights.empty()) rendering_->setLights(scene.name(), id, std::move(lights));
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
         if (object.player) made.players.push_back({id, scene.placement(id), object.speed, object.jump});
         if (object.touched.kind != TouchAction::Kind::nothing) made.touched[id] = object.touched;

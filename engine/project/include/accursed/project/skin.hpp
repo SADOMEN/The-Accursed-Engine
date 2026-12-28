@@ -61,6 +61,13 @@ struct PixelSpot {
 };
 [[nodiscard]] std::vector<PixelSpot> spotsOf(const ModelPart& part, int detail);
 
+// Whether any pixel gives light. The other side of the model for one that shines left or right.
+[[nodiscard]] bool glows(const std::shared_ptr<const Image>& image);
+[[nodiscard]] Glow mirrored(Glow glow);
+// The glow of a skin as a picture of its own, for files, and back again. Each kind has its own color.
+[[nodiscard]] Image glowPicture(const Image& skin);
+void readGlow(Image& skin, const Image& picture, int left, int top);
+
 // The picture of a model for an inventory: its front, seen straight on. For a
 // block or anything else that is one cuboid, that is exactly its front side.
 [[nodiscard]] Image inventoryPicture(const Model& model);

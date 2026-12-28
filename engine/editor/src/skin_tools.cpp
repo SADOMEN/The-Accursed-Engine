@@ -66,6 +66,12 @@ private:
 
 } // namespace
 
+const char* glowName(Glow glow) {
+    constexpr std::array<const char*, 9> names{"No glow", "Glowing light", "Directional light, straight out", "Directional light, up", "Directional light, down",
+                                               "Directional light, left", "Directional light, right", "Directional light, front", "Directional light, back"};
+    return names.at(static_cast<std::size_t>(glow));
+}
+
 Stroke::Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail, bool onGrids)
     : brush_(brush), color_(color), erase_(erase),
       before_(onGrids ? *part.gridSkin : part.skin ? *part.skin : clearSkin(part, detail)), now_(before_), covered_(before_.pixels.size() / 4) {
@@ -105,6 +111,8 @@ void Stroke::cover(std::size_t pixel, double amount) {
     }
     to[3] = static_cast<std::uint8_t>(std::lround(after * 255));
     if (to[3] == 0) to[0] = to[1] = to[2] = 0;
+    // A pixel glows or it does not, so the faint edge of a soft brush leaves that alone.
+    if (amount >= 0.5) now_.setGlow(pixel, erase_ ? (to[3] == 0 ? Glow::none : before_.glowAt(pixel)) : glow);
 }
 
 void Stroke::at(Pixel pixel, const PixelArea& within) {
@@ -137,17 +145,18 @@ void Stroke::at(const Vec3& point, const Vec3& normal) {
     }
 }
 
-std::shared_ptr<const Image> filled(Image image, const Color& color) {
+std::shared_ptr<const Image> filled(Image image, const Color& color, Glow glow) {
     const auto wanted = bytes(color);
+    image.glow.assign(glow == Glow::none ? 0 : image.pixels.size() / 4, glow);
     for (std::size_t i = 0; i < image.pixels.size(); i += 4) std::copy(wanted.begin(), wanted.end(), &image.pixels[i]);
     return std::make_shared<const Image>(std::move(image));
 }
 
-std::shared_ptr<const Image> filled(Image image, const PixelArea& within, Pixel pixel, const Color& color) {
-    const auto wanted = bytes(color);
+std::shared_ptr<const Image> filled(Image image, const PixelArea& within, Pixel pixel, const Color& color, Glow glow) {
+    const std::pair wanted{bytes(color), glow};
     const auto at = [&](Pixel p) {
         const auto* from = &image.pixels[indexOf(image, p) * 4];
-        return std::array<std::uint8_t, 4>{from[0], from[1], from[2], from[3]};
+        return std::pair{std::array<std::uint8_t, 4>{from[0], from[1], from[2], from[3]}, image.glowAt(indexOf(image, p))};
     };
     const auto old = at(pixel);
     std::vector<Pixel> waiting;
@@ -156,7 +165,8 @@ std::shared_ptr<const Image> filled(Image image, const PixelArea& within, Pixel 
         const Pixel p = waiting.back();
         waiting.pop_back();
         if (!within.contains(p) || at(p) != old) continue;
-        std::copy(wanted.begin(), wanted.end(), &image.pixels[indexOf(image, p) * 4]);
+        std::copy(wanted.first.begin(), wanted.first.end(), &image.pixels[indexOf(image, p) * 4]);
+        image.setGlow(indexOf(image, p), glow);
         for (const Pixel next : {Pixel{p.x - 1, p.y}, {p.x + 1, p.y}, {p.x, p.y - 1}, {p.x, p.y + 1}}) waiting.push_back(next);
     }
     return std::make_shared<const Image>(std::move(image));
@@ -171,12 +181,17 @@ Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids) {
     return {mix(part.color.red, painted[0]), mix(part.color.green, painted[1]), mix(part.color.blue, painted[2])};
 }
 
+Glow glowAt(const ModelPart& part, Pixel pixel, bool onGrids) {
+    const auto& picture = onGrids ? part.gridSkin : part.skin;
+    return picture ? picture->glowAt(indexOf(*picture, pixel)) : Glow::none;
+}
+
 Pixel nearestPixel(const ModelPart& part, const Vec3& point, const Vec3& normal) {
     if (!part.skin) return {};
     return Finder(part).find(point, normal, part.skin->width, part.skin->height);
 }
 
-std::shared_ptr<const Image> carriedOver(const ModelPart& from, const ModelPart& to, bool mirrored) {
+std::shared_ptr<const Image> carriedOver(const ModelPart& from, const ModelPart& to, bool mirror) {
     if (!from.skin) return nullptr;
     ModelPart plain = to;
     plain.skin.reset();
@@ -187,12 +202,13 @@ std::shared_ptr<const Image> carriedOver(const ModelPart& from, const ModelPart&
     auto spots = spotsOf(to, detail);
     for (std::size_t i = 0; i < spots.size(); ++i) {
         if (!spots[i].used) continue;
-        if (mirrored) {
+        if (mirror) {
             spots[i].point.x = -spots[i].point.x;
             spots[i].normal.x = -spots[i].normal.x;
         }
         const Pixel pixel = finder.find(spots[i].point, spots[i].normal, from.skin->width, from.skin->height);
-        std::copy_n(&from.skin->pixels[indexOf(*from.skin, pixel) * 4], 4, &result.pixels[i * 4]);
+        result.take(i, *from.skin, indexOf(*from.skin, pixel));
+        if (mirror) result.setGlow(i, mirrored(result.glowAt(i)));
     }
     return std::make_shared<const Image>(std::move(result));
 }

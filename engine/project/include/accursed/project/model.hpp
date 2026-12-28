@@ -26,6 +26,8 @@ struct ModelPart {
     // Grids of pixels on some faces of a shape, and their pixels. Both or neither. See face_grids.hpp.
     std::shared_ptr<const FaceGrids> grids;
     std::shared_ptr<const Image> gridSkin;
+    // For pixels that glow: how bright their light is, and how many meters it goes. See glow.cpp.
+    double glowStrength = 1, glowReach = 8;
 };
 
 // Something built from parts: a player, an enemy, an item, a block or a tile.
@@ -45,6 +47,7 @@ struct Bounds {
 
 // The same look or shape for a world where z is height, and back again.
 [[nodiscard]] LookPart swapUp(const LookPart& part);
+[[nodiscard]] Light swapUp(const Light& light);
 
 // Models are text files, with one [part name] for each piece. Their skins are
 // together in one picture with the same name, ending in .png.
@@ -60,6 +63,8 @@ void saveModel(const Model& model, const std::filesystem::path& path);
 
 // How to draw a model so that offset, measured in the model, sits at the object's position.
 [[nodiscard]] Look lookOf(const Model& model, Vec3 offset);
+// The light that comes from its glowing pixels, placed in the same way.
+[[nodiscard]] std::vector<Light> lightsOf(const Model& model, Vec3 offset);
 
 // Text from a file name and back, whatever language it is in.
 [[nodiscard]] std::string toText(const std::filesystem::path& path);

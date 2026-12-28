@@ -8,6 +8,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | --- | --- |
 | How close or how high a camera sits, and where the daylight comes from | `addDefaultCameras` in `engine/rendering/src/cameras.cpp` |
 | How lights fade, mix and shine on things | `lightAt` in the shader at the top of `engine/rendering/src/direct3d11_backend.cpp` |
+| What light comes from glowing paint, and the colors for it in files | `engine/project/src/glow.cpp` |
 | How many lights can be drawn | `mostLights` and `mostLightsOnBox` in `engine/rendering/include/accursed/rendering/backend.hpp`, and the same numbers in that shader |
 | How far and how sharp shadows are | `shadowReach` in `engine/rendering/src/rendering_module.cpp`, and `lightsWithShadows`, `daylightPixels` and `lightPixels` in `backend.hpp` |
 | How daylight fades in the ground of 2D worlds | `BlockGrid::daylightIn` in `engine/blocks/src/block_grid.cpp` |
@@ -45,7 +46,7 @@ rendering.show("my scene", "close-camera");
 
 A new environment can bring its own physics too. Add its rules with `physics.addRules(name, ...)` and use that name in the environment's `physics` setting.
 
-Any object can carry lights. Call `rendering.setLights(scene, object, {light, light})` again to change them, for a lamp that flickers for example. `rendering.setDaylight({.color = color, .strength = 0.5})` can turn day into night while playing.
+A light with `towards` is a beam, and `angle` is how wide it is. Any object can carry lights. Call `rendering.setLights(scene, object, {light, light})` again to change them, for a lamp that flickers for example. `rendering.setDaylight({.color = color, .strength = 0.5})` can turn day into night while playing.
 
 A new kind of landscape works the same way. Write a class based on `Landscape`, which says what block is where, and add it with `blocks.addShape("islands", ...)` before the game starts. Scenes can then use `shape = islands`. The model editor does not know about shapes from mods yet.
 

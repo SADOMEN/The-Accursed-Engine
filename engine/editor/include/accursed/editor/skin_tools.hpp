@@ -9,6 +9,9 @@
 
 namespace accursed {
 
+// Such as "Directional light, up".
+[[nodiscard]] const char* glowName(Glow glow);
+
 enum class SkinTool { brush, erase, fill, pick, grid };
 
 struct Brush {
@@ -24,6 +27,7 @@ public:
     // Starts a skin for the part when it has none.
     Stroke(const ModelPart& part, const Brush& brush, const Color& color, bool erase, int detail, bool onGrids = false);
 
+    Glow glow = Glow::none; // for what is painted from now on
     void at(Pixel pixel, const PixelArea& within);        // on a cuboid or a grid, staying inside within
     void at(const Vec3& point, const Vec3& normal);    // on any other shape, at a point of the model
     [[nodiscard]] std::shared_ptr<const Image> skin() const { return std::make_shared<const Image>(now_); }
@@ -45,12 +49,13 @@ private:
     std::vector<Area> areas_;
 };
 
-// Colors the whole patch of one color around a pixel, inside within, or all of a picture.
-[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const PixelArea& within, Pixel pixel, const Color& color);
-[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Color& color);
+// Colors the whole patch of one color and glow around a pixel, inside within, or all of a picture.
+[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const PixelArea& within, Pixel pixel, const Color& color, Glow glow = Glow::none);
+[[nodiscard]] std::shared_ptr<const Image> filled(Image picture, const Color& color, Glow glow = Glow::none);
 
 // The color that is seen at a pixel of the skin, or of the grids.
 [[nodiscard]] Color colorAt(const ModelPart& part, Pixel pixel, bool onGrids = false);
+[[nodiscard]] Glow glowAt(const ModelPart& part, Pixel pixel, bool onGrids = false);
 [[nodiscard]] Pixel nearestPixel(const ModelPart& part, const Vec3& point, const Vec3& normal);
 
 // Moves a skin to a shape with other faces, so it looks the same where the two

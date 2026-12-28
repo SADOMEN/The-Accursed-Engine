@@ -627,6 +627,144 @@ int main(int count, char** arguments) {
         CHECK(!e.view->painting());
     });
 
+    test("glowing paint is painted, erased, filled, picked and undone", [] {
+        Editing e({"", {cube()}});
+        e.view->paintSkins(true);
+        const Vec3 middle = e.view->onScreen({0.03, 0.53, -0.5});
+        e.view->paint = red;
+        e.view->glow = Glow::up;
+        e.click(middle);
+        const Pixel spot = pixelAt(e.first(), 0, {0.03, 0.53, -0.5}, 16);
+        const auto glowing = [&] {
+            int count = 0;
+            if (e.first().skin) for (const Glow glow : e.first().skin->glow) count += glow != Glow::none;
+            return count;
+        };
+        CHECK(glowing() == 1);
+        auto lights = lightsOf(e.editor.model(), {});
+        CHECK(lights.size() == 1 && lights[0].towards == std::optional(Vec3{0, 1, 0}) && alike(lights[0].color, red));
+        CHECK(std::abs(lights[0].position.x) < 0.04 && std::abs(lights[0].position.y - 0.5) < 0.04 && lights[0].position.z < -0.5);
+        static_cast<void>(spot);
+        // The same color without glow takes only the glow away. That can be undone.
+        e.view->glow = Glow::none;
+        e.click(middle);
+        CHECK(glowing() == 0 && painted(*e.first().skin) == 1);
+        e.editor.undo();
+        CHECK(glowing() == 1);
+        e.view->chooseSkinTool(SkinTool::pick);
+        e.click(middle);
+        CHECK(e.view->glow == Glow::up);
+        e.view->chooseSkinTool(SkinTool::erase);
+        e.click(middle);
+        CHECK(glowing() == 0 && painted(*e.first().skin) == 0);
+        e.view->glow = Glow::out;
+        e.view->chooseSkinTool(SkinTool::fill);
+        e.click(middle);
+        CHECK(glowing() == 256);
+        lights = lightsOf(e.editor.model(), {});
+        CHECK(lights.size() == 1 && close(*lights[0].towards, {0, 0, -1}) && close(lights[0].position, {0, 0.5, -0.52}));
+        // How strong it is and how far it goes belong to the part.
+        e.view->setGlowLight(2.5, 12);
+        lights = lightsOf(e.editor.model(), {});
+        CHECK(lights[0].strength == 2.5 && lights[0].reach == 12);
+        e.editor.undo();
+        CHECK(e.first().glowReach == 8);
+        // In the dark only what glows is seen.
+        e.view->paintSkins(false);
+        const Rgba day = e.seen({-0.3, 0.3, -0.5});
+        e.view->showDark(true);
+        CHECK(day[0] == 255 && e.seen({-0.3, 0.3, -0.5})[0] == 255);
+        CHECK(e.view->darkShown());
+        e.view->setGlowLight(1, 8);
+        e.view->clearSelectedSkin();
+        CHECK(glowing() == 0 && e.seen({-0.3, 0.3, -0.5})[0] < 100);
+    });
+
+    test("painting both sides turns left and right around", [] {
+        Editing e({"", {cube()}});
+        e.view->paintSkins(true);
+        e.view->bothSides = true;
+        e.view->glow = Glow::left;
+        e.click(e.view->onScreen({-0.3, 0.5, -0.5}));
+        const auto lights = lightsOf(e.editor.model(), {});
+        CHECK(lights.size() == 2);
+        for (const auto& light : lights) CHECK(light.towards->x * light.position.x > 0); // both away from the middle
+    });
+
+    test("glow stays with the pixels in files, grids and other sizes", [&] {
+        ModelPart part = marked();
+        Image skin = *part.skin;
+        for (int i = 1; i <= 8; ++i) skin.setGlow(static_cast<std::size_t>(48 * 3 + i), static_cast<Glow>(i));
+        part.skin = std::make_shared<const Image>(skin);
+        part.glowStrength = 3, part.glowReach = 5.5;
+        ModelPart gridded = withGrid(shape("Wedge"), {0}, {4, 6}), plain = marked(8);
+        gridded.position.x = 2, plain.position.x = 4;
+        Image pixels = *gridded.gridSkin;
+        put(pixels, 1, 2, {255, 0, 0, 255});
+        pixels.setGlow(static_cast<std::size_t>(2 * pixels.width + 1), Glow::out);
+        gridded.gridSkin = std::make_shared<const Image>(pixels);
+        saveModel({"", {part, gridded, plain}}, work / "glow.txt");
+        const Model back = loadModel(work / "glow.txt", "glow.txt");
+        CHECK(back.parts[0].skin->glow == skin.glow && back.parts[0].skin->pixels == skin.pixels);
+        CHECK(back.parts[0].glowStrength == 3 && back.parts[0].glowReach == 5.5 && back.parts[1].glowReach == 8);
+        CHECK(back.parts[1].gridSkin->glow == pixels.glow && back.parts[2].skin->glow.empty() && back.parts[2].skin->pixels == plain.skin->pixels);
+        const auto lights = lightsOf(back, {});
+        CHECK(lights.size() == 9); // eight kinds, and the grid
+        CHECK(lights.back().position.x > 1 && lights.back().towards && lights.back().color.red > 0.99f);
+        // Each pixel becomes four, or keeps its glow when its side turns into a grid.
+        const Image larger = withDetail(part, 32);
+        CHECK(larger.glowAt(static_cast<std::size_t>(96 * 6 + 2)) == Glow::around && larger.glowAt(static_cast<std::size_t>(96 * 7 + 17)) == Glow::back);
+        int moved = 0;
+        const ModelPart sized = withSideGrids(part, {16, 24});
+        for (const Glow glow : sized.gridSkin ? sized.gridSkin->glow : sized.skin->glow) moved += glow != Glow::none;
+        CHECK(moved >= 8);
+    });
+
+    test("blocks with glowing paint give light, unless they are covered", [] {
+        const auto kind = [](Glow glow, std::set<int> sides) {
+            ModelPart part = marked();
+            Image skin = *part.skin;
+            for (const int s : sides) for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) skin.setGlow(static_cast<std::size_t>((s / 3 * 16 + y) * 48 + s % 3 * 16 + x), glow);
+            part.skin = std::make_shared<const Image>(skin);
+            const Model model{"", {part}};
+            return BlockKind{.name = "lamp", .parts = lookOf(model, {}).parts, .glow = lightsOf(model, {})};
+        };
+        auto kinds = std::make_shared<BlockKinds>();
+        const BlockId around = kinds->add(kind(Glow::around, {0, 1, 4, 5})), top = kinds->add(kind(Glow::out, {2})), stone = kinds->add(plainBlock("stone", red));
+        CHECK(kinds->anyLight() && !kinds->picture()->glow.empty());
+        LandscapeSettings level;
+        level.shape = "level";
+        BlockGrid grid(kinds, makeLandscape(level), false);
+        grid.set({2, 3, 4}, around);
+        auto lights = grid.chunkLights({0, 0, 0});
+        CHECK(lights.size() == 1 && !lights[0].towards && lights[0].clear > 0.5 && !lights[0].insideOwner);
+        grid.set({2, 3, 4}, top);
+        const Vec3 middle = lights[0].position;
+        lights = grid.chunkLights({0, 0, 0});
+        CHECK(lights.size() == 1 && lights[0].towards == std::optional(Vec3{0, 1, 0}) && close(geometry::minus(lights[0].position, middle), {0, 0.52, 0}));
+        grid.set({2, 4, 4}, stone);
+        CHECK(grid.chunkLights({0, 0, 0}).empty());
+    });
+
+    test("a 2D world shows the front of things", [] {
+        Kernel kernel;
+        kernel.add(makeWindowsPlatform({.width = 300, .height = 300, .visible = false}));
+        kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "2D"}));
+        kernel.add(makeRendering());
+        kernel.start();
+        Scene& scene = kernel.get<World>().createScene("a");
+        auto& rendering = kernel.get<Rendering>();
+        rendering.show("a");
+        const auto id = scene.add({});
+        for (const bool bright : {false, true}) {
+            Look look = lookOf({"", {marked()}}, {0, 0.5, 0});
+            look.glow = bright;
+            rendering.setLook("a", id, look);
+            const Rgba middle = at(rendering.capture(), 150, 150);
+            CHECK(middle[2] > middle[0] * 5 && middle[2] > middle[1] * 1.5); // blue is the front. The other sides have more red
+        }
+    });
+
     test("worlds of blocks share one picture for all skins", [] {
         BlockKinds kinds;
         const auto block = [](const std::string& name, int detail) { return BlockKind{name, lookOf({"", {marked(detail)}}, {}).parts}; };

@@ -251,6 +251,7 @@ void addKind(BlockKinds& kinds, const Section& section, Models& models) {
             throw ProjectError(setting->file, setting->line, "'" + setting->value + "' does not fit in one block, which is 1 x 1 x 1 meters");
         }
         kind.parts = lookOf(*model, {}).parts;
+        kind.glow = lightsOf(*model, {});
     }
     kind.solid = fields.yes("solid", true);
     kind.light = readOwnLight(fields);
@@ -392,9 +393,12 @@ ObjectData fitted(ObjectData object, bool zIsHeight) {
     const Vec3 middle = bounds.middle();
     // Measured from the middle of the body, which reaches down half its height.
     const double height = zIsHeight ? size.z : size.y;
-    Look look = lookOf(*object.model, {middle.x, bounds.low.y + height / 2, middle.z});
+    const Vec3 offset{middle.x, bounds.low.y + height / 2, middle.z};
+    Look look = lookOf(*object.model, offset);
+    object.glow = lightsOf(*object.model, offset);
     if (zIsHeight) {
         for (auto& part : look.parts) part = accursed::swapUp(part);
+        for (auto& light : object.glow) light = accursed::swapUp(light);
     }
     object.look->parts = std::move(look.parts);
     return object;

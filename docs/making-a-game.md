@@ -169,6 +169,16 @@ color = #3060FF
 - Things keep their own color under a light. Green grass has little red in it, so a red light looks brown there.
 - The 256 lights nearest to the player are drawn, and at most 64 on one object or on one piece of land of 16 x 16 x 16 blocks.
 
+### Glowing paint
+
+A model can also give light by itself, from [glowing paint](model-editor.md#glowing-paint) on its skin. It works for objects, players, blocks and tiles, with nothing to set in the scene. The blocks `lantern` and `spotlight` in `block-worlds` are examples: the first shines all around, and the second only to the right.
+
+![A spotlight and a lantern at night](images/glowing-blocks.png)
+
+- Only the painted pixels stay bright in the dark. The rest of the model needs light to be seen.
+- A block gives no light from a side that has another block against it.
+- In 2D, light that shines straight at you lights up what is around it instead.
+
 ### Natural light and shadows
 
 The natural light has the same choices as other lights, at the top of a scene:
@@ -241,7 +251,7 @@ deep = stone
 | `daylight reach` | 2D: how many meters the daylight gets into the ground, up to 64. `0` is everywhere | `8` |
 | `build` | Whether the player can dig and build | `yes` |
 
-While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp. Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
+While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp, 6 is a lantern and 7 is a spotlight. Changes are not saved yet, so the world starts fresh each time. Landscapes do not work in 2.5D yet.
 
 ## For modders
 

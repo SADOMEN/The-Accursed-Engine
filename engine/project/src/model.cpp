@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 
 #include "accursed/project/face_grids.hpp"
@@ -94,6 +95,15 @@ void writeMesh(std::ostream& text, const Mesh& mesh) {
 
 std::filesystem::path pictureOf(const std::filesystem::path& model) { return std::filesystem::path(model).replace_extension(".png"); }
 
+// "skin glow = 32" tells how many pixels below the colors their glow is.
+std::optional<int> readGlowBelow(Fields& fields, const std::string& key) {
+    const auto* setting = fields.find(key);
+    if (!setting) return std::nullopt;
+    const double value = fields.number(key, 0);
+    if (value != std::floor(value) || value < 1 || value > 8192) throw ProjectError(setting->file, setting->line, "'" + key + "' should be a whole number from 1 to 8192");
+    return static_cast<int>(value);
+}
+
 // "skin = 0, 32, 16" is where the skin starts in the picture, and its pixels for each side.
 std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, const Image* skins) {
     const auto* setting = fields.find("skin");
@@ -115,6 +125,10 @@ std::shared_ptr<const Image> readSkin(Fields& fields, const ModelPart& part, con
         std::copy_n(&skins->pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(left)) * 4], row,
                     &skin.pixels[static_cast<std::size_t>(y) * row]);
     }
+    if (const auto below = readGlowBelow(fields, "skin glow")) {
+        if (top + *below + skin.height > skins->height) throw wrong("The glow of this skin does not fit in the picture");
+        readGlow(skin, *skins, left, top + *below);
+    }
     return std::make_shared<const Image>(std::move(skin));
 }
 
@@ -130,6 +144,7 @@ void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
     if (!places || !faces) throw ProjectError(either.file, either.line, "Grids need both grids and grid faces");
     if (!part.mesh) throw ProjectError(either.file, either.line, "Only a part with points and faces can have grids");
     if (!skins) throw ProjectError(either.file, either.line, "Grids need a picture with the same name as the model, ending in .png");
+    const auto below = readGlowBelow(fields, "grid glow");
     LooseGrids loose;
     loose.faces.resize(part.mesh->faces.size());
     for (const auto& group : groups(*places)) {
@@ -145,6 +160,10 @@ void readGrids(Fields& fields, ModelPart& part, const Image* skins) {
         for (int y = 0; y < tall; ++y) {
             const auto* from = &skins->pixels[(static_cast<std::size_t>(top + y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(left)) * 4];
             picture.pixels.insert(picture.pixels.end(), from, from + static_cast<std::ptrdiff_t>(wide) * 4);
+        }
+        if (below) {
+            if (top + *below + tall > skins->height) throw ProjectError(places->file, places->line, "The glow of a grid does not fit in the picture");
+            readGlow(picture, *skins, left, top + *below);
         }
         loose.pictures.push_back(std::move(picture));
     }
@@ -256,6 +275,14 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         part.mesh = readMesh(fields);
         part.skin = readSkin(fields, part, skins);
         readGrids(fields, part, skins);
+        const auto within = [&](const std::string& key, double usual, double least, double most) {
+            const auto* setting = fields.find(key);
+            const double value = fields.number(key, usual);
+            if (setting && !(value >= least && value <= most)) throw ProjectError(setting->file, setting->line, "'" + key + "' should be from " + number(least) + " to " + number(most));
+            return value;
+        };
+        part.glowStrength = within("glow strength", part.glowStrength, 0, 100);
+        part.glowReach = within("glow reach", part.glowReach, 0.1, Light::furthest);
         fields.finish();
         model.parts.push_back(std::move(part));
     }
@@ -277,11 +304,21 @@ std::string writeModel(const Model& model) {
         if (part.skin) {
             text << "skin = 0, " << top << ", " << detailOf(part) << "\n";
             top += part.skin->height;
+            if (glows(part.skin)) {
+                text << "skin glow = " << part.skin->height << "\n";
+                top += part.skin->height;
+            }
         }
+        if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";
+        if (part.glowReach != 8) text << "glow reach = " << number(part.glowReach) << "\n";
         if (part.mesh) writeMesh(text, *part.mesh);
         if (part.grids && part.gridSkin) {
             writeGrids(text, *part.grids, top);
             top += part.gridSkin->height;
+            if (glows(part.gridSkin)) {
+                text << "grid glow = " << part.gridSkin->height << "\n";
+                top += part.gridSkin->height;
+            }
         }
     }
     return text.str();
@@ -289,18 +326,22 @@ std::string writeModel(const Model& model) {
 
 Image skinsOf(const Model& model) {
     Image all;
-    std::vector<const Image*> pictures;
+    std::vector<std::shared_ptr<const Image>> pictures;
+    const auto add = [&](const std::shared_ptr<const Image>& picture) {
+        pictures.push_back(picture);
+        if (glows(picture)) pictures.push_back(std::make_shared<const Image>(glowPicture(*picture)));
+    };
     for (const auto& part : model.parts) {
-        if (part.skin) pictures.push_back(part.skin.get());
-        if (part.grids && part.gridSkin) pictures.push_back(part.gridSkin.get());
+        if (part.skin) add(part.skin);
+        if (part.grids && part.gridSkin) add(part.gridSkin);
     }
-    for (const auto* picture : pictures) {
+    for (const auto& picture : pictures) {
         all.width = std::max(all.width, picture->width);
         all.height += picture->height;
     }
     all.pixels.resize(static_cast<std::size_t>(all.width) * static_cast<std::size_t>(all.height) * 4);
     std::size_t line = 0;
-    for (const auto* picture : pictures) {
+    for (const auto& picture : pictures) {
         const std::size_t row = static_cast<std::size_t>(picture->width) * 4;
         for (int y = 0; y < picture->height; ++y, ++line) {
             std::copy_n(&picture->pixels[static_cast<std::size_t>(y) * row], row, &all.pixels[line * static_cast<std::size_t>(all.width) * 4]);
@@ -334,6 +375,13 @@ void saveModel(const Model& model, const std::filesystem::path& path) {
         if (!stream) throw ProjectError("Could not save " + toText(path));
     }
     std::filesystem::rename(unfinished, path);
+}
+
+Light swapUp(const Light& light) {
+    Light result = light;
+    result.position = geometry::swapUp(light.position);
+    if (light.towards) result.towards = geometry::swapUp(*light.towards);
+    return result;
 }
 
 LookPart swapUp(const LookPart& part) {

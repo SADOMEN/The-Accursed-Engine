@@ -36,7 +36,7 @@ struct Look {
     bool glow = false;  // always fully bright, for things that give light themselves
 };
 
-// A lamp, a torch or anything else that shines in every direction.
+// A lamp, a torch or anything else that shines. It shines in every direction, unless towards is set.
 struct Light {
     static constexpr double furthest = 200;
     Color color;
@@ -44,6 +44,9 @@ struct Light {
     double strength = 1; // 2 is twice as bright
     Vec3 position;       // compared with the object it belongs to
     bool insideOwner = true; // shines out of the object it belongs to, instead of being blocked by it
+    std::optional<Vec3> towards; // the way a beam shines, compared with the object
+    double angle = 70;           // how wide the beam is, in degrees, up to 180
+    double clear = 0;            // nothing closer than this, along x, y or z, blocks it
 };
 
 // The natural light of a scene, such as the sun or the moon.

@@ -32,13 +32,14 @@ cbuffer BoxData : register(b0) {
     row_major float4x4 turn;
     row_major float4x4 place; // measured from the camera's eye
     float4 color;
-    uint4 use;          // x is 1 when there is a skin, y is how many lights reach it
+    uint4 use;          // x is 1 when there is a skin, y is how many lights reach it, z is 1 when some of the skin glows, w is 1 to be always bright
     uint4 which[16];    // those lights, by number
 };
 struct Lamp {
     float3 place;
     float reach;
-    float4 color;
+    float4 color;   // w is how close to it nothing blocks it
+    float4 towards; // w is where its beam ends, or -2 for all around
 };
 cbuffer FrameData : register(b1) {
     float4 towardsLight; // where the daylight comes from. w is 1 for a flat picture
@@ -52,9 +53,8 @@ Texture2D<float> daylightSees : register(t1); // how far the daylight gets
 TextureCubeArray<float> lampSees : register(t2);
 SamplerComparisonState nearer : register(s1);
 Texture2D skin : register(t0);
+Texture2D<float> glow : register(t3); // which pixels of the skin are always bright
 SamplerState reading : register(s0);
-
-static const float lampNearest = 0.05; // the same as below
 
 struct Corner {
     float4 position : SV_Position;
@@ -62,7 +62,7 @@ struct Corner {
     float3 tint : COLOR;
     float2 inSkin : TEXCOORD0; // less than 0 is no skin here
     float3 place : TEXCOORD1;
-    float open : TEXCOORD2; // how much daylight reaches it
+    float open : TEXCOORD2; // how much daylight reaches it, or 2 for a face that is always bright
 };
 
 static const float3 sides[6] = {
@@ -116,7 +116,8 @@ float lampReaches(uint which, Lamp lamp, float3 place, float3 normal) {
     float3 from = place - lamp.place;
     from += normal * (0.02 + 0.015 * length(from));
     float far = max(max(abs(from.x), abs(from.y)), abs(from.z));
-    float deep = lamp.reach / (lamp.reach - lampNearest) * (1 - lampNearest / max(far, lampNearest));
+    float clear = lamp.color.w;
+    float deep = lamp.reach / (lamp.reach - clear) * (1 - clear / max(far, clear));
     return lampSees.SampleCmpLevelZero(nearer, float4(from, which), deep - 0.0002);
 }
 
@@ -132,7 +133,10 @@ float3 lightAt(float3 place, float3 normal, float open) {
         if (flat) away -= forward.xyz * dot(away, forward.xyz);
         float far = length(away);
         float left = saturate(1 - (far * far) / (lamp.reach * lamp.reach));
-        float facing = flat ? 1 : saturate(dot(normal, away / max(far, 0.0001)));
+        float3 way = away / max(far, 0.0001);
+        float facing = flat ? 1 : saturate(dot(normal, way));
+        float edge = lamp.towards.w;
+        if (edge > -1.5) facing *= smoothstep(edge, lerp(edge, 1, 0.4), dot(-way, lamp.towards.xyz));
         if (which[i / 4][i % 4] < (uint)shading.z && left * facing > 0) facing *= lampReaches(which[i / 4][i % 4], lamp, place, normal);
         light += lamp.color.rgb * left * left * facing;
     }
@@ -140,10 +144,15 @@ float3 lightAt(float3 place, float3 normal, float open) {
 }
 
 float4 pixelMain(Corner corner) : SV_Target {
-    float size = length(corner.normal); // zero for something that is always fully bright
-    float3 light = size > 0 ? lightAt(corner.place, corner.normal / size, corner.open) : 1;
+    float size = length(corner.normal);
+    // Flat pictures have no depth, so a side that faces away would cover the one in front of it.
+    if (towardsLight.w > 0 && size > 0 && dot(corner.normal, forward.xyz) > -0.001 * size) discard;
+    bool bright = size == 0 || use.w > 0 || corner.open > 1.5;
+    float3 light = bright ? 1 : lightAt(corner.place, corner.normal / size, corner.open);
     float4 painted = skin.Sample(reading, corner.inSkin);
     float amount = use.x > 0 && corner.inSkin.x >= 0 ? painted.a : 0;
+    float glowing = glow.Sample(reading, corner.inSkin);
+    if (use.z > 0 && corner.inSkin.x >= 0) light = max(light, glowing);
     return float4(lerp(color.rgb * corner.tint, painted.rgb, amount) * light, 1);
 }
 )";
@@ -165,12 +174,10 @@ float4 vertexShadow(uint id : SV_VertexID) : SV_Position {
     return mul(toLight, float4(0.5 * (side + corner.x * side.yzx + corner.y * side.zxy), 1));
 }
 float4 meshShadow(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR, float2 inSkin : TEXCOORD, float open : DAYLIGHT) : SV_Position {
-    // Faces that glow have no normal. All their corners go to one place, so nothing is drawn.
-    return dot(normal, normal) > 0 ? mul(toLight, float4(position, 1)) : float4(0, 0, -1, 1);
+    // Nothing is drawn for faces that are always bright, because all their corners go to one place.
+    return open < 1.5 && dot(normal, normal) > 0 ? mul(toLight, float4(position, 1)) : float4(0, 0, -1, 1);
 }
 )";
-
-constexpr float lampNearest = 0.05f; // a lamp does not notice anything closer
 
 Matrix multiply(const Matrix& a, const Matrix& b) {
     Matrix result{};
@@ -190,9 +197,9 @@ Matrix seenByLamp(const FrameLight& lamp, std::size_t direction) {
     constexpr std::array<Three, 6> ups{{{0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}}};
     const Three &f = forwards.at(direction), &r = rights.at(direction), &u = ups.at(direction), &p = lamp.place;
     const auto back = [&](const Three& way) { return -(way[0] * p[0] + way[1] * p[1] + way[2] * p[2]); };
-    const float stretch = lamp.reach / (lamp.reach - lampNearest);
+    const float stretch = lamp.reach / (lamp.reach - lamp.clear);
     return {r[0], r[1], r[2], back(r), u[0], u[1], u[2], back(u), f[0] * stretch, f[1] * stretch, f[2] * stretch,
-            back(f) * stretch - lampNearest * stretch, f[0], f[1], f[2], back(f)};
+            back(f) * stretch - lamp.clear * stretch, f[0], f[1], f[2], back(f)};
 }
 
 struct ShadowData {
@@ -214,7 +221,7 @@ struct FrameData {
     float shading[4];
     Matrix toDaylight;
     struct Lamp {
-        float place[3], reach, color[4];
+        float place[3], reach, color[4], towards[4];
     } lamps[Frame::mostLights];
 };
 static_assert(Frame::mostLightsOnBox == 16 * 4 && Frame::mostLights == 256, "The shader above counts on these numbers");
@@ -346,11 +353,13 @@ public:
             }
             const std::size_t lights = std::min(box.lights.size(), Frame::mostLightsOnBox);
             BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1},
-                         {box.skin ? 1u : 0u, static_cast<std::uint32_t>(lights), 0, 0}, {}};
+                         {box.skin ? 1u : 0u, static_cast<std::uint32_t>(lights), box.skin && !box.skin->glow.empty() ? 1u : 0u, box.bright ? 1u : 0u}, {}};
             std::copy_n(box.lights.begin(), lights, data.which);
             if (box.skin && box.skin.get() != skinNow) {
                 skinNow = box.skin.get();
-                context_->PSSetShaderResources(0, 1, loadSkin(box.skin).GetAddressOf());
+                const LoadedSkin& skin = loadSkin(box.skin);
+                context_->PSSetShaderResources(0, 1, skin.view.GetAddressOf());
+                if (skin.glow) context_->PSSetShaderResources(3, 1, skin.glow.GetAddressOf());
                 context_->PSSetSamplers(0, 1, (skinNow->smooth ? smooth_ : sharp_).GetAddressOf());
             }
             D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -379,7 +388,7 @@ private:
     };
     struct LoadedSkin {
         std::weak_ptr<const Image> image;
-        ComPtr<ID3D11ShaderResourceView> view;
+        ComPtr<ID3D11ShaderResourceView> view, glow; // glow is empty when nothing glows
     };
 
     static std::size_t lampsWithShadows(const Frame& frame) {
@@ -439,8 +448,7 @@ private:
         std::vector<Caster> casters;
         for (const auto& box : frame.boxes) {
             const auto& m = box.place;
-            const auto& turn = box.turn;
-            if (box.onTop || std::all_of(turn.begin(), turn.begin() + 12, [](float value) { return value == 0; })) continue;
+            if (box.onTop || box.bright) continue;
             float size = 0;
             for (std::size_t i = 0; i < 12; ++i) size += i % 4 == 3 ? 0 : m[i] * m[i];
             casters.push_back({&box, {m[3], m[7], m[11]}, std::sqrt(size) / 2});
@@ -501,7 +509,8 @@ private:
                        frame.toDaylight, {}};
         for (std::size_t i = 0; i < std::min(frame.lights.size(), Frame::mostLights); ++i) {
             const FrameLight& light = frame.lights[i];
-            data.lamps[i] = {{light.place[0], light.place[1], light.place[2]}, light.reach, {light.color[0], light.color[1], light.color[2], 1}};
+            data.lamps[i] = {{light.place[0], light.place[1], light.place[2]}, light.reach, {light.color[0], light.color[1], light.color[2], light.clear},
+                             {light.towards[0], light.towards[1], light.towards[2], light.edge}};
         }
         D3D11_MAPPED_SUBRESOURCE mapped{};
         check(context_->Map(frameData_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "sending the lights");
@@ -529,9 +538,9 @@ private:
         return half;
     }
 
-    const ComPtr<ID3D11ShaderResourceView>& loadSkin(const std::shared_ptr<const Image>& image) {
+    const LoadedSkin& loadSkin(const std::shared_ptr<const Image>& image) {
         const auto found = skins_.find(image.get());
-        if (found != skins_.end()) return found->second.view;
+        if (found != skins_.end()) return found->second;
         std::vector<Image> sizes; // each half as large as the one before
         for (int square = image->square; square >= 2 && square % 2 == 0; square /= 2) {
             sizes.push_back(smaller(sizes.empty() ? *image : sizes.back()));
@@ -542,10 +551,20 @@ private:
                                                 static_cast<UINT>(image->height), 1, static_cast<UINT>(contents.size()),
                                                 D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
         ComPtr<ID3D11Texture2D> texture;
-        LoadedSkin made{image, nullptr};
+        LoadedSkin made{image, nullptr, nullptr};
         check(device_->CreateTexture2D(&description, contents.data(), &texture), "loading a skin");
         check(device_->CreateShaderResourceView(texture.Get(), nullptr, &made.view), "loading a skin");
-        return (skins_[image.get()] = std::move(made)).view;
+        if (!image->glow.empty()) {
+            std::vector<std::uint8_t> bright;
+            for (const Glow glow : image->glow) bright.push_back(glow == Glow::none ? 0 : 255);
+            const CD3D11_TEXTURE2D_DESC one(DXGI_FORMAT_R8_UNORM, static_cast<UINT>(image->width), static_cast<UINT>(image->height), 1, 1,
+                                            D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
+            const D3D11_SUBRESOURCE_DATA glows{bright.data(), static_cast<UINT>(image->width), 0};
+            ComPtr<ID3D11Texture2D> glowing;
+            check(device_->CreateTexture2D(&one, &glows, &glowing), "loading a glowing skin");
+            check(device_->CreateShaderResourceView(glowing.Get(), nullptr, &made.glow), "loading a glowing skin");
+        }
+        return skins_[image.get()] = std::move(made);
     }
 
     // Sends a shape to the graphics card the first time it is drawn.
@@ -557,14 +576,14 @@ private:
             const auto& face = mesh->faces[f];
             const Color tint = mesh->faceColors.empty() ? Color{} : mesh->faceColors.at(f);
             const bool glows = !mesh->faceGlows.empty() && mesh->faceGlows.at(f);
-            const Vec3 normal = glows ? Vec3{} : faceNormal(*mesh, face);
+            const Vec3 normal = faceNormal(*mesh, face);
             const auto add = [&](std::size_t i) {
                 const PicturePoint at = mesh->facePicture.empty() ? PicturePoint{} : mesh->facePicture.at(f).at(i);
                 const Vec3& p = mesh->points.at(face[i]);
                 corners.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z),
                                    static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z),
                                    tint.red, tint.green, tint.blue, at.x, at.y,
-                                   mesh->pointDaylight.empty() ? 1.0f : mesh->pointDaylight.at(face[i])});
+                                   glows ? 2.0f : mesh->pointDaylight.empty() ? 1.0f : mesh->pointDaylight.at(face[i])});
             };
             for (std::size_t i = 2; i < face.size(); ++i) {
                 add(0);

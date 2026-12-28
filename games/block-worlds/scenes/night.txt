@@ -1,4 +1,4 @@
-# The 3D world at night. Press 5 and the right mouse button to place lamps.
+# The 3D world at night. Press 5, 6 or 7 and the right mouse button to place lamps.
 # The purple door goes back to the day.
 
 environment = 3D
@@ -35,6 +35,17 @@ position = 0, 1.5, 10
 color = #30FF50
 reach = 9
 strength = 1.5
+on ground = yes
+
+# These get their light from the glowing paint on them.
+[object lantern]
+model = block/lantern
+position = 3, 0, 3
+on ground = yes
+
+[object spotlight]
+model = block/spotlight
+position = -3, 0, 8
 on ground = yes
 
 [object door]

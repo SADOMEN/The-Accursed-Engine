@@ -86,6 +86,11 @@ public:
     // Uses fill, pick or grid once at a place in the picture, and keeps the chosen tool.
     void useSkinTool(SkinTool tool, int x, int y, bool everyFace = false);
     Brush brush;
+    Glow glow = Glow::none; // what the brush and fill paint, besides the color
+    // How bright the light from the active part's glowing pixels is, and how many meters it goes.
+    void setGlowLight(double strength, double reach);
+    void showDark(bool dark); // to see that light
+    [[nodiscard]] bool darkShown() const { return dark_; }
     bool bothSides = false; // paints the other side of the model as well, left to right
     bool tiles = false;     // new skins start with the pixels of a tile
     void showGuides(bool show);
@@ -206,7 +211,8 @@ private:
     // The skin layer.
     bool pressSkin(const MouseButtonChanged& button);
     void strokeTo(double x, double y);
-    void paintAlong(const Ray& ray);
+    void paintAlong(const Ray& ray, bool otherSide = false);
+    void shine();
     // Pixels in the skin of a part, or in its grids.
     struct Spot {
         std::size_t part = 0;
@@ -235,11 +241,11 @@ private:
     World& world_;
     Rendering& rendering_;
     std::shared_ptr<Orbit> orbit_ = std::make_shared<Orbit>();
-    ObjectId modelObject_ = 0, linesObject_ = 0, marksObject_ = 0, gridObject_ = 0;
+    ObjectId modelObject_ = 0, linesObject_ = 0, marksObject_ = 0, gridObject_ = 0, floorObject_ = 0;
     std::vector<ObjectId> comparison_;
     std::optional<Model> beside_;
     bool inTerrain_ = false;
-    bool grid_ = false;
+    bool grid_ = false, dark_ = false;
 
     Tool tool_ = Tool::move;
     bool editing_ = false;

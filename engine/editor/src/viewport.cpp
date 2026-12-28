@@ -32,6 +32,7 @@ constexpr int dragStart = 3;              // pixels before a click becomes a dra
 constexpr std::size_t mostLines = 400;    // shapes with more edges are outlined as a box
 constexpr Color selectionColor{1.0f, 0.85f, 0.2f}, otherColor{0.95f, 0.55f, 0.15f}, lineColor{0.08f, 0.08f, 0.10f};
 constexpr Color background{0.16f, 0.17f, 0.20f}, gridColor{0.24f, 0.25f, 0.29f};
+constexpr Color darkBackground{0.03f, 0.03f, 0.05f}; // while looking at light in the dark
 constexpr std::array<Color, 3> axisColors{{{0.90f, 0.30f, 0.33f}, {0.50f, 0.80f, 0.25f}, {0.30f, 0.55f, 0.95f}}};
 constexpr std::array<const char*, 3> axisNames{"x", "y", "z"};
 
@@ -128,9 +129,8 @@ Viewport::Viewport(Kernel& kernel, ModelEditor& editor)
     world_.createScene(previewScene, {.environment = "3D"});
     rendering_.cameras().add("editor-camera", [orbit = orbit_] { return std::make_unique<OrbitCamera>(orbit); });
     rendering_.show(previewScene, "editor-camera");
-    rendering_.setBackground(background);
-    rendering_.setDaylight({.shadows = false}); // they would hide what is being worked on
-    for (ObjectId* object : {&gridObject_, &modelObject_, &linesObject_, &marksObject_}) *object = scene().add({});
+    for (ObjectId* object : {&floorObject_, &gridObject_, &modelObject_, &linesObject_, &marksObject_}) *object = scene().add({});
+    showDark(false);
 
     buttons_ = kernel.messages().subscribe<MouseButtonChanged>([this](const MouseButtonChanged& m) { press(m); });
     moves_ = kernel.messages().subscribe<MouseMoved>([this](const MouseMoved& m) { moved(m.x, m.y); });
@@ -139,6 +139,23 @@ Viewport::Viewport(Kernel& kernel, ModelEditor& editor)
 }
 
 Scene& Viewport::scene() const { return *world_.findScene(previewScene); }
+
+void Viewport::showDark(bool dark) {
+    dark_ = dark;
+    rendering_.setDaylight({.strength = dark ? 0.12 : 1, .shadows = dark}); // in full light, shadows would hide what is being worked on
+    rendering_.setBackground(dark ? darkBackground : background);
+    Look floor{.color = {0.55f, 0.55f, 0.58f}, .size = {}};
+    if (dark) floor.parts.push_back({.position = {0, -0.06, 0}, .size = {24, 0.1, 24}, .color = floor.color});
+    rendering_.setLook(previewScene, floorObject_, floor);
+    refresh();
+    tell();
+}
+
+// Only in the dark, because it takes a while to work out and would not be seen anyway.
+void Viewport::shine() {
+    if (stroking_ || operation_ || stretch_) return; // afterwards
+    rendering_.setLights(previewScene, modelObject_, dark_ ? lightsOf(editor_.model(), {}) : std::vector<Light>{});
+}
 
 void Viewport::tell() {
     if (onChange) onChange();
@@ -161,6 +178,7 @@ void Viewport::refresh() {
     Look look = lookOf(editor_.model(), {});
     if (look.parts.empty()) look.size = {}; // nothing to see
     rendering_.setLook(previewScene, modelObject_, look);
+    shine();
     if (beside_ && !busy() && !stretch_) placeBeside();
     drawMarks();
 }

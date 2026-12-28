@@ -142,6 +142,25 @@ Grids keep their pixels when you cut, extrude or mirror the shape. New walls fro
 - **Pixels** changes how detailed the part is. Fewer pixels lose detail that more pixels do not bring back, except with Undo.
 - Drag the background, or use the right mouse button, to turn the view.
 
+### Glowing paint
+
+Painted pixels can glow and light up what is around them. Choose how under **Glow** before you paint:
+
+![A box with glowing paint, seen in the dark](images/glowing-paint.png)
+
+| Glow | What the pixels do |
+| --- | --- |
+| No glow | Nothing. Painting with this over glowing pixels takes their glow away |
+| Glowing light | Shine all around, like a lantern |
+| Directional light | Shine one way, like a flashlight: **straight out** of the side they are on, or **up, down, left, right, front** or **back**. Left and right are as you see them in the Front view. The light turns along with the model |
+
+- **See it in the dark** shows the model at night, on a floor, so you can see its light.
+- The light has the color of the paint. Bright colors give more light than dark ones.
+- **Light strength** and **Reach** are for all glowing pixels of the part. Strength 2 is twice as bright, and reach is how many meters the light goes.
+- **Fill** makes the whole patch glow. **Erase** takes away the paint and its glow. **Pick** takes over both.
+- In the panel on the right, glowing pixels have a yellow line around them, or a blue one if they shine one way.
+- All pixels of a part that glow the same way share one light, from the middle of them. For two separate lamps, use two parts.
+
 A skin stays in place when you change the shape later. When you edit the shape of a painted box, its six sides become grids, so they stay sharp. They no longer have names such as front and top.
 
 **Inventory** shows the picture for an inventory: the front side of a block or item. For a model with several parts, it is the whole model seen from the front. Games do not have an inventory yet, so for now this is only shown here.
@@ -170,6 +189,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Shapes in model files:** a part can have `points` and `faces`. Points go from -0.5 to 0.5 and are stretched to the part's size. Each face lists its points by number, starting at 0.
 - **Skins in model files:** a model's skins are in one picture next to it, such as `hero.png` next to `hero.txt`. You can change it in any paint program that keeps transparency. In the model file, `skin = 0, 64, 32` means that a part's skin starts 0 pixels from the left and 64 from the top, with 32 x 32 pixels on each side. A box has its sides in two rows: front, back, top, then bottom, left, right.
 - **Grids in model files:** `grids = 0, 64, 16` means that the part's first grid starts 0 pixels from the left and 64 from the top of the picture, with 16 x 16 pixels. `grids = 0, 64, 8, 24` is 8 pixels wide and 24 high. `grid faces = 2, 0, 0, 0, 1, 0, 1, 1, 0, 1` puts grid 0 on face 2, followed by where each corner of the face is in the grid, from 0 to 1. Both start counting at 0, and `;` separates several. Grids are made in [face_grids.cpp](../engine/project/src/face_grids.cpp), and the tools for them are in [grid_tools.cpp](../engine/editor/src/grid_tools.cpp).
+- **Glow in model files:** `skin glow = 32` means that the glow of the part's skin is in the same picture, 32 pixels below its colors. `grid glow` does the same for grids. Each kind of glow has its own color there: white is all around, yellow is straight out, green is up, magenta is down, red is left, cyan is right, blue is front and orange is back. `glow strength` and `glow reach` set the light. How it is made from the pixels is in [glow.cpp](../engine/project/src/glow.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 - **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.

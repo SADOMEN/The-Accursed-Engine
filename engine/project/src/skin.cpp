@@ -108,7 +108,7 @@ Image withDetail(const ModelPart& part, int detail) {
         for (int x = 0; x < result.width; ++x) {
             const auto source = static_cast<std::size_t>((2 * y + 1) * from.height / (2 * result.height)) * static_cast<std::size_t>(from.width) +
                                 static_cast<std::size_t>((2 * x + 1) * from.width / (2 * result.width));
-            std::copy_n(&from.pixels[source * 4], 4, &result.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(result.width) + static_cast<std::size_t>(x)) * 4]);
+            result.take(static_cast<std::size_t>(y) * static_cast<std::size_t>(result.width) + static_cast<std::size_t>(x), from, source);
         }
     }
     return result;

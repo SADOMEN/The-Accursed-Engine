@@ -46,11 +46,10 @@ std::pair<Vec3, Vec3> directions(const Mesh& mesh, const std::set<FaceId>& faces
     return {across, up};
 }
 
-// The painted pixel at a place in a picture, as red, green, blue and alpha.
-const std::uint8_t* pixelIn(const Image& image, const PixelArea& area, const PicturePoint& place) {
+// The painted pixel at a place in a picture.
+std::size_t pixelIn(const Image& image, const PixelArea& area, const PicturePoint& place) {
     const auto pixel = [](float value, int count) { return std::clamp(static_cast<int>(value * static_cast<float>(count)), 0, count - 1); };
-    return &image.pixels[(static_cast<std::size_t>(area.y + pixel(place.y, area.height)) * static_cast<std::size_t>(image.width) +
-                          static_cast<std::size_t>(area.x + pixel(place.x, area.width))) * 4];
+    return static_cast<std::size_t>(area.y + pixel(place.y, area.height)) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(area.x + pixel(place.x, area.width));
 }
 
 } // namespace
@@ -125,9 +124,9 @@ ModelPart withGrid(ModelPart part, const std::set<FaceId>& faces, GridSize size)
                 }
                 const auto* use = gridOn(part, from);
                 if (!use && !part.skin) continue;
-                const auto* color = use ? pixelIn(*part.gridSkin, part.grids->grids.at(static_cast<std::size_t>(use->grid)), best.place)
-                                        : pixelIn(*part.skin, {0, 0, part.skin->width, part.skin->height}, best.place);
-                std::copy_n(color, 4, &picture.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) + static_cast<std::size_t>(x)) * 4]);
+                const Image& source = use ? *part.gridSkin : *part.skin;
+                const PixelArea area = use ? part.grids->grids.at(static_cast<std::size_t>(use->grid)) : PixelArea{0, 0, source.width, source.height};
+                picture.take(static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) + static_cast<std::size_t>(x), source, pixelIn(source, area, best.place));
             }
         }
     }
@@ -173,7 +172,7 @@ ModelPart withGridSize(ModelPart part, int grid, GridSize size) {
     for (int y = 0; y < size.height; ++y) {
         for (int x = 0; x < size.width; ++x) {
             const PicturePoint place{(static_cast<float>(x) + 0.5f) / static_cast<float>(size.width), (static_cast<float>(y) + 0.5f) / static_cast<float>(size.height)};
-            std::copy_n(pixelIn(picture, {0, 0, picture.width, picture.height}, place), 4, &next.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) + static_cast<std::size_t>(x)) * 4]);
+            next.take(static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) + static_cast<std::size_t>(x), picture, pixelIn(picture, {0, 0, picture.width, picture.height}, place));
         }
     }
     picture = std::move(next);
@@ -192,12 +191,15 @@ ModelPart withSideGrids(ModelPart part, GridSize size) {
     return result;
 }
 
-void carryGrids(const ModelPart& from, ModelPart& to, bool mirrored) {
+void carryGrids(const ModelPart& from, ModelPart& to, bool mirror) {
     to.grids.reset();
     to.gridSkin.reset();
     if (isCuboid(to)) return;
     LooseGrids loose = looseGrids(from);
     if (loose.pictures.empty()) return;
+    for (auto& picture : loose.pictures) {
+        for (auto& glow : picture.glow) glow = mirror ? mirrored(glow) : glow;
+    }
     const Mesh old = meshOf(from), now = meshOf(to);
     std::vector<FaceId> gridded;
     std::vector<Vec3> normals;
@@ -206,7 +208,7 @@ void carryGrids(const ModelPart& from, ModelPart& to, bool mirrored) {
         gridded.push_back(f);
         normals.push_back(faceNormal(old, old.faces[f]));
     }
-    const auto there = [&](Vec3 v) { return mirrored ? Vec3{-v.x, v.y, v.z} : v; };
+    const auto there = [&](Vec3 v) { return mirror ? Vec3{-v.x, v.y, v.z} : v; };
     std::vector<FaceGrids::Use> uses(now.faces.size());
     for (FaceId f = 0; f < now.faces.size(); ++f) {
         const auto& face = now.faces[f];

@@ -38,7 +38,7 @@ std::string otherSide(const std::string& name) {
 }
 
 bool same(const std::shared_ptr<const Image>& a, const std::shared_ptr<const Image>& b) {
-    return a == b || (a && b && a->width == b->width && a->pixels == b->pixels);
+    return a == b || (a && b && a->width == b->width && a->pixels == b->pixels && a->glow == b->glow);
 }
 bool same(const std::shared_ptr<const Mesh>& a, const std::shared_ptr<const Mesh>& b) {
     return a == b || (a && b && a->points == b->points && a->faces == b->faces);
@@ -48,7 +48,8 @@ bool same(const Model& a, const Model& b) {
     return a.base == b.base && std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(), [](const ModelPart& p, const ModelPart& q) {
         return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
                p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
-               same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && p.grids == q.grids;
+               same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && p.grids == q.grids &&
+               p.glowStrength == q.glowStrength && p.glowReach == q.glowReach;
     });
 }
 
@@ -170,7 +171,7 @@ void ModelEditor::remember(State state) {
         for (const auto& old : history_) {
             for (const auto& part : old.model.parts) {
                 for (const Image* picture : {part.skin.get(), part.gridSkin.get()}) {
-                    if (picture && counted.insert(picture).second) bytes += picture->pixels.size();
+                    if (picture && counted.insert(picture).second) bytes += picture->pixels.size() + picture->glow.size();
                 }
             }
         }

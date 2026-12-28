@@ -31,6 +31,7 @@ struct ObjectData {
     std::optional<Look> look; // empty when it is invisible
     std::optional<Body> body; // empty when nothing bumps into it
     std::optional<Light> light; // from its middle
+    std::vector<Light> glow;    // from glowing pixels of its model. Filled in by fitted
     std::shared_ptr<const Model> model; // empty when it is one plain box
     bool ownSize = false, ownSpacing = false; // false when they come from the model
     std::array<int, 3> copies{1, 1, 1};

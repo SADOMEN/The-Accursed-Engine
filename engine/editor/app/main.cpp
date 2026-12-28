@@ -59,18 +59,21 @@ enum Id : int {
     idRotate, idGrid, idShape, idEditShape, idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide,
     idShapeLayer = 350, idSkinLayer, idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides,
     idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridFaces, idGridWidth, idGridHeight,
+    idGlow, idGlowStrength, idGlowReach, idDarkness,
     idNumbers = 400, // nine boxes: position, size and turn
     idColors = 500,  // the palette
     idMoreColors = 600,
     // Only in menus, or on keys.
     idMenuMove = 700, idMenuRotate, idMenuScale, idMenuDuplicate, idMenuAll, idMenuNone, idMenuBox, idMenuFrame, idMenuFrameAll, idPerspective,
     idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark,
-    idMenuAdd = 750 // one for each shape
+    idMenuAdd = 750, // one for each shape
+    idMenuGlow = 780 // one for each kind
 };
 
 constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
     {{L"1/16 block", 1.0 / 16}, {L"1/8 block", 1.0 / 8}, {L"1/4 block", 1.0 / 4}, {L"1/2 block", 1.0 / 2}, {L"Free", 0}}};
 
+constexpr int glowKinds = static_cast<int>(Glow::back) + 1;
 constexpr std::array<int, 7> brushSizes{1, 2, 3, 4, 8, 16, 32};
 constexpr std::array<int, 5> strengths{100, 75, 50, 25, 10}; // percent
 
@@ -344,6 +347,9 @@ private:
             menu.title(part ? "Skin of " + part->name : "Skin");
             menu.line(idPickHere, "&Pick this color", "", part && here).line(idFillHere, "&Fill here", "", part && here).gap();
             menu.line(idBrush, "&Brush", "B", true, view_->skinTool == SkinTool::brush).line(idErase, "&Erase", "E", true, view_->skinTool == SkinTool::erase).gap();
+            Menu glow;
+            for (int i = 0; i < glowKinds; ++i) glow.line(idMenuGlow + i, glowName(static_cast<Glow>(i)), "", true, static_cast<int>(view_->glow) == i);
+            menu.more("G&low of the paint", glow).line(idDarkness, "See it in the &dark", "", true, view_->darkShown()).gap();
             menu.line(idGridHere, "&Insert grid on this face", "", part && here && !box && !grid).line(idGridEvery, "Insert grid on e&very face", "", part && here && !box);
             menu.line(idRemoveGrid, "&Remove this grid", "", grid).gap();
             menu.line(idBothSides, "Paint both &sides", "", true, view_->bothSides).line(idGuides, "&Guides", "", true, view_->guidesShown());
@@ -509,6 +515,14 @@ private:
         control(L"BUTTON", "Soft", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idSoft);
         control(L"BUTTON", "Both sides", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idBothSides);
         control(L"BUTTON", "Guides", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idGuides);
+        label("Glow");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idGlow);
+        for (int i = 0; i < glowKinds; ++i) SendMessageW(item(idGlow), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(glowName(static_cast<Glow>(i))).c_str()));
+        label("Light strength");
+        edit(idGlowStrength);
+        label("Reach");
+        edit(idGlowReach);
+        control(L"BUTTON", "See it in the dark", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idDarkness);
         button("Undo", idUndo);
         button("Redo", idRedo);
         label("Step");
@@ -705,7 +719,20 @@ private:
         for (const int id : {idPoints, idEdges, idFaces}) next(item(id), 54, third_);
         at += 12;
         for (const auto& [id, size] : {std::pair{idExtrude, 62}, {idInset, 50}, {idLoopCut, 66}, {idSubdivide, 72}, {idGridFaces, 74}}) next(item(id), size, third_);
-        const int top = third_ + row + 8;
+        // Painting has a fourth row, for glowing paint.
+        const int fourth = third_ + row + 6;
+        at = left;
+        next(labels_["Glow"], 34, fourth);
+        next(item(idGlow), 190, fourth, 400);
+        at += 8;
+        next(labels_["Light strength"], 82, fourth);
+        next(item(idGlowStrength), 44, fourth);
+        at += 8;
+        next(labels_["Reach"], 40, fourth);
+        next(item(idGlowReach), 44, fourth);
+        at += 8;
+        next(item(idDarkness), 116, fourth);
+        const int top = (view_ && view_->paintingSkins() ? fourth : third_) + row + 8;
         const HWND picture = view_ ? static_cast<HWND>(kernel_.get<Platform>().nativeWindow()) : nullptr;
         if (picture) put(picture, left, top, width - left - right, height - top - 30);
         put(status_, left, height - 24, width - left - right, 20);
@@ -720,8 +747,10 @@ private:
                              idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), !skin);
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), !skin);
         for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn", "Step"}) show(labels_[text], !skin);
-        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight}) show(item(id), skin);
-        for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength"}) show(labels_[text], skin);
+        for (const int id : {idBrush, idErase, idFill, idPick, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
+                             idGlow, idGlowStrength, idGlowReach, idDarkness}) show(item(id), skin);
+        for (const char* text : {"Pixels", "Width", "Height", "Brush size", "Strength", "Glow", "Light strength", "Reach"}) show(labels_[text], skin);
+        layOut(); // the picture is less high while painting
         check(idShapeLayer, !skin);
         check(idSkinLayer, skin);
         SetFocus(window_);
@@ -786,6 +815,36 @@ private:
         StretchDIBits(to, area.left, area.top, area.right - area.left, area.bottom - area.top, 0, 0, width, height, pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
     }
 
+    // A line around the pixels that glow: yellow for all around, and blue for a direction.
+    static void drawGlow(HDC to, const RECT& area, const Image& image, const RECT& from) {
+        if (image.glow.empty()) return;
+        const int width = from.right - from.left, height = from.bottom - from.top;
+        const auto kind = [&](int x, int y) {
+            if (x < 0 || y < 0 || x >= width || y >= height) return Glow::none;
+            return image.glowAt(static_cast<std::size_t>(from.top + y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(from.left + x));
+        };
+        const auto across = [&](int x) { return area.left + MulDiv(area.right - area.left, x, width); };
+        const auto down = [&](int y) { return area.top + MulDiv(area.bottom - area.top, y, height); };
+        const HBRUSH around = CreateSolidBrush(RGB(255, 225, 60)), directed = CreateSolidBrush(RGB(70, 190, 255));
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const Glow glow = kind(x, y);
+                if (glow == Glow::none) continue;
+                const HBRUSH brush = glow == Glow::around ? around : directed;
+                const RECT whole{across(x), down(y), std::max(across(x + 1), across(x) + 1), std::max(down(y + 1), down(y) + 1)};
+                const auto line = [&](int nx, int ny, const RECT& place) {
+                    if (kind(nx, ny) != glow) FillRect(to, &place, brush);
+                };
+                line(x - 1, y, {whole.left, whole.top, whole.left + 1, whole.bottom});
+                line(x + 1, y, {whole.right - 1, whole.top, whole.right, whole.bottom});
+                line(x, y - 1, {whole.left, whole.top, whole.right, whole.top + 1});
+                line(x, y + 1, {whole.left, whole.bottom - 1, whole.right, whole.bottom});
+            }
+        }
+        DeleteObject(around);
+        DeleteObject(directed);
+    }
+
     void drawSheet(HDC screen, const RECT& area) {
         // Drawn out of sight first, so it does not flicker.
         const HDC to = CreateCompatibleDC(screen);
@@ -809,6 +868,7 @@ private:
                     const int x = i % 3 * detail, y = i / 3 * detail;
                     drawImage(to, place, skin, {x, y, x + detail, y + detail}, part->color);
                     edge(place);
+                    drawGlow(to, place, skin, {x, y, x + detail, y + detail});
                 }
             } else if (const auto grid = view_->activeGrid()) {
                 const PixelArea pixels = part->grids->grids.at(static_cast<std::size_t>(*grid));
@@ -816,6 +876,7 @@ private:
                 const RECT place = gridPlace(pixels);
                 drawImage(to, place, *part->gridSkin, {pixels.x, pixels.y, pixels.x + pixels.width, pixels.y + pixels.height}, part->color);
                 edge(place);
+                drawGlow(to, place, *part->gridSkin, {pixels.x, pixels.y, pixels.x + pixels.width, pixels.y + pixels.height});
             } else {
                 write("Use the brush on it, or Insert grid.", 0, 0);
                 const int size = places.below() - places.words;
@@ -989,6 +1050,12 @@ private:
             enable(idClearSkin, part && (part->skin || part->gridSkin));
             enable(idRemoveGrid, view_->activeGrid().has_value());
             enable(idSoft, part && !isCuboid(*part));
+            if (SendMessageW(item(idGlow), CB_GETCURSEL, 0, 0) != static_cast<LRESULT>(view_->glow)) SendMessageW(item(idGlow), CB_SETCURSEL, static_cast<WPARAM>(view_->glow), 0);
+            check(idDarkness, view_->darkShown());
+            for (const int id : {idGlowStrength, idGlowReach}) {
+                enable(id, part != nullptr);
+                if (!typedIn(id)) setText(id, part ? number(id == idGlowStrength ? part->glowStrength : part->glowReach) : "");
+            }
             // The sheet only needs drawing again when something on it changed.
             std::vector<const void*> now{part ? part->skin.get() : nullptr, part ? part->mesh.get() : nullptr};
             for (const auto& each : parts) now.push_back(each.skin.get()), now.push_back(each.gridSkin.get()), now.push_back(each.grids.get());
@@ -1408,6 +1475,19 @@ private:
             else if (i >= 3 && i < 6 && value < 0.001) problem = "A size must be more than zero.";
             else *values[static_cast<std::size_t>(i)] = value;
         }
+        const std::array<std::pair<int, double*>, 2> light{{{idGlowStrength, &part.glowStrength}, {idGlowReach, &part.glowReach}}};
+        for (const auto& [id, target] : light) {
+            if (!typed(id)) continue;
+            any = true;
+            const std::string text = textOf(item(id));
+            double value = 0;
+            const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+            const bool strength = id == idGlowStrength;
+            const double least = strength ? 0 : 0.1, most = strength ? 100 : Light::furthest;
+            if (result.ec == std::errc{} && result.ptr == text.data() + text.size() && value >= least && value <= most) *target = value;
+            else problem = strength ? "Light strength needs a number from 0 to 100." : "Reach needs a number of meters from 0.1 to 200.";
+            SendMessageW(item(id), EM_SETMODIFY, FALSE, 0);
+        }
         if (!any) return;
         if (view_->busy()) { // something else is happening to the part, so put the boxes back
             view_->cancel();
@@ -1440,6 +1520,13 @@ private:
         showModel();
     }
 
+    void chooseGlow(Glow glow) {
+        view_->glow = glow;
+        if (view_->skinTool != SkinTool::brush && view_->skinTool != SkinTool::fill) view_->chooseSkinTool(SkinTool::brush);
+        showModel();
+        say(glow == Glow::none ? std::string("The brush now paints without any glow.") : std::string(glowName(glow)) + ". Paint the pixels that should glow. See it in the dark shows their light.");
+    }
+
     void moreColors() {
         CHOOSECOLORW question{};
         question.lStructSize = sizeof(question);
@@ -1462,7 +1549,7 @@ private:
     void command(int id, int notice) {
         if (!view_) return;
         const auto chosenIn = [&](int listId) { return SendMessageW(item(listId), LB_GETCURSEL, 0, 0); };
-        const bool isBox = id == idPartName || (id >= idNumbers && id < idNumbers + 9);
+        const bool isBox = id == idPartName || id == idGlowStrength || id == idGlowReach || (id >= idNumbers && id < idNumbers + 9);
         if (id == idGridWidth || id == idGridHeight) {
             // Not yet when going from one box to the other, so both are used together.
             if (notice == EN_KILLFOCUS && GetFocus() != item(idGridWidth) && GetFocus() != item(idGridHeight)) applySize();
@@ -1486,6 +1573,10 @@ private:
         }
         const auto edited = [&] { view_->refresh(); showModel(); };
         if (view_->paintingSkins() && (id == idCopy || id == idMirror || id == idDelete)) return; // their keys belong to the shape layer
+        if (id >= idMenuGlow && id < idMenuGlow + glowKinds) {
+            chooseGlow(static_cast<Glow>(id - idMenuGlow));
+            return;
+        }
         if (id >= idMenuAdd && id < idMenuAdd + static_cast<int>(shapeKinds().size())) {
             editor_.add(shapeKinds()[static_cast<std::size_t>(id - idMenuAdd)]);
             edited();
@@ -1569,6 +1660,10 @@ private:
         case idStrength:
             if (notice == CBN_SELCHANGE) view_->brush.strength = strengths.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0))) / 100.0;
             break;
+        case idGlow:
+            if (notice == CBN_SELCHANGE) chooseGlow(static_cast<Glow>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
+            break;
+        case idDarkness: view_->showDark(!view_->darkShown()); break;
         case idSoft: view_->brush.soft = !view_->brush.soft; break;
         case idBothSides: view_->bothSides = !view_->bothSides; break;
         case idGuides: view_->showGuides(!view_->guidesShown()); break;

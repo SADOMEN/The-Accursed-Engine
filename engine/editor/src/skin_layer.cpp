@@ -170,6 +170,7 @@ void Viewport::clearSelectedSkin() {
     if (part.gridSkin) {
         Image blank = *part.gridSkin; // the grids stay
         std::fill(blank.pixels.begin(), blank.pixels.end(), std::uint8_t{0});
+        blank.glow.clear();
         part.gridSkin = std::make_shared<const Image>(std::move(blank));
     }
     editor_.change(part);
@@ -191,6 +192,16 @@ bool Viewport::insertGrids() {
     skinTool = SkinTool::brush;
     paintSkins(true);
     return true;
+}
+
+void Viewport::setGlowLight(double strength, double reach) {
+    if (!editor_.selectedPart()) return;
+    ModelPart part = *editor_.selectedPart();
+    part.glowStrength = strength;
+    part.glowReach = reach;
+    editor_.change(part);
+    refresh();
+    tell();
 }
 
 void Viewport::removeGrid() {
@@ -428,7 +439,7 @@ void Viewport::fillAt(const Spot& spot) {
     ModelPart& part = model.parts.at(spot.part);
     auto& picture = spot.onGrid ? part.gridSkin : part.skin;
     const Image now = picture ? *picture : clearSkin(part, detail(part));
-    picture = spot.area ? filled(now, *spot.area, spot.pixel, paint) : filled(now, paint);
+    picture = spot.area ? filled(now, *spot.area, spot.pixel, paint, glow) : filled(now, paint, glow);
     if (spot.onGrid) picture = withEdges(picture, *part.grids);
     editor_.change(std::move(model));
     refresh();
@@ -437,6 +448,7 @@ void Viewport::fillAt(const Spot& spot) {
 
 void Viewport::pickAt(const Spot& spot) {
     paint = colorAt(editor_.model().parts.at(spot.part), spot.pixel, spot.onGrid);
+    glow = glowAt(editor_.model().parts.at(spot.part), spot.pixel, spot.onGrid);
     skinTool = SkinTool::brush; // to use it right away
     refresh();
     tell();
@@ -449,18 +461,19 @@ void Viewport::strokeTo(double x, double y) {
     for (int i = 1; i <= steps; ++i) {
         const Ray ray = rayAt(lastX_ + wayX * i / steps + 0.5, lastY_ + wayY * i / steps + 0.5);
         paintAlong(ray);
-        if (bothSides) paintAlong({{-ray.from.x, ray.from.y, ray.from.z}, {-ray.direction.x, ray.direction.y, ray.direction.z}});
+        if (bothSides) paintAlong({{-ray.from.x, ray.from.y, ray.from.z}, {-ray.direction.x, ray.direction.y, ray.direction.z}}, true);
     }
     lastX_ = static_cast<int>(x);
     lastY_ = static_cast<int>(y);
     showStrokes();
 }
 
-void Viewport::paintAlong(const Ray& ray) {
+void Viewport::paintAlong(const Ray& ray, bool otherSide) {
     const auto hit = hitBy(ray);
     if (!hit) return;
     const Spot spot = spotAt(*hit);
     strokeOn(spot, [&](Stroke& stroke) {
+        if (otherSide) stroke.glow = mirrored(glow);
         if (spot.area) stroke.at(spot.pixel, *spot.area);
         else stroke.at(hit->point, hit->normal);
     });
@@ -473,6 +486,7 @@ void Viewport::strokeOn(const Spot& spot, const std::function<void(Stroke&)>& pa
         const ModelPart& part = editor_.model().parts.at(spot.part);
         found = strokes_.emplace(key, Stroke(part, brush, paint, skinTool == SkinTool::erase, detail(part), spot.onGrid)).first;
     }
+    found->second.glow = glow;
     paintOn(found->second);
 }
 
@@ -553,6 +567,14 @@ void Viewport::hover(int x, int y) {
                      std::to_string(spot.area->width) + " x " + std::to_string(spot.area->height);
         } else {
             words += "  painted shape, " + std::to_string(detail(part)) + " x " + std::to_string(detail(part)) + ". Insert grid puts pixels on a face";
+        }
+    }
+    if (const auto hit = skinTool == SkinTool::grid ? std::nullopt : hitBy(rayAt(x + 0.5, y + 0.5))) {
+        const ModelPart& part = editor_.model().parts.at(hit->part);
+        const Spot spot = spotAt(*hit);
+        if (spot.area) {
+            const Glow here = glowAt(part, spot.pixel, spot.onGrid);
+            if (here != Glow::none) words += std::string("  ") + glowName(here);
         }
     }
     if (words == hover_ && face == hoverFace_) return;

@@ -16,6 +16,9 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// How a pixel of a skin gives light: not, all around, straight out of its face, or in one direction of the model.
+enum class Glow : std::uint8_t { none, around, out, up, down, left, right, front, back };
+
 struct Image {
     int width = 0, height = 0;
     std::vector<std::uint8_t> pixels; // red, green, blue, alpha, from the top left
@@ -23,6 +26,19 @@ struct Image {
     // which keeps faces apart when they are far away. 1 never mixes any.
     int square = 1;
     bool smooth = false; // blends from pixel to pixel instead of showing sharp squares
+    std::vector<Glow> glow; // for skins: one for each pixel, or empty when none glows. Those are always fully bright
+
+    [[nodiscard]] Glow glowAt(std::size_t pixel) const { return glow.empty() ? Glow::none : glow.at(pixel); }
+    void setGlow(std::size_t pixel, Glow value) {
+        if (glow.empty() && value == Glow::none) return;
+        if (glow.empty()) glow.resize(pixels.size() / 4);
+        glow.at(pixel) = value;
+    }
+    // Takes over the color and the glow of a pixel of another picture.
+    void take(std::size_t pixel, const Image& from, std::size_t other) {
+        for (std::size_t i = 0; i < 4; ++i) pixels[pixel * 4 + i] = from.pixels[other * 4 + i];
+        setGlow(pixel, from.glowAt(other));
+    }
 };
 
 // Row by row. Multiplies a column of x, y, z, 1.
@@ -38,18 +54,22 @@ struct Box {
     std::shared_ptr<const Mesh> mesh;
     // Painted over the color, where the mesh says. Never changes either.
     std::shared_ptr<const Image> skin;
+    bool bright = false; // always fully bright, and blocks no light
     bool onTop = false; // drawn over everything before it, however near that is
     bool hidden = false; // out of the camera's sight, and only there to cast a shadow
     std::uint64_t owner = 0; // the object it is part of
     std::vector<std::uint32_t> lights; // which of the frame's lights reach it, mostLightsOnBox at most
 };
 
-// A light that shines in every direction, and fades away until nothing is left at its reach.
+// A light that fades away until nothing is left at its reach.
 struct FrameLight {
     std::array<float, 3> place{}; // measured from the camera's eye
     float reach = 0;
     std::array<float, 3> color{}; // already multiplied by its strength, so it can be more than 1
     std::uint64_t inside = 0; // an object that does not block it, because the light is inside, or 0
+    std::array<float, 3> towards{}; // the middle of its beam
+    float edge = -2; // the cosine of the angle from there to where the beam ends, or -2 to shine all around
+    float clear = 0.05f; // nothing closer than this along x, y or z blocks it
 };
 
 // Everything a backend needs to draw one picture.
@@ -66,7 +86,7 @@ struct Frame {
     std::array<float, 3> forward{0, 0, 1}; // the way the camera looks. Flat pictures ignore how deep a light is
     std::array<float, 3> daylight{1, 1, 1}; // shines everywhere. Already multiplied by its strength
     float shade = 0.4f; // the part of the daylight that is left on sides it does not shine on
-    // Whether things block the light of others. Boxes that glow, whose turn is all zeros, block nothing.
+    // Whether things block the light of others. Bright boxes block nothing.
     bool shadows = false;
     // From a place measured from the eye to the picture of what the daylight can see, from -1 to 1.
     Matrix toDaylight{};

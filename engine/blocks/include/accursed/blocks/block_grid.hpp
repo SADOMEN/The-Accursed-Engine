@@ -38,6 +38,7 @@ struct BlockKind {
     std::vector<LookPart> parts;
     bool solid = true;
     std::optional<Light> light; // shines from the middle, and then the block itself is always bright
+    std::vector<Light> glow;    // from glowing pixels in its skin, placed like the parts
 };
 [[nodiscard]] BlockKind plainBlock(const std::string& name, const Color& color);
 

@@ -63,7 +63,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 6}}}};
+        return {"accursed-blocks", {0, 1}, {{"blocks", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {

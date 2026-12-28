@@ -27,9 +27,9 @@ int cellOf(int width, int height) { return static_cast<int>(std::bit_ceil(static
 void copyPixels(const Image& from, int fromX, int fromY, Image& to, int toX, int toY, int width, int height) {
     for (int y = 0; y < height; ++y) {
         const auto at = [&](const Image& image, int left, int top) {
-            return (static_cast<std::size_t>(top + y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(left)) * 4;
+            return static_cast<std::size_t>(top + y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(left);
         };
-        std::copy_n(&from.pixels[at(from, fromX, fromY)], static_cast<std::size_t>(width) * 4, &to.pixels[at(to, toX, toY)]);
+        for (int x = 0; x < width; ++x) to.take(at(to, toX + x, toY), from, at(from, fromX + x, fromY));
     }
 }
 

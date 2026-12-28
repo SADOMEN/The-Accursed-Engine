@@ -193,6 +193,60 @@ int main() {
         }
     });
 
+    test("beams shine one way and turn with their object, and glowing pixels are always bright", [] {
+        for (const std::string world : {"2D", "3D"}) {
+            Running engine({.environment = world});
+            Rendering& rendering = engine.rendering();
+            rendering.setDaylight({.color = black});
+            const auto wall = engine.scene().add({});
+            rendering.setLook("a", wall, {.color = {1, 1, 1}, .size = {40, 40, 1}});
+            // How much light there is left and right of the middle, and above and below it.
+            const auto light = [&] {
+                const Image image = rendering.capture();
+                std::array<double, 4> sums{};
+                for (int y = 0; y < image.height; ++y) {
+                    for (int x = 0; x < image.width; ++x) {
+                        const double value = image.pixels[static_cast<std::size_t>(y * image.width + x) * 4];
+                        sums[x < image.width / 2 ? 0 : 1] += value;
+                        sums[y < image.height / 2 ? 2 : 3] += value;
+                    }
+                }
+                return sums;
+            };
+            const auto lamp = engine.scene().add({{0, 0, -1.5}, {}});
+            const auto shine = [&](std::optional<Vec3> towards) { rendering.setLights("a", lamp, {{.color = red, .reach = 6, .towards = towards}}); };
+            shine(Vec3{1, 0, 0.3});
+            auto seen = light();
+            CHECK(seen[1] > 1000 && seen[1] > seen[0] * 20);
+            engine.scene().place(lamp, {{0, 0, -1.5}, {0, 0, 180}});
+            seen = light();
+            CHECK(seen[0] > 1000 && seen[0] > seen[1] * 20);
+            engine.scene().place(lamp, {{0, 0, -1.5}, {}});
+            shine(Vec3{0, 1, 0.3});
+            seen = light();
+            CHECK(seen[2] > 1000 && seen[2] > seen[3] * 20);
+            shine({});
+            seen = light();
+            CHECK(seen[0] > 1000 && seen[1] > seen[0] * 0.8 && seen[0] > seen[1] * 0.8);
+            shine(Vec3{0, 0, -1}); // away from the wall
+            CHECK((light()[0] > 0) == (world == "2D")); // where that means towards the viewer
+            CHECK_FAILS(shine(Vec3{}), "has to shine somewhere");
+            CHECK_FAILS(rendering.setLights("a", lamp, {{.towards = Vec3{1, 0, 0}, .angle = 0}}), "degrees wide");
+            rendering.setLights("a", lamp, {});
+            CHECK(light()[0] == 0);
+            // A skin of two pixels: only the right one glows.
+            Image skin{2, 1, {255, 0, 0, 255, 255, 0, 0, 255}};
+            skin.setGlow(1, Glow::around);
+            LookPart front{.size = {4, 4, 1}};
+            const std::vector<PicturePoint> whole{{0, 1}, {0, 0}, {1, 0}, {1, 1}};
+            front.skin = std::make_shared<const Image>(skin);
+            front.mesh = std::make_shared<const Mesh>(Mesh{{{-0.5, -0.5, -0.5}, {-0.5, 0.5, -0.5}, {0.5, 0.5, -0.5}, {0.5, -0.5, -0.5}}, {{0, 1, 2, 3}}, {}, {}, {}, {whole}});
+            rendering.setLook("a", wall, {.size = {}, .parts = {front}});
+            seen = light();
+            CHECK(seen[0] == 0 && seen[1] > 1000);
+        }
+    });
+
     test("things cast shadows, and the daylight has a strength, a direction and a shade", [] {
         Running engine({.environment = "3D"});
         Rendering& rendering = engine.rendering();

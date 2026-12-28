@@ -60,10 +60,11 @@ PicturePoint BlockKinds::place(const Image& skin) {
     if (larger.width > largest || larger.height > largest) throw std::runtime_error("The skins of all blocks together are too large");
     larger.pixels.resize(static_cast<std::size_t>(larger.width) * static_cast<std::size_t>(larger.height) * 4);
     const auto copy = [&](const Image& from, int toX, int toY) {
-        const std::size_t row = static_cast<std::size_t>(from.width) * 4;
         for (int line = 0; line < from.height; ++line) {
-            std::copy_n(from.pixels.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(line) * row), row,
-                        larger.pixels.begin() + (static_cast<std::ptrdiff_t>(toY + line) * larger.width + toX) * 4);
+            for (int across = 0; across < from.width; ++across) {
+                larger.take(static_cast<std::size_t>(toY + line) * static_cast<std::size_t>(larger.width) + static_cast<std::size_t>(toX + across),
+                            from, static_cast<std::size_t>(line) * static_cast<std::size_t>(from.width) + static_cast<std::size_t>(across));
+            }
         }
     };
     if (picture_) copy(*picture_, 0, 0);
@@ -114,7 +115,7 @@ BlockId BlockKinds::add(BlockKind kind) {
     }
     // A block that is full on every side is one solid box, however many parts it has.
     if (kind.solid && known.covered == 63) known.boxes = {{{0, 0.5, 0}, {1, 1, 1}}};
-    anyLight_ = anyLight_ || kind.light;
+    anyLight_ = anyLight_ || kind.light || !kind.glow.empty();
     known.kind = std::move(kind);
     kinds_.push_back(std::move(known));
     return static_cast<BlockId>(kinds_.size());

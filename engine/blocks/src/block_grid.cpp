@@ -130,12 +130,41 @@ std::vector<Light> BlockGrid::chunkLights(const BlockPlace& at) const {
         for (int x = 0; x < chunkSize; ++x) {
             for (int y = 0; y < chunkSize; ++y) {
                 const BlockId id = own.blocks[slot(x, y, z)];
-                if (id == air || !kinds_->kind(id).light || hiddenSides(own, at, x, y, z) == 63) continue;
-                Light light = *kinds_->kind(id).light;
-                const Vec3 inWorld{static_cast<double>(at.x * chunkSize + x), at.y * chunkSize + y + 0.5, static_cast<double>(at.z * chunkSize + z)};
-                light.insideOwner = false; // its own chunk can block it, but the lamp itself does not
-                light.position = plus(light.position, minus(inWorld, middle));
-                lights.push_back(light);
+                if (id == air || (!kinds_->kind(id).light && kinds_->kind(id).glow.empty())) continue;
+                const int hidden = hiddenSides(own, at, x, y, z);
+                if (hidden == 63) continue;
+                const Vec3 inWorld{static_cast<double>(at.x * chunkSize + x), static_cast<double>(at.y * chunkSize + y), static_cast<double>(at.z * chunkSize + z)};
+                const auto add = [&](Light light, const Vec3& inBlock) {
+                    light.insideOwner = false; // its own chunk can block it
+                    light.position = plus(inBlock, minus(inWorld, middle));
+                    lights.push_back(light);
+                };
+                constexpr Vec3 center{0, 0.5, 0};
+                constexpr double wholeBlock = 0.51; // the lamp itself does not block it
+                if (kinds_->kind(id).light) {
+                    Light light = *kinds_->kind(id).light;
+                    light.clear = wholeBlock;
+                    add(light, plus(center, light.position));
+                }
+                for (Light light : kinds_->kind(id).glow) {
+                    // Whether it comes out of one side, or shines at one, that has another block against it.
+                    const Vec3 from = minus(light.position, center), way = light.towards.value_or(Vec3{});
+                    const auto covered = [&](double value, int direction, double most) {
+                        return std::abs(value) > most && (hidden >> (direction * 2 + (value > 0 ? 1 : 0)) & 1) != 0;
+                    };
+                    bool outside = false, blocked = false;
+                    for (int d = 0; d < 3; ++d) {
+                        const double p = d == 0 ? from.x : d == 1 ? from.y : from.z, w = d == 0 ? way.x : d == 1 ? way.y : way.z;
+                        outside = outside || std::abs(p) > 0.5;
+                        blocked = blocked || covered(p, d, 0.5) || covered(w, d, 0.7);
+                    }
+                    if (blocked) continue;
+                    if (!outside) { // several sides glow, so this is somewhere inside
+                        light.clear = wholeBlock;
+                        if (!light.towards) light.position = center;
+                    }
+                    add(light, light.position);
+                }
             }
         }
     }

@@ -64,7 +64,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 6}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"accursed-rendering", {0, 1}, {{"rendering", {1, 7}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -119,6 +119,8 @@ public:
         for (const auto& light : lights) {
             if (!(light.reach > 0 && light.reach <= Light::furthest)) throw RenderingError("A light has to reach more than 0 and at most 200 meters");
             if (!(light.strength >= 0 && light.strength <= 100)) throw RenderingError("A light's strength has to be from 0 to 100");
+            if (light.towards && !(dot(*light.towards, *light.towards) > 1e-12)) throw RenderingError("A beam of light has to shine somewhere, so not towards 0, 0, 0");
+            if (!(light.angle > 0 && light.angle <= 180)) throw RenderingError("A beam of light has to be more than 0 and at most 180 degrees wide");
         }
         if (lights.empty()) lights_[scene].erase(object);
         else lights_[scene][object] = std::move(lights);
@@ -231,6 +233,18 @@ private:
                                {{static_cast<float>(from.x), static_cast<float>(from.y), static_cast<float>(from.z)}, static_cast<float>(light.reach),
                                 {light.color.red * strength, light.color.green * strength, light.color.blue * strength},
                                 light.insideOwner ? id : 0}});
+                FrameLight& made = all.back().second;
+                made.clear = static_cast<float>(std::clamp(light.clear, 0.05, std::max(light.reach * 0.9, 0.05)));
+                made.clear = std::min(made.clear, made.reach / 2);
+                if (!light.towards) continue;
+                Vec3 way = unit(apply(turn, *light.towards));
+                if (view.flat) {
+                    way = minus(way, times(view.forward, dot(way, view.forward)));
+                    if (dot(way, way) < 0.1) continue; // towards the viewer, so it lights up what is around it
+                    way = unit(way);
+                }
+                made.towards = {static_cast<float>(way.x), static_cast<float>(way.y), static_cast<float>(way.z)};
+                made.edge = static_cast<float>(std::cos(light.angle * std::numbers::pi / 360));
             }
         }
         const auto kept = all.begin() + static_cast<std::ptrdiff_t>(std::min(all.size(), Frame::mostLights));
@@ -251,10 +265,10 @@ private:
             return Wide{x.x * s.x, y.x * s.y, z.x * s.z, at.x, x.y * s.x, y.y * s.y, z.y * s.z, at.y,
                         x.z * s.x, y.z * s.y, z.z * s.z, at.z, 0,         0,         0,         1};
         };
-        // Stretching a shape tilts its slopes the opposite way. No turn at all means no light.
-        const Vec3 facing = !light ? Vec3{} : mesh ? Vec3{1 / size.x, 1 / size.y, 1 / size.z} : Vec3{1, 1, 1};
+        // Stretching a shape tilts its slopes the opposite way.
+        const Vec3 facing = mesh ? Vec3{1 / size.x, 1 / size.y, 1 / size.z} : Vec3{1, 1, 1};
         const Wide place = placed(size, from);
-        Box box{.toScreen = narrow(multiply(toScreen, place)), .turn = narrow(placed(facing, {})), .place = narrow(place), .color = color, .mesh = mesh, .skin = skin, .hidden = hidden};
+        Box box{.toScreen = narrow(multiply(toScreen, place)), .turn = narrow(placed(facing, {})), .place = narrow(place), .color = color, .mesh = mesh, .skin = skin, .bright = !light, .hidden = hidden};
         for (std::uint32_t i = 0; light && i < frame.lights.size() && box.lights.size() < Frame::mostLightsOnBox; ++i) {
             const FrameLight& one = frame.lights[i];
             Vec3 away = minus({one.place[0], one.place[1], one.place[2]}, from);
