@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -33,6 +34,7 @@ struct BiomeData {
 struct GrowthData {
     std::string name, scene, block, structure, on;
     std::vector<std::string> pool; // names of structures, for [structures]
+    bool plant = false;
     std::vector<std::string> biomes;
     int every = 8;
     double chance = 1;
@@ -55,6 +57,7 @@ struct Growth {
         BlockId block = air;
         BlockTurn turn;
     };
+    bool plant = false;
     std::map<std::pair<int, int>, std::vector<Piece>> columns; // by x and z from its middle
     int reach = 0;
     std::vector<std::size_t> biomes; // empty for all of them
@@ -105,6 +108,17 @@ public:
         grow(x, z, [&](const Growth::Piece& piece, int y) {
             if (y >= lowY && y < lowY + chunkSize) turns[static_cast<std::size_t>(y - lowY)] = piece.turn;
         });
+    }
+
+    // Whether a structure has anything in this column.
+    [[nodiscard]] bool built(int x, int z) const {
+        bool found = false;
+        const auto see = [&](const Growth::Piece&, int) { found = true; };
+        for (std::size_t i = 0; i < growths_.size() && !found; ++i) {
+            if (!growths_[i].plant) grow(growths_[i], static_cast<std::uint32_t>(i), x, z, see);
+        }
+        for (std::size_t i = 0; i < pools_.size() && !found; ++i) fromPool(pools_[i], 900001 + 2 * static_cast<std::uint32_t>(i), x, z, see);
+        return found;
     }
 
     void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override {
@@ -218,6 +232,11 @@ public:
 
     [[nodiscard]] const std::string& scene() const { return scene_; }
     [[nodiscard]] const BuiltBlocks& blocks() const { return blocks_; }
+    [[nodiscard]] bool built(int x, int z) const {
+        if (columns_.contains({x, z})) return true;
+        const auto* grown = dynamic_cast<const Grown*>(base_.get());
+        return grown && grown->built(x, z);
+    }
     void use(const BuiltBlocks& blocks, const BlockKinds& kinds) {
         blocks_ = blocks;
         columns_.clear();
@@ -366,7 +385,7 @@ struct Sizes {
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 1}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 2}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -430,6 +449,22 @@ public:
         const BlockGrid& grid = gridOf(scene);
         if (const auto* built = dynamic_cast<const Built*>(&grid.landscape())) return built->natural(at).block;
         return grid.at(at);
+    }
+
+    bool isBuilt(const std::string& scene, const BlockPlace& at, int reach) const override {
+        const BlockGrid& grid = gridOf(scene);
+        // Changes are in the order of x, so only some of them have to be looked at.
+        const auto& changes = grid.changes();
+        for (auto one = changes.lower_bound({at.x - reach, std::numeric_limits<int>::min(), 0}); one != changes.end() && one->first.x <= at.x + reach; ++one) {
+            if (std::abs(one->first.z - at.z) <= reach) return true;
+        }
+        const auto* built = dynamic_cast<const Built*>(&grid.landscape());
+        for (int x = at.x - reach; built && x <= at.x + reach; ++x) {
+            for (int z = grid.flat() ? 0 : at.z - reach; z <= (grid.flat() ? 0 : at.z + reach); ++z) {
+                if (built->built(x, z)) return true;
+            }
+        }
+        return false;
     }
 
     double temperature(const std::string& scene, const BlockPlace& at) const override {
@@ -552,7 +587,8 @@ private:
         if (section.name.empty()) wrong("This needs a name, such as [" + section.kind + " oak]");
         GrowthData made{.name = section.name, .scene = scene, .file = section.file, .line = section.line};
         Fields fields(section);
-        if (section.kind == "plant") made.block = fields.text("block", "");
+        made.plant = section.kind == "plant";
+        if (made.plant) made.block = fields.text("block", "");
         const auto names = [](const std::string& text) {
             std::vector<std::string> all;
             std::istringstream words(text);
@@ -613,6 +649,7 @@ private:
             if (!here(data.scene)) continue;
             Growth made{.every = data.every, .sink = data.sink, .chance = data.chance, .at = data.at, .ground = data.ground};
             made.on = block(data.on, data.file, data.line);
+            made.plant = data.plant;
             for (const auto& name : data.biomes) {
                 const auto found = std::find_if(biomes.begin(), biomes.end(), [&](const Biome& biome) { return biome.name == name; });
                 if (found == biomes.end()) throw ProjectError(data.file, data.line, "There is no [biome " + name + "]");

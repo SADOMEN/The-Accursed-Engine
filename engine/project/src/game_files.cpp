@@ -312,6 +312,7 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     if (object.npc) object.speed = 3;
     object.speed = fields.number("speed", object.speed);
     object.jump = fields.number("jump", object.jump);
+    object.sprint = numberWithin(fields, "sprint", object.sprint, 1, 10);
 
     // Players move and touchable things can be touched, unless told otherwise.
     const std::string usual = object.player || object.npc ? "moving"
@@ -357,6 +358,30 @@ void addTemplate(Templates& templates, const Section& section, Models& models, c
     }
 }
 
+// A [fluid name] is a kind of block for each height it can have, from 1 to 8. What it does is up to
+// the part that takes care of fluids.
+void addFluid(BlockKinds& kinds, const Section& section, Models& models) {
+    if (section.name.empty()) throw ProjectError(section.file, section.line, "A fluid needs a name");
+    Fields fields(section);
+    BlockKind full = plainBlock(section.name, fields.color("color", {0.2f, 0.4f, 0.8f}));
+    if (const auto* setting = fields.find("model")) full.parts = lookOf(*models.get(*setting), {}).parts;
+    full.solid = false;
+    full.fluid = section.name;
+    const auto light = readOwnLight(fields);
+    for (int amount = 1; amount <= mostFluid; ++amount) {
+        BlockKind kind = full;
+        kind.name += " " + std::to_string(amount);
+        if (kinds.find(kind.name)) throw ProjectError(section.file, section.line, "There is already a fluid named '" + section.name + "'");
+        kind.amount = amount;
+        for (auto& part : kind.parts) {
+            part.position.y *= static_cast<double>(amount) / mostFluid;
+            part.size.y *= static_cast<double>(amount) / mostFluid;
+        }
+        kind.light = light;
+        kinds.add(std::move(kind));
+    }
+}
+
 bool isBlock(const Section& section) { return section.kind == "block" || section.kind == "tile"; }
 
 // A [block name] or [tile name]: one kind of block, one meter wide.
@@ -382,7 +407,7 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     kind.solid = fields.yes("solid", true);
     kind.light = readOwnLight(fields);
     kind = turned(std::move(kind), readBlockTurn(fields));
-    kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound")};
+    kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", "")};
     fields.finish();
     kinds.add(std::move(kind));
 }
@@ -404,7 +429,8 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
     const auto block = [&](const std::string& key, BlockId usual) {
         const auto* setting = fields.find(key);
         if (!setting) return usual;
-        const auto id = data.kinds->find(setting->value);
+        auto id = data.kinds->find(setting->value);
+        if (!id) id = data.kinds->find(setting->value + " " + std::to_string(mostFluid));
         if (!id) throw ProjectError(setting->file, setting->line, "There is no block or tile named '" + setting->value + "'");
         return *id;
     };
@@ -419,6 +445,8 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
     s.surface = block("surface", 1);
     s.under = block("under", s.surface);
     s.deep = block("deep", s.under);
+    s.core = block("core", s.deep);
+    s.coreDepth = whole("core depth", s.coreDepth, 0, 256);
     data.view = whole("view", static_cast<int>(data.view), 16, 256);
     data.build = fields.yes("build", data.build);
     s.daylightReach = numberWithin(fields, "daylight reach", 8, 0, 64);
@@ -457,6 +485,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     for (const auto& section : sections) {
         if (section.kind == "template") addTemplate(templates, section, models, sounds);
         if (isBlock(section)) addKind(kinds, kindSounds, section, models, sounds);
+        if (section.kind == "fluid") throw ProjectError(section.file, section.line, "[fluid] belongs in game.txt");
     }
     const auto allKinds = std::make_shared<const BlockKinds>(std::move(kinds));
     for (const auto& section : sections) {
@@ -706,6 +735,11 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
         } else {
             game.others.push_back({"", section});
         }
+    }
+
+    // After the blocks, so that those have the first numbers.
+    for (const auto& section : sections) {
+        if (section.kind == "fluid") addFluid(kinds, section, models);
     }
 
     for (const auto& scene : scenes) {

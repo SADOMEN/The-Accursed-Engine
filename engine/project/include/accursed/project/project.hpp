@@ -56,6 +56,9 @@ public:
     virtual void pause(bool paused) = 0;
     [[nodiscard]] virtual bool paused() const = 0;
 
+    // How fast players walk, as a part of their own speed, and whether they can sprint.
+    virtual void setPace(double part, bool sprints) = 0;
+
     // Reads the game's files again at the next update, also when none was saved.
     virtual void reload() = 0;
 

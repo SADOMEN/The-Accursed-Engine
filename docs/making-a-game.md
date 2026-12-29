@@ -112,6 +112,7 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `controls` | `player` lets the keyboard move it, and `npc` makes it a [character](#players-and-npcs) that watches the player | Nothing moves it |
 | `animation` | An [animation](#animations) that it plays all the time | None, or what a player or NPC is doing |
 | `speed`, `jump` | How fast a player or NPC walks and jumps | `6` and `11`. `3` and `11` for NPCs |
+| `sprint` | How many times as fast a player is while holding Shift | `1`, so not at all |
 | `when touched` | What happens when a player touches it: `disappear`, `restart`, `send back` or `go to <scene>`. `send back` puts the player where they started and keeps the world as it is | Nothing |
 | `copies` | How many to make in each direction | `1, 1, 1` |
 | `spacing` | The distance between copies | Its size |
@@ -383,7 +384,7 @@ dig = mouse left
 captions = none
 ```
 
-What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `dig`, `build`, `next block`, `previous block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `captions`, `settings` and `quit`.
+What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `sprint`, `dig`, `build`, `next block`, `previous block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `captions`, `settings` and `quit`.
 
 | Keys | Names |
 | --- | --- |
@@ -443,6 +444,7 @@ deep = stone
 | `under` | The blocks just below it | The same as `surface` |
 | `topsoil` | How many blocks of `under` there are | `3` |
 | `deep` | Everything below that | The same as `under` |
+| `core`, `core depth` | The block or [fluid](game-rules.md#fluids) near the bottom of the world, and how many blocks of it | None |
 | `caves` | `yes` or `no` | `yes` |
 | `view` | How far away you can see, in meters | `64` |
 | `daylight reach` | 2D: how many meters the daylight gets into the ground, up to 64. `0` is everywhere | `8` |

@@ -71,6 +71,40 @@ int main() {
         CHECK(playing.value("wood") == "3" && playing.value("health") == "3");
     });
 
+    test("carrying too much ends sprinting, and twice as much is a crawl", [] {
+        TestFolder game;
+        game.write("game.txt", "[value strength]\nstart = 100\n[item stone]\nweight = 10\n[item feather]\n[carrying]\nmost = strength\ncrawl = 0.25\n")
+            .write("scenes/a.txt", flatScene + "speed = 4\nsprint = 2\n");
+        Playing playing(game.folder);
+        playing.run(0.5);
+        const auto speed = [&](bool sprints) {
+            playing.key("shift", sprints);
+            playing.key("d", true);
+            playing.run(0.1);
+            const double before = playing.at("hero").x;
+            playing.run(0.5);
+            const double after = playing.at("hero").x;
+            playing.key("d", false);
+            playing.key("shift", false);
+            playing.run(0.1);
+            return (after - before) * 2;
+        };
+        const auto about = [](double a, double b) { return std::abs(a - b) < 0.2; };
+        CHECK(about(speed(false), 4) && about(speed(true), 8));
+        playing.say("give 10 stone; give 50 feather");
+        CHECK(playing.value("weight") == "100" && playing.value("most weight") == "100" && about(speed(true), 8));
+        playing.say("give 1 stone");
+        CHECK(about(speed(true), 4));
+        playing.say("give 9 stone");
+        CHECK(playing.value("weight") == "200" && about(speed(true), 1));
+        playing.say("set strength to 300"); // such as from a skill
+        CHECK(about(speed(true), 8));
+        playing.say("inventory");
+        CHECK(playing.kernel.get<Interface>().menu()->text == "Weight 200 / 300");
+        game.write("game.txt", "[carrying]\nmost = strength\n");
+        CHECK_FAILS(checkGame(game.folder), "no [value strength]");
+    });
+
     test("quests notice when they are done", [] {
         TestFolder game;
         game.write("game.txt", "[value coins]\n[quest rich]\ntext = Find 3 coins\ndone when = coins >= 3\nwhen done = start quest next\n[quest next]\nstarts = no\n").write("scenes/a.txt", flatScene);

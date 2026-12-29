@@ -52,7 +52,7 @@ constexpr double stepLength = 1.6;           // meters between two footsteps tha
 struct Character {
     ObjectId id = 0;
     Placement start;
-    double speed = 0, jump = 0, watches = 0;
+    double speed = 0, jump = 0, watches = 0, sprint = 1;
     std::string animation; // while standing still
     Facing facing;         // at first
     bool rigged = false;
@@ -99,7 +99,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 3}}},
+                {{"project", {1, 4}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 8}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -237,6 +237,10 @@ public:
         if (!current_.empty()) physics_->setPaused(current_, paused);
     }
     bool paused() const override { return paused_; }
+    void setPace(double part, bool sprints) override {
+        pace_ = std::max(part, 0.0);
+        sprints_ = sprints;
+    }
     void reload() override { reload_ = true; }
 
     SaveData save() const override {
@@ -285,6 +289,17 @@ private:
                 checkLine(object.touched, "'when touched'");
                 checkLine(object.used, "'when used'");
                 if (!object.chasesWhen.text.empty()) checkLine({"if " + object.chasesWhen.text + ": pause", object.chasesWhen.file, object.chasesWhen.line}, "'chases when'");
+            }
+        }
+        for (const auto& [name, scene] : game.scenes) {
+            if (!scene.landscape) continue;
+            for (const auto& [block, sounds] : scene.landscape->sounds) {
+                if (sounds.item.empty()) continue;
+                try {
+                    commands_->check("give 1 " + sounds.item);
+                } catch (const std::exception&) {
+                    throw ProjectError("[block " + block + "]: There is no [item " + sounds.item + "]");
+                }
             }
         }
         checkScenes(game);
@@ -424,6 +439,7 @@ private:
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
             if (name == "scene") return current_;
             if (name == "seed") return std::to_string(seed_.value_or(0));
+            if (name == "next block" && builds()) return blocks_->find(current_)->kinds().kind(nextBlock()).name;
             // "left coins" is how many copies of an object there still are.
             if (!name.starts_with("left ") || current_.empty()) return std::nullopt;
             const std::string wanted = name.substr(5);
@@ -673,7 +689,7 @@ private:
         dress(scene, id, object);
         if (object.body) physics_->setBody(scene.name(), id, *object.body);
         if (object.player || object.npc) {
-            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound, 0,
+            (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, object.sprint, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound, 0,
                                                                            object.mind, object.group, object.needsToSee, object.chasesWhen.text});
             if (Character& one = object.player ? made.players.back() : made.npcs.back(); object.npc) {
                 one.hops = object.hops;
@@ -793,7 +809,10 @@ private:
         else if (action == "turn block forwards") blockTurn_ = after(blockTurn_, blockTurn(Turn{90, 0, 0}));
         else if (action == "turn block sideways") blockTurn_ = after(blockTurn_, blockTurn(Turn{0, 0, 90}));
         else return;
-        if (chosen < 1 || chosen > count) return;
+        // Fluids are poured, not built.
+        const auto isFluid = [&](int id) { return !blocks_->find(current_)->kinds().kind(static_cast<BlockId>(id)).fluid.empty(); };
+        for (int i = 0; i < count && action.ends_with("block") && chosen >= 1 && chosen <= count && isFluid(chosen); ++i) chosen = action == "next block" ? chosen % count + 1 : (chosen + count - 2) % count + 1;
+        if (chosen < 1 || chosen > count || isFluid(chosen)) return;
         chosen_ = static_cast<BlockId>(chosen);
         showBlock();
     }
@@ -801,7 +820,14 @@ private:
         return !current_.empty() && game_.scenes.at(current_).landscape && game_.scenes.at(current_).landscape->build;
     }
 
-    [[nodiscard]] BlockId nextBlock() const { return chosen_ <= blocks_->find(current_)->kinds().count() ? chosen_ : BlockId{1}; }
+    [[nodiscard]] BlockId nextBlock() const {
+        const BlockKinds& kinds = blocks_->find(current_)->kinds();
+        if (chosen_ <= kinds.count() && kinds.kind(chosen_).fluid.empty()) return chosen_;
+        for (BlockId id = 1; id <= kinds.count(); ++id) {
+            if (kinds.kind(id).fluid.empty()) return id;
+        }
+        return 1;
+    }
 
     void showBlock() {
         const Turn turn = degreesOf(blockTurn_);
@@ -821,7 +847,10 @@ private:
         BlockPlace place;
         if (grid->flat()) {
             place = blockAt({sight.from.x, sight.from.y, 0});
-            const auto filled = [&](int dx, int dy) { return grid->at({place.x + dx, place.y + dy, 0}) != air; };
+            const auto filled = [&](int dx, int dy) {
+                const BlockId id = grid->at({place.x + dx, place.y + dy, 0});
+                return id != air && grid->kinds().kind(id).fluid.empty();
+            };
             if (filled(0, 0) != digging) return std::nullopt;
             if (!digging && !filled(1, 0) && !filled(-1, 0) && !filled(0, 1) && !filled(0, -1)) return std::nullopt; // nothing to attach it to
         } else {
@@ -857,6 +886,11 @@ private:
         const BlockGrid& grid = *blocks_->find(current_);
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
         if (const auto made = sounds.find(grid.kinds().kind(digging ? grid.at(*place) : nextBlock()).name); made != sounds.end()) {
+            if (const std::string& item = made->second.item; !item.empty()) {
+                const Doer doer{current_, running_.players.front().id, 0};
+                if (!digging && numberIn(commands_->read(item, doer).value_or("0")).value_or(0) < 1) return;
+                (void)commands_->run((digging ? "give 1 " : "take 1 ") + item, doer);
+            }
             const std::string& sound = digging ? made->second.dig : made->second.build;
             if (!sound.empty()) audio_->playAt(sound, current_, middleOf(*place));
         }
@@ -1006,9 +1040,10 @@ private:
         for (const auto& player : running_.players) {
             if (!scene.has(player.id)) continue;
             Vec3 velocity = physics_->body(current_, player.id).velocity;
-            velocity.x = (walksDeep ? walking.x : across) * player.speed;
-            if (zIsHeight) velocity.y = along * player.speed;
-            if (walksDeep) velocity.z = walking.z * player.speed;
+            const double speed = player.speed * pace_ * (sprints_ && input_->held("sprint") ? player.sprint : 1);
+            velocity.x = (walksDeep ? walking.x : across) * speed;
+            if (zIsHeight) velocity.y = along * speed;
+            if (walksDeep) velocity.z = walking.z * speed;
             if (input_->held("jump") && physics_->onGround(current_, player.id)) {
                 (zIsHeight ? velocity.z : velocity.y) = player.jump;
                 play(player.id, player.jumpSound);
@@ -1321,6 +1356,8 @@ private:
     bool sameGround_ = false;                 // the next scene is the same one, and only its objects changed
     std::optional<std::uint32_t> seed_;       // of this world, on top of those of the landscapes
     bool paused_ = false;
+    double pace_ = 1;                         // how fast players walk, compared to their own speed
+    bool sprints_ = true;
     bool fresh_ = false;                      // the next scene starts from the beginning, also when it is kept
     std::map<std::string, SaveData> kept_;    // how the player left scenes with 'keeps = yes'
     std::optional<SaveData> restoring_;       // a saved game to open with the next scene

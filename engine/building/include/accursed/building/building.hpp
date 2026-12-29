@@ -51,6 +51,9 @@ public:
     virtual void build(const std::string& scene, const std::string& structure, const BlockPlace& at) = 0;
     // What is at a place without anything that was built by hand.
     [[nodiscard]] virtual BlockId natural(const std::string& scene, const BlockPlace& at) const = 0;
+    // Whether a structure, or anything that was built or dug, is within so many blocks along x or z.
+    // Plants do not count.
+    [[nodiscard]] virtual bool isBuilt(const std::string& scene, const BlockPlace& at, int reach) const = 0;
     // In degrees Celsius: the climate at the surface, colder up high, and hot near the bottom.
     [[nodiscard]] virtual double temperature(const std::string& scene, const BlockPlace& at) const = 0;
 };

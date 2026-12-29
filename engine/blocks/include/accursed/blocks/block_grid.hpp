@@ -36,12 +36,15 @@ struct SolidBox {
 };
 
 // One kind of block, such as grass. Its parts are placed as in a block model.
+constexpr int mostFluid = 8; // how much fits in one block
 struct BlockKind {
     std::string name;
     std::vector<LookPart> parts;
     bool solid = true;
     std::optional<Light> light; // shines from the middle, and then the block itself is always bright
     std::vector<Light> glow;    // from glowing pixels in its skin, placed like the parts
+    std::string fluid;          // the fluid this is some of, or empty
+    int amount = 0;             // of that fluid, up to mostFluid
 };
 [[nodiscard]] BlockKind plainBlock(const std::string& name, const Color& color);
 // The same kind, already turned.
@@ -122,9 +125,12 @@ struct LandscapeSettings {
     bool flat = false;  // a 2D world
     double daylightReach = 0; // 2D: how many meters into the ground the daylight goes, or 0 for everywhere
     BlockId surface = 1, under = 1, deep = 1;
+    BlockId core = 1;   // near the bottom of the world
+    int coreDepth = 0;  // how many blocks of it
     bool operator==(const LandscapeSettings&) const = default;
 };
 // "hills" or "level". Null for any other shape.
+// The lowest block is never the core, so that nobody falls out of a world with a molten one.
 [[nodiscard]] std::shared_ptr<const Landscape> makeLandscape(const LandscapeSettings& settings);
 
 // All the blocks of one world. It has no edges: each part is made when it is first needed.

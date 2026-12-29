@@ -49,7 +49,7 @@ std::string titleOf(Fields& fields, const Section& section) {
 class GameplayModule final : public Module, public Gameplay, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 1}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
+        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 2}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -144,7 +144,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"value", "item", "recipe", "quest", "talk", "ability"}; }
+    std::vector<std::string> sections() const override { return {"value", "item", "recipe", "quest", "talk", "ability", "carrying"}; }
 
     void load(const GameData& game) override {
         Kinds all;
@@ -154,6 +154,20 @@ public:
             const std::vector<std::string> mine = sections();
             if (std::find(mine.begin(), mine.end(), kind) == mine.end()) continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            if (kind == "carrying") {
+                if (all.carrying) wrong("There can only be one [carrying]");
+                Fields fields(section);
+                CarryingKind made;
+                const std::string most = fields.text("most", "100");
+                if (const auto number = numberIn(most)) made.most = *number;
+                else made.mostValue = most;
+                made.crawl = fields.number("crawl", made.crawl);
+                fields.finish();
+                if (made.most <= 0) wrong("'most' should be more than 0");
+                if (made.crawl < 0 || made.crawl > 1) wrong("'crawl' should be from 0 to 1");
+                all.carrying = made;
+                continue;
+            }
             if (section.name.empty()) wrong("This needs a name, such as [" + kind + " gold]");
             // Values and items are both used by their name alone, so they cannot share one.
             if (!names.insert((kind == "item" ? "value" : kind) + " " + section.name).second) wrong("There are two of these named '" + section.name + "'");
@@ -180,6 +194,8 @@ public:
                 const double most = fields.number("most", made.most);
                 if (most < 1 || most > 1e6) wrong("'most' should be from 1 to 1000000");
                 made.most = static_cast<int>(most);
+                made.weight = fields.number("weight", 0);
+                if (made.weight < 0 || made.weight > 1e6) wrong("'weight' should be from 0 to 1000000");
                 made.whenUsed = fields.text("when used", "");
                 made.usedUp = fields.yes("used up", true);
                 all.lines.push_back({made.whenUsed, section});
@@ -235,6 +251,7 @@ public:
             }
             fields.finish();
         }
+        if (all.carrying && !all.carrying->mostValue.empty() && !all.values.contains(all.carrying->mostValue)) throw ProjectError("[carrying]: There is no [value " + all.carrying->mostValue + "]");
         for (const auto& [name, recipe] : all.recipes) {
             for (const auto* list : {&recipe.needs, &recipe.makes}) {
                 for (const auto& amount : *list) {
@@ -303,8 +320,23 @@ public:
         });
     }
 
+    [[nodiscard]] double weight() const override {
+        double all = 0;
+        for (const auto& [name, count] : counts_) {
+            if (const auto kind = kinds_.items.find(name); kind != kinds_.items.end()) all += kind->second.weight * count;
+        }
+        return all;
+    }
+    [[nodiscard]] double mostWeight() const {
+        if (!kinds_.carrying) return 0;
+        return kinds_.carrying->mostValue.empty() ? kinds_.carrying->most : value(kinds_.carrying->mostValue, "");
+    }
+
     void tick(double seconds) override {
         if (!project_ || project_->paused()) return;
+        const double carried = weight(), most = mostWeight();
+        const bool crawls = kinds_.carrying && carried > most && carried >= 2 * most;
+        project_->setPace(crawls ? kinds_.carrying->crawl : 1, !kinds_.carrying || carried <= most);
         for (auto& [name, left] : ready_) left -= seconds;
         std::erase_if(ready_, [](const auto& entry) { return entry.second <= 0; });
         // Copies, because what happens can change everything.
@@ -345,6 +377,7 @@ private:
         std::map<std::string, QuestKind> quests;
         std::map<std::string, TalkKind> talks;
         std::map<std::string, AbilityKind> abilities;
+        std::optional<CarryingKind> carrying;
         std::vector<std::pair<std::string, Section>> lines; // of commands, to check
     };
 
@@ -459,6 +492,8 @@ private:
         commands_->addReader([this](const std::string& name, const Doer& who) -> std::optional<std::string> {
             if (kinds_.values.contains(name)) return textOf(value(name, ""));
             if (kinds_.items.contains(name)) return std::to_string(count(name));
+            if (name == "weight") return textOf(std::round(weight() * 10) / 10);
+            if (name == "most weight" && kinds_.carrying) return textOf(std::round(mostWeight() * 10) / 10);
             if (name.starts_with("quest ") && kinds_.quests.contains(name.substr(6))) {
                 const QuestState state = quest(name.substr(6));
                 return state == QuestState::done ? "done" : state == QuestState::open ? "open" : "hidden";
@@ -507,14 +542,16 @@ private:
 
     void showItems(const Doer& who) {
         MenuData menu{.title = interface_->translate("Inventory"), .text = "", .choices = {}};
+        const auto kilos = [](double weight) { return textOf(std::round(weight * 10) / 10); };
+        if (kinds_.carrying) menu.text = interface_->translate("Weight") + " " + kilos(weight()) + " / " + kilos(mostWeight());
         for (const auto& [name, kind] : kinds_.items) {
             if (count(name) < 1) continue;
             const std::string title = interface_->translate(kind.title), text = interface_->translate(kind.text);
-            menu.choices.push_back({title + "   x" + std::to_string(count(name)) + (text.empty() ? "" : "   " + text), [this, name, who, usable = !kind.whenUsed.empty()] {
+            menu.choices.push_back({title + "   x" + std::to_string(count(name)) + (kind.weight > 0 ? "   (" + kilos(kind.weight * count(name)) + ")" : "") + (text.empty() ? "" : "   " + text), [this, name, who, usable = !kind.whenUsed.empty()] {
                 if (usable) (void)commands_->run("use item " + name, who);
             }, !kind.whenUsed.empty()});
         }
-        if (menu.choices.empty()) menu.text = interface_->translate("You carry nothing");
+        if (menu.choices.empty()) menu.text += (menu.text.empty() ? "" : "\n") + interface_->translate("You carry nothing");
         interface_->open(std::move(menu));
     }
 

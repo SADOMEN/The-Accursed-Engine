@@ -28,6 +28,7 @@ struct ValueKind {
 struct ItemKind {
     std::string name, title, text;
     int most = 999;
+    double weight = 0;       // of one
     std::string whenUsed;    // commands
     bool usedUp = true;      // whether using it takes one away
 };
@@ -48,6 +49,14 @@ struct QuestKind {
     std::string name, title, text;
     std::string doneWhen, whenDone; // a condition, and commands
     bool starts = true;             // open from the start
+};
+
+// How much the player can carry. One [carrying]. Above most there is no sprinting, and from twice
+// that much on the player only crawls.
+struct CarryingKind {
+    double most = 100;
+    std::string mostValue;   // or the name of the value that says how much, such as one that skills change
+    double crawl = 0.2;      // how much of the usual speed is left
 };
 
 // Sent when a value or the number of an item changed. object is empty for the game's own.
@@ -76,6 +85,7 @@ public:
     // How many there was room for. A negative count takes away, or nothing at all when there are too few.
     virtual int give(const std::string& item, int count) = 0;
     [[nodiscard]] virtual const std::map<std::string, ItemKind>& items() const = 0;
+    [[nodiscard]] virtual double weight() const = 0; // of everything the player carries
 
     [[nodiscard]] virtual bool canCraft(const std::string& recipe) const = 0;
     virtual bool craft(const std::string& recipe) = 0;

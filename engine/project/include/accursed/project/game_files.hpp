@@ -47,6 +47,7 @@ struct ObjectData {
     bool starts = true;        // false when it is not there until a command makes it
     bool player = false, npc = false;
     double speed = 6, jump = 11; // for players
+    double sprint = 1;           // how many times as fast a player sprints
     double watches = 8;          // NPCs turn to a player this many meters away, or 0 for never
     double wanders = 0;          // NPCs walk around, up to this many meters from where they start, or 0 for never
     double hops = 0;             // NPCs get around by hopping, this many meters a second upwards, or 0 to walk
@@ -77,6 +78,7 @@ struct ObjectData {
 // The names of the sounds a kind of block makes, or empty for none.
 struct BlockSounds {
     std::string dig, build;
+    std::string item; // what a player gets for digging it up and needs to build it, or empty
 };
 
 // The [landscape] of a scene, made of blocks or tiles.

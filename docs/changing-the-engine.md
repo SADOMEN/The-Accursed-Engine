@@ -33,13 +33,15 @@ Each module has an `include` folder with its contract, which is what other modul
 | How NPCs find their way | `findPath` in the same file |
 | Which modules every game has, and their order | `engine/game/src/engine_modules.cpp` |
 | How lines of commands are read | `engine/commands/src/commands_module.cpp` |
-| What `[value]`, `[item]`, `[recipe]`, `[quest]`, `[talk]` and `[ability]` do | `engine/gameplay/src/gameplay_module.cpp` |
+| What `[value]`, `[item]`, `[recipe]`, `[quest]`, `[talk]`, `[ability]` and `[carrying]` do | `engine/gameplay/src/gameplay_module.cpp` |
 | Texts, bars, buttons and menus | `engine/interface/src/interface_module.cpp`, and how letters are drawn in the painter next to it |
 | Particles, materials and the look of the screen | `engine/effects/src/effects_module.cpp` |
 | Flat pictures with frames | `engine/effects/src/sprites_module.cpp` |
 | Music | `engine/music/src/music_module.cpp` |
 | Saved games, and where they are kept | `engine/saves/src/saves_module.cpp` |
 | Plants, structures and biomes | `engine/building/src/building_module.cpp` |
+| How fluids flow, freeze and mix, and how many places get a turn | `engine/fluids/src/fluids_module.cpp` |
+| Meteorites and comets | `engine/sky/src/sky_module.cpp` |
 | What computers tell each other, and how often | `engine/network/src/network_module.cpp` |
 | How messages get from one computer to another | `engine/network/src/tcp_transport.cpp`, or add your own to `Network::transports()` |
 | How mods are found and ordered | `engine/modding/src/mods.cpp` |

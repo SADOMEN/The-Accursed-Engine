@@ -12,6 +12,7 @@ std::vector<GameAction> usualActions() {
         {"walk up", "Walk up or away", {"w", "up", "pad left stick up"}},
         {"walk down", "Walk down or closer", {"s", "down", "pad left stick down"}},
         {"jump", "Jump", {"space", "pad a"}},
+        {"sprint", "Sprint", {"shift", "pad left stick press"}},
         {"use", "Use or talk", {"x", "pad x"}},
         {"dig", "Dig", {"mouse left", "pad right trigger"}},
         {"build", "Build", {"mouse right", "pad left trigger"}},

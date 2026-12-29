@@ -61,13 +61,27 @@ when least = restart
 
 | Section | Settings | Commands |
 | --- | --- | --- |
-| `[item apple]` | `title`, `text`, `most`, `when used`, `used up` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
+| `[item apple]` | `title`, `text`, `most`, `weight`, `when used`, `used up` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
 | `[recipe torch]` | `needs = 1 wood, 1 gem`, `makes = 2 torch` | `craft torch`, `crafting` |
 | `[quest gems]` | `title`, `text`, `starts`, `done when`, `when done` | `start quest gems`, `finish quest gems`, `quests`. A condition can ask for `quest gems = open`, `done` or `hidden` |
 | `[talk hello]` | `who`, `text`, `answer 1` to `answer 9`, `then` | `talk hello` |
 | `[ability dash]` | `key`, `do`, `needs`, `costs`, `wait` | `use ability dash` |
 
 An answer is the words, and then what happens: `answer 1 = Yes please: give 1 apple; talk thanks`.
+
+### Carrying too much
+
+Give items a `weight`, and say how much a player can carry. Above `most` there is no sprinting. From twice as much on, only a crawl is left.
+
+```
+[carrying]
+most = strength
+crawl = 0.2
+```
+
+`most` is a number, or the name of a value that can grow while someone plays. `crawl` is how much of the usual speed is left. Players sprint with Shift when they have a `sprint`, such as `sprint = 1.6`. Conditions and texts can use `weight` and `most weight`.
+
+A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next.
 
 ## Rules and scripts
 
@@ -241,6 +255,64 @@ What you [build by hand](model-editor.md#building-by-hand) in the editor is in t
 1 = planks at 3 0 5, 3..7 1 5
 2 = nothing at 0..2 -1 8
 ```
+
+### Fluids
+
+There is a fixed amount of every fluid. It falls, spreads until it lies level, and is never made or lost.
+
+```
+[fluid water]
+color = #2F6FB5
+frozen = ice
+freezes at = 0
+
+[fluid lava]
+light = orange
+wait = 0.6
+endless = yes
+
+[mix obsidian]
+of = water, lava
+```
+
+| `[fluid]` | What it does | When left out |
+| --- | --- | --- |
+| `color`, `model`, `light` | As for a block | Blue |
+| `wait` | Seconds from one move to the next, so thick fluids have more | `0.15` |
+| `frozen`, `freezes at` | The block it is when it is cold, and how many degrees that is | It never freezes |
+| `endless` | `yes` when it never runs out where the world is made of it | `no` |
+
+`[mix]` says what two fluids become where they touch: a block, or another fluid. `pour water` fills the block where the player is, and `pour water at 3, 0, 5` another one. A condition can ask for the fluid that the player is in, such as `fluid = lava`, or `none`.
+
+A `[landscape]` with `core = lava` and `core depth = 12` is molten at the bottom.
+
+Only places where something changed are looked at, in the order that they changed. A few hundred get a turn at once, so a flood takes longer instead of making the game slow. Players cannot swim yet, and fluids cannot be seen through.
+
+### Meteorites and comets
+
+```
+[meteor comet]
+core = rock
+puddle = ice, frozen acid
+crater = 5
+
+[meteors]
+pool = comet, iron
+every = 1200
+```
+
+They never land where someone built or dug, or on a structure. When someone builds there while one is falling, it breaks up in the air.
+
+| `[meteor]` | What it does | When left out |
+| --- | --- | --- |
+| `core` | The blocks of the lump in the middle | None |
+| `puddle` | The blocks at the bottom of the crater. Frozen fluids melt there when it is warm enough | None |
+| `size`, `crater` | Blocks from the middle to the edge of the lump, and of the crater | `1.5` and `4` |
+| `speed`, `color` | How it falls | `45`, dark |
+| `trail`, `crash` | The names of effects | None |
+| `when landed` | Commands | Nothing |
+
+`[meteors]` lets them fall by themselves, about `every` so many seconds, between `nearest` and `furthest` meters from the player. Those are 40 and 100 when left out. The ones in the `pool` take turns in a shuffled order. `meteor comet` lets one fall right away.
 
 ## A main menu, and making worlds
 

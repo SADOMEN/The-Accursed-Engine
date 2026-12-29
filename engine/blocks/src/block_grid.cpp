@@ -273,7 +273,7 @@ std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direct
         next[i] = speed == 0 ? never : (speed > 0 ? whole + 1 - part(from, d) : part(from, d) - whole) * step[i];
     }
     for (double distance = 0; distance <= furthest;) {
-        if (grid.at(at) != air) return BlockHit{at, before};
+        if (const BlockId id = grid.at(at); id != air && grid.kinds().kind(id).fluid.empty()) return BlockHit{at, before};
         before = at;
         const auto d = static_cast<std::size_t>(std::min_element(next.begin(), next.end()) - next.begin());
         distance = next[d];

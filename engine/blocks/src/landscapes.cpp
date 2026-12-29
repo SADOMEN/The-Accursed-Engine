@@ -58,7 +58,12 @@ public:
         const int top = surface(x, z);
         for (int i = 0; i < chunkSize; ++i) {
             const int y = lowY + i;
-            if (y < lowest() || y >= top || cave(x, y, z, top)) continue;
+            if (y < lowest() || y >= top) continue;
+            if (y > lowest() && y <= lowest() + s_.coreDepth) {
+                blocks[static_cast<std::size_t>(i)] = s_.core;
+                continue;
+            }
+            if (cave(x, y, z, top)) continue;
             blocks[static_cast<std::size_t>(i)] = y == top - 1 ? s_.surface : y >= top - 1 - s_.topsoil ? s_.under : s_.deep;
         }
     }

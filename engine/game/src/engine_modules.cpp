@@ -14,6 +14,7 @@
 #include "accursed/controls/controls.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/effects/sprites.hpp"
+#include "accursed/fluids/fluids.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/interface/interface.hpp"
@@ -26,6 +27,7 @@
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/saves/saves.hpp"
+#include "accursed/sky/sky.hpp"
 #include "accursed/work/work.hpp"
 #include "accursed/world/world_module.hpp"
 
@@ -84,6 +86,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     if (options.usesMods) kernel.add(makeMods());
     kernel.add(makeScripts());
     kernel.add(makeWorldBuilding());
+    kernel.add(makeFluids());
+    kernel.add(makeSky());
     kernel.add(makeGameplay());
     kernel.add(makeNetwork());
     if (!options.still) kernel.add(makeConsole());
