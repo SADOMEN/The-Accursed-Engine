@@ -82,6 +82,21 @@ ModelPart otherWay(const ModelPart& given, bool paint) {
     }
     if (paint) carryPaint(given, part, true);
     if (part.joint) part.joint->x = -part.joint->x;
+    if (part.substance.paint) {
+        const SoftPaint& from = *part.substance.paint;
+        auto to = std::make_shared<SoftPaint>();
+        constexpr int all = SoftPaint::across;
+        for (int z = 0; z < all; ++z) {
+            for (int y = 0; y < all; ++y) {
+                for (int x = 0; x < all; ++x) {
+                    const auto here = SoftPaint::number(x, y, z), there = SoftPaint::number(all - 1 - x, y, z);
+                    to->softness[there] = from.softness[here];
+                    to->jiggle[there] = from.jiggle[here];
+                }
+            }
+        }
+        part.substance.paint = std::move(to);
+    }
     return part;
 }
 

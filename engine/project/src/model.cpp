@@ -8,8 +8,10 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 #include "accursed/project/face_grids.hpp"
@@ -408,6 +410,47 @@ Bounds boundsOf(const Model& model) {
     return bounds;
 }
 
+// Physics paint in a file is whole numbers, and "40x12" is 12 times 40 in a row.
+static void readPaint(Fields& fields, Substance& substance) {
+    const auto *softness = fields.find("painted softness"), *wobble = fields.find("painted wobble");
+    if (!softness && !wobble) return;
+    auto paint = std::make_shared<SoftPaint>();
+    paint->softness.fill(static_cast<float>(substance.softness));
+    paint->jiggle.fill(static_cast<float>(substance.wobble));
+    for (const auto& [setting, key, values] : {std::tuple{softness, "painted softness", &paint->softness}, {wobble, "painted wobble", &paint->jiggle}}) {
+        if (!setting) continue;
+        const auto wrong = [&](const std::string& why) { throw ProjectError(setting->file, setting->line, std::string("'") + key + "' " + why); };
+        std::istringstream all(fields.text(key, ""));
+        std::size_t filled = 0;
+        for (std::string one; std::getline(all, one, ',');) {
+            int value = -1, times_ = 1;
+            char x = 0, more = 0;
+            std::istringstream in(one);
+            in >> value;
+            const bool good = !in.fail();
+            if (in >> x) in >> times_;
+            if (!good || value < 0 || value > 100 || (x != 0 && (x != 'x' || in.fail())) || times_ < 1 || in >> more) wrong("has numbers from 0 to 100, such as 0x300, 40, 55x12");
+            if (static_cast<std::size_t>(times_) > SoftPaint::count - filled) wrong("has more than " + std::to_string(SoftPaint::count) + " values");
+            std::fill_n(values->begin() + static_cast<std::ptrdiff_t>(filled), times_, static_cast<float>(value));
+            filled += static_cast<std::size_t>(times_);
+        }
+        if (filled != SoftPaint::count) wrong("needs " + std::to_string(SoftPaint::count) + " values, and has " + std::to_string(filled));
+    }
+    substance.paint = std::move(paint);
+}
+
+static std::string written(const std::array<float, SoftPaint::count>& values) {
+    std::string text;
+    for (std::size_t i = 0; i < values.size();) {
+        const long value = std::lround(values[i]);
+        std::size_t j = i;
+        while (j < values.size() && std::lround(values[j]) == value) ++j;
+        text += (text.empty() ? "" : ", ") + std::to_string(value) + (j - i > 1 ? "x" + std::to_string(j - i) : "");
+        i = j;
+    }
+    return text;
+}
+
 Model parseModel(const std::string& text, const std::string& file, const Image* skins) {
     Model model;
     for (const auto& section : parseText(text, file)) {
@@ -453,6 +496,7 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         part.substance.softness = within("softness", part.substance.softness, 0, 100);
         part.substance.springsBack = within("springs back", part.substance.springsBack, 0, 100);
         part.substance.wobble = within("wobble", part.substance.wobble, 0, 100);
+        readPaint(fields, part.substance);
         if (const auto* hold = fields.find("held")) {
             const std::string chosen = fields.text("held", "");
             const auto found = std::find(holds.begin(), holds.end(), chosen);
@@ -503,6 +547,7 @@ std::string writeModel(const Model& model) {
         if (part.substance.springsBack != usual.springsBack) text << "springs back = " << number(part.substance.springsBack) << "\n";
         if (part.substance.wobble != usual.wobble) text << "wobble = " << number(part.substance.wobble) << "\n";
         if (part.substance.hold != usual.hold) text << "held = " << holds.at(static_cast<std::size_t>(part.substance.hold)) << "\n";
+        if (part.substance.paint) text << "painted softness = " << written(part.substance.paint->softness) << "\n" << "painted wobble = " << written(part.substance.paint->jiggle) << "\n";
         if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";
         if (part.glowReach != 8) text << "glow reach = " << number(part.glowReach) << "\n";
         if (part.smooth) text << "smooth = yes\n";

@@ -16,6 +16,7 @@
 #include "accursed/editor/model_editor.hpp"
 #include "accursed/editor/sculpt_tools.hpp"
 #include "accursed/editor/skin_tools.hpp"
+#include "accursed/editor/soft_paint.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/rigging/soft.hpp"
@@ -208,6 +209,16 @@ public:
     void showPhysics(bool on);
     [[nodiscard]] bool physicsShown() const { return physics_; }
     void setSubstance(const Substance& substance); // of all selected parts
+    // Painting how soft and how jiggly each spot is, on the model as it stands. Playing shows the physics meanwhile.
+    void paintPhysics(bool on);
+    [[nodiscard]] bool paintingPhysics() const { return softPainting_; }
+    void fillPhysics();  // the selected parts, with what the brush paints
+    void clearPhysics(); // the selected parts are the same everywhere again
+    void showPaint() { refresh(); } // after changing the brush
+    SoftBrush softBrush;
+    int softSize = 60; // how wide the brush is from its middle, in pixels of the screen
+    bool softBothSides = true;
+    std::function<void()> onSoftChange; // once for each change that can be undone
     [[nodiscard]] Pose poseNow() const; // of the parts that this model has, without what they copy from others
     [[nodiscard]] Pose shownPose() const; // with that as well
     void playClip(std::optional<Clip> clip); // or empty to stop
@@ -387,6 +398,20 @@ private:
     [[nodiscard]] Model shownModel() const;
     void drawJoints(Look& marks) const;
     void showPreview();
+    // Painting physics.
+    struct SoftLook { // a part in the colors of its paint, and what that was made from
+        SoftBrush::What what = SoftBrush::What::softness;
+        Substance substance;
+        std::shared_ptr<const Mesh> mesh;
+        LookPart look;
+    };
+    bool pressSoft(const MouseButtonChanged& button);
+    void softTo(int x, int y);
+    void touchSoft(const Hit& hit);
+    void showSoftPaint();
+    void changeSubstances(const std::function<void(Substance&)>& change);
+    [[nodiscard]] bool showsPaint() const { return rigging_ && physics_ && softPainting_ && !playing_; }
+    void drawBrush(Look& marks, const Hit& at, double pixels) const;
     [[nodiscard]] Vec3 onPlane(int x, int y, const Vec3& through) const;
 
     void placeBeside();
@@ -469,6 +494,10 @@ private:
     std::optional<Clip> clip_;
     double clipTime_ = 0;
     bool physics_ = false;
+    bool softPainting_ = false, softSmooths_ = false;      // the second while Shift is held
+    std::optional<Hit> softAt_;                            // under the mouse
+    std::optional<std::pair<Vec3, std::size_t>> softLast_; // the last touch of a stroke, and its part
+    std::vector<SoftLook> softLooks_;
     double physicsTime_ = 0; // goes on when a clip starts over, unless it falls or is hit in it
     std::string simulated_;  // the model and the clip that these belong to
     std::vector<std::unique_ptr<SoftSolver>> moments_; // one for each step from the start, to go back to

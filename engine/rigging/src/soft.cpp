@@ -24,6 +24,9 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr double stepsPerSecond = 720;     // more is stiffer and more exact, and takes longer
 constexpr int mostRooms = 4;               // along the longest side of a soft part
+constexpr int paintedRooms = 7;            // the same for a painted one, because each spot can be different
+constexpr double narrowSpots = 1;          // more makes small painted spots stiffer
+constexpr double firmEnough = 2;           // softness. A painted spot below this does not move by itself
 constexpr double softest = 5, hardest = 70; // how often the springs would swing each second, for a part of 1 meter
 constexpr double melting = 75;             // softness. Softer parts begin to sink down, and at 100 they are a puddle
 constexpr double puddleHeight = 0.1;       // of a puddle, compared with the part that melted
@@ -66,12 +69,13 @@ struct Spot {
     std::array<double, 8> share{};
 };
 
-struct Link { // two weights and the distance between them
+struct Link { // two weights that are held at a distance
     int a = 0, b = 0;
+    double give = 0, calm = 0; // how far it gives way, and how fast wobbling ends
 };
 struct Room { // eight weights, and the volume between them
     std::array<int, 8> at{};
-    double volume = 0;
+    double volume = 0, give = 0;
 };
 // Six shapes with four corners that fill a room together. Corner 1 is one further in x, 2 in y and 4 in z.
 constexpr int sixths[6][4]{{0, 1, 3, 7}, {0, 3, 2, 7}, {0, 2, 6, 7}, {0, 6, 4, 7}, {0, 4, 5, 7}, {0, 5, 1, 7}};
@@ -92,8 +96,9 @@ struct Body {
     Vec3 middle, size, apart;     // its box before anything moves, and the distance between its weights
     Rotation way;                 // how that box is turned
     double weight = 1;            // of each of its weights
-    double give = 0, giveVolume = 0; // how far the springs give way
-    double calm = 0;              // how fast wobbling ends
+    bool painted = false;         // each spot has its own softness. Its firm spots go where the animation says when it is held
+    std::vector<int> firm;        // the weights that keep their shape among each other
+    Vec3 firmMiddle;              // of those
     double yield = 1, creep = 0;  // where dents begin, and how fast they stay
     double melt = 0;              // from 0 to 1, a puddle
     std::size_t firstLink = 0, lastLink = 0, firstRoom = 0, lastRoom = 0;
@@ -289,6 +294,16 @@ public:
         return result;
     }
 
+    void push(const Vec3& speed) override {
+        if (!plan_) return;
+        for (const auto& body : plan_->bodies) {
+            for (int w = body.first; w < body.first + body.weights(); ++w) {
+                if (plan_->light[index(w)] > 0) speed_[index(w)] = plus(speed_[index(w)], speed);
+            }
+        }
+        calm_ = 0;
+    }
+
     bool resting() const override { return calm_ > stillTime && (plan_->happening.hit == Happening::Hit::none || time_ > plan_->happening.hitTime + 1); }
 
     std::unique_ptr<SoftSolver> copy() const override { return std::make_unique<Solver>(*this); }
@@ -300,6 +315,11 @@ private:
     };
 
     // ---- Making it ready ----
+
+    // Whether a painted part has firm spots that can hold the rest.
+    static bool firmInside(const Body& body, const Substance& substance) {
+        return body.painted && std::count_if(substance.paint->softness.begin(), substance.paint->softness.end(), [](float value) { return value < firmEnough; }) > static_cast<long>(SoftPaint::count / 8);
+    }
 
     static void build(Plan& plan) {
         const Rig& rig = *plan.rig;
@@ -327,7 +347,8 @@ private:
         for (std::size_t i = 0; i < joints; ++i) {
             Body& body = plan.bodies[i];
             const Substance& substance = rig.joints[i].substance;
-            body.soft = substance.softness > 0 && !pieces[i].empty();
+            body.soft = substance.soft() && !pieces[i].empty();
+            body.painted = body.soft && substance.paint;
             Vec3 least{-0.05, -0.05, -0.05}, most{0.05, 0.05, 0.05};
             body.middle = rig.joints[i].place;
             if (!pieces[i].empty()) {
@@ -353,7 +374,8 @@ private:
                 double& size = part(body.size, d);
                 size = std::max(size, longest * 0.05); // flat pictures too
                 auto& count = body.count[static_cast<std::size_t>(d)];
-                if (body.soft && rig.joints[i].substance.softness > melting) count = mostRooms + 1; // to become round
+                if (body.painted) count = 1 + std::clamp(static_cast<int>(std::lround(size / longest * paintedRooms)), 2, paintedRooms);
+                else if (body.soft && rig.joints[i].substance.softness > melting) count = mostRooms + 1; // to become round
                 else count = body.soft ? 1 + std::clamp(static_cast<int>(std::lround(size / longest * mostRooms)), 1, mostRooms) : 2;
                 // Weights at these places turn as easily as a solid box.
                 part(body.apart, d) = body.soft ? size / (count - 1) : size / std::numbers::sqrt3;
@@ -366,9 +388,9 @@ private:
         // What moves by itself: soft parts, joints that swing, and all that hangs on those.
         const auto work = [&](const auto& self, std::size_t i, std::size_t depth) -> std::pair<bool, bool> { // free, falls
             const Substance& substance = rig.joints[i].substance;
-            std::pair<bool, bool> result{falls || plan.bodies[i].soft || substance.hold != Hold::stiff, falls || substance.hold == Hold::loose};
+            std::pair<bool, bool> result{falls || (plan.bodies[i].soft && !firmInside(plan.bodies[i], substance)) || substance.hold != Hold::stiff, falls || substance.hold == Hold::loose};
             if (carrierOf(i) < 0) {
-                if (!falls && !plan.bodies[i].soft) result = {false, false}; // nothing to hang on
+                if (!falls && (!plan.bodies[i].soft || firmInside(plan.bodies[i], substance))) result = {false, false}; // nothing to hang on
             } else if (depth <= joints) {
                 const auto [carrierFree, carrierFalls] = self(self, static_cast<std::size_t>(carrierOf(i)), depth + 1);
                 result.first |= carrierFree;
@@ -392,11 +414,15 @@ private:
                     for (int x = 0; x < body.count[0]; ++x) {
                         const Vec3 own{(x - (body.count[0] - 1) / 2.0) * body.apart.x, (y - (body.count[1] - 1) / 2.0) * body.apart.y, (z - (body.count[2] - 1) / 2.0) * body.apart.z};
                         plan.rest.push_back(plus(body.middle, apply(body.way, own)));
-                        plan.light.push_back(body.held ? 0 : 1 / body.weight);
+                        const double soft = body.painted ? SoftPaint::at(substance.paint->softness, {own.x / body.size.x, own.y / body.size.y, own.z / body.size.z}) : body.soft ? 100 : 0;
+                        const bool isFirm = soft < firmEnough;
+                        if (isFirm) body.firm.push_back(static_cast<int>(plan.light.size()));
+                        plan.light.push_back(body.held && isFirm ? 0 : 1 / body.weight);
                     }
                 }
             }
-            body.melt = body.soft ? std::clamp((substance.softness - melting) / (100 - melting), 0.0, 1.0) : 0;
+            for (const int w : body.firm) body.firmMiddle = plus(body.firmMiddle, times(plan.rest[index(w)], 1.0 / static_cast<double>(body.firm.size())));
+            body.melt = body.soft && !body.painted ? std::clamp((substance.softness - melting) / (100 - melting), 0.0, 1.0) : 0;
             plan.melts |= body.melt > 0;
             plan.bounces |= body.soft || substance.hold == Hold::springy || plan.happening.hit != Happening::Hit::none;
             addShape(body, pieces[i]);
@@ -407,7 +433,7 @@ private:
         }
         melt(plan);
         for (std::size_t i = 0; i < joints; ++i) {
-            if (plan.bodies[i].soft && !plan.bodies[i].held) spring(plan, plan.bodies[i], rig.joints[i].substance);
+            if (plan.bodies[i].soft && (!plan.bodies[i].held || plan.bodies[i].painted)) spring(plan, plan.bodies[i], rig.joints[i].substance);
         }
         plan.ballRadius = plan.height * ballSize;
         plan.ballLight = 1 / std::max(whole * ballWeight, 1e-9);
@@ -500,14 +526,63 @@ private:
         }
     }
 
+    // A small painted spot is held by the firm ones all around it, so it would hardly move. To look as soft as a large
+    // part of the same softness, its springs are weaker: as many times as it is narrower. Gives that for each weight.
+    static std::vector<double> narrowness(const Plan& plan, const Body& body) {
+        std::vector<double> result(static_cast<std::size_t>(body.weights()), 1);
+        if (body.firm.empty()) return result;
+        const std::set<int> firm(body.firm.begin(), body.firm.end());
+        const auto cellOf = [&](int w) {
+            const int n = w - body.first;
+            return std::array<int, 3>{n % body.count[0], n / body.count[0] % body.count[1], n / body.count[0] / body.count[1]};
+        };
+        std::set<int> seen;
+        for (int begin = body.first; begin < body.first + body.weights(); ++begin) {
+            if (firm.contains(begin) || !seen.insert(begin).second) continue;
+            std::vector<int> spot{begin}; // everything soft that hangs together
+            double deepest = 0;
+            for (std::size_t i = 0; i < spot.size(); ++i) {
+                const auto at = cellOf(spot[i]);
+                double nearest = 1e9;
+                for (const int w : body.firm) nearest = std::min(nearest, length(minus(plan.rest[index(w)], plan.rest[index(spot[i])])));
+                deepest = std::max(deepest, nearest);
+                for (int d = 0; d < 6; ++d) {
+                    auto next = at;
+                    next[static_cast<std::size_t>(d / 2)] += d % 2 ? 1 : -1;
+                    if (next[static_cast<std::size_t>(d / 2)] < 0 || next[static_cast<std::size_t>(d / 2)] >= body.count[static_cast<std::size_t>(d / 2)]) continue;
+                    const int w = body.number(next[0], next[1], next[2]);
+                    if (!firm.contains(w) && seen.insert(w).second) spot.push_back(w);
+                }
+            }
+            const double longest = std::max({body.size.x, body.size.y, body.size.z});
+            for (const int w : spot) result[index(w - body.first)] = std::clamp(deepest / longest * narrowSpots, 0.15, 1.0);
+        }
+        return result;
+    }
+
     static void spring(Plan& plan, Body& body, const Substance& substance) {
         const double hardness = 1 - std::clamp(substance.softness / melting, 0.0, 1.0), longest = std::max({body.size.x, body.size.y, body.size.z});
         // Compared with its size, a small part gives way as much as a large one.
-        const double swing = 2 * std::numbers::pi * softest * std::pow(hardest / softest, hardness) / std::sqrt(longest);
-        body.give = 1 / (body.weight * swing * swing);
+        const auto giveOf = [&](double hard, double narrow = 1) {
+            const double swing = narrow * 2 * std::numbers::pi * softest * std::pow(hardest / softest, hard) / std::sqrt(longest);
+            return 1 / (body.weight * swing * swing);
+        };
+        const auto calmOf = [](double wobble) { return 60 * std::pow(0.004, std::clamp(wobble, 0.0, 100.0) / 100); };
+        // The softness and the jiggle in the middle between some weights.
+        const auto paintAt = [&](std::initializer_list<int> weights) {
+            Vec3 middle;
+            for (const int w : weights) middle = plus(middle, times(plan.rest[index(w)], 1.0 / static_cast<double>(weights.size())));
+            const Vec3 own = undo(body.way, minus(middle, body.middle)), place{own.x / body.size.x, own.y / body.size.y, own.z / body.size.z};
+            return std::pair{SoftPaint::at(substance.paint->softness, place), SoftPaint::at(substance.paint->jiggle, place)};
+        };
+        const std::vector<double> narrow = body.painted ? narrowness(plan, body) : std::vector<double>{};
+        const auto narrowAt = [&](std::initializer_list<int> weights) {
+            double least = 1;
+            for (const int w : weights) least = std::min(least, narrow[index(w - body.first)]);
+            return least;
+        };
         const double room = body.apart.x * body.apart.y * body.apart.z, side = std::cbrt(room);
-        body.giveVolume = body.give * side * side * side * side / 8;
-        body.calm = 60 * std::pow(0.004, std::clamp(substance.wobble, 0.0, 100.0) / 100);
+        const auto volumeGive = [&](double give) { return give * side * side * side * side / 8; };
         body.creep = (1 - std::clamp(substance.springsBack, 0.0, 100.0) / 100) * 120;
         body.yield = 0.004 + 0.03 * (1 - hardness);
 
@@ -526,10 +601,19 @@ private:
                     }
                     for (std::size_t a = 0; a < 8; ++a) {
                         for (std::size_t b = a + 1; b < 8; ++b) {
-                            if (known.insert(std::minmax(one.at[a], one.at[b])).second) plan.links.push_back({one.at[a], one.at[b]});
+                            if (!known.insert(std::minmax(one.at[a], one.at[b])).second) continue;
+                            if (plan.light[index(one.at[a])] <= 0 && plan.light[index(one.at[b])] <= 0) continue; // neither can move
+                            Link link{one.at[a], one.at[b], giveOf(hardness), calmOf(substance.wobble)};
+                            if (body.painted) {
+                                const auto [soft, jiggle] = paintAt({link.a, link.b});
+                                link.give = giveOf(1 - soft / melting, narrowAt({link.a, link.b})); // paint goes on getting softer, and never melts
+                                link.calm = calmOf(jiggle);
+                            }
+                            plan.links.push_back(link);
                         }
                     }
-                    plan.rooms.push_back(one);
+                    one.give = volumeGive(giveOf(body.painted ? 1 - paintAt({one.at[0], one.at[7]}).first / melting : hardness, body.painted ? narrowAt({one.at[0], one.at[1], one.at[2], one.at[3], one.at[4], one.at[5], one.at[6], one.at[7]}) : 1));
+                    if (std::any_of(one.at.begin(), one.at.end(), [&](int w) { return plan.light[index(w)] > 0; })) plan.rooms.push_back(one);
                 }
             }
         }
@@ -543,7 +627,7 @@ private:
         std::vector<Vec3> all;
         for (const auto& piece : pieces) {
             const Mesh& mesh = piece.mesh ? *piece.mesh : boxMesh();
-            int cuts = mostRooms;
+            int cuts = body.painted ? paintedRooms : mostRooms;
             while (cuts > 1 && mesh.faces.size() * static_cast<std::size_t>(cuts * cuts) > mostFaces) --cuts;
             if (!body.soft) cuts = mesh.faces.size() <= 6 ? 6 : mesh.faces.size() <= 24 ? 3 : 1;
             const Finer fine = finer(mesh, cuts);
@@ -693,8 +777,11 @@ private:
         for (const auto& body : plan.bodies) {
             for (int w = body.first; w < body.first + body.weights(); ++w) {
                 if (body.held) {
-                    now_[index(w)] = wanted();
-                    continue;
+                    const Vec3 at = wanted();
+                    if (plan.light[index(w)] <= 0) {
+                        now_[index(w)] = at;
+                        continue;
+                    }
                 }
                 Vec3& speed = speed_[index(w)];
                 if (body.falls) speed.y -= gravity * seconds;
@@ -704,11 +791,11 @@ private:
         }
         moveBall(floor, seconds);
         for (const auto& body : plan.bodies) {
-            if (!body.held && body.soft) useSprings(body, seconds);
+            if (body.soft && (!body.held || body.painted)) useSprings(body, seconds);
         }
         for (int tries = 0; tries < (settles ? triesInFall : 1); ++tries) useJoints(joints, floor, seconds);
         for (const auto& body : plan.bodies) {
-            if (body.held) continue;
+            if (body.held && !body.painted) continue;
             for (int w = body.first; w < body.first + body.weights(); ++w) speed_[index(w)] = times(minus(now_[index(w)], before_[index(w)]), 1 / seconds);
             if (body.soft) calmDown(body, seconds);
         }
@@ -764,22 +851,23 @@ private:
         for (std::size_t i = 0; i < plan.bodies.size(); ++i) {
             const Body& body = plan.bodies[i];
             touch(body, floor);
-            if (!body.held && !body.soft) keepShape(body, i);
+            if (!body.held && (!body.soft || (body.painted && body.firm.size() >= 4))) keepShape(body, i);
         }
     }
 
     void useSprings(const Body& body, double seconds) {
         const Plan& plan = *plan_;
-        const double give = body.give / (seconds * seconds), giveVolume = body.giveVolume / (seconds * seconds), light = 1 / body.weight;
+        const double each = 1 / (seconds * seconds);
         const double stays = body.creep > 0 ? 1 - std::exp(-body.creep * seconds) : 0;
         const auto one = [&](std::size_t i) {
-            const auto [a, b] = plan.links[i];
+            const auto& [a, b, give, calm] = plan.links[i];
+            const double lightA = plan.light[index(a)], lightB = plan.light[index(b)];
             const Vec3 between = minus(now_[index(a)], now_[index(b)]);
             const double long_ = length(between), off = long_ - lengths_[i];
             if (long_ < 1e-9) return;
-            const Vec3 by = times(between, -off / (long_ * (2 * light + give)) * light);
-            now_[index(a)] = plus(now_[index(a)], by);
-            now_[index(b)] = minus(now_[index(b)], by);
+            const Vec3 by = times(between, -off / (long_ * (lightA + lightB + give * each)));
+            now_[index(a)] = plus(now_[index(a)], times(by, lightA));
+            now_[index(b)] = minus(now_[index(b)], times(by, lightB));
             // Bent too far, some of it stays.
             const double most = body.yield * lengths_[i];
             if (stays > 0 && std::abs(off) > most) {
@@ -806,24 +894,26 @@ private:
                 ways[static_cast<std::size_t>(four[0])] = minus(ways[static_cast<std::size_t>(four[0])], plus(ga, plus(gb, gc)));
             }
             double sum = 0;
-            for (const auto& way : ways) sum += dot(way, way) * light;
+            for (std::size_t i = 0; i < 8; ++i) sum += dot(ways[i], ways[i]) * plan.light[index(room.at[i])];
             if (sum < 1e-18) continue;
-            const double by = -(volume - room.volume) / (sum + giveVolume) * light;
-            for (std::size_t i = 0; i < 8; ++i) now_[index(room.at[i])] = plus(now_[index(room.at[i])], times(ways[i], by));
+            const double by = -(volume - room.volume) / (sum + room.give * each);
+            for (std::size_t i = 0; i < 8; ++i) now_[index(room.at[i])] = plus(now_[index(room.at[i])], times(ways[i], by * plan.light[index(room.at[i])]));
         }
     }
 
     // Slows down weights that move compared with their neighbors, but not the part as a whole.
     void calmDown(const Body& body, double seconds) {
-        const double share = (1 - std::exp(-body.calm * seconds)) * 0.5;
+        double calmNow = -1, share = 0;
         for (std::size_t i = body.firstLink; i < body.lastLink; ++i) {
-            const auto [a, b] = plan_->links[i];
+            const auto& [a, b, give, calm] = plan_->links[i];
+            if (calm != calmNow) calmNow = calm, share = (1 - std::exp(-calm * seconds)) * 0.5;
+            const double lightA = plan_->light[index(a)], lightB = plan_->light[index(b)], all = (lightA + lightB) / 2;
             const Vec3 between = minus(now_[index(a)], now_[index(b)]);
             const double long2 = dot(between, between);
             if (long2 < 1e-18) continue;
-            const Vec3 by = times(between, dot(minus(speed_[index(a)], speed_[index(b)]), between) / long2 * share);
-            speed_[index(a)] = minus(speed_[index(a)], by);
-            speed_[index(b)] = plus(speed_[index(b)], by);
+            const Vec3 by = times(between, dot(minus(speed_[index(a)], speed_[index(b)]), between) / long2 * share / all);
+            speed_[index(a)] = minus(speed_[index(a)], times(by, lightA));
+            speed_[index(b)] = plus(speed_[index(b)], times(by, lightB));
         }
     }
 
@@ -831,10 +921,10 @@ private:
     void keepShape(const Body& body, std::size_t i) {
         const auto& rest = plan_->rest;
         Vec3 middle;
-        for (int w = body.first; w < body.first + 8; ++w) middle = plus(middle, times(now_[index(w)], 1.0 / 8));
+        for (const int w : body.firm) middle = plus(middle, times(now_[index(w)], 1.0 / static_cast<double>(body.firm.size())));
         Rotation sums{{}, {}, {}};
-        for (int w = body.first; w < body.first + 8; ++w) {
-            const Vec3 off = minus(now_[index(w)], middle), own = minus(rest[index(w)], body.middle);
+        for (const int w : body.firm) {
+            const Vec3 off = minus(now_[index(w)], middle), own = minus(rest[index(w)], body.firmMiddle);
             sums.x = plus(sums.x, times(off, own.x));
             sums.y = plus(sums.y, times(off, own.y));
             sums.z = plus(sums.z, times(off, own.z));
@@ -847,7 +937,7 @@ private:
             if (dot(by, by) < 1e-18) break;
             turn = turnedBy(by, turn);
         }
-        for (int w = body.first; w < body.first + 8; ++w) now_[index(w)] = plus(middle, apply(turn, minus(rest[index(w)], body.middle)));
+        for (const int w : body.firm) now_[index(w)] = plus(middle, apply(turn, minus(rest[index(w)], body.firmMiddle)));
     }
 
     void moveBall(double floor, double seconds) {

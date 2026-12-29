@@ -71,7 +71,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-physics", {0, 1}, {{"physics", {1, 4}}}, {{"world", {1, 0}}}};
+        return {"AI_accursed-physics", {0, 1}, {{"physics", {1, 5}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -326,6 +326,7 @@ private:
                 if (one.body.kind == BodyKind::moving) state.movers.push_back(&one);
             }
         }
+        for (Moving* one : state.movers) one->before = one->body.velocity;
         for (Moving* one : state.movers) move(scene, state, *one);
 
         std::vector<Pair> now;
@@ -340,7 +341,11 @@ private:
         now.erase(std::unique(now.begin(), now.end()), now.end());
         const auto in = [](const std::vector<Pair>& all, const Pair& pair) { return std::binary_search(all.begin(), all.end(), pair); };
         for (const auto& pair : now) {
-            if (!in(state.touching, pair)) touched.push_back({scene.name(), pair.first, pair.second});
+            const auto speed = [&](ObjectId id) {
+                const Moving& one = state.bodies.at(id);
+                return one.body.kind == BodyKind::moving ? one.before : Vec3{};
+            };
+            if (!in(state.touching, pair)) touched.push_back({scene.name(), pair.first, pair.second, speed(pair.first), speed(pair.second)});
         }
         for (const auto& pair : state.touching) {
             if (!in(now, pair)) parted.push_back({scene.name(), pair.first, pair.second});

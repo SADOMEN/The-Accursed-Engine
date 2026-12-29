@@ -479,7 +479,7 @@ int main(int count, char** arguments) {
         };
         // The eyes and the mouth of the slime sit on its body, so they go along with it.
         for (const Sample& sample : {Sample{"enemy/AI_slime", {"body", "left eye", "right eye", "mouth"}}, Sample{"enemy/AI_brute", {"belly", "chin"}},
-                                     Sample{"player/AI_villager_woman", {"skirt", "braid", "braid 2", "braid 3"}}}) {
+                                     Sample{"player/AI_villager_woman", {"torso", "left leg", "right leg", "braid", "braid 2", "braid 3"}}}) {
             Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (sample.file + ".txt"), sample.file), {});
             for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again, because they are sorted
             const auto rig = std::make_shared<const Rig>(std::move(made));
@@ -525,6 +525,105 @@ int main(int count, char** arguments) {
             }
             std::cout << "\n";
             CHECK(std::all_of(sample.jiggle.begin(), sample.jiggle.end(), [&](const std::string& name) { return moved.contains(name); }));
+        }
+    });
+
+    test("soft parts feel it when something runs into them, and when a game asks for it", [] {
+        static std::vector<Vec3> pushes;
+        struct Noting : SoftSolver { // the engine's own, which also writes down each push
+            std::unique_ptr<SoftSolver> own = makeSoftSolver();
+            void start(std::shared_ptr<const Rig> rig, const Happening& happening, const Pose& pose, const Facing& facing, const Vec3& at) override { own->start(std::move(rig), happening, pose, facing, at); }
+            void step(const Pose& pose, const Facing& facing, const Vec3& at, double seconds) override { own->step(pose, facing, at, seconds); }
+            void push(const Vec3& speed) override { pushes.push_back(speed), own->push(speed); }
+            Posed shown() const override { return own->shown(); }
+            bool resting() const override { return own->resting(); }
+            std::unique_ptr<SoftSolver> copy() const override {
+                auto other = std::make_unique<Noting>();
+                other->own = own->copy();
+                return other;
+            }
+        };
+        Game game("environment = 3D\n" + ground + "[object n]\nmodel = soft\nbody = still\nposition = 0, 0.5, 0\n"
+                  "[object p]\nmodel = six\ncontrols = player\nposition = 0, 0.5, -4\nturn = 0, 0, 0\nspeed = 5\n");
+        Model model = loadModel(game.folder / "models/six.txt", "six");
+        for (auto& part : model.parts) {
+            if (part.name == "torso") part.substance.softness = 60;
+        }
+        std::ofstream(game.folder / "models/soft.txt") << writeModel(model);
+        // Before the scene starts, so that it is used for everything in it.
+        game.start();
+        auto& rigging = game.kernel->get<Rigging>();
+        rigging.softSolvers().add("noting", [] { return std::make_unique<Noting>(); });
+        rigging.useSoftSolver("noting");
+        rigging.setRig("a", 2, *rigging.rig("a", 2), {});
+        game.run(1);
+        pushes.clear();
+        game.key("up", true);
+        game.run(1.5);
+        game.key("up", false);
+        Vec3 all;
+        for (const auto& each : pushes) all = plus(all, each);
+        CHECK(!pushes.empty() && all.z > 2 && std::abs(all.x) < 0.5);
+        pushes.clear();
+        auto& commands = game.kernel->get<Commands>();
+        CHECK(commands.run("shake n 4", {"a", 0, 0}));
+        CHECK(pushes.size() == 1 && close(std::hypot(pushes[0].x, pushes[0].y, pushes[0].z), 4) && pushes[0].z > 3); // away from the player
+        CHECK(commands.run("shake p 4", {"a", 0, 0}) && pushes.size() == 1); // nothing soft there
+        CHECK(!commands.run("shake n", {"a", 0, 0}) && !commands.run("shake nobody 4", {"a", 0, 0}));
+    });
+
+    test("in a painted part only the painted spots move", [] {
+        const auto& walk = *std::find_if(usualClips().begin(), usualClips().end(), [](const Clip& clip) { return clip.name == "walk"; });
+        for (const auto& [file, names] : {std::pair{std::string("enemy/AI_brute"), std::vector<std::string>{"belly"}}, {"player/AI_villager_woman", {"torso", "left leg", "right leg"}}}) {
+            Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (file + ".txt"), file), {});
+            for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again
+            const auto rig = std::make_shared<const Rig>(std::move(made));
+            for (const auto& name : names) {
+                const auto joint = static_cast<std::size_t>(std::find_if(rig->joints.begin(), rig->joints.end(), [&](const Joint& each) { return each.name == name; }) - rig->joints.begin());
+                const auto piece = std::find_if(rig->pieces.begin(), rig->pieces.end(), [&](const auto& each) { return each.joint == static_cast<int>(joint); });
+                const auto& paint = rig->joints.at(joint).substance.paint;
+                CHECK(paint && piece != rig->pieces.end());
+                const LookPart& look = piece->look;
+                const auto solver = makeSoftSolver();
+                solver->start(rig, {}, poseAt(walk, 0, *rig), {}, {});
+                // Its points by themselves: the solver draws painted parts with more of them, always in the same order.
+                const auto points = [&] {
+                    const Posed all = solver->shown();
+                    std::vector<Vec3> result;
+                    for (const auto& part : all.parts) {
+                        if (part.color.red != look.color.red) continue;
+                        const Rotation turn = rotation(part.turn);
+                        for (const auto& point : part.mesh->points) result.push_back(plus(part.position, apply(turn, {point.x * part.size.x, point.y * part.size.y, point.z * part.size.z})));
+                    }
+                    return result;
+                };
+                const auto placeThen = [&](double time) { return placesOf(*rig, poseAt(walk, time, *rig)).at(joint); };
+                const auto first = points();
+                const auto placeFirst = placeThen(0);
+                double painted = 0, bare = 0, shaken = 0;
+                int bareSpots = 0;
+                for (int i = 1; i <= 150; ++i) {
+                    const double time = std::min(i / 60.0, 2.0);
+                    if (i == 121) solver->push({0, 0, 3}); // a blow after standing still
+                    solver->step(poseAt(walk, time, *rig), {}, {0, 0, -time * 2.5}, 1.0 / 60);
+                    const auto now = points();
+                    CHECK(now.size() == first.size());
+                    const auto place = placeThen(time);
+                    for (std::size_t p = 0; p < now.size(); ++p) {
+                        const Vec3 own = undo(placeFirst.turn, minus(first[p], placeFirst.of({})));
+                        const Vec3 in = undo(rotation(look.turn), minus(own, look.position));
+                        const double reach = std::max({look.size.x, look.size.y, look.size.z}) / 7 * 1.5;
+                        double most = 0; // paint nearby
+                        for (int c = 0; c < 27; ++c) most = std::max(most, SoftPaint::at(paint->softness, {(in.x + (c % 3 - 1) * reach) / look.size.x, (in.y + (c / 3 % 3 - 1) * reach) / look.size.y, (in.z + (c / 9 - 1) * reach) / look.size.z}));
+                        const double off = std::sqrt(dot(minus(now[p], place.of(own)), minus(now[p], place.of(own))));
+                        if (most < 0.01) bare = std::max(bare, off), ++bareSpots;
+                        else (i > 120 ? shaken : painted) = std::max(i > 120 ? shaken : painted, off);
+                    }
+                }
+                std::cout << name << ": painted spots " << painted * 100 << " cm in a walk and " << shaken * 100 << " cm from a blow, others " << bare * 100 << " cm\n";
+                CHECK(painted > 0.01 && painted < 0.2 && shaken > 0.01 && shaken < 0.3);
+                CHECK((bareSpots > 0 || name == "belly") && bare < 1e-6); // the belly is painted nearly everywhere
+            }
         }
     });
 

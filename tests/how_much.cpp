@@ -70,6 +70,7 @@ std::vector<Case> cases() {
          }},
         {"characters walking around", 25, 6400, [](int n) { return people(n, "wanders = 6\n"); }},
         {"characters walking with a soft belly", 5, 1280, [](int n) { return people(n, "wanders = 6\n", "soft"); }},
+        {"characters walking with a painted belly", 5, 1280, [](int n) { return people(n, "wanders = 6\n", "painted"); }},
         {"characters walking with loose arms", 5, 1280, [](int n) { return people(n, "wanders = 6\n", "loose"); }},
         {"characters hunting the player", 25, 6400, [](int n) { return people(n, "chases = 200\n"); }},
         {"lamps", 256, 64000, [](int n) {
@@ -100,7 +101,11 @@ Result measure(const Case& one, int count) {
         for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size() + setting.size())) text.insert(at + part.size(), setting);
         return text;
     };
-    game.write("models/player/soft.txt", with("torso]\n", "hardness = 35\n"));
+    game.write("models/player/soft.txt", with("torso]\n", "softness = 49\n"));
+    // The front half of the torso, at 60.
+    std::string paint;
+    for (int z = 0; z < 9; ++z) paint += std::string(z ? ", " : "") + (z < 4 ? "0x9, 60x36, 0x36" : "0x81");
+    game.write("models/player/painted.txt", with("torso]\n", "painted softness = " + paint + "\n"));
     game.write("models/player/loose.txt", with("arm]\n", "held = loose\n"));
     game.write("scenes/scene.txt", one.scene(count));
     Kernel kernel;

@@ -104,6 +104,7 @@ enum Id : int {
     idNoMirror = 660, idHalvesAlike, idCopyAlike, // in the order of the list
     idKeysPage = 670, idPhysicsPage, idSubstance, idSoftness, idSpringsBack, idWobble, // three sliders, and then their numbers
     idSoftnessNumber, idSpringsBackNumber, idWobbleNumber, idHold, idFall, idHitFrom, idHitTime, idHitSpeed,
+    idPaintPage, idSoftWhat, idSoftAmount, idSoftStrength, idSoftAmountNumber, idSoftStrengthNumber, idSoftSize, idSoftSmooth, idSoftBothSides, idSoftFill, idSoftClear,
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
@@ -113,6 +114,7 @@ constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
 // The slider for the volume of a sound, which is how many meters away it can be heard.
 constexpr std::array<const char*, 3> mirrorNames{"No live mirror", "Both halves alike", "Copy on other side"};
 constexpr std::array<std::pair<const char*, int>, 5> sculptSizes{{{"Small brush", 30}, {"Medium brush", 60}, {"Large brush", 110}, {"Huge brush", 200}, {"Tiny brush", 15}}}; // pixels
+constexpr std::array<const char*, 2> softNames{"How soft: 0 firm, 100 softest", "How much it wobbles"}; // in the order of SoftBrush::What
 constexpr std::array<int, 10> layerStrengths{100, 90, 80, 70, 60, 50, 40, 30, 20, 10}; // percent
 constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
 
@@ -238,6 +240,7 @@ public:
         kernel_.start();
         view_ = std::make_unique<Viewport>(kernel_, editor_);
         view_->onChange = [this] { showModel(); };
+        view_->onSoftChange = [this] { physicsUndo_.push_back(true), physicsRedo_.clear(); };
         view_->onMenu = [this](int x, int y) { menuAt_ = {x, y}; }; // opened once the picture is done with the click
         layOut();
         showGames();
@@ -689,6 +692,27 @@ private:
         button("Stand straight", idKeyStraight);
         control(L"BUTTON", "Keys", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idKeysPage);
         control(L"BUTTON", "Physics", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPhysicsPage);
+        control(L"BUTTON", "Paint", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPaintPage);
+        label("The brush paints");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | group, idSoftWhat);
+        for (const char* text : softNames) SendMessageW(item(idSoftWhat), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
+        SendMessageW(item(idSoftWhat), CB_SETCURSEL, 0, 0);
+        for (const auto& [text, id] : {std::pair{"Amount", idSoftAmount}, {"Each touch", idSoftStrength}}) {
+            label(text);
+            control(TRACKBAR_CLASSW, "", TBS_HORZ | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, id);
+            SendMessageW(item(id), TBM_SETRANGE, TRUE, MAKELPARAM(0, 100 / substanceStep));
+            SendMessageW(item(id), TBM_SETPAGESIZE, 0, 2);
+            SendMessageW(item(id), TBM_SETTHUMBLENGTH, static_cast<WPARAM>(MulDiv(18, static_cast<int>(GetDpiForWindow(window_)), 96)), 0);
+            control(L"STATIC", "", SS_RIGHT | SS_CENTERIMAGE | WS_GROUP, id + 2);
+        }
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idSoftSize);
+        for (const auto& [name, pixels] : sculptSizes) SendMessageW(item(idSoftSize), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+        SendMessageW(item(idSoftSize), CB_SETCURSEL, 1, 0);
+        control(L"BUTTON", "Smooth", BS_AUTOCHECKBOX | BS_PUSHLIKE, idSoftSmooth);
+        control(L"BUTTON", "Both sides", BS_AUTOCHECKBOX | BS_PUSHLIKE, idSoftBothSides);
+        button("Fill the part", idSoftFill);
+        button("Clear paint", idSoftClear);
+        label("Blue is 0, green is 50 and red is 100.");
         label("This part is made of");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | group, idSubstance);
         for (const auto& each : usualSubstances()) SendMessageW(item(idSubstance), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(each.name).c_str()));
@@ -1024,10 +1048,32 @@ private:
         rigRow("See it turn: up / down, around, lean");
         for (int i = 0; i < 3; ++i) put(item(idFacing + i), x + i * (cell + 4), rigTop, cell, row);
         rigTop = skinTop + helpHeight + 4;
-        put(item(idKeysPage), x, rigTop, half, row);
-        put(item(idPhysicsPage), x + half + 4, rigTop, half, row);
+        const int page = (across - 8) / 3;
+        put(item(idKeysPage), x, rigTop, page, row);
+        put(item(idPhysicsPage), x + page + 4, rigTop, page, row);
+        put(item(idPaintPage), x + 2 * (page + 4), rigTop, page, row);
         rigTop += row + 8;
         const int pageTop = rigTop;
+        rigRow("The brush paints");
+        put(item(idSoftWhat), x, rigTop, across, 300);
+        rigTop += row + 6;
+        put(labels_["Blue is 0, green is 50 and red is 100."], x, rigTop, across, 20);
+        rigTop += 24;
+        for (const auto& [text, id] : {std::pair{"Amount", idSoftAmount}, {"Each touch", idSoftStrength}}) {
+            put(labels_[text], x, rigTop + 3, 74, 20);
+            put(item(id), x + 74, rigTop, across - 74 - 28, row);
+            put(item(id + 2), x + across - 28, rigTop, 28, row);
+            rigTop += row + 2;
+        }
+        rigTop += 4;
+        put(item(idSoftSize), x, rigTop, across, 300);
+        rigTop += row + 6;
+        put(item(idSoftSmooth), x, rigTop, half, row);
+        put(item(idSoftBothSides), x + half + 4, rigTop, half, row);
+        rigTop += row + 6;
+        put(item(idSoftFill), x, rigTop, half, row);
+        put(item(idSoftClear), x + half + 4, rigTop, half, row);
+        rigTop = pageTop;
         rigRow("This part is made of");
         put(item(idSubstance), x, rigTop, across, 300);
         rigTop += row + 6;
@@ -1182,7 +1228,7 @@ private:
     void showLayer() {
         const bool models = place_ == Place::models, world = place_ == Place::world;
         const bool skin = models && view_->paintingSkins(), rig = models && view_->editingRig(), animate = models && view_->animating();
-        const bool physics = animate && view_->physicsShown(), keys = animate && !physics;
+        const bool softPaint = animate && view_->paintingPhysics(), physics = animate && view_->physicsShown() && !softPaint, keys = animate && !physics && !softPaint;
         const bool shape = models && !skin && !rig && !animate;
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) show(item(idKind + i), models);
@@ -1200,10 +1246,12 @@ private:
         for (const int id : {idParent, idGuess, idClip, idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual, idClipNote}) show(item(id), rig);
         for (const int id : {idAnimation, idAnimationName, idAnimationSave, idLength, idRepeat, idKeys, idKeyCopy, idKeyPaste, idKeyDelete, idKeyStraight}) show(item(id), keys);
         for (const char* text : {"Animation", "Animation name", "Seconds", "Keys: when something is bent"}) show(labels_[text], keys);
-        for (const int id : {idKeysPage, idPhysicsPage}) show(item(id), animate), check(id, (id == idPhysicsPage) == physics);
+        for (const auto& [id, on] : {std::pair{idKeysPage, keys}, {idPhysicsPage, physics}, {idPaintPage, softPaint}}) show(item(id), animate), check(id, on);
+        for (const int id : {idSoftWhat, idSoftAmount, idSoftStrength, idSoftAmountNumber, idSoftStrengthNumber, idSoftSize, idSoftSmooth, idSoftBothSides, idSoftFill, idSoftClear}) show(item(id), softPaint);
+        for (const char* text : {"The brush paints", "Amount", "Each touch", "Blue is 0, green is 50 and red is 100."}) show(labels_[text], softPaint);
         for (const int id : {idSubstance, idSoftness, idSpringsBack, idWobble, idSoftnessNumber, idSpringsBackNumber, idWobbleNumber, idHold, idFall, idHitFrom, idHitTime, idHitSpeed}) show(item(id), physics);
         for (const char* text : {"This part is made of", "Softness", "Springs back", "Wobble", "Its joint is", "Falls from this many meters", "What hits the model", "after", "seconds, at", "m/s"}) show(labels_[text], physics);
-        physicsUndo_.clear(), physicsRedo_.clear();
+        if (!view_->physicsShown()) physicsUndo_.clear(), physicsRedo_.clear();
         show(item(idPoseHelp), rig || animate);
         for (int i = 0; i < 3; ++i) show(item(idJoint + i), rig), show(item(idFacing + i), rig);
         for (const char* text : {"This part is", "Goes along with", "Joint: left / right, up / down, front / back", "See it move", "See it turn: up / down, around, lean"}) show(labels_[text], rig);
@@ -1433,6 +1481,9 @@ private:
         std::string text;
         if (editor_.model().parts.empty()) {
             text = "Open a model first: double-click one under Start from or Saved models, at the left.";
+        } else if (view_->paintingPhysics()) {
+            text = part && part->substance.paint ? part->name + " is painted. Press Play to see it move. Shift smooths, and dragging the background turns the view."
+                                                 : "1. Choose what to paint, and how much.\n2. Drag over the spots that should move.\n3. Press Play. What is not painted keeps following the animation.";
         } else if (view_->physicsShown()) {
             const Happening& happening = view_->clips.clip().happening;
             text = !hasPhysics(editor_.model()) && !happening.any()
@@ -1523,16 +1574,27 @@ private:
         const auto& usual = usualSubstances();
         Substance alike = substance;
         alike.hold = Hold::stiff;
-        const auto found = std::find_if(usual.begin(), usual.end(), [&](const NamedSubstance& each) { return each.substance == alike || (each.substance.softness <= 0 && alike.softness <= 0); });
+        const bool painted = part && substance.paint;
+        const auto found = painted ? usual.end() : std::find_if(usual.begin(), usual.end(), [&](const NamedSubstance& each) { return each.substance == alike || (each.substance.softness <= 0 && alike.softness <= 0); });
         SendMessageW(item(idSubstance), CB_SETCURSEL, part ? static_cast<WPARAM>(found - usual.begin()) : static_cast<WPARAM>(-1), 0);
         SendMessageW(item(idHold), CB_SETCURSEL, part ? static_cast<WPARAM>(substance.hold) : static_cast<WPARAM>(-1), 0);
         for (const auto& [id, value] : {std::pair{idSoftness, substance.softness}, {idSpringsBack, substance.springsBack}, {idWobble, substance.wobble}}) {
             SendMessageW(item(id), TBM_SETPOS, TRUE, std::lround(value / substanceStep));
             setText(id + 3, part ? number(value) : "");
         }
-        for (const int id : {idSubstance, idSoftness, idHold}) enable(id, part);
-        enable(idSpringsBack, part && substance.softness > 0);
-        enable(idWobble, part && !substance.still());
+        for (const int id : {idSubstance, idHold}) enable(id, part);
+        enable(idSoftness, part && !painted); // the paint says it for each spot
+        enable(idSpringsBack, part && substance.soft());
+        enable(idWobble, part && (painted ? substance.hold != Hold::stiff : !substance.still()));
+        SendMessageW(item(idSoftWhat), CB_SETCURSEL, static_cast<WPARAM>(view_->softBrush.what), 0);
+        for (const auto& [id, value] : {std::pair{idSoftAmount, view_->softBrush.value}, {idSoftStrength, view_->softBrush.strength}}) {
+            SendMessageW(item(id), TBM_SETPOS, TRUE, std::lround(value / substanceStep));
+            setText(id + 2, number(value));
+        }
+        check(idSoftSmooth, view_->softBrush.smooth);
+        check(idSoftBothSides, view_->softBothSides);
+        enable(idSoftFill, part);
+        enable(idSoftClear, painted);
         const Happening& happening = view_->clips.clip().happening;
         const bool hit = happening.hit != Happening::Hit::none;
         SendMessageW(item(idHitFrom), CB_SETCURSEL, static_cast<WPARAM>(happening.hit), 0);
@@ -1988,6 +2050,10 @@ private:
             const char* tools[] = {"Drag a part to bend it around its blue dot. This is only to try it, and Stand straight puts it back.",
                                    "Drag a blue dot to move the joint of a part. Click a part to choose it.", "Drag a part onto the one that it should go along with."};
             say(view_->previewing() ? "This only shows how it moves. Stand straight goes back to the rig." : tools[static_cast<int>(view_->rigTool())]);
+            return;
+        }
+        if (view_->paintingPhysics()) {
+            say("Drag over a part to paint it. Hold Shift to smooth. Space plays and stops. Drag the background to turn the view.");
             return;
         }
         if (view_->physicsShown()) {
@@ -3316,19 +3382,33 @@ private:
         case idAnimationSave: saveAnimation(); break;
         case idKeysPage:
         case idPhysicsPage:
+        case idPaintPage:
             applyBoxes();
-            view_->showPhysics(id == idPhysicsPage);
+            view_->showPhysics(id != idKeysPage);
+            view_->paintPhysics(id == idPaintPage);
             showLayer();
             showModel();
             sayHelp();
             break;
+        case idSoftWhat:
+            if (notice != CBN_SELCHANGE) break;
+            view_->softBrush.what = static_cast<SoftBrush::What>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+            view_->showPaint();
+            break;
+        case idSoftSize:
+            if (notice == CBN_SELCHANGE) view_->softSize = sculptSizes.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0))).second;
+            break;
+        case idSoftSmooth: view_->softBrush.smooth = !view_->softBrush.smooth; showPhysicsTools(); break;
+        case idSoftBothSides: view_->softBothSides = !view_->softBothSides; showPhysicsTools(); break;
+        case idSoftFill: view_->fillPhysics(); break;
+        case idSoftClear: view_->clearPhysics(); break;
         case idSubstance:
             if (notice == CBN_SELCHANGE) {
                 const auto line = static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
                 changeSubstance([&](Substance& substance) {
                     if (line >= usualSubstances().size()) return;
                     const Hold hold = substance.hold;
-                    substance = usualSubstances()[line].substance;
+                    substance = usualSubstances()[line].substance; // also instead of its paint
                     substance.hold = hold;
                 });
             }
@@ -3628,6 +3708,11 @@ private:
                 const double chosen = static_cast<double>(SendMessageW(item(id), TBM_GETPOS, 0, 0)) * substanceStep;
                 setText(id + 3, number(chosen));
                 if (LOWORD(first) == TB_ENDTRACK) changeSubstance([&](Substance& substance) { substance.*value = chosen; }); // once the mouse lets go
+            }
+            for (const auto& [id, value] : {std::pair{idSoftAmount, &SoftBrush::value}, {idSoftStrength, &SoftBrush::strength}}) {
+                if (!view_ || !view_->paintingPhysics() || reinterpret_cast<HWND>(second) != item(id)) continue;
+                view_->softBrush.*value = static_cast<double>(SendMessageW(item(id), TBM_GETPOS, 0, 0)) * substanceStep;
+                setText(id + 2, number(view_->softBrush.*value));
             }
             if (view_ && !test_ && reinterpret_cast<HWND>(second) == item(idTimeline) && LOWORD(first) != TB_ENDTRACK) {
                 const auto at = SendMessageW(item(idTimeline), TBM_GETPOS, 0, 0);

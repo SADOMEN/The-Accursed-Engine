@@ -29,6 +29,7 @@ Press F1 in a game and type `help` for all of them. These are the ones every gam
 | `restart`, `go to <scene>` | Starts this scene again, or another one |
 | `send back` | Puts the player where they started |
 | `push <x>, <y>, <z>` | Throws the player that way, in meters per second |
+| `shake <object> <speed>` | The soft parts of a model get a blow from the side of the player, in meters per second. The object can also be `this`, which is what was touched, or `player` |
 | `play <sound>`, `animate <object> <animation>` | Plays a sound or an animation |
 | `pause`, `go on` | Stops everything, and goes on again |
 

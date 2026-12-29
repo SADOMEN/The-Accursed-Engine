@@ -209,7 +209,10 @@ And these go with a part in the model's file. They work in every game, also with
 | `softness` | From 0, which never bends, to 100, which is a puddle. Jelly is 70 | 0 |
 | `springs back` | From 0, which keeps every dent, to 100, which keeps none | 100 |
 | `wobble` | How long it goes on wobbling, from 0 to 100 | 40 |
+| `painted softness`, `painted wobble` | A value for each spot. The [Paint page](model-editor.md#painting-physics) writes these | The same everywhere |
 | `held` | Its joint is `stiff`, `springy` or `loose` | `stiff` |
+
+Soft parts also shake when something runs into them, and when the game says `shake <object> <speed>`, such as `shake brute 5` when it is hit. That is one of the commands in [the rules of a game](game-rules.md).
 
 This only changes how the model looks. What the player bumps into stays the same box.
 

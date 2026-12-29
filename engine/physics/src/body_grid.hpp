@@ -19,6 +19,7 @@ struct Moving {
     ObjectId id = 0;
     Body body;
     bool onGround = false;
+    Vec3 before; // its velocity when the step began
     Vec3 at; // where it is. The scene hears about it at the end of an update
 
     // Only for the grid.

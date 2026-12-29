@@ -40,6 +40,7 @@ struct Body {
 struct Touched {
     std::string scene;
     ObjectId first = 0, second = 0;
+    Vec3 firstSpeed = {}, secondSpeed = {}; // how fast each one went, just before they met
 };
 struct Parted {
     std::string scene;

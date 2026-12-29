@@ -5,9 +5,11 @@
 #include "accursed/project/project.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <set>
@@ -94,7 +96,7 @@ public:
         return {"AI_accursed-project",
                 {0, 1},
                 {{"project", {1, 3}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 4}}, {"rendering", {1, 8}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 8}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -374,6 +376,25 @@ private:
             const ObjectId who = doer.player != 0 ? doer.player : player();
             if (who != 0 && world_->findScene(current_)->has(who)) physics_->setVelocity(current_, who, speed);
         }, [](const std::string& rest) { (void)vectorIn(rest); }});
+        commands_->add({"shake", "shake <object> <speed>: its soft parts get a blow from the side of the player, in meters per second. Also 'this' or 'player'", [this](const std::string& rest, const Doer& doer) {
+            const auto [name, speed] = nameAndSpeed(rest);
+            const PlacedObject* object = find(name);
+            const Scene& scene = *world_->findScene(current_);
+            const ObjectId by = doer.player != 0 ? doer.player : player(), other = doer.object;
+            const ObjectId who = object ? object->id : name == "this" ? other : name == "player" ? by : 0;
+            if (who == 0 || !scene.has(who)) throw CommandError("There is no object named '" + name + "'");
+            // From the other one of the two, or from the front.
+            const ObjectId from = who == by ? other : by;
+            Vec3 way;
+            if (from != 0 && from != who && scene.has(from)) way = geometry::minus(scene.placement(who).position, scene.placement(from).position);
+            const double far_ = std::sqrt(geometry::dot(way, way));
+            if (far_ > 1e-6) way = geometry::times(way, 1 / far_);
+            else {
+                const double angle = rigging_->rig(current_, who) ? rigging_->facing(current_, who).across * std::numbers::pi / 180 : 0;
+                way = {std::sin(angle), 0, std::cos(angle)};
+            }
+            rigging_->push(current_, who, geometry::times(way, speed));
+        }, [](const std::string& rest) { (void)nameAndSpeed(rest); }});
         commands_->add({"play", "play <sound>: plays a sound", [this](const std::string& rest, const Doer& doer) {
             const Scene& scene = *world_->findScene(current_);
             const ObjectId by = doer.object != 0 && scene.has(doer.object) ? doer.object : player();
@@ -405,6 +426,15 @@ private:
             const Scene& scene = *world_->findScene(current_);
             return std::to_string(std::count_if(running_.objects.begin(), running_.objects.end(), [&](const PlacedObject& object) { return object.data->name == wanted && scene.has(object.id); }));
         });
+    }
+
+    static std::pair<std::string, double> nameAndSpeed(const std::string& rest) {
+        const auto space = rest.rfind(' ');
+        double speed = 0;
+        const char *begin = rest.data() + (space == std::string::npos ? rest.size() : space + 1), *end = rest.data() + rest.size();
+        const auto read = std::from_chars(begin, end, speed);
+        if (space == std::string::npos || read.ec != std::errc{} || read.ptr != end || !(speed >= 0 && speed <= 100)) throw CommandError("This needs an object and a speed from 0 to 100, such as 'shake brute 4'");
+        return {rest.substr(0, space), speed};
     }
 
     static std::pair<std::string, bool> nameAndHere(const std::string& rest) {
@@ -885,6 +915,12 @@ private:
 
     void onTouched(const Touched& message) {
         if (message.scene != current_) return;
+        // Soft parts feel it when something runs into them. Their own speed they feel already.
+        const auto solid = [&](ObjectId id) { return world_->findScene(current_)->has(id) && physics_->body(current_, id).kind != BodyKind::sensor; };
+        if (solid(message.first) && solid(message.second)) {
+            rigging_->push(current_, message.first, message.secondSpeed);
+            rigging_->push(current_, message.second, message.firstSpeed);
+        }
         react(message.first, message.second);
         react(message.second, message.first);
     }

@@ -28,7 +28,7 @@ struct Rigged {
 class RiggingModule final : public Module, public Rigging {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 1}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 2}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -90,6 +90,15 @@ public:
         one.happening = happening;
         begin(*world_->findScene(scene), object, one);
         one.stale = true;
+    }
+
+    void push(const std::string& scene, ObjectId object, const Vec3& speed) override {
+        const auto objects = scenes_.find(scene);
+        if (objects == scenes_.end()) return;
+        const auto found = objects->second.find(object);
+        if (found == objects->second.end() || !found->second.soft) return;
+        found->second.soft->push(found->second.rig->zIsHeight ? geometry::swapUp(speed) : speed);
+        found->second.stale = true;
     }
 
     PartShelf<SoftSolver>& softSolvers() override { return solvers_; }

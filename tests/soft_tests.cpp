@@ -231,6 +231,11 @@ int main() {
         CHECK(again.parts.front().substance == model.parts.front().substance);
         CHECK(writeModel(block(rock)).find("softness") == std::string::npos);
         CHECK_FAILS((void)parseModel("[part a]\nsoftness = 101\n", "test"), "test");
+        const auto paint = parseModel("[part a]\nwobble = 30\npainted softness = 0x700, 40, 55x28\n", "test").parts.front().substance.paint;
+        CHECK(paint && paint->softness[699] == 0 && paint->softness[700] == 40 && paint->softness[728] == 55 && paint->jiggle[5] == 30);
+        for (const char* wrong : {"0x700", "0x800", "0x729, 1", "101x729", "-1x729", "0y729", "0x", "", "0x-729", "soft", "0x99999999999"}) {
+            CHECK_FAILS((void)parseModel(std::string("[part a]\npainted softness = ") + wrong + "\n", "test"), "test");
+        }
         CHECK_FAILS((void)parseModel("[part a]\nheld = tight\n", "test"), "test");
         Clip clip{.name = "fall", .length = 2, .repeat = false};
         clip.happening = {.fall = 1.5, .hit = Happening::Hit::left, .hitTime = 0.75, .hitSpeed = 9};

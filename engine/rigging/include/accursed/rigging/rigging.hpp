@@ -32,6 +32,8 @@ public:
     // Lets a model fall or be hit, from now on. An empty one ends that. Soft parts and loose joints need no call:
     // they always move by themselves. See soft.hpp.
     virtual void happen(const std::string& scene, ObjectId object, const Happening& happening) = 0;
+    // A blow or a bump, in meters a second. Only soft and loose parts feel it. Nothing happens to an object without those.
+    virtual void push(const std::string& scene, ObjectId object, const Vec3& speed) = 0;
     // What does the physics of soft parts. "small steps" is there already. The one in use counts for rigs that are set after it.
     [[nodiscard]] virtual PartShelf<SoftSolver>& softSolvers() = 0;
     virtual void useSoftSolver(const std::string& name) = 0;

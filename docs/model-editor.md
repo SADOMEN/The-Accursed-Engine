@@ -427,7 +427,7 @@ One animation works for every model with parts of the same names. Bending turns 
 
 ### Physics
 
-In the Animate layer, press **Physics** to say what each part is made of, and to let the model fall or get hit. **Keys** goes back to bending parts.
+In the Animate layer, press **Physics** to say what each part is made of, and to let the model fall or get hit. **Paint** is for parts that are only soft in some [spots](#painting-physics), and **Keys** goes back to bending parts.
 
 ![A figure of jelly is hit by a ball](images/AI_physics.png)
 
@@ -455,12 +455,30 @@ Only the parts that you choose are soft. All others keep following the animation
 ![A slime, a brute and a villager in a game](images/AI_jiggle.gif)
 
 - **AI_slime:** its whole body is soft, and its eyes and mouth are hard parts that sit on it.
-- **AI_brute:** only its belly and its double chin are soft.
-- **AI_villager_woman:** her wide skirt is soft, and her braid is three hard parts with loose joints.
+- **AI_brute:** its double chin is soft, and its belly is painted: soft in front, and firm where it is held. It also shakes when something hits it.
+- **AI_villager_woman:** her thighs, belly and chest are painted a little soft, and the rest of her body and legs is firm. Her braid is three hard parts with loose joints.
 
-To make only a region jiggle, such as a belly, make it a part of its own, and attach it to the part behind it in the Rig layer. Put its joint where it is fastened. The further something is from there, the more it moves.
+To make only a region jiggle, paint it. Or make it a part of its own, and attach it to the part behind it in the Rig layer, with its joint where it is fastened.
 
 Parts of one model go through each other, and a loose joint can turn any way, also where a real elbow would stop.
+
+### Painting physics
+
+Press **Paint** in the Animate layer to give each spot of a part its own softness and wobble. The model is then shown in colors: blue is 0, green is 50 and red is 100.
+
+![The belly, chest and thighs of a villager are painted](images/AI_physics_paint.png)
+
+1. Choose whether the brush paints how soft a spot is, or how much it wobbles.
+2. Set the amount. 60 is a good start for a belly.
+3. Drag over the spots that should move. They need no parts of their own.
+4. Press **Play**. A press on the model goes back to the paint.
+
+- **Each touch** says how much of the color stays each time the brush passes.
+- **Smooth**, or holding Shift, makes the edge of a spot softer, so that it moves more naturally.
+- **Both sides** paints the other half of the model as well.
+- **Fill the part** gives the whole part the same amount, and **Clear paint** takes the paint away.
+
+A painted part does not use the sliders for softness and wobble of the Physics page, but it does use **Springs back**. Spots that are blue follow the animation exactly. The brush also reaches a little under the surface, as deep as it is wide. Paint makes no puddles: at 100 a spot is only very floppy. Each part holds 9 values in each direction, so details that are smaller than an eighth of the part cannot be painted.
 
 ## Comparing sizes
 
@@ -546,7 +564,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Smooth and mirrored parts in model files:** `smooth = yes`, `symmetric = yes` for both halves alike, and `mirror of = left arm` for a part that follows another.
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. `bends with = tail` makes it copy the bending of another part, and `bend style` is `together` or `wave`. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
-- **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). Physics is in [soft.cpp](../engine/rigging/src/soft.cpp), and what a part can be made of is `usualSubstances` in there. A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
+- **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). Physics is in [soft.cpp](../engine/rigging/src/soft.cpp), and what a part can be made of is `usualSubstances` in there. The brush for it is in [soft_paint.cpp](../engine/editor/src/soft_paint.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
 - **The scene editor:** what the mouse does is in [scene_view.cpp](../engine/editor/src/scene_view.cpp), how the text file is changed is in [scene_text.cpp](../engine/editor/src/scene_text.cpp), and the lists and boxes are in [scene_window.cpp](../engine/editor/app/scene_window.cpp). What can be added is in `thingsToPlace`.
 - **New games and scenes:** the kinds to start from are in [game_maker.cpp](../engine/editor/src/game_maker.cpp).
 - **Places in the bar:** the top of [main.cpp](../engine/editor/app/main.cpp) says how to add one, such as a window for a module of your own.

@@ -488,6 +488,71 @@ int main(int count, char** arguments) {
         CHECK(!e.view->physicsShown() && !e.view->previewing());
     });
 
+    test("physics is painted with a brush, on both sides, and undone", [] {
+        Editing e;
+        int changes = 0;
+        e.view->onSoftChange = [&] { ++changes; };
+        e.view->animate(true);
+        e.view->paintPhysics(true);
+        CHECK(!e.view->paintingPhysics()); // only on the physics page
+        e.view->showPhysics(true);
+        e.view->paintPhysics(true);
+        const auto seen = [&] {
+            e.view->refresh();
+            return e.kernel.get<Rendering>().capture().pixels;
+        };
+        const auto bare = seen();
+        e.view->softBrush = {.value = 60, .strength = 100};
+        e.view->softSize = 12;
+        const Vec3 at = e.part("torso").position, half = times(e.part("torso").size, 0.5);
+        const Vec3 from{at.x - half.x * 0.5, at.y - half.y * 0.4, at.z - half.z}, to{at.x - half.x * 0.5, at.y - half.y * 0.6, at.z - half.z};
+        const auto softAt = [&](const std::string& name, double x, double y, double z) { return SoftPaint::at(softPaintOf(e.part(name).substance).softness, {x, y, z}); };
+        e.drag(e.view->onScreen(from), e.view->onScreen(to));
+        CHECK(changes == 1 && e.part("torso").substance.paint && e.editor.selectedPart()->name == "torso");
+        CHECK(close(softAt("torso", -0.25, -0.25, -0.5), 60, 1) && close(softAt("torso", 0.25, -0.25, -0.5), 60, 1)); // the other side too
+        CHECK(softAt("torso", 0, 0.5, -0.5) == 0 && softAt("torso", -0.25, 0.4, 0.5) == 0);
+        const auto painted = seen();
+        CHECK(painted != bare);
+        // Side by side parts, and only one side.
+        e.drag(e.view->onScreen(e.part("left arm").position), e.view->onScreen(e.part("left arm").position));
+        CHECK(e.part("left arm").substance.paint && e.part("right arm").substance.paint && changes == 2);
+        e.editor.undo();
+        CHECK(!e.part("left arm").substance.paint && !e.part("right arm").substance.paint && e.part("torso").substance.paint);
+        e.view->softBothSides = false;
+        e.drag(e.view->onScreen(e.part("left arm").position), e.view->onScreen(e.part("left arm").position));
+        CHECK(e.part("left arm").substance.paint && !e.part("right arm").substance.paint);
+        e.editor.undo();
+        // Wobble has its own paint, and its own picture.
+        e.view->softBrush.what = SoftBrush::What::wobble;
+        CHECK(seen() != painted);
+        const auto softness = e.part("torso").substance.paint->softness;
+        e.view->softBrush.value = 90;
+        e.drag(e.view->onScreen(from), e.view->onScreen(from));
+        CHECK(e.part("torso").substance.paint->softness == softness && close(SoftPaint::at(e.part("torso").substance.paint->jiggle, {-0.25, -0.2, -0.5}), 90, 25));
+        // Smoothing makes it more even.
+        e.view->softBrush = {.strength = 100, .smooth = true};
+        const double most = *std::max_element(softness.begin(), softness.end());
+        for (int i = 0; i < 6; ++i) e.drag(e.view->onScreen(from), e.view->onScreen(to));
+        CHECK(softAt("torso", -0.25, -0.25, -0.5) < most - 5);
+        // Playing shows the physics, and a press goes back to the paint.
+        e.view->play(true);
+        CHECK(!e.view->clips.clip().happening.any() && e.view->playing());
+        e.press(e.view->onScreen(from), true);
+        e.press(e.view->onScreen(from), false);
+        CHECK(!e.view->playing() && e.view->paintingPhysics());
+        // The whole part at once, and files keep all of it.
+        e.view->softBrush = {.value = 35};
+        e.view->fillPhysics();
+        CHECK(softAt("torso", 0.5, 0.5, 0.5) == 35);
+        const Model again = parseModel(writeModel(e.editor.model()), "test");
+        const auto &kept = again.parts[e.index("torso")].substance.paint, &had = e.part("torso").substance.paint;
+        CHECK(kept && kept->softness == had->softness);
+        e.view->clearPhysics();
+        CHECK(!e.part("torso").substance.paint);
+        e.view->showPhysics(false);
+        CHECK(!e.view->paintingPhysics());
+    });
+
     test("a wave goes along a tail as time goes by", [] {
         const Model lizard = loadModel(root / "base-models/enemy/AI_Block_Base_Lizard_11.txt", "lizard");
         const Rig rig = rigOf(lizard, {});

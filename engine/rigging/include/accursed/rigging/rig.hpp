@@ -4,7 +4,9 @@
 // A rig is what makes a model able to move: joints that its pieces turn around.
 // Everything here is measured in the model, where y is up and the front faces -z.
 
+#include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -21,15 +23,30 @@ constexpr double furthestLook = 90; // they can look from straight up to straigh
 // How a joint holds the part that hangs on it.
 enum class Hold { stiff, springy, loose }; // stiff follows the animation, springy swings back to it, and loose hangs down
 
+// How soft and how jiggly each spot of a part is, from 0 to 100. The values are on a grid through the box of the part:
+// first left to right, then up, then from the front to the back. In between they change evenly.
+struct SoftPaint {
+    static constexpr int across = 9; // values along each side
+    static constexpr std::size_t count = across * across * across;
+    std::array<float, count> softness{}, jiggle{};
+
+    [[nodiscard]] static std::size_t number(int x, int y, int z) { return static_cast<std::size_t>(x + across * (y + across * z)); }
+    [[nodiscard]] static double at(const std::array<float, count>& values, const Vec3& place); // from -0.5 to 0.5 each way
+    [[nodiscard]] bool anySoft() const;
+    bool operator==(const SoftPaint&) const = default;
+};
+
 // What a part is made of. A part that is all firm and stiff only moves by its animation. See soft.hpp.
 struct Substance {
     double softness = 0;      // 0 never changes its shape, 70 is jelly, and 100 is no more than a puddle
     double springsBack = 100; // 0 keeps every dent, and 100 none
     double wobble = 40;       // how long it goes on wobbling, from 0 to 100
     Hold hold = Hold::stiff;
+    std::shared_ptr<const SoftPaint> paint = {}; // or empty when it is the same everywhere. It goes before softness and wobble
 
     bool operator==(const Substance&) const = default;
-    [[nodiscard]] bool still() const { return softness <= 0 && hold == Hold::stiff; }
+    [[nodiscard]] bool soft() const { return paint ? paint->anySoft() : softness > 0; }
+    [[nodiscard]] bool still() const { return !soft() && hold == Hold::stiff; }
 };
 
 // What happens to a whole model during an animation.

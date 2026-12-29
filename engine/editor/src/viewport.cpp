@@ -204,7 +204,10 @@ void Viewport::refresh() {
                           std::all_of(chosen_.faces.begin(), chosen_.faces.end(), [&](FaceId f) { return f < mesh.faces.size(); });
         if (!fits) chosen_ = {};
     }
-    if (rigging_ && (animating_ || previewing() || bent())) {
+    if (showsPaint()) {
+        previewRig_.reset();
+        showSoftPaint();
+    } else if (rigging_ && (animating_ || previewing() || bent())) {
         previewRig_ = rigOf(editor_.model(), {});
         if (physics_) {
             // Something changed, so it has to be worked out again.
@@ -226,6 +229,19 @@ void Viewport::refresh() {
     }
     if (beside_ && !busy() && !stretch_) placeBeside();
     drawMarks();
+}
+
+// The edge of a round brush, lying on the surface.
+void Viewport::drawBrush(Look& marks, const Hit& hit, double pixels) const {
+    const Vec3 one = unit(cross(hit.normal, std::abs(hit.normal.y) < 0.9 ? Vec3{0, 1, 0} : Vec3{1, 0, 0})), two = cross(hit.normal, one);
+    const double wide = unitsPerPixel(hit.point) * pixels;
+    Vec3 before;
+    for (int i = 0; i <= 32; ++i) {
+        const double angle = 2 * std::numbers::pi * i / 32;
+        const Vec3 at = plus(hit.point, plus(times(one, std::cos(angle) * wide), times(two, std::sin(angle) * wide)));
+        if (i > 0) marks.parts.push_back(bar(before, at, unitsPerPixel(at) * 1.5, {1, 1, 1}));
+        before = at;
+    }
 }
 
 // Lines, outlines and handles over the model.
@@ -279,18 +295,9 @@ void Viewport::drawMarks() {
             }
         }
     } else if (sculpting_) {
-        // The edge of the brush, lying on the surface.
-        if (sculptAt_) {
-            const Vec3 normal = sculptAt_->normal, one = unit(cross(normal, std::abs(normal.y) < 0.9 ? Vec3{0, 1, 0} : Vec3{1, 0, 0})), two = cross(normal, one);
-            const double wide = thick(sculptAt_->point, sculptSize);
-            Vec3 before;
-            for (int i = 0; i <= 32; ++i) {
-                const double angle = 2 * std::numbers::pi * i / 32;
-                const Vec3 at = plus(sculptAt_->point, plus(times(one, std::cos(angle) * wide), times(two, std::sin(angle) * wide)));
-                if (i > 0) marks.parts.push_back(bar(before, at, thick(at, 1.5), {1, 1, 1}));
-                before = at;
-            }
-        }
+        if (sculptAt_) drawBrush(marks, *sculptAt_, sculptSize);
+    } else if (showsPaint()) {
+        if (softAt_) drawBrush(marks, *softAt_, softSize);
     } else if (!previewing()) {
         const Model shown = shownModel();
         for (const auto i : editor_.selection()) {
@@ -1030,6 +1037,10 @@ void Viewport::cancel() {
         sculptStroke_.reset();
         editor_.cancelDrag();
     }
+    if (softLast_) {
+        softLast_.reset();
+        editor_.cancelDrag();
+    }
     if (jointDrag_) {
         jointDrag_.reset();
         editor_.cancelDrag();
@@ -1529,6 +1540,10 @@ void Viewport::moved(int x, int y) {
         sculptTo(x, y);
         if (sculptStroke_) refresh(), tell();
         else drawMarks();
+        return;
+    }
+    if (!blank_ && showsPaint() && looking_ == Looking::no) {
+        softTo(x, y);
         return;
     }
     if (!blank_ && skinning_ && looking_ == Looking::no) hover(x, y);

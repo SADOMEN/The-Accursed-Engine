@@ -6,6 +6,27 @@
 
 namespace accursed {
 
+double SoftPaint::at(const std::array<float, count>& values, const Vec3& place) {
+    std::array<int, 3> cell{};
+    std::array<double, 3> share{};
+    const std::array<double, 3> in{place.x, place.y, place.z};
+    for (std::size_t d = 0; d < 3; ++d) {
+        const double along = std::clamp(in[d] + 0.5, 0.0, 1.0) * (across - 1);
+        cell[d] = std::min(static_cast<int>(along), across - 2);
+        share[d] = along - cell[d];
+    }
+    double sum = 0;
+    for (int c = 0; c < 8; ++c) {
+        const int x = c & 1, y = (c >> 1) & 1, z = c >> 2;
+        sum += values[number(cell[0] + x, cell[1] + y, cell[2] + z)] * (x ? share[0] : 1 - share[0]) * (y ? share[1] : 1 - share[1]) * (z ? share[2] : 1 - share[2]);
+    }
+    return sum;
+}
+
+bool SoftPaint::anySoft() const {
+    return std::any_of(softness.begin(), softness.end(), [](float value) { return value > 0; });
+}
+
 using namespace geometry;
 
 namespace {

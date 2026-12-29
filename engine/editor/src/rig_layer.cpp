@@ -55,7 +55,9 @@ void Viewport::enterPosing(bool rig, bool animating) {
     if (rig) editing_ = sculpting_ = false;
     rigging_ = rig;
     animating_ = animating;
-    playing_ = physics_ = false;
+    playing_ = physics_ = softPainting_ = false;
+    softLooks_.clear();
+    softAt_.reset();
     clipTime_ = physicsTime_ = 0;
     clip_.reset();
     trying_ = {};
@@ -191,6 +193,7 @@ void Viewport::showPhysics(bool on) {
     cancel();
     playing_ = false;
     physics_ = on;
+    softPainting_ = false;
     physicsTime_ = clipTime_;
     note_.clear();
     refresh();
@@ -450,6 +453,7 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
             tell();
             return true;
         }
+        if (softLast_) return pressSoft(button);
         if (attachDrag_) {
             attachAt(button.x, button.y);
             return true;
@@ -462,6 +466,7 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
         return true;
     }
     note_.clear();
+    if (physics_ && softPainting_) return pressSoft(button);
     if (physics_) {
         if (const auto hit = hitBy(rayAt(button.x + 0.5, button.y + 0.5))) {
             if (button.shift) editor_.toggle(hit->part);

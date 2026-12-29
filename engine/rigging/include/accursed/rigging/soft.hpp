@@ -31,6 +31,8 @@ public:
     virtual void start(std::shared_ptr<const Rig> rig, const Happening& happening, const Pose& pose, const Facing& facing, const Vec3& at) = 0;
     // Some time later. The pose is what its animation and its joints want now.
     virtual void step(const Pose& pose, const Facing& facing, const Vec3& at, double seconds) = 0;
+    // Everything that can move by itself gets this much faster at once, in meters a second, as from a blow.
+    virtual void push(const Vec3& speed) = 0;
     // How to draw it, compared with the object. The thing that hits it is one more part at the end.
     [[nodiscard]] virtual Posed shown() const = 0;
     // Whether nothing moves any more, so that steps can be left out until the pose or the place changes.
