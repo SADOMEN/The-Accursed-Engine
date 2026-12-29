@@ -88,6 +88,7 @@ struct BlockSounds {
     std::string used, dug; // commands, for when a player uses it or digs it up
     std::string found;     // the same for each one it gave, unless a player had put it there
     std::string bonus;     // a value that gives more of the item then, or empty
+    std::string title;     // what players call it, or empty for the title of its item
 };
 
 // The [landscape] of a scene, made of blocks or tiles.
@@ -97,6 +98,7 @@ struct LandscapeData {
     std::map<std::string, BlockSounds> sounds; // by the name of the block
     double view = 64;  // meters
     bool build = true; // whether the player can dig and place blocks
+    bool buildCarried = false; // and only those they have the item of
     std::string file;
     int line = 0;
 };

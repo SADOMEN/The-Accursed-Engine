@@ -35,7 +35,7 @@ struct BiomeData {
 };
 struct GrowthData {
     std::string name, scene, block, structure, on;
-    std::vector<std::string> pool; // names of structures, for [structures]
+    std::vector<std::string> pool; // names of structures, for [structures]. Those of a [plant] can also be blocks
     bool plant = false;
     std::vector<std::string> biomes;
     int every = 8;
@@ -93,6 +93,7 @@ struct Growth {
     double chance = 1;
     std::optional<Vec3> at;
     bool ground = true;
+    std::vector<std::map<std::pair<int, int>, std::vector<Piece>>> choices; // a plant from a pool has these instead
     std::optional<Maker> maker;      // then it is another one everywhere, instead of the columns
     std::string name;
 };
@@ -117,18 +118,21 @@ public:
             if (biomes_[i].climate) zones_[*biomes_[i].climate].push_back(i);
         }
         inZones_ = !biomes_.empty() && biomes_.front().climate.has_value();
+        turned_ = hasTurned(); // asked for every column, and there can be thousands of pieces
     }
 
     int surface(int x, int z) const override { return base_->surface(x, z); }
     int lowest() const override { return base_->lowest(); }
     int highest() const override { return base_->highest() + above_; }
 
-    bool anyTurned() const override {
-        const auto turned = [](const Growth& one) {
-            return std::any_of(one.columns.begin(), one.columns.end(), [](const auto& column) {
+    bool anyTurned() const override { return turned_; }
+    [[nodiscard]] bool hasTurned() const {
+        const auto anyIn = [](const auto& columns) {
+            return std::any_of(columns.begin(), columns.end(), [](const auto& column) {
                 return std::any_of(column.second.begin(), column.second.end(), [](const Growth::Piece& piece) { return piece.turn != BlockTurn{}; });
             });
         };
+        const auto turned = [&](const Growth& one) { return anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), anyIn); };
         return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), turned) ||
                std::any_of(pools_.begin(), pools_.end(), [&](const Pool& pool) { return std::any_of(pool.choices.begin(), pool.choices.end(), turned); });
     }
@@ -166,8 +170,9 @@ public:
     void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override {
         base_->column(x, z, lowY, blocks);
         if (!biomes_.empty()) {
-            const Biome& biome = biomes_[biomeAt(x, z)];
-            const int top = surface(x, z);
+            const auto tile = tileAt(x, z);
+            const Biome& biome = biomes_[tile->biomes[Tile::slot(x, z)]];
+            const int top = tile->tops[Tile::slot(x, z)];
             for (int i = 0; i < chunkSize; ++i) {
                 BlockId& block = blocks[static_cast<std::size_t>(i)];
                 if (block == air) continue;
@@ -214,7 +219,7 @@ private:
 
     // Each cube of 'every' blocks can have one lump, with its middle anywhere inside.
     void lumps(const Ore& ore, std::uint32_t what, int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const {
-        const int reach = static_cast<int>(std::ceil(ore.size)), top = surface(x, z);
+        const int reach = static_cast<int>(std::ceil(ore.size)), top = tileAt(x, z)->tops[Tile::slot(x, z)];
         if (top - ore.from < lowY || top - ore.to > lowY + chunkSize) return;
         for (int cy = cellOf(lowY - reach, ore.every); cy <= cellOf(lowY + chunkSize - 1 + reach, ore.every); ++cy) {
             const std::uint32_t seed = s_.seed + 2654435761u * static_cast<std::uint32_t>(cy);
@@ -239,8 +244,47 @@ private:
 
     // Calls set for everything that grows in one column.
     template <typename Set> void grow(int x, int z, const Set& set) const {
-        for (std::size_t i = 0; i < growths_.size(); ++i) grow(growths_[i], static_cast<std::uint32_t>(i), x, z, set);
+        const auto tile = tileAt(x, z);
+        for (const auto& [y, piece] : tile->columns[Tile::slot(x, z)]) set(piece, y);
         for (std::size_t i = 0; i < pools_.size(); ++i) fromPool(pools_[i], 900001 + 2 * static_cast<std::uint32_t>(i), x, z, set);
+    }
+    // What is asked again and again about a square of the world: a column is made once for every chunk above
+    // another, and there can be a lot of plants. The last ones are kept.
+    struct Tile {
+        static constexpr int wide = chunkSize;
+        [[nodiscard]] static std::size_t slot(int x, int z) { return static_cast<std::size_t>((x - cellOf(x, wide) * wide) * wide + (z - cellOf(z, wide) * wide)); }
+        std::array<int, wide * wide> tops{};
+        std::array<std::size_t, wide * wide> biomes{};
+        std::array<std::vector<std::pair<int, Growth::Piece>>, wide * wide> columns; // what grows, in the order it is put there
+    };
+    [[nodiscard]] std::shared_ptr<const Tile> tileAt(int x, int z) const {
+        const std::pair<int, int> at{cellOf(x, Tile::wide), cellOf(z, Tile::wide)};
+        {
+            const std::scoped_lock lock(tileLock_);
+            if (const auto found = tiles_.find(at); found != tiles_.end()) return found->second;
+        }
+        auto made = std::make_shared<Tile>();
+        const int fromX = at.first * Tile::wide, fromZ = at.second * Tile::wide, deep = s_.flat ? 1 : Tile::wide;
+        for (int dx = 0; dx < Tile::wide; ++dx) {
+            for (int dz = 0; dz < deep; ++dz) {
+                const std::size_t slot = Tile::slot(fromX + dx, fromZ + dz);
+                made->tops[slot] = surface(fromX + dx, fromZ + dz);
+                if (!biomes_.empty()) made->biomes[slot] = biomeAt(fromX + dx, fromZ + dz);
+            }
+        }
+        for (std::size_t i = 0; i < growths_.size(); ++i) {
+            growAll(growths_[i], static_cast<std::uint32_t>(i), fromX, fromZ, fromX + Tile::wide - 1, fromZ + deep - 1, [&](const auto& columns, int ox, int oy, int oz) {
+                for (const auto& [place, pieces] : columns) {
+                    const int px = ox + place.first, pz = oz + place.second;
+                    if (px < fromX || px >= fromX + Tile::wide || pz < fromZ || pz >= fromZ + deep) continue;
+                    auto& column = made->columns[Tile::slot(px, pz)];
+                    for (const auto& piece : pieces) column.emplace_back(oy + piece.y, piece);
+                }
+            });
+        }
+        const std::scoped_lock lock(tileLock_);
+        if (tiles_.size() >= mostTiles) tiles_.clear(); // those in use stay until nobody needs them
+        return tiles_[at] = std::move(made);
     }
     // One crossing at most can reach a column, because the structures are smaller than the grid.
     struct Crossing {
@@ -282,28 +326,36 @@ private:
         return now;
     }
     template <typename Set> void grow(const Growth& one, std::uint32_t number, int x, int z, const Set& set) const {
+        growAll(one, number, x, z, x, z, [&](const auto& columns, int ox, int oy, int oz) { putColumns(columns, oy, ox, oz, x, z, set); });
+    }
+    // Calls each for everything of one kind that can reach into this part of the world, with its columns and place.
+    template <typename Each> void growAll(const Growth& one, std::uint32_t number, int fromX, int fromZ, int toX, int toZ, const Each& each) const {
         if (one.at) {
             const BlockPlace at = blockAt(*one.at);
-            put(one, at.x, at.y + (one.ground ? surface(at.x, at.z) : 0), at.z, x, z, set);
+            each(one.columns, at.x, at.y + (one.ground ? surface(at.x, at.z) : 0) - one.sink, at.z);
             return;
         }
-        for (int cx = cellOf(x - one.reach, one.every); cx <= cellOf(x + one.reach, one.every); ++cx) {
-            for (int cz = s_.flat ? 0 : cellOf(z - one.reach, one.every); cz <= (s_.flat ? 0 : cellOf(z + one.reach, one.every)); ++cz) {
+        for (int cx = cellOf(fromX - one.reach, one.every); cx <= cellOf(toX + one.reach, one.every); ++cx) {
+            for (int cz = s_.flat ? 0 : cellOf(fromZ - one.reach, one.every); cz <= (s_.flat ? 0 : cellOf(toZ + one.reach, one.every)); ++cz) {
                 if (chance(s_.seed, cx, cz, number * 3 + 1) >= one.chance) continue;
                 const int ox = cx * one.every + static_cast<int>(chance(s_.seed, cx, cz, number * 3 + 2) * one.every);
                 const int oz = s_.flat ? 0 : cz * one.every + static_cast<int>(chance(s_.seed, cx, cz, number * 3 + 3) * one.every);
-                if (std::abs(ox - x) > one.reach || std::abs(oz - z) > one.reach) continue;
+                if (ox < fromX - one.reach || ox > toX + one.reach || oz < fromZ - one.reach || oz > toZ + one.reach) continue;
                 if (std::abs(ox) <= freeStart + one.reach && std::abs(oz) <= freeStart + one.reach) continue;
                 if (!fits(one.biomes, one.on, ox, oz)) continue;
-                put(one, ox, surface(ox, oz), oz, x, z, set);
+                const std::size_t which = one.choices.empty() ? 0 : std::min(static_cast<std::size_t>(chance(s_.seed, cx, cz, 500001 + number) * static_cast<double>(one.choices.size())), one.choices.size() - 1);
+                each(one.choices.empty() ? one.columns : one.choices[which], ox, surface(ox, oz) - one.sink, oz);
             }
         }
     }
 
     template <typename Set> static void put(const Growth& one, int ox, int oy, int oz, int x, int z, const Set& set) {
-        const auto found = one.columns.find({x - ox, z - oz});
-        if (found == one.columns.end()) return;
-        for (const auto& piece : found->second) set(piece, oy - one.sink + piece.y);
+        putColumns(one.columns, oy - one.sink, ox, oz, x, z, set);
+    }
+    template <typename Set> static void putColumns(const std::map<std::pair<int, int>, std::vector<Growth::Piece>>& columns, int oy, int ox, int oz, int x, int z, const Set& set) {
+        const auto found = columns.find({x - ox, z - oz});
+        if (found == columns.end()) return;
+        for (const auto& piece : found->second) set(piece, oy + piece.y);
     }
 
     std::shared_ptr<const Landscape> base_;
@@ -317,6 +369,10 @@ private:
     std::vector<Pool> pools_;
     std::vector<Ore> ores_;
     int above_;
+    bool turned_ = false;
+    static constexpr std::size_t mostTiles = 1500;
+    mutable std::mutex tileLock_;
+    mutable std::map<std::pair<int, int>, std::shared_ptr<const Tile>> tiles_;
     static constexpr std::size_t mostMade = 64;
     mutable std::mutex madeLock_;
     mutable std::map<std::tuple<std::uint32_t, int, int>, std::shared_ptr<const Made>> made_;
@@ -494,7 +550,7 @@ struct Sizes {
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 3}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 4}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -598,7 +654,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"building", "dungeon", "ore", "biome", "plant", "structure", "structures", "built"}; }
+    std::vector<std::string> sections() const override { return {"variant", "building", "dungeon", "ore", "biome", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
     std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat"}; }
 
@@ -607,6 +663,28 @@ public:
         for (const auto& file : assets_->list("structures", {".txt"})) {
             const std::string name = toText(toPath(file).stem());
             structures[name] = readStructure(parseText(readTextFile(*assets_->find(file), file), file), name);
+        }
+        // The same shape from other blocks, such as another kind of tree.
+        for (const auto& [scene, section] : game.others) {
+            if (section.kind != "variant") continue;
+            const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            if (section.name.empty() || structures.contains(section.name)) wrong("This needs a name that no other structure has, such as [variant birch]");
+            Fields fields(section);
+            const auto from = structures.find(fields.text("of", ""));
+            if (from == structures.end()) wrong("Say which structure it is like, such as: of = tree");
+            std::map<std::string, std::string> changes;
+            for (const auto& change : namesIn(fields.text("change", ""))) {
+                const auto to = change.find('>');
+                if (to == std::string::npos) wrong("'change' should say what becomes what, such as: change = leaves > birch leaves");
+                changes[trimmed(change.substr(0, to))] = trimmed(change.substr(to + 1));
+            }
+            fields.finish();
+            Structure made = from->second;
+            made.name = section.name;
+            for (auto& [place, block] : made.blocks) {
+                if (const auto change = changes.find(block.block); change != changes.end()) block.block = change->second;
+            }
+            structures[section.name] = std::move(made);
         }
         std::vector<BiomeData> biomes;
         std::vector<GrowthData> growths;
@@ -798,6 +876,9 @@ private:
                 if (found == structures.end()) wrong("There is no structures/" + name + ".txt");
                 if (found->second.reach * 2 + 1 > fields.number("every", 200)) wrong("The structure '" + name + "' is wider than the grid");
             }
+        } else if (made.plant && fields.find("pool")) {
+            made.pool = names(fields.text("pool", ""));
+            if (made.pool.empty() || !made.block.empty()) wrong("'pool' should be a list of blocks and structures, without a 'block'");
         } else if (made.block.empty()) made.structure = fields.text("structure", section.name);
         if (!made.structure.empty() && !structures.contains(made.structure)) wrong("There is no structures/" + made.structure + ".txt");
         const double every = fields.number("every", grid ? 200 : section.kind == "plant" ? 6 : 48), sink = fields.number("sink", 0);
@@ -858,6 +939,22 @@ private:
                 one.reach = structure.reach;
                 tall = std::max(tall, structure.highest + 1);
             };
+            if (data.plant && !data.pool.empty()) {
+                int reach = 0;
+                for (const auto& name : data.pool) {
+                    made.columns.clear();
+                    made.reach = 0;
+                    if (structures_.contains(name)) shape(made, name);
+                    else made.columns[{0, 0}] = {{0, block(name, data.file, data.line)}};
+                    reach = std::max(reach, made.reach);
+                    made.choices.push_back(std::move(made.columns));
+                }
+                made.columns.clear();
+                made.reach = reach;
+                above = std::max(above, tall - std::min(data.sink, 0));
+                growths.push_back(std::move(made));
+                continue;
+            }
             if (!data.pool.empty()) {
                 Pool pool{.biomes = made.biomes, .on = made.on, .every = made.every, .sink = made.sink, .chance = made.chance};
                 for (const auto& name : data.pool) {

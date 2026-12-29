@@ -33,6 +33,8 @@
 #include "accursed/saves/saves.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/skills/skills.hpp"
+#include "accursed/food/food.hpp"
+#include "accursed/growing/growing.hpp"
 #include "accursed/stations/stations.hpp"
 #include "accursed/sky/sky.hpp"
 #include "accursed/work/work.hpp"
@@ -99,6 +101,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeMachines());
     kernel.add(makeGameplay());
     kernel.add(makeSkills());
+    kernel.add(makeFood());
+    kernel.add(makeGrowing());
     kernel.add(makeMagic());
     kernel.add(makeStations());
     kernel.add(makeProcessing());

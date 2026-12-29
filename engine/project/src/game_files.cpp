@@ -4,6 +4,7 @@
 
 #include "accursed/project/game_files.hpp"
 
+#include "accursed/commands/commands.hpp"
 #include "accursed/project/joints.hpp"
 #include "accursed/world/geometry.hpp"
 
@@ -387,6 +388,25 @@ void addFluid(BlockKinds& kinds, const Section& section, Models& models) {
 
 bool isBlock(const Section& section) { return section.kind == "block" || section.kind == "tile"; }
 
+// The same model in other colors, so that one flower can be a hundred. 'colors = petal #FF0000, leaf #00FF00'
+// is about every part with a name that starts like that.
+Model paint(const Section& section, Fields& fields, Model model) {
+    std::istringstream pieces(fields.text("colors", ""));
+    for (std::string piece; std::getline(pieces, piece, ',');) {
+        const auto [name, color] = firstWord(piece);
+        const Section one{.settings = {{"color", trimmed(color), section.file, section.line}}};
+        const Color wanted = Fields(one).color("color", {});
+        bool any = false;
+        for (auto& part : model.parts) {
+            if (!part.name.starts_with(name)) continue;
+            part.color = wanted;
+            any = true;
+        }
+        if (!any) throw ProjectError(section.file, section.line, "The model has no part with a name that starts with '" + name + "'");
+    }
+    return model;
+}
+
 // A [block name] or [tile name]: one kind of block, one meter wide.
 void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, const Section& section, Models& models, const Sounds& sounds) {
     if (section.name.empty()) throw ProjectError(section.file, section.line, "A " + section.kind + " needs a name");
@@ -404,13 +424,13 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
             bounds.high.y > 1 + spare || bounds.high.z > 0.5 + spare) {
             throw ProjectError(setting->file, setting->line, "'" + setting->value + "' does not fit in one block, which is 1 x 1 x 1 meters");
         }
-        kind.parts = lookOf(*model, {}).parts;
+        kind.parts = lookOf(paint(section, fields, *model), {}).parts;
         kind.glow = lightsOf(*model, {});
-    }
+    } else if (const auto* colors = fields.find("colors")) throw ProjectError(colors->file, colors->line, "'colors' needs a 'model' with parts");
     kind.solid = fields.yes("solid", true);
     kind.light = readOwnLight(fields);
     kind = turned(std::move(kind), readBlockTurn(fields));
-    kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", ""), fields.text("when used", ""), fields.text("when dug", ""), fields.text("when found", ""), fields.text("bonus", "")};
+    kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", ""), fields.text("when used", ""), fields.text("when dug", ""), fields.text("when found", ""), fields.text("bonus", ""), fields.text("title", "")};
     if (!kindSounds[section.name].bonus.empty() && kindSounds[section.name].item.empty()) throw ProjectError(section.file, section.line, "'bonus' needs an 'item' to give more of");
     fields.finish();
     kinds.add(std::move(kind));
@@ -452,7 +472,8 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
     s.core = block("core", s.deep);
     s.coreDepth = whole("core depth", s.coreDepth, 0, 256);
     data.view = whole("view", static_cast<int>(data.view), 16, 256);
-    data.build = fields.yes("build", data.build);
+    data.buildCarried = lowercase(fields.text("build", "")) == "carried";
+    if (!data.buildCarried) data.build = fields.yes("build", data.build);
     s.daylightReach = numberWithin(fields, "daylight reach", 8, 0, 64);
     fields.finish();
     return data;

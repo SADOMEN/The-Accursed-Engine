@@ -412,6 +412,8 @@ model = block/grass
 color = #7D818C
 ```
 
+One model can be many blocks: `colors = petal #FF0000, leaf #3A8A3A` in a `[block]` gives other colors to all parts with a name that starts with `petal` or `leaf`.
+
 | Setting | What it does | If left out |
 | --- | --- | --- |
 | `model` | A model from the `models` folder. It has to fit in one meter each way | A plain block |
@@ -449,7 +451,7 @@ deep = stone
 | `caves` | `yes` or `no` | `yes` |
 | `view` | How far away you can see, in meters | `64` |
 | `daylight reach` | 2D: how many meters the daylight gets into the ground, up to 64. `0` is everywhere | `8` |
-| `build` | Whether the player can dig and build | `yes` |
+| `build` | Whether the player can dig and build. With `carried`, only blocks can be chosen that the player has the `item` of. The command `building free` lets them build everything without items, `building carried` is the opposite, and `building usual` goes back to what the scene says | `yes` |
 
 While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp, 6 is a lantern, 7 is a spotlight and 8 is a set of stairs.
 

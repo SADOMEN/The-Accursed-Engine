@@ -105,7 +105,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 5}}},
+                {{"project", {1, 6}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 10}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -153,6 +153,7 @@ public:
             updateParts(seconds);
             return;
         }
+        if ((untilCarried_ -= seconds) <= 0) lookAtMore(100);
         point(seconds);
         control();
         if (!guided_) {
@@ -183,6 +184,8 @@ public:
         restoring_.reset();
         paused_ = guided_ = reload_ = false;
         seed_.reset();
+        building_.reset();
+        carried_.clear();
         others_.clear();
         pointer_.reset();
         sample_ = 0;
@@ -281,6 +284,7 @@ public:
         SaveData data;
         sceneState(data);
         data["game"]["scene"] = current_;
+        if (building_) data["game"]["building"] = *building_;
         if (seed_) data["game"]["seed"] = std::to_string(*seed_);
         for (const auto& [name, state] : kept_) {
             if (name == current_) continue;
@@ -439,9 +443,18 @@ private:
             const auto block = grid ? grid->kinds().find(rest) : std::nullopt;
             if (!block) throw CommandError("There is no block named '" + rest + "' in this scene");
             chosen_ = *block;
+            lookAtCarried();
             if (builds()) showBlock();
         }, [](const std::string& rest) {
             if (rest.empty()) throw CommandError("Say which block, such as: build with stone");
+        }});
+        commands_->add({"building", "building <carried, free or usual>: with 'carried' players can only choose and build blocks that they carry, and with 'free' building needs nothing", [this](const std::string& rest, const Doer&) {
+            if (rest != "carried" && rest != "free" && rest != "usual") throw CommandError("This should be 'building carried', 'building free' or 'building usual'");
+            building_ = rest;
+            lookAtCarried();
+            if (builds()) showBlock();
+        }, [](const std::string& rest) {
+            if (rest != "carried" && rest != "free" && rest != "usual") throw CommandError("This should be 'building carried', 'building free' or 'building usual'");
         }});
         commands_->add({"push", "push <x>, <y>, <z>: throws the player or an object that way, in meters per second. Such as 'push 0, 12'", [this](const std::string& rest, const Doer& doer) {
             const Vec3 speed = vectorIn(rest);
@@ -493,7 +506,21 @@ private:
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
             if (name == "scene") return current_;
             if (name == "seed") return std::to_string(seed_.value_or(0));
-            if (name == "next block" && builds()) return blocks_->find(current_)->kinds().kind(nextBlock()).name;
+            if (name == "building") return building_.value_or(onlyCarried() ? "carried" : "usual");
+            if (name == "next block" && builds()) return nextBlock() == air ? "nothing" : blocks_->find(current_)->kinds().kind(nextBlock()).name;
+            if (name == "next block item" && builds()) {
+                const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+                const auto found = nextBlock() == air ? sounds.end() : sounds.find(blocks_->find(current_)->kinds().kind(nextBlock()).name);
+                return found == sounds.end() ? "" : found->second.item;
+            }
+            if ((name == "pointed block" || name == "pointed block item") && builds()) {
+                const auto place = pointer_ ? placeAt(pointer_->first, pointer_->second, true) : std::nullopt;
+                const BlockGrid* grid = blocks_->find(current_);
+                if (!place || !grid || grid->at(*place) == air) return "";
+                const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+                const auto found = sounds.find(grid->kinds().kind(grid->at(*place)).name);
+                return found == sounds.end() ? "" : name == "pointed block" ? found->second.title : found->second.item;
+            }
             // "left coins" is how many copies of an object there still are.
             if (!name.starts_with("left ") || current_.empty()) return std::nullopt;
             const std::string wanted = name.substr(5);
@@ -814,6 +841,7 @@ private:
             const auto game = restoring_->find("game");
             const auto number = game->second.contains("seed") ? numberIn(game->second.at("seed")) : std::nullopt;
             seed_ = number ? std::optional(static_cast<std::uint32_t>(std::clamp(*number, 0.0, 4294967295.0))) : std::nullopt;
+            building_ = game->second.contains("building") ? std::optional(game->second.at("building")) : std::nullopt;
         }
         goal_.clear();
         others_.clear();
@@ -937,6 +965,17 @@ private:
         if (action == "dig" || action == "build") dig(action == "dig");
         if (!builds()) return;
         const int count = static_cast<int>(blocks_->find(current_)->kinds().count());
+        if (onlyCarried() && (action.ends_with("block") || action.starts_with("block ")) && action != "turn block") {
+            lookAtCarried();
+            const auto now = std::find(carried_.begin(), carried_.end(), nextBlock());
+            const std::size_t size = carried_.size(), at = static_cast<std::size_t>(now - carried_.begin());
+            if (size == 0) return;
+            if (action == "next block") chosen_ = carried_[(at + 1) % size];
+            else if (action == "previous block") chosen_ = carried_[(at + size - 1) % size];
+            else if (action.size() == 7 && action[6] >= '1' && static_cast<std::size_t>(action[6] - '1') < size) chosen_ = carried_[static_cast<std::size_t>(action[6] - '1')];
+            showBlock();
+            return;
+        }
         int chosen = nextBlock();
         if (action == "next block") chosen = chosen % count + 1;
         else if (action == "previous block") chosen = (chosen + count - 2) % count + 1;
@@ -958,6 +997,7 @@ private:
 
     [[nodiscard]] BlockId nextBlock() const {
         const BlockKinds& kinds = blocks_->find(current_)->kinds();
+        if (onlyCarried()) return std::find(carried_.begin(), carried_.end(), chosen_) != carried_.end() ? chosen_ : carried_.empty() ? air : carried_.front();
         if (chosen_ <= kinds.count() && kinds.kind(chosen_).fluid.empty()) return chosen_;
         for (BlockId id = 1; id <= kinds.count(); ++id) {
             if (kinds.kind(id).fluid.empty()) return id;
@@ -965,17 +1005,50 @@ private:
         return 1;
     }
 
+    [[nodiscard]] bool onlyCarried() const { return building_ ? *building_ == "carried" : builds() && game_.scenes.at(current_).landscape->buildCarried; }
+    // The blocks that the player has the item of, in the order of the files.
+    void lookAtCarried() {
+        nextLook_ = 1;
+        found_.clear();
+        lookAtMore(1000000);
+    }
+    // Looks at so many kinds of blocks, because a game can have a thousand of them.
+    void lookAtMore(int most) {
+        if (!onlyCarried() || !builds() || running_.players.empty()) {
+            carried_.clear();
+            untilCarried_ = 0.2;
+            return;
+        }
+        const BlockKinds& kinds = blocks_->find(current_)->kinds();
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const Doer doer{current_, running_.players.front().id, 0};
+        for (; nextLook_ <= kinds.count() && most > 0; ++nextLook_, --most) {
+            const BlockId id = static_cast<BlockId>(nextLook_);
+            const BlockKind& kind = kinds.kind(id);
+            const auto found = kind.fluid.empty() ? sounds.find(kind.name) : sounds.end();
+            if (found == sounds.end() || found->second.item.empty()) continue;
+            // Grass gives dirt, but dirt only builds dirt.
+            if (found->second.item != kind.name && kinds.find(found->second.item)) continue;
+            if (numberIn(commands_->read(found->second.item, doer).value_or("0")).value_or(0) >= 1) found_.push_back(id);
+        }
+        if (nextLook_ <= kinds.count()) return;
+        carried_ = std::move(found_);
+        found_.clear();
+        nextLook_ = 1;
+        untilCarried_ = 0.2;
+    }
+
     void showBlock() {
         const Turn turn = degreesOf(blockTurn_);
         const auto whole = [](double degrees) { return std::to_string(static_cast<int>(degrees)); };
-        std::string title = game_.title + " - building with " + blocks_->find(current_)->kinds().kind(nextBlock()).name;
+        std::string title = game_.title + (nextBlock() == air ? "" : " - building with " + blocks_->find(current_)->kinds().kind(nextBlock()).name);
         if (blockTurn_ != BlockTurn{}) title += ", turned " + whole(turn.x) + ", " + whole(turn.y) + ", " + whole(turn.z);
         platform_->setTitle(title);
     }
 
     // The place that a click there would dig up or build in, if it is close enough.
     [[nodiscard]] std::optional<BlockPlace> placeAt(double x, double y, bool digging) const {
-        if (!builds() || running_.players.empty()) return std::nullopt;
+        if (!builds() || running_.players.empty() || (!digging && nextBlock() == air)) return std::nullopt;
         const BlockGrid* grid = blocks_->find(current_);
         const Scene& scene = *world_->findScene(current_);
         if (!grid || !scene.has(running_.players.front().id)) return std::nullopt;
@@ -1046,9 +1119,10 @@ private:
             return;
         }
         const BlockGrid& grid = *blocks_->find(current_);
+        const BlockId building = nextBlock();
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-        if (const auto made = sounds.find(grid.kinds().kind(nextBlock()).name); made != sounds.end()) {
-            if (const std::string& item = made->second.item; !item.empty()) {
+        if (const auto made = sounds.find(grid.kinds().kind(building).name); made != sounds.end()) {
+            if (const std::string& item = made->second.item; !item.empty() && building_ != "free") {
                 const Doer doer{current_, running_.players.front().id, 0};
                 if (numberIn(commands_->read(item, doer).value_or("0")).value_or(0) < 1) return;
                 (void)commands_->run("take 1 " + item, doer);
@@ -1057,7 +1131,8 @@ private:
             // Digging it up again finds nothing new.
             if (!made->second.found.empty() || !made->second.bonus.empty()) placedHere_.insert(*place);
         }
-        blocks_->setBlock(current_, *place, nextBlock(), blockTurn_);
+        blocks_->setBlock(current_, *place, building, blockTurn_);
+        lookAtCarried();
     }
 
     // A small block where the mouse is, turned like the one that would be built there.
@@ -1532,6 +1607,11 @@ private:
     std::set<BlockPlace> placedHere_;         // ore and such that a player put there
     double pace_ = 1;                         // how fast players walk, compared to their own speed
     bool sprints_ = true;
+    std::optional<std::string> building_;     // carried, free or usual, when a command chose that
+    std::vector<BlockId> carried_;            // the blocks they can build now, when only those count
+    std::vector<BlockId> found_;              // those of the round that is not done yet
+    std::size_t nextLook_ = 1;                // the block to look at next
+    double untilCarried_ = 0;                 // seconds until that is looked at again
     bool fresh_ = false;                      // the next scene starts from the beginning, also when it is kept
     std::map<std::string, SaveData> kept_;    // how the player left scenes with 'keeps = yes'
     std::optional<SaveData> restoring_;       // a saved game to open with the next scene

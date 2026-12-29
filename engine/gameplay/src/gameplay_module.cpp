@@ -60,7 +60,7 @@ std::vector<std::string> pathOf(const std::string& text, char between = '/') {
 class GameplayModule final : public Module, public Gameplay, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 4}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
+        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 5}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -88,6 +88,7 @@ public:
         counts_.clear();
         quests_.clear();
         ready_.clear();
+        gained_.clear();
     }
 
     // ---- The contract ----
@@ -127,23 +128,53 @@ public:
         const int kept = std::min(now, std::max(itemKind(item).most, before));
         if (kept == before) return 0;
         counts_[item] = kept;
+        if (kept > before) noteGained(item, kept - before);
         messages_->publish(ValueChanged{item, "", static_cast<double>(before), static_cast<double>(kept)});
         return kept - before;
     }
     const std::map<std::string, ItemKind>& items() const override { return kinds_.items; }
 
+    std::vector<std::string> fitting(const std::string& item) const override {
+        (void)itemKind(item);
+        const auto found = kinds_.fits.find(item);
+        return found == kinds_.fits.end() ? std::vector<std::string>{item} : found->second;
+    }
+    int countOf(const std::string& item) const override {
+        int all = 0;
+        for (const auto& one : fitting(item)) all += count(one);
+        return all;
+    }
+    int take(const std::string& item, int count) override {
+        std::vector<std::string> all = fitting(item);
+        // The worst ones first, and then what there is most of.
+        std::stable_sort(all.begin(), all.end(), [&](const std::string& a, const std::string& b) {
+            const double one = itemKind(a).rank, two = itemKind(b).rank;
+            return one != two ? one < two : this->count(a) > this->count(b);
+        });
+        int taken = 0;
+        for (const auto& one : all) taken -= give(one, -std::min(count - taken, this->count(one)));
+        return taken;
+    }
+    void addItem(ItemKind item) override {
+        for (const auto& group : item.counts) kinds_.fit(group, item.name);
+        const std::string name = item.name;
+        kinds_.items[name] = std::move(item);
+    }
+    void useMaker(std::function<std::string(const std::string& item)> maker) override { maker_ = std::move(maker); }
+    std::string made(const std::string& item) const override { return maker_ ? maker_(item) : item; }
+
     bool canCraft(const std::string& recipe) const override {
         const RecipeKind& kind = named(kinds_.recipes, recipe, "recipe");
         if (!allowed(kind)) return false;
         if (kind.seconds > 0 && work_) return work_->can(recipe, std::nullopt);
-        return std::all_of(kind.needs.begin(), kind.needs.end(), [&](const Amount& need) { return count(need.item) >= need.count; });
+        return std::all_of(kind.needs.begin(), kind.needs.end(), [&](const Amount& need) { return countOf(need.item) >= need.count; });
     }
     bool craft(const std::string& recipe) override {
         if (!canCraft(recipe)) return false;
         const RecipeKind kind = named(kinds_.recipes, recipe, "recipe");
         if (kind.seconds > 0 && work_) return work_->order(recipe, std::nullopt);
-        for (const auto& need : kind.needs) (void)give(need.item, -need.count);
-        for (const auto& made : kind.makes) (void)give(made.item, made.count);
+        for (const auto& need : kind.needs) (void)take(need.item, need.count);
+        for (const auto& one : kind.makes) (void)give(made(one.item), one.count);
         if (!kind.whenMade.empty()) (void)commands_->run(kind.whenMade, doer());
         return true;
     }
@@ -167,7 +198,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"value", "item", "recipe", "quest", "talk", "ability", "carrying", "crafting"}; }
+    std::vector<std::string> sections() const override { return {"value", "item", "group", "recipe", "quest", "talk", "ability", "carrying", "crafting"}; }
 
     void load(const GameData& game) override {
         Kinds all;
@@ -206,7 +237,7 @@ public:
             }
             if (section.name.empty()) wrong("This needs a name, such as [" + kind + " gold]");
             // Values and items are both used by their name alone, so they cannot share one.
-            if (!names.insert((kind == "item" ? "value" : kind) + " " + section.name).second) wrong("There are two of these named '" + section.name + "'");
+            if (!names.insert((kind == "item" || kind == "group" ? "value" : kind) + " " + section.name).second) wrong("There are two of these named '" + section.name + "'");
             Fields fields(section);
             if (kind == "value") {
                 ValueKind made{.name = section.name, .title = titleOf(fields, section)};
@@ -238,7 +269,11 @@ public:
                 made.category = pathOf(fields.text("category", ""));
                 categories.push_back(made.category);
                 all.lines.push_back({made.whenUsed, section});
+                std::istringstream counts(fields.text("counts as", ""));
+                for (std::string group; std::getline(counts, group, ',');) made.counts.push_back(trimmed(group));
                 all.items[section.name] = made;
+            } else if (kind == "group") {
+                all.items[section.name] = {.name = section.name, .title = titleOf(fields, section), .text = fields.text("text", ""), .most = 1, .whenUsed = {}, .carried = false, .category = {}, .counts = {}, .group = true};
             } else if (kind == "recipe") {
                 RecipeKind made{.name = section.name, .title = titleOf(fields, section)};
                 made.needs = amounts(fields.text("needs", ""), section);
@@ -300,6 +335,12 @@ public:
             fields.finish();
         }
         if (all.carrying && !all.carrying->mostValue.empty() && !all.values.contains(all.carrying->mostValue)) throw ProjectError("[carrying]: There is no [value " + all.carrying->mostValue + "]");
+        for (const auto& [name, item] : all.items) {
+            for (const auto& group : item.counts) {
+                if (!all.items.contains(group)) throw ProjectError("[item " + name + "]: There is no [group " + group + "]");
+                all.fit(group, name);
+            }
+        }
         for (const auto& category : categories) {
             for (std::size_t depth = 1; depth <= category.size(); ++depth) all.ranks.emplace(std::vector<std::string>(category.begin(), category.begin() + static_cast<std::ptrdiff_t>(depth)), all.ranks.size());
         }
@@ -308,6 +349,7 @@ public:
             for (const auto* list : {&recipe.needs, &recipe.makes}) {
                 for (const auto& amount : *list) {
                     if (!all.items.contains(amount.item)) throw ProjectError("[recipe " + name + "]: There is no [item " + amount.item + "]");
+                    if (list == &recipe.makes && all.items.at(amount.item).group) throw ProjectError("[recipe " + name + "]: '" + amount.item + "' is a group, and nobody can make one of it");
                 }
             }
         }
@@ -419,6 +461,8 @@ public:
         const double carried = weight(), most = mostWeight();
         const bool crawls = kinds_.carrying && carried > most && carried >= 2 * most;
         project_->setPace(crawls ? kinds_.carrying->crawl : 1, !kinds_.carrying || carried <= most);
+        for (auto& one : gained_) one.left -= seconds;
+        std::erase_if(gained_, [](const Gained& one) { return one.left <= 0; });
         for (auto& [name, left] : ready_) left -= seconds;
         std::erase_if(ready_, [](const auto& entry) { return entry.second <= 0; });
         // Copies, because what happens can change everything.
@@ -440,6 +484,25 @@ public:
     }
 
 private:
+    // What the player got in the last seconds, for a text on the screen.
+    struct Gained {
+        std::string item;
+        int count = 0;
+        double left = 0;
+    };
+    void noteGained(const std::string& item, int count) {
+        constexpr double seconds = 4;
+        constexpr std::size_t most = 5;
+        const auto known = std::find_if(gained_.begin(), gained_.end(), [&](const Gained& one) { return one.item == item; });
+        if (known != gained_.end()) {
+            known->count += count;
+            known->left = seconds;
+            return;
+        }
+        if (gained_.size() >= most) gained_.erase(gained_.begin());
+        gained_.push_back({item, count, seconds});
+    }
+
     // Whether it is another number now.
     bool change(const ValueKind& kind, const std::string& name, double number, const std::string& object) {
         if (kind.least) number = std::max(number, *kind.least);
@@ -455,6 +518,12 @@ private:
     struct Kinds {
         std::map<std::string, ValueKind> values;
         std::map<std::string, ItemKind> items;
+        std::map<std::string, std::vector<std::string>> fits; // what counts as it, for those that have any
+        void fit(const std::string& group, const std::string& item) {
+            auto& list = fits[group];
+            if (list.empty() && !items.at(group).group) list.push_back(group);
+            if (std::find(list.begin(), list.end(), item) == list.end()) list.push_back(item);
+        }
         std::map<std::string, RecipeKind> recipes;
         std::map<std::string, QuestKind> quests;
         std::map<std::string, TalkKind> talks;
@@ -583,7 +652,7 @@ private:
         }, checkItem});
         commands_->add({"take", "take <number> <item>: the player loses it, or as many as there are", [this](const std::string& rest, const Doer&) {
             const Change change = changeIn(rest, "take 1 key");
-            (void)give(change.name, -std::min(static_cast<int>(std::clamp(change.number, 0.0, 1e6)), count(change.name)));
+            (void)take(change.name, static_cast<int>(std::clamp(change.number, 0.0, 1e6)));
         }, checkItem});
         commands_->add({"loot", "loot: the player gets what this object 'drops'", [this](const std::string&, const Doer& who) {
             if (!project_) return;
@@ -622,7 +691,27 @@ private:
         commands_->add({"quests", "quests: shows the quests that are open and done", [this](const std::string&, const Doer&) { showQuests(); }, {}});
         commands_->addReader([this](const std::string& name, const Doer& who) -> std::optional<std::string> {
             if (kinds_.values.contains(name)) return textOf(value(name, ""));
-            if (kinds_.items.contains(name)) return std::to_string(count(name));
+            if (kinds_.items.contains(name)) return std::to_string(countOf(name));
+            if (name == "next block title") {
+                const auto item = commands_->read("next block item", who);
+                if (!item) return std::nullopt;
+                const auto kind = kinds_.items.find(*item);
+                return kind != kinds_.items.end() ? interface_->translate(kind->second.title) : commands_->read("next block", who);
+            }
+            if (name == "pointed title") {
+                const auto title = commands_->read("pointed block", who), item = commands_->read("pointed block item", who);
+                if (!title || !item) return std::nullopt;
+                if (!title->empty()) return interface_->translate(*title);
+                const auto kind = kinds_.items.find(*item);
+                return kind != kinds_.items.end() ? interface_->translate(kind->second.title) : "";
+            }
+            if (name == "gained") {
+                std::string all;
+                for (const auto& one : gained_) {
+                    if (const auto kind = kinds_.items.find(one.item); kind != kinds_.items.end()) all += (all.empty() ? "+" : ", +") + std::to_string(one.count) + " " + interface_->translate(kind->second.title);
+                }
+                return all;
+            }
             if (name == "weight") return textOf(std::round(weight() * 10) / 10);
             if (name == "most weight" && kinds_.carrying) return textOf(std::round(mostWeight() * 10) / 10);
             if (name.starts_with("quest ") && kinds_.quests.contains(name.substr(6))) {
@@ -661,10 +750,10 @@ private:
     void useAbility(const std::string& name, const Doer& who) {
         const AbilityKind kind = named(kinds_.abilities, name, "ability");
         if (ready_.contains(name) || (!kind.needs.empty() && !commands_->isSo(kind.needs, who))) return;
-        const auto has = [&](const Amount& cost) { return kinds_.items.contains(cost.item) ? count(cost.item) : value(cost.item, ""); };
+        const auto has = [&](const Amount& cost) { return kinds_.items.contains(cost.item) ? countOf(cost.item) : value(cost.item, ""); };
         if (std::any_of(kind.costs.begin(), kind.costs.end(), [&](const Amount& cost) { return has(cost) < cost.count; })) return;
         for (const auto& cost : kind.costs) {
-            if (kinds_.items.contains(cost.item)) (void)give(cost.item, -cost.count);
+            if (kinds_.items.contains(cost.item)) (void)take(cost.item, cost.count);
             else setValue(cost.item, value(cost.item, "") - cost.count, "");
         }
         if (kind.wait > 0) ready_[name] = kind.wait;
@@ -795,7 +884,7 @@ private:
         }
         all.push_back({});
         for (const auto& need : kind.needs) {
-            const int have = count(need.item) + (work_ && here && kind.seconds > 0 ? work_->within(need.item, name, at) : 0);
+            const int have = countOf(need.item) + (work_ && here && kind.seconds > 0 ? work_->within(need.item, name, at) : 0);
             all.push_back({have >= need.count ? Look::good : Look::bad, say(itemKind(need.item).title) + "   " + std::to_string(have) + " / " + std::to_string(need.count)});
         }
         if (!kind.stations.empty()) {
@@ -812,7 +901,7 @@ private:
         }
         if (!kind.makes.empty()) {
             all.push_back({});
-            all.push_back({Look::usual, say("You have") + " " + std::to_string(count(kind.makes.front().item))});
+            all.push_back({Look::usual, say("You have") + " " + std::to_string(countOf(kind.makes.front().item))});
         }
         return all;
     }
@@ -835,7 +924,9 @@ private:
     std::map<std::string, double> values_;                            // those that were changed
     std::map<std::pair<std::string, std::string>, double> own_;       // of objects, by object and value
     std::map<std::string, int> counts_;
+    std::function<std::string(const std::string& item)> maker_;
     std::map<std::string, QuestState> quests_;
+    std::vector<Gained> gained_;
     std::map<std::string, double> ready_; // seconds until an ability can be used again
     std::string scene_;
     World* world_ = nullptr;

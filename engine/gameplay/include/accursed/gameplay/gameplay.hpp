@@ -4,6 +4,7 @@
 // Building blocks for the rules of a game: values, items, recipes, quests, conversations and
 // abilities. What they mean is up to the game's files. The engine itself knows no health or money.
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -33,6 +34,9 @@ struct ItemKind {
     bool usedUp = true;      // whether using it takes one away
     bool carried = true;     // no for what only exists inside stations, such as molten iron
     std::vector<std::string> category; // and the category inside that, and so on
+    std::vector<std::string> counts;   // other names it can be used for in a recipe, such as vegetable
+    bool group = false;      // only such a name. Nobody can have one of it
+    double rank = 0;         // of those that count as the same, the lowest is used first
 };
 
 struct Amount {
@@ -93,6 +97,16 @@ public:
     [[nodiscard]] virtual int count(const std::string& item) const = 0;
     // How many there was room for. A negative count takes away, or nothing at all when there are too few.
     virtual int give(const std::string& item, int count) = 0;
+    // Every item that a recipe can take for this one: the item itself, and all that count as it.
+    [[nodiscard]] virtual std::vector<std::string> fitting(const std::string& item) const = 0;
+    [[nodiscard]] virtual int countOf(const std::string& item) const = 0; // of all those together
+    // Takes away as many of them as there are, up to count, and tells how many that was.
+    virtual int take(const std::string& item, int count) = 0;
+    // For a part of the game that knows more items than the files. It adds them each time the game loads.
+    virtual void addItem(ItemKind item) = 0;
+    // Decides what really comes out when a recipe makes an item, such as a good or a bad one. Null for the item itself.
+    virtual void useMaker(std::function<std::string(const std::string& item)> maker) = 0;
+    [[nodiscard]] virtual std::string made(const std::string& item) const = 0;
     [[nodiscard]] virtual const std::map<std::string, ItemKind>& items() const = 0;
     [[nodiscard]] virtual double weight() const = 0; // of everything the player carries
 

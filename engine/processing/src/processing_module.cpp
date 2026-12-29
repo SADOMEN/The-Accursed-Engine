@@ -75,7 +75,7 @@ struct Net {
 class ProcessingModule final : public Module, public Processing, public WorkingStations, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 0}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 4}}, {"stations", {1, 1}}}};
+        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 0}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -152,7 +152,7 @@ public:
         Work& work = *self->workAt(*place);
         if (work.orders.size() >= mostOrders) return false;
         const auto& needs = gameplay_->recipes().at(recipe).needs;
-        return std::all_of(needs.begin(), needs.end(), [&](const Amount& need) { return gameplay_->count(need.item) + self->reachable(*place, work, need.item) >= need.count; });
+        return std::all_of(needs.begin(), needs.end(), [&](const Amount& need) { return gameplay_->countOf(need.item) + self->reachable(*place, work, need.item) >= need.count; });
     }
     bool order(const std::string& recipe, const std::optional<Vec3>& at) override {
         if (guest()) {
@@ -166,7 +166,7 @@ public:
         if (kind.needs.empty()) return keep(place, recipe);
         for (const auto& need : kind.needs) {
             const int found = collect(place, need.item, need.count);
-            if (found < need.count) (void)gameplay_->give(need.item, found - need.count);
+            if (found < need.count) (void)gameplay_->take(need.item, need.count - found);
         }
         Work& work = works_.at(place);
         work.orders.push_back(recipe);
@@ -240,7 +240,7 @@ public:
             }
             for (const auto* list : {&recipe.needs, &recipe.makes}) {
                 for (const auto& amount : *list) {
-                    if (!carried(amount.item)) throw ProjectError("[recipe " + name + "]: Nobody can carry '" + amount.item + "', so this needs 'seconds' and a 'station'");
+                    if (!carried(amount.item) && !gameplay_->items().at(amount.item).group) throw ProjectError("[recipe " + name + "]: Nobody can carry '" + amount.item + "', so this needs 'seconds' and a 'station'");
                 }
             }
         }
@@ -485,7 +485,9 @@ private:
         works_.erase(at);
         if (!gone.running.empty()) gone.orders.push_back(gone.running);
         for (const auto& order : gone.orders) {
-            for (const auto& need : gameplay_->recipes().at(order).needs) gone.inside[need.item] += need.count;
+            for (const auto& need : gameplay_->recipes().at(order).needs) {
+                if (const auto fitting = gameplay_->fitting(need.item); !fitting.empty()) gone.inside[fitting.front()] += need.count;
+            }
         }
         for (const auto& [item, count] : gone.inside) (void)gameplay_->give(item, count);
     }
@@ -646,7 +648,11 @@ private:
     [[nodiscard]] bool shares(const Work& work, const std::string& item) const {
         if (work.kept.empty()) return true;
         const auto& needs = gameplay_->recipes().at(work.kept).needs;
-        return std::none_of(needs.begin(), needs.end(), [&](const Amount& need) { return need.item == item; });
+        return std::none_of(needs.begin(), needs.end(), [&](const Amount& need) {
+            if (need.item == item) return true;
+            const auto fitting = gameplay_->fitting(need.item);
+            return std::find(fitting.begin(), fitting.end(), item) != fitting.end();
+        });
     }
     // Every station it can get this from, itself first. Stops when 'each' says that it is enough.
     template <typename Each>
@@ -667,25 +673,36 @@ private:
             }
         }
     }
-    [[nodiscard]] int reachable(const BlockPlace& at, Work&, const std::string& item) {
+    [[nodiscard]] int reachable(const BlockPlace& at, Work&, const std::string& wanted) {
         int all = 0;
-        sources(at, item, [&](const BlockPlace& other) {
-            all += insideOf(works_.at(other), item);
-            return false;
-        });
+        for (const auto& item : gameplay_->fitting(wanted)) {
+            sources(at, item, [&](const BlockPlace& other) {
+                all += insideOf(works_.at(other), item);
+                return false;
+            });
+        }
         return all;
     }
     // Takes up to this many of it out of the stations around.
-    int collect(const BlockPlace& at, const std::string& item, int count) {
+    int collect(const BlockPlace& at, const std::string& wanted, int count) {
         int found = 0;
-        sources(at, item, [&](const BlockPlace& other) {
-            Work& work = works_.at(other);
-            const int some = std::min(count - found, insideOf(work, item));
-            change(other, work, item, -some);
-            found += some;
-            return found >= count;
-        });
+        for (const auto& item : gameplay_->fitting(wanted)) {
+            if (found >= count) break;
+            sources(at, item, [&](const BlockPlace& other) {
+                Work& work = works_.at(other);
+                const int some = std::min(count - found, insideOf(work, item));
+                change(other, work, item, -some);
+                found += some;
+                return found >= count;
+            });
+        }
         return found;
+    }
+    // Good and bad ones together.
+    [[nodiscard]] int insideAll(const Work& work, const std::string& item) const {
+        int all = 0;
+        for (const auto& one : gameplay_->fitting(item)) all += insideOf(work, one);
+        return all;
     }
     // Whether a station near it goes on with a recipe that needs this.
     [[nodiscard]] bool wanted(const BlockPlace& at, const std::string& item) {
@@ -785,7 +802,7 @@ private:
         const RecipeKind& recipe = gameplay_->recipes().at(work.kept);
         for (const auto& made : recipe.makes) {
             const int own = roomFor(kindOf(work), made.item);
-            if (own > 0 ? filled(work, made.item) + made.count > own : insideOf(work, made.item) >= std::max(fullAt, made.count)) {
+            if (own > 0 ? filled(work, made.item) + made.count > own : insideAll(work, made.item) >= std::max(fullAt, made.count)) {
                 work.waits = "room";
                 return false;
             }
@@ -800,8 +817,10 @@ private:
             if (reachable(at, work, need.item) >= need.count) continue;
             all = false;
             for (const int number : std::vector<int>(netsOf(at))) {
-                auto& wants = nets_.at(number).wants[need.item];
-                if (std::find(wants.begin(), wants.end(), at) == wants.end()) wants.push_back(at);
+                for (const auto& item : gameplay_->fitting(need.item)) {
+                    auto& wants = nets_.at(number).wants[item];
+                    if (std::find(wants.begin(), wants.end(), at) == wants.end()) wants.push_back(at);
+                }
             }
         }
         if (!all) {
@@ -886,8 +905,12 @@ private:
             rest(work);
             ask(at, work);
         }
-        for (const auto& made : recipe.makes) change(at, work, made.item, made.count);
-        for (const auto& made : recipe.makes) putAway(at, made.item);
+        std::vector<std::string> done;
+        for (const auto& made : recipe.makes) {
+            done.push_back(gameplay_->made(made.item));
+            change(at, work, done.back(), made.count);
+        }
+        for (const auto& item : done) putAway(at, item);
         if (!recipe.whenMade.empty()) (void)commands_->run(recipe.whenMade, doer(at));
     }
 

@@ -263,6 +263,88 @@ known = yes
 
 Texts can show `spell`, `spell cost`, `spell wait`, `statuses`, `most mana` and `helpers`. Conditions can ask for `knows fire ball` and `status burning of this`.
 
+### Groups: any vegetable will do
+
+```
+[group vegetable]
+title = Any vegetable
+
+[item carrot]
+counts as = vegetable
+
+[item potato]
+counts as = vegetable, root
+
+[recipe soup]
+needs = 3 vegetable
+makes = 1 soup
+```
+
+Recipes, costs and `take` can ask for a group, and `{vegetable}` is how many the player has of all of them together. Nobody can have the group itself. An item can also count as another item, such as each kind of berry as `berry`. When several fit, the one with the lowest `rank` goes first, and then the one there is most of.
+
+### Food
+
+```
+[eating]
+fills = hunger
+heals = health
+quality = taste
+luck = 10
+
+[quality poor]
+title = Poor
+from = -1000
+times = 0.7
+
+[quality plain]
+from = -20
+
+[quality fine]
+title = Fine
+from = 35
+times = 1.6
+
+[meal bonus strong]
+title = Strength
+value = might
+each = 0.5
+seconds = 45
+
+[food bread]
+fills = 20
+skilled = baking
+
+[food soup]
+fills = 30
+heals = 5
+gives = strong
+```
+
+A `[food]` has the name of an `[item]`, and using that item eats it.
+
+- **Complexity** comes from the recipes. What nobody makes is 1. A dish is as complex as its most complex ingredient, and one more for each kind of food in it. A `[food]` without `fills` is only an ingredient, such as flour. `complexity = 5` says it yourself.
+- **Quality** is rolled when somebody cooks a dish. The score is all values in `quality` of `[eating]` and in `skilled` of the food, minus `harder` (`4`) for each step of complexity after the first, and up to `luck` (`10`) more or less. The best `[quality]` with a `from` at or below the score is what comes out, and everything it does is `times` as much. Let perks add to these values. One quality can be without a `title`: that is the item itself, and what recipes and shops name. The others are items such as `soup (fine)`, which recipes use like `soup`. What nobody cooks has no quality.
+- **Bonuses** add `each` to a value for every step of complexity, times the quality, for `seconds` for every step. `power` in `[eating]` is a value that makes them larger, in percent. `most bonuses` (`3`) can last at a time, and the one that ends first makes room. The same bonus again takes the place of a smaller one.
+- `when eaten` has commands. `eat soup` does all that eating it does, and `end meals` ends all bonuses. `{meals}` shows them, and `complexity of soup` is a number.
+
+Hunger itself is only a value, such as one with `each second = -0.05`, and rules that ask for it.
+
+### Things that grow
+
+```
+[block seedling]
+model = block/seedling
+item = carrot
+solid = no
+
+[growing seedling]
+becomes = ripe carrot
+seconds = 200
+on = grass, dirt
+```
+
+A `[growing]` has the name of a block. After `seconds` it becomes another block, or a structure from the folder `structures`, such as a sapling that becomes a tree. A tree only takes places that are free, and waits until the player steps back. `faster` is a value that makes it quicker, in percent, and `when grown` has commands. It goes on while the player is somewhere else, and is saved. Only one of them changes at a time, so large fields do not slow the game down. `hurry growing 60` lets everything within 3 blocks grow a minute sooner.
+
 ### Categories
 
 The inventory has a tab for crafting. `inventory` opens it at what the player carries, and `crafting` at what can be made. Tab, Q and the shoulder buttons change tabs.
@@ -362,7 +444,7 @@ carries = things
 
 Only stations where something changes get a turn, one after the other. When there is too much to do in a few milliseconds, the stations become slower, and the game stays smooth. In a shared game, the host's computer runs the stations, and only the host can use them for now. `stations working` is how many work now.
 
-A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
+A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next, and `next block title` is the title of its item. `pointed title` is what the player points at: the `title` of the `[block]`, or of its item. `gained` lists what the player got in the last seconds. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
 
 ## Machines
 
@@ -575,11 +657,22 @@ at = 9, 0, 12
 | --- | --- | --- |
 | `structure` | A file in the folder `structures` | The name of the section |
 | `block` | Plants only: one block instead | |
+| `pool` | Plants only: a list of blocks and structures. Each spot has one of them, so a hundred kinds cost no more than one | |
 | `every` | About how many meters are between two of them | `6`, or `48` for a structure |
 | `chance` | From 0 to 1, how often one is really there | `1` |
 | `biomes`, `on` | Only in these biomes, or only on this block | Everywhere |
 | `sink` | How many meters it goes into the ground | `0` |
 | `at` | One, at this place. The height is measured from the ground, unless `on ground = no` | |
+
+The same tree from other blocks needs no file of its own:
+
+```
+[variant birch]
+of = tree
+change = log > birch log, leaves > birch leaves
+```
+
+`birch` is then a structure like all others.
 
 `biome size` at the top of a scene is about how many meters a biome is wide.
 
