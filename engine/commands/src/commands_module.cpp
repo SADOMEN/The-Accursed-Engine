@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <random>
 #include <utility>
 
 #include "accursed/kernel/kernel.hpp"
@@ -57,10 +58,19 @@ Step splitStep(const std::string& line) {
 
 class CommandsModule final : public Module, public Commands {
 public:
-    ModuleInfo info() const override { return {"AI_accursed-commands", {0, 1}, {{"commands", {1, 1}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-commands", {0, 1}, {{"commands", {1, 2}}}, {}}; }
 
     void start(Kernel& kernel) override {
         messages_ = &kernel.messages();
+        add({"by chance", "by chance <command> | <command>: does one of these. Leave room between two | for a chance of nothing", [this](const std::string& rest, const Doer& doer) {
+            const auto all = choices(rest);
+            const std::string& one = all[std::uniform_int_distribution<std::size_t>(0, all.size() - 1)(chance_)];
+            if (!one.empty()) (void)run(one, doer);
+        }, [this](const std::string& rest) {
+            for (const auto& one : choices(rest)) {
+                if (!one.empty()) check(one);
+            }
+        }});
         kernel.provide<Commands>(*this);
     }
 
@@ -158,6 +168,7 @@ public:
     }
 
 private:
+    std::mt19937 chance_{std::random_device{}()};
     struct Waiting {
         double left = 0;
         std::string line;
@@ -166,6 +177,17 @@ private:
     struct Comparison {
         std::string left, sign, right;
     };
+
+    // "give 1 gem | | say Nothing" is three of them.
+    static std::vector<std::string> choices(const std::string& text) {
+        std::vector<std::string> all;
+        for (std::size_t from = 0;;) {
+            const auto to = text.find('|', from);
+            all.push_back(trimmed(text.substr(from, to == std::string::npos ? to : to - from)));
+            if (to == std::string::npos) return all;
+            from = to + 1;
+        }
+    }
 
     // The condition and the rest of "if coins >= 3: disappear".
     static std::optional<std::pair<std::string, std::string>> ifAt(const std::string& line) {

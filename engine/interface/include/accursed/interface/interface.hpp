@@ -61,6 +61,7 @@ struct MenuData {
     std::vector<std::string> tabs = {};
     std::size_t tab = 0;                          // the open one
     std::function<void(MenuData&)> refill = {};   // makes the text and the choices again: at the start, for another tab, and after each choice
+    double again = 0;                             // and after so many seconds, when this is more than 0
 };
 
 // The "interface" contract: everything that is written over the game.

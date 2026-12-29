@@ -17,6 +17,13 @@ struct StationKind {
     std::string block;             // the one that is used
     std::string shape;             // a structure that has to stand around it, or empty for one block
     std::vector<std::string> also; // other stations whose recipes it can make too
+
+    // ---- For stations that work by themselves, in engine/processing ----
+    double speed = 1;       // how many times as fast its recipes go
+    double power = 0;       // that it needs while it works
+    double givesPower = 0;  // while it works, or always when it has no recipes
+    int holds = 0;          // how many things it keeps for the player and for other stations
+    int holdsMelted = 0;    // the same for what cannot be carried
 };
 
 // What a station of many blocks still needs, for the way that it can be turned with the least work.
@@ -40,6 +47,13 @@ public:
     [[nodiscard]] virtual StationState state(const std::string& station, const BlockPlace& at) const = 0;
     // Puts what is missing in place, as far as the player carries it. How many blocks that were.
     virtual int build(const std::string& station, const BlockPlace& at) = 0;
+
+    // Where all blocks of a finished one are, without what is in its holes. Empty when it is not finished.
+    [[nodiscard]] virtual std::vector<BlockPlace> places(const std::string& station, const BlockPlace& at) const = 0;
+    // The finished ones that the player can reach, the nearest first.
+    [[nodiscard]] virtual std::vector<std::pair<std::string, BlockPlace>> within() const = 0;
+    // Whether the first one can make what is for the other.
+    [[nodiscard]] virtual bool makes(const std::string& station, const std::string& wanted) const = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makeStations();

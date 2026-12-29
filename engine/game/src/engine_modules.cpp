@@ -26,6 +26,7 @@
 #include "accursed/music/music.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
+#include "accursed/processing/processing.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/saves/saves.hpp"
@@ -97,6 +98,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeGameplay());
     kernel.add(makeSkills());
     kernel.add(makeStations());
+    kernel.add(makeProcessing());
     kernel.add(makeNetwork());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);

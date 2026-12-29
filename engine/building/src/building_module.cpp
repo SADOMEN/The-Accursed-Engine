@@ -522,9 +522,9 @@ public:
         commands.addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
             if ((name != "temperature" && name != "inside" && name != "biome") || !climates_.contains(scene_) || !blocks_->find(scene_)) return std::nullopt;
             const Scene* scene = world_->findScene(scene_);
-            for (const ObjectId id : {doer.object, doer.player}) {
-                if (!scene || id == 0 || !scene->has(id)) continue;
-                const BlockPlace at = blockAt(scene->placement(id).position);
+            for (const ObjectId id : {ObjectId{0}, doer.object, doer.player}) {
+                if (id == 0 ? !doer.at : !scene || !scene->has(id)) continue;
+                const BlockPlace at = blockAt(id == 0 ? *doer.at : scene->placement(id).position);
                 if (name == "temperature") return std::to_string(std::lround(temperature(scene_, at)));
                 std::string there = biome(scene_, at.x, at.z);
                 if (name == "inside") {

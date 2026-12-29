@@ -93,7 +93,7 @@ int main() {
         menus.close();
         // At the anvil itself is only what it makes.
         yard.playing->press("x");
-        CHECK(menus.menu() && menus.menu()->title == "Anvil" && yard.texts() == Texts{"Weapons"} && menus.menu()->tabs.empty());
+        CHECK(menus.menu() && menus.menu()->title == "Anvil" && (yard.texts() == Texts{"Swords", "Axes"}) && menus.menu()->tabs.empty());
     });
 
     test("a station of many blocks is built from the bag, and makes what others can too", [] {
@@ -116,9 +116,6 @@ int main() {
         CHECK(!menus.menu() && yard.playing->value("brick") == "3" && stations.state("furnace", {2, 0, 0}).finished());
         yard.playing->say("give 1 ore; give 2 iron");
         yard.playing->press("x");
-        CHECK(yard.texts() == Texts{"Materials"});
-        menus.choose();
-        menus.choose();
         CHECK((yard.texts() == Texts{"Iron", "Steel"})); // iron is from the smelter
         menus.choose();
         menus.move(1);

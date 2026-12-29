@@ -111,3 +111,6 @@ add_test(NAME window_demo_pictures COMMAND window_demo --pictures ${CMAKE_CURREN
 add_executable(soft_tests soft_tests.cpp)
 target_link_libraries(soft_tests PRIVATE accursed_project)
 add_test(NAME soft_tests COMMAND soft_tests)
+add_executable(processing_tests processing_tests.cpp)
+target_link_libraries(processing_tests PRIVATE accursed_game)
+add_test(NAME processing_tests COMMAND processing_tests)

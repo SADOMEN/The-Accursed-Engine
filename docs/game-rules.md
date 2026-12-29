@@ -17,6 +17,7 @@ when touched = effect sparks; wait 2; restart
 - `;` puts one after the other.
 - `if ...:` only does the rest of the line when it is so. Use `=`, `!=`, `<`, `<=`, `>` and `>=`, and `and` when more than one thing has to be so.
 - `wait 2` does the rest of the line two seconds later.
+- `by chance give 1 gem | give 1 coin | ` does one of these. Each is as likely as the others, and nothing between two `|` is a chance of nothing.
 - `{coins}` in a text shows a value.
 
 Press F1 in a game and type `help` for all of them. These are the ones every game has:
@@ -61,8 +62,8 @@ when least = restart
 
 | Section | Settings | Commands |
 | --- | --- | --- |
-| `[item apple]` | `title`, `text`, `category`, `most`, `weight`, `when used`, `used up` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
-| `[recipe torch]` | `needs = 1 wood, 1 gem`, `makes = 2 torch`, `category`, `station`, `when`, `when made` | `craft torch`, `crafting` |
+| `[item apple]` | `title`, `text`, `category`, `most`, `weight`, `when used`, `used up`, `carried` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
+| `[recipe torch]` | `needs = 1 wood, 1 gem`, `makes = 2 torch`, `category`, `station`, `seconds`, `when`, `when made` | `craft torch`, `crafting` |
 | `[quest gems]` | `title`, `text`, `starts`, `done when`, `when done` | `start quest gems`, `finish quest gems`, `quests`. A condition can ask for `quest gems = open`, `done` or `hidden` |
 | `[talk hello]` | `who`, `text`, `answer 1` to `answer 9`, `then` | `talk hello` |
 | `[ability dash]` | `key`, `do`, `needs`, `costs`, `wait` | `use ability dash` |
@@ -161,6 +162,54 @@ also = anvil, forge
 | `also` | Other stations whose recipes it can make as well |
 
 A player who uses the block of an unfinished shape sees what is missing, and can build it from what they carry. A recipe that only has a station with a `shape` cannot be made at any single block.
+
+### Stations that work by themselves
+
+A recipe with `seconds` is not done at once. The player orders it, and the station works on it while the game goes on.
+
+```
+[item molten iron]
+carried = no
+
+[recipe molten iron]
+needs = 1 iron ore
+makes = 10 molten iron
+station = melter
+seconds = 8
+
+[station crusher]
+power = 10
+speed = 2
+
+[station windmill]
+gives power = 10
+
+[station chest]
+holds = 500
+
+[line cable]
+carries = power
+
+[line pipe]
+carries = things
+```
+
+| `[station]` | What it does |
+| --- | --- |
+| `speed` | How many times as fast it works. `1` when left out |
+| `power` | It needs this much while it works, and waits when there is less |
+| `gives power` | It gives this much while it works, or always when it has no recipes |
+| `holds`, `holds melted` | How many things it keeps, and how much of what cannot be carried. Stations next to it put in what they make |
+
+- What a station made stays inside until the player takes it. An item with `carried = no` can only be inside stations, such as molten metal.
+- A station also uses what is in the stations it touches, and in those at the other end of a `[line]` with `carries = things`. A `[line]` is a block, and lines next to each other are one line.
+- Power goes through a `[line]` with `carries = power`, and from one station to the next when they touch.
+- **Go on by itself** in the menu of a station repeats its last recipe, for as long as it finds what it needs and has room for 64 of what it makes. Without `needs`, a recipe always goes on like this.
+- `when` is about the place of the station, so `when = temperature > 300` works deep down, wherever the player is.
+- `makes = nothing` is for a recipe that only has a `when made`, or that a station burns for power.
+- Digging up a station gives back what is inside, except what cannot be carried.
+
+Only stations where something changes get a turn, one after the other. When there is too much to do in a few milliseconds, the stations become slower, and the game stays smooth. In a shared game, the host's computer runs the stations, and only the host can use them for now. `stations working` is how many work now.
 
 A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
 

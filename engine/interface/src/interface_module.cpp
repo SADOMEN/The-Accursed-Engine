@@ -64,7 +64,7 @@ public:
     InterfaceModule() { painters_.add("letters", makeLetterPainter); }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 3}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 4}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -281,6 +281,10 @@ public:
         // Closing the settings gives the keys back to the game, but this menu may still be open.
         if (!open_.empty() && !settings) input_->onlyPresses(true);
         settingsOpen_ = settings;
+        if (!open_.empty() && open_.back().data.again > 0 && (waited_ += seconds) >= open_.back().data.again) {
+            waited_ = 0;
+            refill();
+        }
         point();
         draw();
     }
@@ -965,6 +969,7 @@ private:
         std::size_t index = 0;
     };
     std::vector<OtherRow> otherRows_;                   // of the categories around the open one
+    double waited_ = 0; // since the open menu was made again
     std::vector<std::pair<Area, std::size_t>> tabs_;
     std::vector<std::pair<Area, std::size_t>> rows_;    // of the open menu
     std::map<std::size_t, Area> backArrows_;            // of its lines that go on and back

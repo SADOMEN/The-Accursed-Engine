@@ -28,7 +28,7 @@ constexpr int reach = 4; // blocks from the player to a station that the craftin
 class StationsModule final : public Module, public Stations, public CraftingStations, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-stations", {0, 1}, {{"stations", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 3}}, {"gameplay", {1, 3}}, {"world building", {2, 0}}}};
+        return {"AI_accursed-stations", {0, 1}, {{"stations", {1, 1}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 3}}, {"gameplay", {1, 4}}, {"world building", {2, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -53,7 +53,14 @@ public:
 
     const std::map<std::string, StationKind>& kinds() const override { return kinds_; }
 
-    StationState state(const std::string& station, const BlockPlace& at) const override {
+    StationState state(const std::string& station, const BlockPlace& at) const override { return stateOf(station, at, nullptr); }
+    std::vector<BlockPlace> places(const std::string& station, const BlockPlace& at) const override {
+        if (named(station).shape.empty()) return {at};
+        std::vector<BlockPlace> all;
+        if (!stateOf(station, at, &all).finished()) all.clear();
+        return all;
+    }
+    StationState stateOf(const std::string& station, const BlockPlace& at, std::vector<BlockPlace>* where) const {
         const StationKind& kind = named(station);
         const BlockGrid* grid = blocks_->find(scene_);
         StationState best;
@@ -68,12 +75,14 @@ public:
             for (int quarter = 0; quarter < 4; ++quarter) {
                 const BlockTurn turn = blockTurn(Turn{0, quarter * 90.0, 0});
                 StationState made;
+                std::vector<BlockPlace> all;
                 double behind = 0;
                 for (const auto& [place, block] : found->second.blocks) {
                     if (block.block.empty()) continue; // what is in a hole does not matter
                     const Vec3 way = geometry::apply(rotationOf(turn), Vec3{static_cast<double>(place.x - core.x), static_cast<double>(place.y - core.y), static_cast<double>(place.z - core.z)});
                     const BlockPlace there{at.x + static_cast<int>(std::lround(way.x)), at.y + static_cast<int>(std::lround(way.y)), at.z + static_cast<int>(std::lround(way.z))};
                     ++made.parts;
+                    all.push_back(there);
                     behind += geometry::dot(way, away);
                     const BlockId now = grid->at(there);
                     if (now != air && grid->kinds().kind(now).name == block.block) continue;
@@ -86,6 +95,7 @@ public:
                 first = false;
                 bestWorth = worth;
                 best = std::move(made);
+                if (where) *where = std::move(all);
             }
         }
         std::stable_sort(best.missing.begin(), best.missing.end(), [](const auto& a, const auto& b) { return a.place.y < b.place.y; });
@@ -125,23 +135,43 @@ public:
     }
     std::vector<std::string> near() const override {
         std::vector<std::string> all;
+        for (const auto& [station, at] : within()) {
+            if (std::find(all.begin(), all.end(), station) == all.end()) all.push_back(station);
+        }
+        return all;
+    }
+    std::vector<std::pair<std::string, BlockPlace>> within() const override {
+        std::vector<std::pair<std::string, BlockPlace>> all;
         const auto middle = playerPlace();
         const BlockGrid* grid = blocks_->find(scene_);
         if (!middle || !grid || kinds_.empty()) return all;
+        std::map<BlockId, std::vector<std::string>> byBlock;
+        for (const auto& [station, kind] : kinds_) {
+            if (const auto block = grid->kinds().find(kind.block)) byBlock[*block].push_back(station);
+        }
         for (int x = -reach; x <= reach; ++x) {
             for (int y = -reach; y <= reach; ++y) {
                 for (int z = -reach; z <= reach; ++z) {
                     const BlockPlace at{middle->x + x, middle->y + y, middle->z + z};
                     const BlockId block = grid->at(at);
                     if (block == air) continue;
-                    const std::string& name = grid->kinds().kind(block).name;
-                    for (const auto& [station, kind] : kinds_) {
-                        if (kind.block == name && std::find(all.begin(), all.end(), station) == all.end() && state(station, at).finished()) all.push_back(station);
+                    const auto found = byBlock.find(block);
+                    if (found == byBlock.end()) continue;
+                    for (const auto& station : found->second) {
+                        if (state(station, at).finished()) all.emplace_back(station, at);
                     }
                 }
             }
         }
+        const auto far = [&](const BlockPlace& at) { return (at.x - middle->x) * (at.x - middle->x) + (at.y - middle->y) * (at.y - middle->y) + (at.z - middle->z) * (at.z - middle->z); };
+        std::stable_sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a.second) < far(b.second); });
         return all;
+    }
+    std::optional<Vec3> nearest(const std::string& station) const override {
+        for (const auto& [name, at] : within()) {
+            if (name == station) return Vec3{static_cast<double>(at.x), at.y + 0.5, blocks_->find(scene_)->flat() ? 0.0 : at.z};
+        }
+        return std::nullopt;
     }
     bool ready(const std::string& station, const Doer& doer) override {
         if (!has(station) || !doer.at) return true; // not from a block, such as from a rule of the game
@@ -171,6 +201,12 @@ public:
             for (std::string piece; std::getline(pieces, piece, ',');) {
                 if (!trimmed(piece).empty()) made.also.push_back(trimmed(piece));
             }
+            made.speed = fields.number("speed", 1);
+            made.power = fields.number("power", 0);
+            made.givesPower = fields.number("gives power", 0);
+            made.holds = static_cast<int>(fields.number("holds", 0));
+            made.holdsMelted = static_cast<int>(fields.number("holds melted", 0));
+            if (made.speed <= 0 || made.power < 0 || made.givesPower < 0 || made.holds < 0 || made.holdsMelted < 0) wrong("'speed' should be more than 0, and 'power', 'gives power', 'holds' and 'holds melted' at least 0");
             fields.finish();
             lines_[section.name] = {section.file, section.line};
             kinds[section.name] = std::move(made);
