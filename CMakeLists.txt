@@ -9,7 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
     add_compile_options(/W4 /WX /permissive- /utf-8 /EHsc)
 else()
-    add_compile_options(-Wall -Wextra -Werror -Wno-missing-field-initializers)
+    add_compile_options(-Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-dangling-reference) # the last one is often wrong
     set(CMAKE_POSITION_INDEPENDENT_CODE ON) # so that mods can be linked with the engine's libraries
 endif()
 

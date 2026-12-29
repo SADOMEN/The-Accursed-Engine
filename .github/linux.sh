@@ -19,5 +19,12 @@ xvfb-run -a ctest --test-dir build --output-on-failure -j 2 > tests.log 2>&1
 worked=$?
 cat tests.log
 echo "::notice title=Tests::$(grep 'tests passed' tests.log)"
-[ $worked = 0 ] || report "Tests" "$(grep -vE '^pass|Passed|Start ' tests.log | head -c 3500)"
+mkdir -p made/pictures
+for game in block-worlds village first-game; do
+    xvfb-run -a -s '-screen 0 1920x1080x24' build/engine/launcher/accursed --picture games/$game made/pictures/$game.png 1 > picture.log 2>&1 || report "A picture of $game" "$(tail -c 2000 picture.log)"
+done
+cp build/tests/*.png made/pictures/ 2> /dev/null
+cp tests.log made/
+[ $worked = 0 ] && cp build/engine/launcher/accursed made/ && strip made/accursed
+[ $worked = 0 ] || report "Tests" "$(grep -vE '^pass|Passed|Start |^ *$' tests.log | head -c 3500)"
 exit $worked
