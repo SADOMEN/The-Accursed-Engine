@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <deque>
 #include <cmath>
 #include <map>
 #include <set>
@@ -22,6 +23,7 @@ namespace {
 constexpr int firstChunks = 150;         // drawn at once when a world opens
 constexpr double secondsPerUpdate = 0.003; // spent on new chunks after that, so walking stays smooth
 constexpr int leastPerUpdate = 2;        // even on a slow computer
+constexpr int leastChanged = 24;         // chunks where a block changed that are always drawn again at once
 constexpr int layer = -1;                // in 2D, behind ordinary objects
 
 class SolidBlocks final : public Terrain {
@@ -60,6 +62,7 @@ struct BlockWorld {
     bool ready = false;
     std::vector<BlockPlace> waiting;   // chunks still to draw, the nearest one last
     std::set<BlockPlace> stale;        // chunks that changed
+    std::deque<BlockPlace> changed;    // the same ones, in the order in which they did
     std::map<BlockPlace, ObjectId> shown; // 0 for a chunk with nothing to see
 };
 
@@ -129,7 +132,7 @@ public:
         daylightChanged(blocks, place);
         // The chunks next to it may now show or hide a side.
         for (const BlockPlace& step : {BlockPlace{}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
-            blocks.stale.insert(BlockGrid::chunkOf({place.x + step.x, place.y + step.y, place.z + step.z}));
+            again(blocks, BlockGrid::chunkOf({place.x + step.x, place.y + step.y, place.z + step.z}));
         }
     }
 
@@ -139,8 +142,11 @@ public:
         const int near_ = static_cast<int>(std::ceil((blocks.grid->daylightReach() + 1) / chunkSize));
         const BlockPlace middle = BlockGrid::chunkOf(place);
         for (const auto& [chunk, object] : blocks.shown) {
-            if (std::abs(chunk.x - middle.x) <= near_ && chunk.y <= middle.y + near_) blocks.stale.insert(chunk);
+            if (std::abs(chunk.x - middle.x) <= near_ && chunk.y <= middle.y + near_) again(blocks, chunk);
         }
+    }
+    static void again(BlockWorld& blocks, const BlockPlace& chunk) {
+        if (blocks.stale.insert(chunk).second) blocks.changed.push_back(chunk);
     }
 
     void lookAt(const std::string& scene, Vec3 focus) override {
@@ -200,8 +206,16 @@ private:
         const int least = blocks.ready ? leastPerUpdate : firstChunks;
         if (!blocks.ready || blocks.lowest != blocks.grid->lowest() || blocks.highest != blocks.grid->highest()) wanted(blocks, blocks.middle);
         blocks.ready = true;
-        for (const auto& chunk : std::exchange(blocks.stale, {})) {
-            if (blocks.shown.contains(chunk)) draw(scene, blocks, chunk);
+        // Those that changed first come first. When very many change, the rest has to wait.
+        int drawn = 0;
+        while (!blocks.changed.empty()) {
+            if (drawn >= leastChanged && std::chrono::duration<double>(Clock::now() - began).count() > secondsPerUpdate) break;
+            const BlockPlace chunk = blocks.changed.front();
+            blocks.changed.pop_front();
+            blocks.stale.erase(chunk);
+            if (!blocks.shown.contains(chunk)) continue;
+            draw(scene, blocks, chunk);
+            ++drawn;
         }
         for (int done = 0; !blocks.waiting.empty(); ++done) {
             if (done >= least && std::chrono::duration<double>(Clock::now() - began).count() > secondsPerUpdate) break;

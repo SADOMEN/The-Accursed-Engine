@@ -396,7 +396,8 @@ private:
             const auto [name, here] = nameAndHere(rest);
             const Scene& scene = *world_->findScene(current_);
             const ObjectId by = doer.object != 0 && scene.has(doer.object) ? doer.object : player();
-            if (here && by != 0 && scene.has(by)) {
+            if (here && doer.at) (void)make(name, &*doer.at);
+            else if (here && by != 0 && scene.has(by)) {
                 const Vec3 at = scene.placement(by).position;
                 (void)make(name, &at);
             } else (void)make(name, nullptr);
@@ -406,6 +407,15 @@ private:
                 if (object.data->name == rest || object.name == rest) takeAway(object.id);
             }
         }, needsObject});
+        commands_->add({"build with", "build with <block>: the block that the player builds next", [this](const std::string& rest, const Doer&) {
+            const BlockGrid* grid = blocks_->find(current_);
+            const auto block = grid ? grid->kinds().find(rest) : std::nullopt;
+            if (!block) throw CommandError("There is no block named '" + rest + "' in this scene");
+            chosen_ = *block;
+            if (builds()) showBlock();
+        }, [](const std::string& rest) {
+            if (rest.empty()) throw CommandError("Say which block, such as: build with stone");
+        }});
         commands_->add({"push", "push <x>, <y>, <z>: throws the player or an object that way, in meters per second. Such as 'push 0, 12'", [this](const std::string& rest, const Doer& doer) {
             const Vec3 speed = vectorIn(rest);
             const ObjectId who = doer.player != 0 ? doer.player : player();
@@ -432,6 +442,7 @@ private:
         }, [](const std::string& rest) { (void)nameAndSpeed(rest); }});
         commands_->add({"play", "play <sound>: plays a sound", [this](const std::string& rest, const Doer& doer) {
             const Scene& scene = *world_->findScene(current_);
+            if (doer.at) return (void)audio_->playAt(rest, current_, *doer.at);
             const ObjectId by = doer.object != 0 && scene.has(doer.object) ? doer.object : player();
             if (by != 0 && scene.has(by)) (void)audio_->play(rest, current_, by);
         }, [this](const std::string& rest) {
@@ -843,6 +854,7 @@ private:
         const int reach = static_cast<int>(std::ceil(useReach));
         double nearest = useReach + 0.5; // to its middle
         std::string line;
+        BlockPlace place;
         for (int x = middle.x - reach; x <= middle.x + reach; ++x) {
             for (int y = middle.y - reach; y <= middle.y + reach; ++y) {
                 for (int z = middle.z - reach; z <= middle.z + reach; ++z) {
@@ -855,10 +867,11 @@ private:
                     if (distance >= nearest) continue;
                     nearest = distance;
                     line = found->second.used;
+                    place = {x, y, z};
                 }
             }
         }
-        if (!line.empty()) (void)commands_->run(line, {current_, player, 0});
+        if (!line.empty()) (void)commands_->run(line, {current_, player, 0, middleOf(place)});
         return !line.empty();
     }
 
@@ -1012,7 +1025,7 @@ private:
         }
         if (digging) blocks_->setBlock(current_, *place, air);
         else blocks_->setBlock(current_, *place, nextBlock(), blockTurn_);
-        if (!dug.empty()) (void)commands_->run(dug, {current_, running_.players.front().id, 0});
+        if (!dug.empty()) (void)commands_->run(dug, {current_, running_.players.front().id, 0, middleOf(*place)});
     }
 
     // A small block where the mouse is, turned like the one that would be built there.

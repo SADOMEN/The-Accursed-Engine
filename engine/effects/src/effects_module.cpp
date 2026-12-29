@@ -50,6 +50,7 @@ public:
         commands.add({"effect", "effect <name>: shows an [effect] once, where the command is done", [this](const std::string& rest, const Doer& doer) {
             const Scene* scene = world_->findScene(scene_);
             if (!scene) return;
+            if (doer.at) return burst(rest, *doer.at);
             for (const ObjectId id : {doer.object, doer.player}) {
                 if (id == 0 || !scene->has(id)) continue;
                 burst(rest, scene->placement(id).position);

@@ -57,7 +57,7 @@ Step splitStep(const std::string& line) {
 
 class CommandsModule final : public Module, public Commands {
 public:
-    ModuleInfo info() const override { return {"AI_accursed-commands", {0, 1}, {{"commands", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-commands", {0, 1}, {{"commands", {1, 1}}}, {}}; }
 
     void start(Kernel& kernel) override {
         messages_ = &kernel.messages();

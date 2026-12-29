@@ -227,6 +227,7 @@ private:
         }
     }
     [[nodiscard]] std::optional<BlockPlace> placeOf(const Doer& doer) const {
+        if (doer.at) return blockAt(*doer.at);
         const Scene* scene = world_->findScene(scene_);
         for (const ObjectId id : {doer.object, doer.player}) {
             if (scene && id != 0 && scene->has(id)) return blockAt(scene->placement(id).position);

@@ -107,6 +107,7 @@ int main() {
         playing.kernel.get<Input>().setPointer({160, 170});
         playing.press("mouse left");
         CHECK(playing.value("mining") == "2");
+        CHECK(playing.say("build with bench") && playing.value("next block") == "bench" && !playing.say("build with milk"));
     });
 
     test("a number can be made of a few values", [] {

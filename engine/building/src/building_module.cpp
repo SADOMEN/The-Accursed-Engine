@@ -47,6 +47,21 @@ struct GrowthData {
     int line = 0;
 };
 
+// An [ore]: lumps of a block inside another one.
+struct OreData {
+    std::string name, scene, block, in;
+    int every = 12;     // blocks from one place where there can be some to the next
+    double chance = 0.5, size = 2;
+    double from = 0, to = 10000; // meters below the surface
+    std::string file;
+    int line = 0;
+};
+struct Ore {
+    BlockId block = air, in = air;
+    int every = 12;
+    double chance = 0.5, size = 2, from = 0, to = 10000;
+};
+
 // A [building] or [dungeon].
 struct MakerData {
     std::string scene;
@@ -95,8 +110,8 @@ struct Pool {
 // Another landscape, with more on it.
 class Grown final : public Landscape {
 public:
-    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, int above)
-        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), above_(above) {
+    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, std::vector<Ore> ores, int above)
+        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), ores_(std::move(ores)), above_(above) {
         zones_.resize(climateNames.size());
         for (std::size_t i = 0; i < biomes_.size(); ++i) {
             if (biomes_[i].climate) zones_[*biomes_[i].climate].push_back(i);
@@ -161,6 +176,7 @@ public:
                 else if (y < top - 1 && y >= top - 1 - s_.topsoil && biome.under != air) block = biome.under;
             }
         }
+        for (std::size_t i = 0; i < ores_.size(); ++i) lumps(ores_[i], 700001 + 5 * static_cast<std::uint32_t>(i), x, z, lowY, blocks);
         grow(x, z, [&](const Growth::Piece& piece, int y) {
             if (y >= lowY && y < lowY + chunkSize) blocks[static_cast<std::size_t>(y - lowY)] = piece.block;
         });
@@ -194,6 +210,31 @@ private:
         const std::size_t biome = biomes_.empty() ? 0 : biomeAt(x, z);
         if (!biomes.empty() && std::find(biomes.begin(), biomes.end(), biome) == biomes.end()) return false;
         return on == air || on == (!biomes_.empty() && biomes_[biome].surface != air ? biomes_[biome].surface : s_.surface);
+    }
+
+    // Each cube of 'every' blocks can have one lump, with its middle anywhere inside.
+    void lumps(const Ore& ore, std::uint32_t what, int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const {
+        const int reach = static_cast<int>(std::ceil(ore.size)), top = surface(x, z);
+        if (top - ore.from < lowY || top - ore.to > lowY + chunkSize) return;
+        for (int cy = cellOf(lowY - reach, ore.every); cy <= cellOf(lowY + chunkSize - 1 + reach, ore.every); ++cy) {
+            const std::uint32_t seed = s_.seed + 2654435761u * static_cast<std::uint32_t>(cy);
+            for (int cx = cellOf(x - reach, ore.every); cx <= cellOf(x + reach, ore.every); ++cx) {
+                for (int cz = s_.flat ? 0 : cellOf(z - reach, ore.every); cz <= (s_.flat ? 0 : cellOf(z + reach, ore.every)); ++cz) {
+                    if (chance(seed, cx, cz, what) >= ore.chance) continue;
+                    const auto along = [&](int cell, std::uint32_t way) { return cell * ore.every + static_cast<int>(chance(seed, cx, cz, what + way) * ore.every); };
+                    const int mx = along(cx, 1), my = along(cy, 2), mz = s_.flat ? 0 : along(cz, 3);
+                    const int flat = (x - mx) * (x - mx) + (z - mz) * (z - mz);
+                    if (flat > ore.size * ore.size) continue;
+                    for (int y = std::max(my - reach, lowY); y <= std::min(my + reach, lowY + chunkSize - 1); ++y) {
+                        BlockId& block = blocks[static_cast<std::size_t>(y - lowY)];
+                        if (block != ore.in || top - y < ore.from || top - y > ore.to) continue;
+                        // Rough at the outside, and always there in the middle.
+                        const double away = std::sqrt(flat + (y - my) * (y - my));
+                        if (away <= ore.size * (0.5 + 0.5 * chance(s_.seed + static_cast<std::uint32_t>(y), x, z, what + 4))) block = ore.block;
+                    }
+                }
+            }
+        }
     }
 
     // Calls set for everything that grows in one column.
@@ -274,6 +315,7 @@ private:
     bool inZones_ = false;
     std::vector<Growth> growths_;
     std::vector<Pool> pools_;
+    std::vector<Ore> ores_;
     int above_;
     static constexpr std::size_t mostMade = 64;
     mutable std::mutex madeLock_;
@@ -556,7 +598,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"building", "dungeon", "biome", "plant", "structure", "structures", "built"}; }
+    std::vector<std::string> sections() const override { return {"building", "dungeon", "ore", "biome", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
     std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat"}; }
 
@@ -571,7 +613,9 @@ public:
         std::map<std::string, Sizes> sizes;
         std::map<std::string, BuiltBlocks> built;
         std::map<std::string, MakerData> makers;
+        std::vector<OreData> ores;
         for (const auto& [scene, section] : game.others) {
+            if (section.kind == "ore") ores.push_back(readOre(section, scene));
             if (section.kind != "building" && section.kind != "dungeon") continue;
             if (structures.contains(section.name) || makers.contains(section.name)) throw ProjectError(section.file, section.line, "There is already a structure named '" + section.name + "'");
             makers[section.name] = readMaker(section, scene);
@@ -602,6 +646,7 @@ public:
         }
         structures_ = std::move(structures);
         makers_ = std::move(makers);
+        ores_ = std::move(ores);
         biomes_ = std::move(biomes);
         growths_ = std::move(growths);
         sizes_ = std::move(sizes);
@@ -634,6 +679,7 @@ private:
     }
 
     [[nodiscard]] BlockPlace placeOf(const Doer& doer) const {
+        if (doer.at) return blockAt(*doer.at);
         const Scene* scene = world_->findScene(scene_);
         for (const ObjectId id : {doer.object, doer.player}) {
             if (scene && id != 0 && scene->has(id)) return blockAt(scene->placement(id).position);
@@ -674,6 +720,26 @@ private:
         std::istringstream words(text);
         for (std::string name; std::getline(words, name, ',');) all.push_back(trimmed(name));
         return all;
+    }
+
+    static OreData readOre(const Section& section, const std::string& scene) {
+        const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+        if (section.name.empty()) wrong("This needs a name, such as [ore iron]");
+        Fields fields(section);
+        OreData made{.name = section.name, .scene = scene, .block = fields.text("block", section.name), .in = fields.text("in", ""), .file = section.file, .line = section.line};
+        if (made.in.empty()) wrong("Say which block it is in, such as: in = stone");
+        const double every = fields.number("every", made.every);
+        if (every < 4 || every > 1000 || every != std::floor(every)) wrong("'every' should be a whole number from 4 to 1000");
+        made.every = static_cast<int>(every);
+        made.chance = fields.number("chance", made.chance);
+        if (made.chance < 0 || made.chance > 1) wrong("'chance' should be from 0 to 1");
+        made.size = fields.number("size", made.size);
+        if (made.size < 0.5 || made.size > 8) wrong("'size' should be from 0.5 to 8");
+        made.from = fields.number("from", made.from);
+        made.to = fields.number("to", made.to);
+        if (made.from < 0 || made.to < made.from) wrong("'from' and 'to' are meters below the surface, and 'to' is the deepest");
+        fields.finish();
+        return made;
     }
 
     static MakerData readMaker(const Section& section, const std::string& scene) {
@@ -827,12 +893,19 @@ private:
             above = std::max(above, tall - std::min(data.sink, 0));
             growths.push_back(std::move(made));
         }
+        std::vector<Ore> ores;
+        for (const auto& data : ores_) {
+            if (!data.scene.empty() && data.scene != settings.scene) continue;
+            // One of the whole game is only for the worlds that have its blocks.
+            if (data.scene.empty() && (!kinds.find(data.block) || !kinds.find(data.in)) && scene_ != settings.scene) continue;
+            ores.push_back({block(data.block, data.file, data.line), block(data.in, data.file, data.line), data.every, data.chance, data.size, data.from, data.to});
+        }
         const auto given = sizes_.find(settings.scene);
         const Sizes size = given == sizes_.end() ? Sizes{} : given->second;
         const auto climate = std::make_shared<const Climate>(base, settings, size.climate, size.core);
         climates_[settings.scene] = climate;
-        if (!biomes.empty() || !growths.empty() || !pools.empty()) {
-            base = std::make_shared<const Grown>(std::move(base), settings, std::move(biomes), size.biome, climate, std::move(growths), std::move(pools), above);
+        if (!biomes.empty() || !growths.empty() || !pools.empty() || !ores.empty()) {
+            base = std::make_shared<const Grown>(std::move(base), settings, std::move(biomes), size.biome, climate, std::move(growths), std::move(pools), std::move(ores), above);
         }
         const auto own = built_.find(settings.scene);
         if (own != built_.end()) {
@@ -848,6 +921,7 @@ private:
 
     std::map<std::string, Structure> structures_;
     std::map<std::string, MakerData> makers_;
+    std::vector<OreData> ores_;
     std::vector<BiomeData> biomes_;
     std::vector<GrowthData> growths_;
     std::map<std::string, Sizes> sizes_; // by scene

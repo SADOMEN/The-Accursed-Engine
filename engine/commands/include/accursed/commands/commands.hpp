@@ -24,6 +24,7 @@ struct Doer {
     std::string scene;
     ObjectId player = 0;
     ObjectId object = 0; // such as the thing that was touched
+    std::optional<Vec3> at = {}; // where it happens, when that is not at the object or the player
 };
 
 // Something a game's text files can ask for, such as "go to cave".

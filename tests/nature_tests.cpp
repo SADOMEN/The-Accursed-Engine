@@ -347,6 +347,35 @@ int main() {
         CHECK_FAILS(checkGame(game.folder), "walls = stone, brick");
     });
 
+    test("ore lies in lumps at its own depth, and nowhere else", [] {
+        TestFolder game;
+        std::string text = ground;
+        text.replace(text.find("hills = 0"), 9, "hills = 6\ndepth = 60\ndeep = rock");
+        game.write("game.txt", "[block iron]\n[block rock]\n[ore iron]\nin = rock\nevery = 10\nchance = 0.5\nsize = 2\nfrom = 10\nto = 40\n").write("scenes/a.txt", text);
+        Playing playing(game.folder);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const BlockId iron = *grid.kinds().find("iron"), rock = *grid.kinds().find("rock");
+        int found = 0, all = 0, together = 0;
+        for (int x = -40; x < 40; ++x) {
+            for (int z = -40; z < 40; ++z) {
+                const int top = grid.landscape().surface(x, z);
+                for (int y = top - 1; y > grid.landscape().lowest(); --y) {
+                    const BlockId here = grid.at({x, y, z});
+                    if (here == iron) {
+                        CHECK(top - y >= 10 && top - y <= 40);
+                        ++found;
+                        together += grid.at({x + 1, y, z}) == iron || grid.at({x - 1, y, z}) == iron || grid.at({x, y + 1, z}) == iron || grid.at({x, y - 1, z}) == iron;
+                    }
+                    all += here == rock && top - y >= 10 && top - y <= 40;
+                }
+            }
+        }
+        const double share = static_cast<double>(found) / (found + all);
+        CHECK(share > 0.003 && share < 0.02 && together > found * 0.8);
+        game.write("game.txt", "[block iron]\n[block rock]\n[ore iron]\n");
+        CHECK_FAILS(checkGame(game.folder), "in = stone");
+    });
+
     test("generated houses differ, stand on hills, and have a door", [] {
         TestFolder game;
         std::string text = ground;

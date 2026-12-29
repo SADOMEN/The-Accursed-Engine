@@ -126,7 +126,46 @@ when made = train 20 smithing
 
 `crafting anvil` shows the recipes with `station = anvil`, and `crafting` those without one. A recipe with `when` can only be made when that is so. A block with `when used` works with the key for using things, and `when dug` is for when a player digs it up.
 
-A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next.
+A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
+
+## Machines
+
+A `[machine]` makes a block pass on signals. Parts work on the blocks right next to them.
+
+```
+[block wire]
+model = block/wire
+[block hot wire]
+model = block/hot_wire
+[machine wire]
+is = wire
+lit = hot wire
+
+[block lever]
+when used = operate
+[machine lever]
+is = switch
+
+[machine lamp]
+is = device
+lit = bright lamp
+when on = play click
+```
+
+| `is` | What it does |
+| --- | --- |
+| `wire` | Takes a signal to all of its sides |
+| `switch` | On or off, with the command `operate` |
+| `button` | On for `wait` seconds after `operate` |
+| `clock` | On and off again, once `every` so many seconds |
+| `and`, `or`, `not`, `xor` | On when all of its other sides have a signal, any of them, none of them, or an odd number of them |
+| `delay` | The same as `or`, for a longer `wait` |
+| `memory` | Goes on with one signal, and off with the next |
+| `device` | Does `when on` and `when off`, at its place. `make boulder here`, `pour water` and `effect smoke` then happen there |
+
+Gates, which are `and` to `memory`, give their signal at the front only, and listen at every other side. Their front is where a model looks, and `turn block` turns them. `wait` is in seconds, in steps of 0.05. `lit` is another block to show while a part is on. Give that one its own `[block]`, with the same `item` and `when used`. A lit block that is not `solid` makes a door. `signal at 4, 0, 2` is `on` or `off` in a condition.
+
+Parts have their turn one after the other, always in the same order: from the source outwards, and gates after the wires. Only parts where something changes have a turn, so machines that stand still cost nothing. When a machine is too large to finish in a few milliseconds, it goes on in the next frame. The machine becomes slower, and the game stays smooth. In a shared game, the host's computer runs the machines, and only the host can use switches and buttons for now.
 
 ## Rules and scripts
 
@@ -307,6 +346,23 @@ when = temperature > 60
 every = 1
 do = add -10 health
 ```
+
+### Ore
+
+`[ore]` puts lumps of a block inside another one.
+
+```
+[ore iron]
+block = iron ore
+in = stone
+every = 12
+chance = 0.5
+size = 2
+from = 5
+to = 60
+```
+
+There can be one lump in each cube of `every` blocks, with a radius of `size`. `from` and `to` are meters below the surface.
 
 ### Structures on a grid
 
