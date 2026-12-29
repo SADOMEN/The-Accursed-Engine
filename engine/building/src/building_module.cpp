@@ -110,6 +110,7 @@ public:
         });
     }
 
+    [[nodiscard]] std::string biomeName(int x, int z) const { return biomes_.empty() ? "" : biomes_[biomeAt(x, z)].name; }
     // Whether a structure has anything in this column.
     [[nodiscard]] bool built(int x, int z) const {
         bool found = false;
@@ -232,6 +233,10 @@ public:
 
     [[nodiscard]] const std::string& scene() const { return scene_; }
     [[nodiscard]] const BuiltBlocks& blocks() const { return blocks_; }
+    [[nodiscard]] std::string biomeName(int x, int z) const {
+        const auto* grown = dynamic_cast<const Grown*>(base_.get());
+        return grown ? grown->biomeName(x, z) : "";
+    }
     [[nodiscard]] bool built(int x, int z) const {
         if (columns_.contains({x, z})) return true;
         const auto* grown = dynamic_cast<const Grown*>(base_.get());
@@ -385,7 +390,7 @@ struct Sizes {
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 2}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 3}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -449,6 +454,11 @@ public:
         const BlockGrid& grid = gridOf(scene);
         if (const auto* built = dynamic_cast<const Built*>(&grid.landscape())) return built->natural(at).block;
         return grid.at(at);
+    }
+
+    std::string biome(const std::string& scene, int x, int z) const override {
+        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        return built ? built->biomeName(x, z) : "";
     }
 
     bool isBuilt(const std::string& scene, const BlockPlace& at, int reach) const override {

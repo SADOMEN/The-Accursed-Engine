@@ -295,6 +295,7 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     readSounds(fields, section, object, sounds, isTemplate);
     object.touched = readCommands(fields, "when touched");
     object.used = readCommands(fields, "when used");
+    object.hit = readCommands(fields, "when hit");
     object.starts = fields.yes("starts", true);
     const bool touchable = !object.touched.text.empty() || !object.touchSound.empty();
     object.wanders = numberWithin(fields, "wanders", 0, 0, 1000);
@@ -316,7 +317,7 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
 
     // Players move and touchable things can be touched, unless told otherwise.
     const std::string usual = object.player || object.npc ? "moving"
-                              : touchable ? "sensor" : "none";
+                              : touchable ? "sensor" : !object.hit.text.empty() ? "still" : "none";
     const std::string kind = lowercase(fields.text("body", usual));
     Body body{.size = size};
     body.velocity = fields.vector("velocity", {});
@@ -331,6 +332,7 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
         const auto* setting = fields.find("body");
         throw ProjectError(setting->file, setting->line, "'body' should be still, moving, sensor or none");
     }
+    if (kind == "none" && !object.hit.text.empty()) throw ProjectError(section.file, section.line, "An object with 'when hit' cannot have 'body = none'");
     if (kind != "none") object.body = body;
     if (object.player && kind != "moving") {
         throw ProjectError(section.file, section.line, "A player needs 'body = moving'");

@@ -57,7 +57,7 @@ when least = restart
 | `each second` | How much it changes by itself |
 | `resets` | `yes` to start again with every scene |
 
-`add 1 coins`, `add -1 hearts` and `set coins to 0` change them. Every object also has its own: `add -1 hearts to wolf`, or `to nearest`, `to this` and `to player`. A condition can ask for `hearts of wolf`.
+`add 1 coins`, `add -1 hearts` and `set coins to 0` change them. The number can be another value: `add -damage hearts to this`. Every object also has its own: `add -1 hearts to wolf`, or `to nearest`, `to this` and `to player`. A condition can ask for `hearts of wolf`.
 
 | Section | Settings | Commands |
 | --- | --- | --- |
@@ -113,6 +113,48 @@ A command starts when something happens, so it can never freeze a game or touch 
 | `chases when` | A condition, such as `trust < 0` |
 
 In 3D and the angled view of 2.5D they find their way around walls and up steps of one meter.
+
+### Creatures that appear by themselves
+
+`[spawns]` lets objects of a scene with a `[landscape]` appear around the player. Give those objects `starts = no`.
+
+```
+[spawns meadow]
+pool = hare, hare, wolf
+biomes = field, forest
+every = 10
+most = 6
+```
+
+| Setting | What it does | When left out |
+| --- | --- | --- |
+| `pool` | The objects. They take turns in a shuffled order, and one that is named twice comes twice as often | It is needed |
+| `every`, `most` | About how many seconds between them, and how many there can be at once | `10` and `6` |
+| `nearest`, `furthest` | Meters from the player to where they appear | `24` and `48` |
+| `leaves` | They go away when the player is this far from them | Twice `furthest`, and at least `96` |
+| `biomes`, `when` | Only there, and only when that is so, such as `temperature > 100` where the player is | Everywhere, always |
+| `where` | `surface` or `caves` | `surface` |
+
+`spawn meadow` lets the next one appear right away.
+
+### Fighting
+
+These are settings of an `[object]`:
+
+| Setting | What it does |
+| --- | --- |
+| `attack` | Commands for when the player is near, such as `add -5 health` |
+| `attack reach`, `attack every` | How near, in meters, and the seconds between attacks. `1.5` and `1` when left out |
+| `when hit` | Commands for when a player clicks on it from nearby, such as `add -damage life to this`. The key is the one for digging |
+| `values` | What its own values start with, such as `values = 30 life, 2 armor` |
+| `drops` | Items the player gets from the command `loot`, such as `drops = 2 hide, meat` |
+
+```
+[value life]
+start = 10
+least = 0
+when least = loot; disappear
+```
 
 ## On the screen
 

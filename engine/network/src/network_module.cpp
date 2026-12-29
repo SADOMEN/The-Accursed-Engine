@@ -572,6 +572,7 @@ private:
         alive_.erase(object->id);
         targets_.erase(object->id);
         scene()->remove(object->id);
+        if (madeCount_ > 0) --madeCount_; // so only those that are there now count
     }
 
     // Its name here.

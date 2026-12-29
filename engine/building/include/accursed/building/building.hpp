@@ -54,6 +54,8 @@ public:
     // Whether a structure, or anything that was built or dug, is within so many blocks along x or z.
     // Plants do not count.
     [[nodiscard]] virtual bool isBuilt(const std::string& scene, const BlockPlace& at, int reach) const = 0;
+    // The name of the biome there, or empty when the scene has none.
+    [[nodiscard]] virtual std::string biome(const std::string& scene, int x, int z) const = 0;
     // In degrees Celsius: the climate at the surface, colder up high, and hot near the bottom.
     [[nodiscard]] virtual double temperature(const std::string& scene, const BlockPlace& at) const = 0;
 };

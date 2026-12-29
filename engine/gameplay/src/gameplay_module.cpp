@@ -85,7 +85,11 @@ public:
         const ValueKind& kind = valueKind(name);
         if (object.empty()) return values_.contains(name) ? values_.at(name) : kind.start;
         const auto found = own_.find({object, name});
-        return found == own_.end() ? kind.start : found->second;
+        if (found != own_.end()) return found->second;
+        const PlacedObject* owner = starts_.empty() || !project_ ? nullptr : project_->find(object);
+        if (!owner) return kind.start;
+        const auto start = starts_.find({scene_, owner->data->name, name});
+        return start == starts_.end() ? kind.start : start->second;
     }
 
     void putValue(const std::string& name, double number, const std::string& object) override { (void)change(valueKind(name), name, number, object); }
@@ -264,6 +268,31 @@ public:
                 if (!all.items.contains(cost.item) && !all.values.contains(cost.item)) throw ProjectError("[ability " + name + "]: There is no value or item named '" + cost.item + "'");
             }
         }
+        std::map<std::tuple<std::string, std::string, std::string>, double> starts;
+        for (const auto& [name, scene] : game.scenes) {
+            for (const auto& object : scene.objects) {
+                const Section section = othersOf(object);
+                Fields fields(section);
+                for (const auto& amount : amounts(fields.text("values", ""), section)) {
+                    if (!all.values.contains(amount.item)) throw ProjectError(section.file, section.line, "There is no [value " + amount.item + "]");
+                    starts[{name, object.name, amount.item}] = amount.count;
+                }
+            }
+        }
+        std::map<std::pair<std::string, std::string>, std::vector<Amount>> drops;
+        for (const auto& [name, scene] : game.scenes) {
+            for (const auto& object : scene.objects) {
+                const Section section = othersOf(object);
+                Fields fields(section);
+                const auto list = amounts(fields.text("drops", ""), section);
+                for (const auto& amount : list) {
+                    if (!all.items.contains(amount.item)) throw ProjectError(section.file, section.line, "There is no [item " + amount.item + "]");
+                }
+                if (!list.empty()) drops[{name, object.name}] = list;
+            }
+        }
+        drops_ = std::move(drops);
+        starts_ = std::move(starts);
         kinds_ = std::move(all);
         for (const auto& [name, ability] : kinds_.abilities) input_->setAction({"ability " + name, ability.title, ability.keys});
     }
@@ -288,6 +317,11 @@ public:
         }
     }
     void leave() override { scene_.clear(); }
+    // Its name can be used again after the game was saved and opened.
+    void removed(const PlacedObject& object) override {
+        std::erase_if(own_, [&](const auto& one) { return one.first.first == object.name; });
+    }
+    std::vector<std::string> objectSettings() const override { return {"values", "drops"}; }
 
     void save(SaveData& to) const override {
         for (const auto& [name, number] : values_) to["values"][name] = textOf(number);
@@ -390,6 +424,8 @@ private:
     [[nodiscard]] const ValueKind& valueKind(const std::string& name) const { return named(kinds_.values, name, "value"); }
     [[nodiscard]] const ItemKind& itemKind(const std::string& name) const { return named(kinds_.items, name, "item"); }
 
+    std::map<std::pair<std::string, std::string>, std::vector<Amount>> drops_;   // by scene and object
+    std::map<std::tuple<std::string, std::string, std::string>, double> starts_; // by scene, object and value
     [[nodiscard]] Doer doer() const { return {scene_, project_ ? project_->player() : 0, 0}; }
 
     // "2 wood, iron" is two of the first and one of the second.
@@ -410,9 +446,12 @@ private:
         double number = 1;
         std::string name, object;
     };
-    static Change changeIn(const std::string& rest, const std::string& example) {
+    // The number can also be a value of the game, such as "damage" or "-damage".
+    [[nodiscard]] Change changeIn(const std::string& rest, const std::string& example) const {
         const auto [first, after] = firstWord(rest);
-        const auto number = numberIn(first);
+        auto number = numberIn(first);
+        const bool minus = first.starts_with("-");
+        if (const std::string name = first.substr(minus ? 1 : 0); !number && kinds_.values.contains(name)) number = value(name, "") * (minus ? -1 : 1);
         if (!number || after.empty()) throw CommandError("This needs a number and a name, such as '" + example + "'");
         Change change{*number, after, ""};
         if (const auto to = after.find(" to "); to != std::string::npos) {
@@ -470,6 +509,16 @@ private:
             const Change change = changeIn(rest, "take 1 key");
             (void)give(change.name, -std::min(static_cast<int>(std::clamp(change.number, 0.0, 1e6)), count(change.name)));
         }, checkItem});
+        commands_->add({"loot", "loot: the player gets what this object 'drops'", [this](const std::string&, const Doer& who) {
+            if (!project_) return;
+            for (const auto& object : project_->objects()) {
+                if (object.id != who.object || who.object == 0) continue;
+                const auto found = drops_.find({scene_, object.data->name});
+                if (found == drops_.end()) return;
+                for (const auto& amount : std::vector<Amount>(found->second)) (void)give(amount.item, amount.count);
+                return;
+            }
+        }, {}});
         commands_->add({"use item", "use item <item>: does what the item is for", [this](const std::string& rest, const Doer& who) {
             const ItemKind kind = itemKind(rest);
             if (count(rest) < 1) throw CommandError("The player has no " + kind.title);

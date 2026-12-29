@@ -131,7 +131,7 @@ public:
             }
             for (std::size_t i = 1; i < parts.size(); ++i) addPart(scene, place, parts[i], templates);
         }
-        for (const auto& [title, kinds] : {std::pair<std::string, std::vector<std::string>>{"Templates", {"template"}}, {"Blocks", {"block", "tile"}}, {"Sounds", {"sound"}}, {"Rules", {"value", "item", "recipe", "quest", "talk", "ability", "carrying", "rule"}}, {"On the screen", {"text", "bar", "image", "button", "menu", "theme", "language"}}, {"Looks", {"effect", "material", "screen"}}, {"Nature", {"biome", "plant", "structure", "structures", "fluid", "mix", "meteor", "meteors"}}, {"Settings", {"saves", "save", "network", "console"}}, {"Controls", {"controls"}}, {"Modules", {"modules"}}}) {
+        for (const auto& [title, kinds] : {std::pair<std::string, std::vector<std::string>>{"Templates", {"template"}}, {"Blocks", {"block", "tile"}}, {"Sounds", {"sound"}}, {"Rules", {"value", "item", "recipe", "quest", "talk", "ability", "carrying", "rule"}}, {"On the screen", {"text", "bar", "image", "button", "menu", "theme", "language"}}, {"Looks", {"effect", "material", "screen"}}, {"Nature", {"biome", "plant", "structure", "structures", "fluid", "mix", "meteor", "meteors", "spawns"}}, {"Settings", {"saves", "save", "network", "console"}}, {"Controls", {"controls"}}, {"Modules", {"modules"}}}) {
             if (std::none_of(shared.begin(), shared.end(), [&](const Part& part) { return std::find(kinds.begin(), kinds.end(), part.kind) != kinds.end(); })) continue;
             const int under = group(-1, title);
             for (const auto& part : shared) {

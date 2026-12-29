@@ -44,6 +44,7 @@ struct ObjectData {
     Vec3 spacing{1, 1, 1};
     std::optional<bool> onGround; // height is measured from the landscape. Players do this unless told otherwise
     CommandLine touched, used; // when a player touches it, or stands near it and uses it
+    CommandLine hit;           // when a player clicks on it from nearby
     bool starts = true;        // false when it is not there until a command makes it
     bool player = false, npc = false;
     double speed = 6, jump = 11; // for players

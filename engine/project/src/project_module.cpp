@@ -33,6 +33,8 @@ namespace accursed {
 namespace {
 
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
+constexpr double hitReach = 3.5;             // meters from the player to the nearest side of what they can hit
+constexpr double forgetAfter = 5;            // seconds until an object that was made and is gone is forgotten
 constexpr double buildReach = 6;             // meters from the player to a block they can change
 constexpr double walkSpeed = 3;              // meters per second at which the walk animation has its own speed
 constexpr double hopReach = 2.0 / 25;        // seconds in the air for each meter a second upwards, with the usual gravity
@@ -83,7 +85,7 @@ struct Noise {
 // The parts of a running scene that the text files gave a behaviour.
 struct Behaviours {
     std::vector<Character> players, npcs;
-    std::map<ObjectId, std::string> touched, used; // lines of commands
+    std::map<ObjectId, std::string> touched, used, hit; // lines of commands
     std::map<ObjectId, std::string> touchSounds;
     std::vector<Noise> noises;
     std::vector<PlacedObject> objects;
@@ -163,6 +165,7 @@ public:
         hear();
         showSample();
         updateParts(seconds);
+        forgetGone(seconds);
     }
 
     void stop() noexcept override {
@@ -288,6 +291,7 @@ private:
             for (const auto& object : scene.objects) {
                 checkLine(object.touched, "'when touched'");
                 checkLine(object.used, "'when used'");
+                checkLine(object.hit, "'when hit'");
                 if (!object.chasesWhen.text.empty()) checkLine({"if " + object.chasesWhen.text + ": pause", object.chasesWhen.file, object.chasesWhen.line}, "'chases when'");
             }
         }
@@ -476,7 +480,30 @@ private:
         if (object == 0 || !scene || !scene->has(object)) return;
         running_.touched.erase(object);
         running_.used.erase(object);
+        running_.hit.erase(object);
         scene->remove(object);
+    }
+
+    // What was made while playing can come and go all day, so what is gone is not kept forever. The
+    // short wait lets everything else notice first that it is gone, such as playing together.
+    void forgetGone(double seconds) {
+        if ((sinceForgot_ += seconds) < forgetAfter) return;
+        sinceForgot_ = 0;
+        const Scene& scene = *world_->findScene(current_);
+        std::set<ObjectId> gone;
+        for (const auto& object : running_.objects) {
+            if (running_.made.contains(object.name) && !scene.has(object.id)) gone.insert(object.id);
+        }
+        for (const auto& object : std::vector<PlacedObject>(running_.objects)) {
+            if (!wasGone_.contains(object.id) || !gone.contains(object.id)) continue;
+            running_.made.erase(object.name);
+            std::erase_if(running_.objects, [&](const PlacedObject& one) { return one.id == object.id; });
+            std::erase_if(running_.npcs, [&](const Character& one) { return one.id == object.id; });
+            std::erase_if(running_.noises, [&](const Noise& one) { return one.id == object.id; });
+            running_.touchSounds.erase(object.id);
+            for (auto* part : parts()) part->removed(object);
+        }
+        wasGone_ = std::move(gone);
     }
 
     // ---- Saving ----
@@ -698,6 +725,7 @@ private:
         }
         if (!object.touched.text.empty()) made.touched[id] = object.touched.text;
         if (!object.used.text.empty()) made.used[id] = object.used.text;
+        if (!object.hit.text.empty()) made.hit[id] = object.hit.text;
         if (!object.touchSound.empty()) made.touchSounds[id] = object.touchSound;
         if (!object.sound.empty()) made.noises.push_back({id, object.sound, object.soundEvery});
         const std::string first = object.name.empty() ? "object" : object.name;
@@ -735,6 +763,7 @@ private:
         }
         goal_.clear();
         others_.clear();
+        wasGone_.clear();
         running_ = build(data, name, again);
         current_ = name;
         if (data.camera.empty()) rendering_->show(name);
@@ -798,6 +827,7 @@ private:
     // What happens once, when a key goes down. Walking and jumping are in control().
     void act(const std::string& action) {
         if (action == "use") use();
+        if (action == "dig" && hit()) return;
         if (action == "dig" || action == "build") dig(action == "dig");
         if (!builds()) return;
         const int count = static_cast<int>(blocks_->find(current_)->kinds().count());
@@ -876,6 +906,28 @@ private:
     }
 
     static Vec3 middleOf(const BlockPlace& place) { return {static_cast<double>(place.x), place.y + 0.5, static_cast<double>(place.z)}; }
+
+    // Hits the object that is pointed at. False when there is none, so that it can be a block instead.
+    bool hit() {
+        const auto pointer = input_->pointer();
+        const Scene& scene = *world_->findScene(current_);
+        if (!pointer || running_.hit.empty() || running_.players.empty() || !scene.has(running_.players.front().id)) return false;
+        const ObjectId by = running_.players.front().id;
+        const Sight sight = rendering_->sightAt(pointer->x, pointer->y);
+        ObjectId best = 0;
+        if (scene.environment().space->limit(Vec3{0, 0, 1}).z == 0) {
+            for (const ObjectId id : physics_->bodiesIn(current_, {sight.from.x, sight.from.y, -0.1}, {sight.from.x, sight.from.y, 0.1})) {
+                if (running_.hit.contains(id)) best = id;
+            }
+        } else if (const auto first = physics_->firstHit(current_, sight.from, sight.direction, 200, by)) best = first->object;
+        if (!running_.hit.contains(best) || !scene.has(best)) return false;
+        const Vec3 way = geometry::minus(scene.placement(best).position, scene.placement(by).position), half = geometry::times(physics_->body(current_, best).size, 0.5);
+        if (std::hypot(std::max(std::abs(way.x) - half.x, 0.0), std::max(std::abs(way.y) - half.y, 0.0), std::max(std::abs(way.z) - half.z, 0.0)) > hitReach) return false;
+        rigging_->push(current_, best, way);
+        const std::string line = running_.hit.at(best); // a copy, because it may take the object away
+        (void)commands_->run(line, {current_, by, best});
+        return true;
+    }
 
     // Digs up the block that is pointed at, or builds one there.
     void dig(bool digging) {
@@ -1332,7 +1384,8 @@ private:
     std::function<GameExtras()> extras_;
     GameData game_;
     SaveTimes saved_;
-    double sinceCheck_ = 0;
+    double sinceCheck_ = 0, sinceForgot_ = 0;
+    std::set<ObjectId> wasGone_; // the last time that forgetGone looked
     std::string problem_;
     std::string current_, next_;
     Behaviours running_;

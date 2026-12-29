@@ -49,6 +49,8 @@ public:
     virtual void enter(Project& /*project*/, const RunningScene& /*scene*/) {}
     // An object was added while the scene runs.
     virtual void added(const PlacedObject& /*object*/) {}
+    // An object that was added while the scene runs has been gone for a few seconds, and is forgotten.
+    virtual void removed(const PlacedObject& /*object*/) {}
     // The scene is about to go away.
     virtual void leave() {}
     // Every frame, also while the game is paused. It is not named update, because a module that is
