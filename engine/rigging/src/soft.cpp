@@ -402,6 +402,7 @@ private:
                 if (body.painted || body.ripples) count = 1 + std::clamp(static_cast<int>(std::lround(size / longest * paintedRooms)), 2, paintedRooms);
                 else if (body.soft && rig.joints[i].substance.softness > melting) count = mostRooms + 1; // to become round
                 else count = body.soft ? 1 + std::clamp(static_cast<int>(std::lround(size / longest * mostRooms)), 1, mostRooms) : 2;
+                if (body.ripples && d == 1) count = 2 * (count - 1) + 1; // a ripple goes up, and has to stay round
                 // Weights at these places turn as easily as a solid box.
                 part(body.apart, d) = body.soft ? size / (count - 1) : size / std::numbers::sqrt3;
             }

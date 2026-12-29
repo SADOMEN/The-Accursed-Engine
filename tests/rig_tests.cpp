@@ -505,7 +505,7 @@ int main(int count, char** arguments) {
             std::set<std::string> jiggle;
         };
         // The eyes and the mouth of the slime sit on its body, so they go along with it.
-        for (const Sample& sample : {Sample{"enemy/AI_slime", {"body", "left eye", "right eye", "mouth"}}, Sample{"enemy/AI_brute", {"belly", "chin"}},
+        for (const Sample& sample : {Sample{"enemy/AI_slime", {"body", "left eye", "right eye", "mouth"}}, Sample{"enemy/AI_brute", {"torso", "chin"}},
                                      Sample{"player/AI_villager_woman", {"torso", "left upper leg", "right upper leg"}}}) {
             Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (sample.file + ".txt"), sample.file), {});
             for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again, because they are sorted
@@ -601,7 +601,7 @@ int main(int count, char** arguments) {
 
     test("in a painted part only the painted spots move", [] {
         const auto& walk = *std::find_if(usualClips().begin(), usualClips().end(), [](const Clip& clip) { return clip.name == "walk"; });
-        for (const auto& [file, names] : {std::pair{std::string("enemy/AI_brute"), std::vector<std::string>{"belly"}}, {"player/AI_villager_woman", {"torso", "left upper leg", "right upper leg"}}}) {
+        for (const auto& [file, names] : {std::pair{std::string("enemy/AI_brute"), std::vector<std::string>{"torso"}}, {"player/AI_villager_woman", {"torso", "left upper leg", "right upper leg"}}}) {
             Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (file + ".txt"), file), {});
             for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again
             const auto rig = std::make_shared<const Rig>(std::move(made));
@@ -649,7 +649,7 @@ int main(int count, char** arguments) {
                 }
                 std::cout << name << ": painted spots " << painted * 100 << " cm in a walk and " << shaken * 100 << " cm from a blow, others " << bare * 100 << " cm\n";
                 CHECK(painted > 0.01 && painted < 0.2 && shaken > 0.01 && shaken < 0.3);
-                CHECK((bareSpots > 0 || name == "belly") && bare < 1e-6); // the belly is painted nearly everywhere
+                CHECK(bareSpots > 0 && bare < 1e-6);
             }
         }
     });
