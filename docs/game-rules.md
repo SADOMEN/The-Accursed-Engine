@@ -110,7 +110,158 @@ skill levels = 5
 | `[perk]` | `title`, `text`, `skill`, `level`, `needs`: other perks, `cost` in points (`1`), `when taken` |
 | `[leveling]` | `skill levels`: how many levels of all skills together are one level of the player (`5`), `points` for perks that each of those gives (`1`), `when level` |
 
+Skills that belong together can start at 10 and go to 100 with `start = 10` and `most = 100`. A perk can also have `ranks`, for how often it can be taken, and `each rank`, for how many more levels each next time needs. `when taken` happens every time.
+
+The perks of a skill are drawn as a tree. One that `needs` another stands above it, with a line between them. `place = 2, 1` puts one in a column and a row of your choice.
+
+#### Levels that are earned
+
+Instead of `skill levels`, `[leveling]` can ask for experience. Levels are then also what points for perks are bought with:
+
+```
+[leveling]
+first = 40
+growth = 1.004
+levels per point = 5
+
+[value worth]
+
+[value life]
+start = 10
+least = 0
+when least = gain experience worth of this; loot; disappear
+```
+
+| `[leveling]` | What it does | When left out |
+| --- | --- | --- |
+| `first` | The experience for the first level | `100` |
+| `growth` | How many times more each next level needs | `1.05` |
+| `skill up` | The experience for a skill that goes up, times its new level | `1` |
+| `levels per point` | What one point costs. The level itself never goes down | `5` |
+
+`gain experience 5` gives some, and so does `gain experience worth of this`, with a value of a creature. `buy perk point` pays for one, and the menu has a line for it. Texts can show `levels left`, `experience` in percent, and `rank of miner`.
+
 `train 5 mining` trains a skill, `skills` opens the menu, and `take perk miner` takes a perk. Conditions and texts can use `mining` for its level, `progress of mining` in percent, `level`, `perk points`, and `perk miner`, which is `yes` or `no`.
+
+### Magic
+
+Spells need a `[school]` for how strong they are and a value to pay with. Both are optional: a spell can also be free.
+
+```
+[value life]
+start = 20
+
+[value mana]
+start = 50
+
+[skill willpower]
+[skill fire magic]
+
+[pool mana]
+skill = willpower
+most = 40
+each level = 2
+returns = 1
+
+[school fire]
+skill = fire magic
+color = #FF8A30
+
+[status burning]
+lasts = 4
+do = add -2 life to this
+
+[spell fire ball]
+school = fire
+costs = 20 mana
+damage = 15
+radius = 3
+gives = burning
+known = yes
+
+[ability cast]
+key = q
+do = cast
+```
+
+A **pool** is a value that comes back by itself. Using it trains its skill, and each level of that makes it larger.
+
+| `[pool]` | What it does | When left out |
+| --- | --- | --- |
+| `most`, `each level` | How much fits in it, and how much more with each level | `100` and `0` |
+| `returns`, `returns each level` | How much comes back every second | `1` and `0` |
+| `pause` | Seconds before it starts to come back | `0` |
+| `skill`, `training` | What using it trains, and how much for each point | None, and `1` |
+| `more`, `faster` | Values that add to what fits in it, and percent to how quickly it comes back. Perks can change them | None |
+
+| `[school]` | What it does | When left out |
+| --- | --- | --- |
+| `title`, `skill`, `color` | Its skill is trained by casting | |
+| `each level` | Percent stronger for each level of the skill | `1` |
+| `power`, `saving` | Values with percent that spells are stronger, or cost less of a pool | None |
+
+| `[spell]` | What it does |
+| --- | --- |
+| `title`, `text`, `school`, `level` | The level is what the skill of the school has to be |
+| `costs` | A list of values and items, such as `20 mana`, `5 health` or `10 mana, 1 ash` |
+| `cast time`, `wait` | Seconds before it happens, and before it can be cast again |
+| `shape` | `bolt` flies, `beam` hits at once, `touch` is for close by, `burst` is all around the player, `rain` falls from above, and `self` is for the player |
+| `reach`, `speed`, `size`, `gravity` | For how it flies |
+| `count`, `spread` | More bolts, and degrees between them. For rain, meters |
+| `radius` | It works on everything this near to where it lands |
+| `pierces`, `jumps`, `homes` | Goes through creatures, goes on to others, and finds its own way |
+| `lasts`, `every` | Stays there for so many seconds, and works again every so often |
+| `damage`, `heals`, `drains` | `drains = 0.5` gives half of the damage to the player as health |
+| `pushes`, `blinks`, `digs` | Meters a second away, or closer with a number below 0, meters that the player is brought further, and blocks dug up |
+| `changes` | Blocks and fluids that turn into others: `water > ice, grass > nothing` |
+| `gives` | Statuses: `burning, slow for 8` |
+| `summons`, `stays` | An object that helps for so many seconds |
+| `when cast`, `when hit`, `when landed` | Commands. `this` is the creature that was hit |
+| `color`, `trail`, `flash`, `cast flash`, `sound` | Effects and a sound |
+| `known` | `yes` when the player knows it from the start |
+
+Creatures are NPCs. An `[object]` can have `weak to = fire`, `resists = frost`, and `friendly = yes` for one that spells do not hit.
+
+| `[status]` | What it does |
+| --- | --- |
+| `lasts`, `every`, `do` | Commands every so many seconds, for as long as it lasts |
+| `when starts`, `when ends` | Such as `add 5 armor` and `add -5 armor` |
+| `pace` | How many times as fast it walks. `0` holds it |
+| `effect` | An effect to show |
+
+A **helper** is an object with `starts = no` and `body = none`. `helps` is what it does to a creature, such as `add -5 life to this`. `helper reach`, `helper every`, `helper speed`, `helper sees` and `helper height` are the rest.
+
+`[magic]` is for everything together: `life` is the value of creatures that damage takes from, `health` that of the player, `power` a value that is set to how strong a spell is, `helpers` how many there can be at once, `runes` how many of each sort fit in a spell of the player's own, and `training` for each point of a pool that a spell costs. `helpers` and `runes` can be values, so that a perk can change them.
+
+#### Spells of the player's own
+
+A `[rune]` is a part of a spell, with the same settings and a `part`: `form` for how it goes, `act` for what it does, and `change`, which can have `stronger`, `wider`, `longer`, `further`, `costs times` and `more`.
+
+```
+[rune dart]
+part = form
+costs = 4 mana
+known = yes
+
+[rune flame]
+part = act
+school = fire
+damage = 10
+costs = 6 mana
+known = yes
+```
+
+| Command | What it does |
+| --- | --- |
+| `cast`, `cast fire ball` | The one that is ready, or that one, to where the player points |
+| `ready fire ball`, `next spell` | Which one is ready |
+| `spells`, `make spell` | The menus |
+| `learn fire ball` | Also for a rune. A book can do it with `when used` |
+| `afflict burning to this for 5`, `cure burning`, `cure all` | Statuses. `cure` is for the player |
+| `summon wisp for 60` | A helper without a spell, such as for a ritual |
+| `mark`, `recall` | Remembers a place, and goes back to it |
+
+Texts can show `spell`, `spell cost`, `spell wait`, `statuses`, `most mana` and `helpers`. Conditions can ask for `knows fire ball` and `status burning of this`.
 
 ### Categories
 
@@ -474,6 +625,19 @@ to = 60
 ```
 
 There can be one lump in each cube of `every` blocks, with a radius of `size`. `from` and `to` are meters below the surface.
+
+A block with an `item` can also give more of it to a lucky player:
+
+```
+[value fortune]
+
+[block gold ore]
+item = gold ore
+bonus = fortune
+when found = gain experience 10
+```
+
+`bonus` is a value. With 3 it gives up to 3 more. `when found` happens for each one it gave. Neither works for a block that a player put there.
 
 ### Structures on a grid
 

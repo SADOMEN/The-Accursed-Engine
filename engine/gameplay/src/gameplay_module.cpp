@@ -342,7 +342,7 @@ public:
         drops_ = std::move(drops);
         starts_ = std::move(starts);
         kinds_ = std::move(all);
-        for (const auto& [name, ability] : kinds_.abilities) input_->setAction({"ability " + name, ability.title, ability.keys});
+        for (const auto& [name, ability] : kinds_.abilities) input_->setAction({"ability " + name, ability.keys.empty() ? "" : ability.title, ability.keys});
     }
 
     void check(const GameData&) override {

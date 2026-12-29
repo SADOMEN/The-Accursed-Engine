@@ -48,6 +48,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | What players choose for their character, and how a body is dressed | `engine/looks/src/looks_module.cpp`, `dressing.cpp` |
 | Stations that work by themselves, power, and lines between them | `engine/processing/src/processing_module.cpp` |
 | Skills and perks | `engine/skills/src/skills_module.cpp` |
+| Spells, pools and statuses | `engine/magic/src/magic_module.cpp`, and what files can say about them in `engine/magic/src/spell_files.cpp` |
 | Meteorites and comets | `engine/sky/src/sky_module.cpp` |
 | What computers tell each other, and how often | `engine/network/src/network_module.cpp` |
 | How messages get from one computer to another | `engine/network/src/tcp_transport.cpp`, or add your own to `Network::transports()` |

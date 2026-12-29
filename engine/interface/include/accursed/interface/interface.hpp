@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,14 @@ struct MenuDetail {
     std::string text; // empty leaves some room
 };
 
+// Where a choice is in a tree. When any choice of a menu has one, the menu shows a tree, with the
+// choices that have none in a row below it. The arrow keys go to the nearest box that way.
+struct MenuSpot {
+    double column = 0, row = 0;          // the lowest row is 0
+    std::vector<std::size_t> after = {}; // the choices that come before it, by their number. A line goes to each of them
+    enum class Look { closed, open, begun, done } look = Look::closed;
+};
+
 // One line of a menu that can be chosen.
 struct MenuChoice {
     std::string text;
@@ -44,6 +53,9 @@ struct MenuChoice {
     std::function<void(const std::string&)> typed = {};      // makes it a text box, and gets the whole new text
     std::size_t longest = 40;                                // letters in the box
     bool last = false;                                       // comes after the [button]s of the menu
+
+    // ---- For a tree, such as of perks ----
+    std::optional<MenuSpot> spot = {};                       // with one, it is a box in a tree instead of a line. See MenuSpot
 };
 
 // A list of choices in the middle of the screen, for the keyboard, the mouse and controllers.

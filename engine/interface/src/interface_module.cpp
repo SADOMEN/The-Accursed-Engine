@@ -27,6 +27,7 @@ constexpr double widestMenu = 0.6;       // of the window
 constexpr double tallestMenu = 0.85, tallestSide = 0.95; // the second is for one at the side, next to something to see
 constexpr double wideList = 0.9, highList = 0.82; // of the window, for menus with tabs, categories or details
 constexpr double groupColumn = 0.19, thingColumn = 0.36; // of such a menu. The details have the rest
+constexpr double treePart = 0.7;         // of such a menu is for the tree, when it has one
 constexpr double dimmed = 0.45;          // how clear a line is that cannot be chosen
 constexpr Color goodColor{0.55f, 0.85f, 0.5f}, badColor{0.95f, 0.45f, 0.4f};
 constexpr double shortestSaid = 2.5;     // seconds a line of text stays
@@ -64,7 +65,7 @@ public:
     InterfaceModule() { painters_.add("letters", makeLetterPainter); }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 5}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 6}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -139,6 +140,7 @@ public:
         if (open_.empty()) return;
         open_.pop_back();
         closed();
+        refill(); // something can have changed in the one on top of it
     }
     void closeAll() override {
         if (open_.empty()) return;
@@ -150,7 +152,7 @@ public:
         shownMenu_ = open_.back().data;
         shownMenu_.choices.clear();
         for (const auto& choice : choices(open_.back())) {
-            shownMenu_.choices.push_back({.text = choice.text, .chosen = choice.run, .closes = false, .path = open_.back().path, .details = choice.details, .dim = choice.dim, .value = choice.value, .turned = choice.turned, .typed = choice.typed, .longest = choice.longest});
+            shownMenu_.choices.push_back({.text = choice.text, .chosen = choice.run, .closes = false, .path = open_.back().path, .details = choice.details, .dim = choice.dim, .value = choice.value, .turned = choice.turned,  .typed = choice.typed, .longest = choice.longest, .spot = choice.spot});
         }
         return &shownMenu_;
     }
@@ -306,6 +308,7 @@ private:
         std::string group = {}; // the name of a category, or empty
         std::function<std::vector<MenuDetail>()> details = {};
         bool dim = false;
+        std::optional<MenuSpot> spot = {};
     };
 
     [[nodiscard]] Doer doer() const { return {scene_, project_ ? project_->player() : 0, 0}; }
@@ -419,6 +422,7 @@ private:
                 }, choice.value, choice.turned, choice.typed, choice.longest};
                 made.details = choice.details;
                 made.dim = choice.dim;
+                made.spot = choice.spot;
                 all.push_back(std::move(made));
             }
         };
@@ -489,6 +493,11 @@ private:
             if (is({"w", "s", "e", "space", "backspace"}) || (named && named->key == key)) return;
         }
         const std::size_t tabs = open_.back().data.tabs.size();
+        if (isTree(open_.back())) {
+            const bool up = is({"up", "w", "pad up", "pad left stick up"}), down = is({"down", "s", "pad down", "pad left stick down"});
+            const bool left = is({"left", "a", "pad left", "pad left stick left"}), right = is({"right", "d", "pad right", "pad left stick right"});
+            if (up || down || left || right) return climb(right ? 1 : left ? -1 : 0, down ? 1 : up ? -1 : 0);
+        }
         if (tabs > 1 && is({"tab", "r", "pad right bumper"})) openTab((open_.back().data.tab + 1) % tabs);
         else if (tabs > 1 && is({"q", "pad left bumper"})) openTab((open_.back().data.tab + tabs - 1) % tabs);
         else if (!open_.back().path.empty() && is({"left", "a", "backspace", "pad b", "pad left", "pad left stick left", "mouse right"})) (void)back();
@@ -525,6 +534,29 @@ private:
                 return;
             }
         }
+    }
+
+    [[nodiscard]] static bool isTree(const Open& menu) {
+        return std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return one.spot.has_value(); });
+    }
+    // To the nearest box of a tree that is more to that side than to another one.
+    void climb(int right, int down) {
+        const auto now = std::find_if(rows_.begin(), rows_.end(), [&](const auto& one) { return one.second == open_.back().chosen; });
+        if (now == rows_.end()) return;
+        const auto middle = [](const Area& area) { return std::pair{area.left + area.width / 2.0, area.top + area.height / 2.0}; };
+        const auto [x, y] = middle(now->first);
+        double nearest = 1e18;
+        std::size_t best = now->second;
+        for (const auto& [area, index] : rows_) {
+            const auto [toX, toY] = middle(area);
+            const double along = (toX - x) * right + (toY - y) * down, aside = std::abs((toX - x) * down) + std::abs((toY - y) * right);
+            if (index == now->second || along < 1 || (right != 0 && aside > along)) continue;
+            if (const double far_ = along + 2 * aside; far_ < nearest) {
+                nearest = far_;
+                best = index;
+            }
+        }
+        open_.back().chosen = best;
     }
 
     // The mouse chooses what it moves over.
@@ -766,23 +798,106 @@ private:
 
         // ---- The details ----
         const int wide = width - pad - along;
-        if (menu.chosen < all.size() && all[menu.chosen].details && wide > letters_ * 4) {
-            paints.push_back({Paint::Kind::box, along, top, wide, end - top, theme_.button, 0.5});
-            int at = top + between;
-            for (const auto& detail : all[menu.chosen].details()) {
-                const int size = detail.look == MenuDetail::Look::title ? letters_ * 5 / 4 : letters_;
-                const std::string words = written(detail.text);
-                if (words.empty()) {
-                    at += between;
-                    continue;
-                }
-                const int tall = painter().measure(words, theme_.font, size, wide - pad).second;
-                if (at + tall > end) break;
-                const Color color = detail.look == MenuDetail::Look::title ? theme_.title : detail.look == MenuDetail::Look::good ? goodColor : detail.look == MenuDetail::Look::bad ? badColor : theme_.text;
-                paints.push_back({Paint::Kind::text, along + pad / 2, at, wide - pad, tall, color, 1, nullptr, words, size, false, true});
-                at += tall + letters_ / 5;
+        if (menu.chosen < all.size() && all[menu.chosen].details && wide > letters_ * 4) drawDetails(paints, all[menu.chosen], {along, top, wide, end - top});
+        show(menuName, left, down, width, height, paints);
+    }
+
+    // The box with what is written about the choice.
+    void drawDetails(std::vector<Paint>& paints, const Choice& choice, const Area& area) {
+        const int pad = letters_, between = letters_ / 2, end = area.top + area.height;
+        paints.push_back({Paint::Kind::box, area.left, area.top, area.width, area.height, theme_.button, 0.5});
+        int at = area.top + between;
+        for (const auto& detail : choice.details()) {
+            const int size = detail.look == MenuDetail::Look::title ? letters_ * 5 / 4 : letters_;
+            const std::string words = written(detail.text);
+            if (words.empty()) {
+                at += between;
+                continue;
+            }
+            const int tall = painter().measure(words, theme_.font, size, area.width - pad).second;
+            if (at + tall > end) break;
+            const Color color = detail.look == MenuDetail::Look::title ? theme_.title : detail.look == MenuDetail::Look::good ? goodColor : detail.look == MenuDetail::Look::bad ? badColor : theme_.text;
+            paints.push_back({Paint::Kind::text, area.left + pad / 2, at, area.width - pad, tall, color, 1, nullptr, words, size, false, true});
+            at += tall + letters_ / 5;
+        }
+    }
+
+    // Boxes with lines between them, details at the right, and the choices that are not in the tree below it.
+    void drawTree(const WindowSize& window, Open& menu, const std::vector<Choice>& all) {
+        const int pad = letters_, between = letters_ / 2, row = letters_ * 7 / 4;
+        const int width = static_cast<int>(window.width * wideList), height = static_cast<int>(window.height * highList);
+        const int left = (window.width - width) / 2, down = (window.height - height) / 2;
+        std::vector<Paint> paints{{Paint::Kind::box, 0, 0, width, height, theme_.back, theme_.solid}};
+        rows_.clear();
+        otherRows_.clear();
+        tabs_.clear();
+        backArrows_.clear();
+        const std::string title = written(menu.data.title), text = written(menu.data.text);
+        paints.push_back({Paint::Kind::text, pad, pad, width / 2, row * 5 / 4, theme_.title, 1, nullptr, title, letters_ * 3 / 2});
+        const int wideText = std::min(painter().measure(text, theme_.font, letters_).first + letters_ / 2, width - 2 * pad);
+        paints.push_back({Paint::Kind::text, width - pad - wideText, pad, wideText, row * 5 / 4, theme_.text, 1, nullptr, text, letters_});
+        const int top = pad + row * 5 / 4 + between, bottom = height - pad - row - between, wide = static_cast<int>((width - 2 * pad) * treePart);
+
+        // ---- The boxes ----
+        double columns = 0, rows = 0;
+        for (const auto& one : all) {
+            if (!one.spot) continue;
+            columns = std::max(columns, one.spot->column + 1);
+            rows = std::max(rows, one.spot->row + 1);
+        }
+        const double across = wide / std::max(columns, 1.0), high = (bottom - top) / std::max(rows, 1.0);
+        const int letters = std::max(letters_ * 4 / 5, 9);
+        const int boxWide = std::max(std::min(static_cast<int>(across * 0.88), letters_ * 9), 8), boxHigh = std::max(std::min(static_cast<int>(high * 0.62), letters * 3), 6);
+        std::vector<Area> boxes(all.size());
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (!all[i].spot) continue;
+            const double x = pad + (all[i].spot->column + 0.5) * across, y = bottom - (all[i].spot->row + 0.5) * high;
+            boxes[i] = {static_cast<int>(x) - boxWide / 2, static_cast<int>(y) - boxHigh / 2, boxWide, boxHigh};
+        }
+        using Look = MenuSpot::Look;
+        const int thin = std::max(letters_ / 9, 2);
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (!all[i].spot) continue;
+            for (const std::size_t before : all[i].spot->after) {
+                if (before >= all.size() || !all[before].spot) continue;
+                const Look from = all[before].spot->look;
+                const Color color = from == Look::done || from == Look::begun ? theme_.title : theme_.button;
+                // Up from the one before, to the side, and up again.
+                const int x1 = boxes[before].left + boxWide / 2, y1 = boxes[before].top, x2 = boxes[i].left + boxWide / 2, y2 = boxes[i].top + boxHigh;
+                const int turn = y2 + static_cast<int>((high - boxHigh) / 2);
+                const auto line = [&](int x, int y, int toX, int toY) { paints.push_back({Paint::Kind::box, std::min(x, toX) - thin / 2, std::min(y, toY) - thin / 2, std::abs(toX - x) + thin, std::abs(toY - y) + thin, color, 1}); };
+                line(x1, y1, x1, turn);
+                line(x1, turn, x2, turn);
+                line(x2, turn, x2, y2);
             }
         }
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (!all[i].spot) continue;
+            const Area& box = boxes[i];
+            const Look look = all[i].spot->look;
+            const bool chosen = i == menu.chosen;
+            const Color edge = chosen ? theme_.text : look == Look::done || look == Look::begun ? theme_.title : look == Look::open ? goodColor : theme_.button;
+            const int rim = chosen ? thin * 2 : thin;
+            paints.push_back({Paint::Kind::box, box.left - rim, box.top - rim, box.width + 2 * rim, box.height + 2 * rim, edge, 1});
+            paints.push_back({Paint::Kind::box, box.left, box.top, box.width, box.height, chosen || look == Look::done ? theme_.chosen : theme_.back, 1});
+            const int tall = std::min(painter().measure(all[i].text, theme_.font, letters, boxWide - letters / 2).second, boxHigh);
+            // Lines that wrap start at the left, so one line is put in the middle by itself.
+            const int inside = painter().measure(all[i].text, theme_.font, letters).first <= boxWide - letters / 2 ? 0 : letters / 4;
+            paints.push_back({Paint::Kind::text, box.left + inside, box.top + (boxHigh - tall) / 2, boxWide - 2 * inside, tall, theme_.text, look == Look::closed ? dimmed * 1.4 : 1, nullptr, all[i].text, letters, true, inside > 0});
+            rows_.push_back({{left + box.left, down + box.top, box.width, box.height}, i});
+        }
+
+        // ---- The rest ----
+        int along = pad;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (all[i].spot) continue;
+            const int size = painter().measure(all[i].text, theme_.font, letters_).first + 2 * pad;
+            paints.push_back({Paint::Kind::box, along, height - pad - row, size, row, i == menu.chosen ? theme_.chosen : theme_.button});
+            paints.push_back({Paint::Kind::text, along, height - pad - row, size, row, theme_.text, all[i].dim ? dimmed : 1, nullptr, all[i].text, letters_, true});
+            rows_.push_back({{left + along, down + height - pad - row, size, row}, i});
+            along += size + between;
+        }
+        if (menu.chosen < all.size() && all[menu.chosen].details) drawDetails(paints, all[menu.chosen], {pad + wide + between, top, width - 2 * pad - wide - between, bottom - top});
         show(menuName, left, down, width, height, paints);
     }
 
@@ -790,6 +905,7 @@ private:
         Open& menu = open_.back();
         const auto all = choices(menu);
         menu.chosen = std::min(menu.chosen, all.empty() ? 0 : all.size() - 1);
+        if (isTree(menu)) return drawTree(window, menu, all);
         if (menu.data.tabs.size() > 1 || std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return !one.path.empty() || one.details; })) return drawLists(window, menu, all);
         otherRows_.clear();
         tabs_.clear();

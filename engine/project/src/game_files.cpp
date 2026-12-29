@@ -410,7 +410,8 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     kind.solid = fields.yes("solid", true);
     kind.light = readOwnLight(fields);
     kind = turned(std::move(kind), readBlockTurn(fields));
-    kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", ""), fields.text("when used", ""), fields.text("when dug", "")};
+    kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", ""), fields.text("when used", ""), fields.text("when dug", ""), fields.text("when found", ""), fields.text("bonus", "")};
+    if (!kindSounds[section.name].bonus.empty() && kindSounds[section.name].item.empty()) throw ProjectError(section.file, section.line, "'bonus' needs an 'item' to give more of");
     fields.finish();
     kinds.add(std::move(kind));
 }

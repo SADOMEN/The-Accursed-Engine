@@ -105,7 +105,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 4}}},
+                {{"project", {1, 5}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 10}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -247,6 +247,33 @@ public:
     void setPace(double part, bool sprints) override {
         pace_ = std::max(part, 0.0);
         sprints_ = sprints;
+    }
+    void setPaceOf(ObjectId object, double part) override {
+        if (part == 1) paces_.erase(object);
+        else paces_[object] = std::max(part, 0.0);
+    }
+    bool digUp(const BlockPlace& place) override {
+        const BlockGrid* grid = blocks_->find(current_);
+        if (!grid || running_.players.empty() || !builds() || place.y <= grid->landscape().lowest()) return false;
+        const BlockId block = grid->at(place);
+        if (block == air || !grid->kinds().kind(block).fluid.empty()) return false;
+        const Doer doer{current_, running_.players.front().id, 0, middleOf(place)};
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const auto found = sounds.find(grid->kinds().kind(block).name);
+        const BlockSounds made = found == sounds.end() ? BlockSounds{} : found->second; // a copy, because commands can change everything
+        const bool natural = placedHere_.erase(place) == 0;
+        int gives = made.item.empty() ? 0 : 1;
+        if (natural && gives > 0 && !made.bonus.empty()) {
+            // With a bonus of 3 it is anything from nothing up to 3 more, and nothing more twice as often.
+            const int bonus = static_cast<int>(std::clamp(numberIn(commands_->read(made.bonus, doer).value_or("0")).value_or(0), 0.0, 1000.0));
+            gives += std::max(std::uniform_int_distribution<int>(0, bonus + 1)(random_) - 1, 0);
+        }
+        if (gives > 0) (void)commands_->run("give " + std::to_string(gives) + " " + made.item, doer);
+        if (!made.dig.empty()) audio_->playAt(made.dig, current_, middleOf(place));
+        blocks_->setBlock(current_, place, air);
+        if (!made.dug.empty()) (void)commands_->run(made.dug, doer);
+        for (int i = 0; natural && i < std::max(gives, 1) && !made.found.empty(); ++i) (void)commands_->run(made.found, doer);
+        return true;
     }
     void reload() override { reload_ = true; }
 
@@ -534,6 +561,7 @@ private:
     // Everything about the current scene that can be different from its file.
     void sceneState(SaveData& data) const {
         const Scene& scene = *world_->findScene(current_);
+        for (const auto& place : placedHere_) data["placed"][words({{static_cast<double>(place.x), static_cast<double>(place.y), static_cast<double>(place.z)}})] = "yes";
         auto &gone = data["gone"], &made = data["made"], &places = data["places"], &blocks = data["blocks"];
         for (const auto& [name, from] : running_.made) made[name] = from.first + "|" + words({from.second});
         for (const auto& object : running_.objects) {
@@ -561,6 +589,9 @@ private:
             const auto found = data.find(name);
             return found == data.end() ? none : found->second;
         };
+        for (const auto& [place, unused] : group("placed")) {
+            if (const auto at = numbers(place); at.size() == 3) placedHere_.insert({static_cast<int>(at[0]), static_cast<int>(at[1]), static_cast<int>(at[2])});
+        }
         const auto& all = game_.scenes.at(current_).objects;
         for (const auto& [name, from] : group("made")) {
             const auto line = from.find('|');
@@ -787,6 +818,8 @@ private:
         goal_.clear();
         others_.clear();
         wasGone_.clear();
+        paces_.clear();
+        placedHere_.clear();
         running_ = build(data, name, again);
         current_ = name;
         if (data.camera.empty()) rendering_->show(name);
@@ -1008,24 +1041,23 @@ private:
         if (!pointer) return;
         const auto place = placeAt(pointer->x, pointer->y, digging);
         if (!place) return;
+        if (digging) {
+            (void)digUp(*place);
+            return;
+        }
         const BlockGrid& grid = *blocks_->find(current_);
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-        if (const auto made = sounds.find(grid.kinds().kind(digging ? grid.at(*place) : nextBlock()).name); made != sounds.end()) {
+        if (const auto made = sounds.find(grid.kinds().kind(nextBlock()).name); made != sounds.end()) {
             if (const std::string& item = made->second.item; !item.empty()) {
                 const Doer doer{current_, running_.players.front().id, 0};
-                if (!digging && numberIn(commands_->read(item, doer).value_or("0")).value_or(0) < 1) return;
-                (void)commands_->run((digging ? "give 1 " : "take 1 ") + item, doer);
+                if (numberIn(commands_->read(item, doer).value_or("0")).value_or(0) < 1) return;
+                (void)commands_->run("take 1 " + item, doer);
             }
-            const std::string& sound = digging ? made->second.dig : made->second.build;
-            if (!sound.empty()) audio_->playAt(sound, current_, middleOf(*place));
+            if (!made->second.build.empty()) audio_->playAt(made->second.build, current_, middleOf(*place));
+            // Digging it up again finds nothing new.
+            if (!made->second.found.empty() || !made->second.bonus.empty()) placedHere_.insert(*place);
         }
-        std::string dug;
-        if (digging) {
-            if (const auto made = sounds.find(grid.kinds().kind(grid.at(*place)).name); made != sounds.end()) dug = made->second.dug;
-        }
-        if (digging) blocks_->setBlock(current_, *place, air);
-        else blocks_->setBlock(current_, *place, nextBlock(), blockTurn_);
-        if (!dug.empty()) (void)commands_->run(dug, {current_, running_.players.front().id, 0, middleOf(*place)});
+        blocks_->setBlock(current_, *place, nextBlock(), blockTurn_);
     }
 
     // A small block where the mouse is, turned like the one that would be built there.
@@ -1170,7 +1202,7 @@ private:
         for (const auto& player : running_.players) {
             if (!scene.has(player.id)) continue;
             Vec3 velocity = physics_->body(current_, player.id).velocity;
-            const double speed = player.speed * pace_ * (sprints_ && input_->held("sprint") ? player.sprint : 1);
+            const double speed = player.speed * pace_ * paceOf(player.id) * (sprints_ && input_->held("sprint") ? player.sprint : 1);
             velocity.x = (walksDeep ? walking.x : across) * speed;
             if (zIsHeight) velocity.y = along * speed;
             if (walksDeep) velocity.z = walking.z * speed;
@@ -1305,7 +1337,7 @@ private:
                 const double distance = std::hypot(way.x, way.z);
                 const Vec3 step = distance > 0.25 ? geometry::times(way, 1 / distance) : Vec3{};
                 Going going = distance > 0.25 ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
-                const double speed = npc.speed * std::clamp(thought.speed, 0.0, 10.0);
+                const double speed = npc.speed * paceOf(npc.id) * std::clamp(thought.speed, 0.0, 10.0);
                 // It also has to be able to land where the hop ends.
                 if (npc.hops > 0 && going == Going::walk && goingTo(npc, at, upright(body.size), step, speed * npc.hops * hopReach) == Going::stuck) going = Going::stuck;
                 npc.arrived = going == Going::arrived;
@@ -1492,6 +1524,12 @@ private:
     bool sameGround_ = false;                 // the next scene is the same one, and only its objects changed
     std::optional<std::uint32_t> seed_;       // of this world, on top of those of the landscapes
     bool paused_ = false;
+    [[nodiscard]] double paceOf(ObjectId object) const {
+        const auto found = paces_.find(object);
+        return found == paces_.end() ? 1 : found->second;
+    }
+    std::map<ObjectId, double> paces_;        // of those that are not as fast as usual
+    std::set<BlockPlace> placedHere_;         // ore and such that a player put there
     double pace_ = 1;                         // how fast players walk, compared to their own speed
     bool sprints_ = true;
     bool fresh_ = false;                      // the next scene starts from the beginning, also when it is kept

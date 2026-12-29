@@ -58,6 +58,11 @@ public:
 
     // How fast players walk, as a part of their own speed, and whether they can sprint.
     virtual void setPace(double part, bool sprints) = 0;
+    // The same for one player or NPC, on top of that. 1 is as usual. It lasts until the scene ends.
+    virtual void setPaceOf(ObjectId object, double part) = 0;
+
+    // Digs up a block as if the player did it, with all that it gives. False when there is nothing to dig.
+    virtual bool digUp(const BlockPlace& place) = 0;
 
     // Reads the game's files again at the next update, also when none was saved.
     virtual void reload() = 0;

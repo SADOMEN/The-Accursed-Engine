@@ -117,3 +117,7 @@ add_test(NAME processing_tests COMMAND processing_tests)
 add_executable(looks_tests looks_tests.cpp)
 target_link_libraries(looks_tests PRIVATE accursed_game)
 add_test(NAME looks_tests COMMAND looks_tests)
+
+add_executable(magic_tests magic_tests.cpp)
+target_link_libraries(magic_tests PRIVATE accursed_game)
+add_test(NAME magic_tests COMMAND magic_tests)

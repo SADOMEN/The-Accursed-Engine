@@ -86,6 +86,8 @@ struct BlockSounds {
     std::string dig, build;
     std::string item; // what a player gets for digging it up and needs to build it, or empty
     std::string used, dug; // commands, for when a player uses it or digs it up
+    std::string found;     // the same for each one it gave, unless a player had put it there
+    std::string bonus;     // a value that gives more of the item then, or empty
 };
 
 // The [landscape] of a scene, made of blocks or tiles.

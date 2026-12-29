@@ -20,6 +20,7 @@
 #include "accursed/input/input.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/machines/machines.hpp"
+#include "accursed/magic/magic.hpp"
 #include "accursed/mainmenu/main_menu.hpp"
 #include "accursed/modding/modding.hpp"
 #include "accursed/modding/scripts.hpp"
@@ -98,6 +99,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeMachines());
     kernel.add(makeGameplay());
     kernel.add(makeSkills());
+    kernel.add(makeMagic());
     kernel.add(makeStations());
     kernel.add(makeProcessing());
     kernel.add(makeLooks());

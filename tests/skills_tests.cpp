@@ -113,6 +113,46 @@ int main() {
         CHECK(playing.say("build with bench") && playing.value("next block") == "bench" && !playing.say("build with milk"));
     });
 
+    test("levels can come from experience, and buy points for perks with ranks", [] {
+        TestFolder game;
+        const std::string earned = "[value might]\n[value worth]\nstart = 30\n[skill mining]\nstart = 10\nmost = 100\nfirst = 10\ngrowth = 1\n[leveling]\nfirst = 100\ngrowth = 1\nlevels per point = 5\n"
+                                   "[perk root]\nskill = mining\nranks = 3\neach rank = 1\nlevel = 10\nwhen taken = add 2 might\n[perk left]\nskill = mining\nneeds = root\n[perk right]\nskill = mining\nneeds = root\n[perk top]\nskill = mining\nneeds = left, right\n";
+        game.write("game.txt", earned).write("scenes/a.txt", flatScene);
+        Playing playing(game.folder);
+        auto& skills = playing.kernel.get<Skills>();
+        auto& interface_ = playing.kernel.get<Interface>();
+        CHECK(playing.value("mining") == "10" && playing.value("level") == "0" && playing.value("perk points") == "0");
+        playing.say("gain experience 250");
+        CHECK(playing.value("level") == "2" && playing.value("experience") == "50");
+        playing.say("gain experience worth");
+        CHECK(playing.value("experience") == "80" && !playing.say("gain experience nothing"));
+        playing.say("train 20 mining"); // to 11 and 12, which is worth 23
+        CHECK(playing.value("level") == "3" && playing.value("experience") == "3" && !skills.buyPoint());
+        playing.say("gain experience 1200; buy perk point; buy perk point");
+        CHECK(playing.value("level") == "15" && playing.value("levels left") == "5" && playing.value("perk points") == "2");
+        playing.say("take perk root; take perk root");
+        CHECK(playing.value("might") == "4" && playing.value("rank of root") == "2" && playing.value("perk points") == "0" && !skills.canTake("root"));
+        // The menu is a tree, with the way to buy points below it.
+        playing.say("skills");
+        interface_.choose();
+        const auto* menu = interface_.menu();
+        CHECK(menu && menu->choices.size() == 6);
+        std::map<std::string, MenuSpot> spots;
+        for (const auto& choice : menu->choices) {
+            if (choice.spot) spots[choice.text] = *choice.spot;
+        }
+        CHECK(spots.size() == 4 && spots.at("Root 2/3").row == 0 && spots.at("Root 2/3").look == MenuSpot::Look::begun && spots.at("Left").row == 1 && spots.at("Right").row == 1 && spots.at("Top").row == 2 && spots.at("Top").after.size() == 2);
+        CHECK(spots.at("Left").column != spots.at("Right").column && spots.at("Top").look == MenuSpot::Look::closed);
+        interface_.close();
+        interface_.close();
+        const SaveData saved = playing.project().save();
+        playing.say("buy perk point; take perk root");
+        CHECK(playing.value("rank of root") == "3" && playing.value("levels left") == "0");
+        playing.project().restore(saved);
+        playing.run(0.1);
+        CHECK(playing.value("rank of root") == "2" && playing.value("levels left") == "5" && playing.value("level") == "15");
+    });
+
     test("a number can be made of a few values", [] {
         TestFolder game;
         game.write("game.txt", "[value life]\nstart = 100\n[value damage]\nstart = 5\n[value star-power]\nstart = 2\n").write("scenes/a.txt", flatScene);
@@ -126,7 +166,7 @@ int main() {
         TestFolder game;
         game.write("scenes/a.txt", flatScene);
         for (const auto& [text, problem] : {std::pair<std::string, std::string>{"[perk a]\nskill = b\n", "'skill' should be"}, {"[skill a]\n[perk b]\nskill = a\nneeds = c\n", "no other [perk c]"}, {"[skill a]\nmost = 5\n[perk b]\nskill = a\nlevel = 9\n", "never gets to level 9"},
-                                            {"[value a]\n[skill a]\n", "already a [value a]"}, {"[skill a]\ngrowth = 5\n", "from 1 to 2"}, {"[leveling]\n[leveling]\n", "only be one"}, {"[block b]\nwhen used = dance\n[skill a]\nwhen level = dance\n", "dance"}}) {
+                                            {"[value a]\n[skill a]\n", "already a [value a]"}, {"[skill a]\ngrowth = 5\n", "from 1 to 2"}, {"[leveling]\n[leveling]\n", "only be one"}, {"[leveling]\nfirst = 5\nskill levels = 3\n", "leave out one"}, {"[skill a]\n[perk b]\nskill = a\nneeds = c\n[perk c]\nskill = a\nneeds = b\n", "needs this one first"}, {"[block b]\nwhen used = dance\n[skill a]\nwhen level = dance\n", "dance"}}) {
             game.write("game.txt", text);
             CHECK_FAILS(checkGame(game.folder), problem);
         }
