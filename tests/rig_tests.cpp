@@ -506,7 +506,7 @@ int main(int count, char** arguments) {
         };
         // The eyes and the mouth of the slime sit on its body, so they go along with it.
         for (const Sample& sample : {Sample{"enemy/AI_slime", {"body", "left eye", "right eye", "mouth"}}, Sample{"enemy/AI_brute", {"belly", "chin"}},
-                                     Sample{"player/AI_villager_woman", {"torso", "left leg", "right leg"}}}) {
+                                     Sample{"player/AI_villager_woman", {"torso", "left upper leg", "right upper leg"}}}) {
             Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (sample.file + ".txt"), sample.file), {});
             for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again, because they are sorted
             const auto rig = std::make_shared<const Rig>(std::move(made));
@@ -547,7 +547,7 @@ int main(int count, char** arguments) {
             std::cout << sample.file << ":";
             for (const auto& [name, far_] : moved) {
                 std::cout << " " << name << " " << std::round(far_ * 1000) / 10 << " cm,";
-                if (sample.jiggle.contains(name)) CHECK(far_ > 0.015 && far_ < 0.8);
+                if (sample.jiggle.contains(name)) CHECK(far_ > 0.01 && far_ < 0.8);
                 else CHECK(far_ < 1e-6);
             }
             std::cout << "\n";
@@ -601,7 +601,7 @@ int main(int count, char** arguments) {
 
     test("in a painted part only the painted spots move", [] {
         const auto& walk = *std::find_if(usualClips().begin(), usualClips().end(), [](const Clip& clip) { return clip.name == "walk"; });
-        for (const auto& [file, names] : {std::pair{std::string("enemy/AI_brute"), std::vector<std::string>{"belly"}}, {"player/AI_villager_woman", {"torso", "left leg", "right leg"}}}) {
+        for (const auto& [file, names] : {std::pair{std::string("enemy/AI_brute"), std::vector<std::string>{"belly"}}, {"player/AI_villager_woman", {"torso", "left upper leg", "right upper leg"}}}) {
             Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (file + ".txt"), file), {});
             for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again
             const auto rig = std::make_shared<const Rig>(std::move(made));

@@ -34,9 +34,10 @@ namespace {
 
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
 constexpr double buildReach = 6;             // meters from the player to a block they can change
-constexpr double walkSpeed = 4;              // meters per second at which the walk animation has its own speed
+constexpr double walkSpeed = 3;              // meters per second at which the walk animation has its own speed
 constexpr double hopReach = 2.0 / 25;        // seconds in the air for each meter a second upwards, with the usual gravity
 constexpr double hopRest = 0.45;             // seconds that a hopping NPC stays on the ground
+constexpr double hopTurnSpeed = 150;         // degrees per second, slower so that a soft body does not twist
 constexpr double npcTurnSpeed = 270;         // degrees per second
 constexpr double pathEvery = 0.8;            // seconds between two looks for a way
 constexpr double callReach = 20;             // meters an NPC can call others of its group
@@ -1233,7 +1234,7 @@ private:
                 nearest = distance;
                 wanted = towards(way, npc.facing);
             }
-            rigging_->turnTo(current_, npc.id, wanted, npcTurnSpeed);
+            rigging_->turnTo(current_, npc.id, wanted, npc.hops > 0 ? hopTurnSpeed : npcTurnSpeed);
         }
     }
 

@@ -44,16 +44,17 @@ Clip stand() {
 Clip walk() {
     constexpr double length = 0.6;
     Clip clip{.name = "walk", .length = length};
-    both(clip, "left", "leg", swing(length, {38, 0, 0}, {-38, 0, 0}));
-    both(clip, "right", "leg", swing(length, {-38, 0, 0}, {38, 0, 0}));
-    both(clip, "left", "arm", swing(length, {-32, 0, -3}, {32, 0, -3}));
-    both(clip, "right", "arm", swing(length, {32, 0, 3}, {-32, 0, 3}));
-    for (const std::string side : {"left", "right"}) clip.joints[side + " lower arm"] = {key(0, {30, 0, 0})};
+    both(clip, "left", "leg", swing(length, {28, 0, 0}, {-28, 0, 0}));
+    both(clip, "right", "leg", swing(length, {-28, 0, 0}, {28, 0, 0}));
+    both(clip, "left", "arm", swing(length, {-24, 0, -3}, {24, 0, -3}));
+    both(clip, "right", "arm", swing(length, {24, 0, 3}, {-24, 0, 3}));
+    for (const std::string side : {"left", "right"}) clip.joints[side + " lower arm"] = {key(0, {18, 0, 0})};
     // A knee bends while its leg comes forward.
     clip.joints["left lower leg"] = {key(0, {0, 0, 0}), key(length / 2, {-10, 0, 0}), key(length * 0.75, {-55, 0, 0}), key(length, {0, 0, 0})};
     clip.joints["right lower leg"] = {key(0, {-10, 0, 0}), key(length / 4, {-55, 0, 0}), key(length / 2, {0, 0, 0}), key(length, {-10, 0, 0})};
+    // Lowest when the legs are furthest apart, so that the feet stay on the ground.
     for (const char* body : {"torso", "body"}) {
-        clip.joints[body] = {key(0, {}), key(length / 4, {}, {0, 0.05, 0}), key(length / 2, {}), key(length * 0.75, {}, {0, 0.05, 0}), key(length, {})};
+        clip.joints[body] = {key(0, {}, {0, -0.07, 0}), key(length / 4, {}), key(length / 2, {}, {0, -0.07, 0}), key(length * 0.75, {}), key(length, {}, {0, -0.07, 0})};
     }
     // Four legs: the ones across from each other go together.
     for (const char* leg : {"front left leg", "back right leg"}) clip.joints[leg] = swing(length, {35, 0, 0}, {-35, 0, 0});
