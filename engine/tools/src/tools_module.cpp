@@ -2,35 +2,47 @@
 #include "accursed/tools/tools.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <utility>
 
+#include "accursed/building/building.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/world/world_module.hpp"
 
 namespace accursed {
 
 namespace {
 
+// ---- Numbers worth changing ----
+constexpr int mostNamed = 6;    // kinds of ore that one look at the ground names
+constexpr int mostProspected = 16;
+// How much of the ground is ore, and what players read then.
+constexpr std::array<std::pair<double, const char*>, 4> amounts{{{0.008, "a lot"}, {0.003, "a good amount"}, {0.0008, "some"}, {0, "a trace"}}};
+
 class ToolsModule final : public Module, public Tools, public GamePart, public Digger {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-tools", {0, 1}, {{"tools", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}}};
+        return {"AI_accursed-tools", {0, 1}, {{"tools", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}, {"world", {1, 0}}, {"world building", {2, 5}}}};
     }
 
     void start(Kernel& kernel) override {
         interface_ = &kernel.get<Interface>();
         commands_ = &kernel.get<Commands>();
         gameplay_ = &kernel.get<Gameplay>();
+        building_ = &kernel.get<WorldBuilding>();
+        world_ = &kernel.get<World>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         commands_->add({"mend tools", "mend tools: every tool of the player is like new", [this](const std::string&, const Doer&) { mend(); }, {}});
+        commands_->add({"prospect", "prospect <blocks>: tells which ore is within so many blocks of the player. 'prospect below <blocks>' tells what lies anywhere below", [this](const std::string& rest, const Doer& who) { prospect(rest, who); }, [](const std::string& rest) { (void)wayOf(rest); }});
         commands_->addReader([this](const std::string& name, const Doer&) { return read(name); });
         kernel.provide<Tools>(*this);
     }
@@ -154,6 +166,34 @@ public:
     }
 
 private:
+    // How far to look, and whether it is down.
+    [[nodiscard]] static std::pair<int, bool> wayOf(const std::string& rest) {
+        const bool down = rest.starts_with("below");
+        const auto reach = numberIn(trimmed(down ? rest.substr(5) : rest));
+        if (!reach || *reach < 1 || *reach > mostProspected || *reach != std::floor(*reach)) throw CommandError("This needs a number of blocks from 1 to " + std::to_string(mostProspected) + ", such as 'prospect 6' or 'prospect below 8'");
+        return {static_cast<int>(*reach), down};
+    }
+    void prospect(const std::string& rest, const Doer& who) const {
+        const auto [reach, down] = wayOf(rest);
+        const std::string scene = project_ ? project_->currentScene() : "";
+        const Scene* here = world_->findScene(scene);
+        if (!here || !here->has(who.player)) return;
+        std::vector<std::pair<double, std::string>> found;
+        for (const auto& [name, share] : building_->oreNear(scene, blockAt(here->placement(who.player).position), reach, down)) found.emplace_back(share, name);
+        if (found.empty()) {
+            interface_->say(interface_->translate(down ? "There is no ore below here" : "There is no ore near here"));
+            return;
+        }
+        std::sort(found.rbegin(), found.rend());
+        std::string text;
+        for (std::size_t i = 0; i < found.size() && i < mostNamed; ++i) {
+            const auto& [share, name] = found[i];
+            const auto amount = std::find_if(amounts.begin(), amounts.end(), [share = share](const auto& one) { return share >= one.first; });
+            text += (i == 0 ? "" : ", ") + interface_->translate(name) + ": " + interface_->translate(amount->second);
+        }
+        interface_->say(interface_->translate(down ? "Below here" : "Near here") + " - " + text);
+    }
+
     [[nodiscard]] static bool fits(const ToolKind& kind, const BlockSounds& about) {
         return !about.tool.empty() && std::find(kind.digs.begin(), kind.digs.end(), about.tool) != kind.digs.end();
     }
@@ -211,6 +251,8 @@ private:
     Commands* commands_ = nullptr;
     Gameplay* gameplay_ = nullptr;
     GameParts* parts_ = nullptr;
+    WorldBuilding* building_ = nullptr;
+    World* world_ = nullptr;
     Project* project_ = nullptr;
 };
 

@@ -58,6 +58,7 @@ public:
         parts_->remove(*this);
         project_ = nullptr;
         kinds_.clear();
+        soils_.clear();
         plants_.clear();
         due_.clear();
         scene_.clear();
@@ -91,14 +92,24 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"growing"}; }
+    std::vector<std::string> sections() const override { return {"growing", "soil"}; }
 
     void load(const GameData& game) override {
         std::map<std::string, GrowingKind> kinds;
+        std::map<std::string, double> soils;
         lines_.clear();
         for (const auto& [scene, section] : game.others) {
-            if (section.kind != "growing") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            if (section.kind == "soil") {
+                Fields fields(section);
+                const double times = fields.number("times", 1);
+                fields.finish();
+                if (section.name.empty()) wrong("This needs the name of a block, such as [soil dark earth]");
+                if (times <= 0 || times > 100) wrong("'times' is how many times as fast plants grow there, such as 1.5");
+                soils[section.name] = times;
+                soilLines_[section.name] = {section.file, section.line};
+            }
+            if (section.kind != "growing") continue;
             if (section.name.empty()) wrong("This needs the name of a block, such as [growing seedling]");
             Fields fields(section);
             GrowingKind made{.block = section.name, .becomes = fields.text("becomes", ""), .on = {}, .faster = fields.text("faster", ""), .whenGrown = fields.text("when grown", "")};
@@ -115,9 +126,15 @@ public:
             if (!kinds.emplace(section.name, std::move(made)).second) wrong("There are two of these named '" + section.name + "'");
         }
         kinds_ = std::move(kinds);
+        soils_ = std::move(soils);
     }
     // Structures and blocks are read by now.
     void check(const GameData& game) override {
+        for (const auto& [name, times] : soils_) {
+            if (std::none_of(game.scenes.begin(), game.scenes.end(), [&, name = name](const auto& scene) { return scene.second.landscape && scene.second.landscape->kinds->find(name); })) {
+                throw ProjectError(soilLines_.at(name).first, soilLines_.at(name).second, "There is no [block " + name + "]");
+            }
+        }
         for (auto& [name, kind] : kinds_) {
             const auto wrong = [&, name = name](const std::string& what) { throw ProjectError(lines_.at(name).first, lines_.at(name).second, what); };
             const auto known = [&](const std::string& block) {
@@ -218,7 +235,12 @@ private:
             interface_->say(interface_->translate("This does not grow on that ground"));
             return;
         }
-        put(change.place, name, kind->second.seconds * part(kind->second));
+        put(change.place, name, kind->second.seconds * part(kind->second) / soilBelow(*grid, change.place));
+    }
+    [[nodiscard]] double soilBelow(const BlockGrid& grid, const BlockPlace& at) const {
+        const BlockId below = grid.at({at.x, at.y - 1, at.z});
+        const auto found = below == air ? soils_.end() : soils_.find(grid.kinds().kind(below).name);
+        return found == soils_.end() ? 1 : found->second;
     }
     [[nodiscard]] double part(const GrowingKind& kind) const {
         return kind.faster.empty() ? 1 : std::max(1 / std::max(1 + gameplay_->value(kind.faster) / 100, 0.01), least);
@@ -272,8 +294,9 @@ private:
         return scene && scene->has(who.player) ? std::optional(blockAt(scene->placement(who.player).position)) : std::nullopt;
     }
 
+    std::map<std::string, double> soils_; // how many times as fast plants grow on a block
     std::map<std::string, GrowingKind> kinds_;
-    std::map<std::string, std::pair<std::string, int>> lines_;       // where each one is written
+    std::map<std::string, std::pair<std::string, int>> lines_, soilLines_;
     std::map<std::string, std::map<BlockPlace, Plant>> plants_;      // by scene
     std::set<std::pair<double, BlockPlace>> due_;                    // of this scene, the first one first
     double now_ = 0;

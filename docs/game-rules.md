@@ -382,6 +382,13 @@ on = grass, dirt
 
 A `[growing]` has the name of a block. After `seconds` it becomes another block, or a structure from the folder `structures`, such as a sapling that becomes a tree. A tree only takes places that are free, and waits until the player steps back. `faster` is a value that makes it quicker, in percent, and `when grown` has commands. It goes on while the player is somewhere else, and is saved. Only one of them changes at a time, so large fields do not slow the game down. `hurry growing 60` lets everything within 3 blocks grow a minute sooner.
 
+Some ground can be better than other ground. This makes everything that is planted on it grow one and a half times as fast:
+
+```
+[soil rich soil]
+times = 1.5
+```
+
 ### Categories
 
 The inventory has a tab for crafting. `inventory` opens it at what the player carries, and `crafting` at what can be made. Tab, Q and the shoulder buttons change tabs.
@@ -756,6 +763,57 @@ to = 60
 ```
 
 There can be one lump in each cube of `every` blocks, with a radius of `size`. `from` and `to` are meters below the surface.
+
+| More for `[ore]` | What it does | If left out |
+| --- | --- | --- |
+| `in` | Can be a list, such as `limestone, sandstone`, so that ore belongs to certain rocks | Needed |
+| `thick` | The radius upwards, so that a lump can be flat | The same as `size` |
+| `heart` | Another block in the middle of each lump, such as richer ore | |
+| `sign` | A block that lies on the ground near ore that is not deep, so that players know where to dig | |
+| `sign depth` | How many meters below the ground the ore under a sign can be | `20` |
+
+The command `prospect 6` tells the player which ore is within 6 blocks, and `prospect below 8` what lies anywhere below them, 8 blocks to each side. An item can do it with `when used`. Players read the names of the `[ore]` sections, and `a trace`, `some`, `a good amount` or `a lot`.
+
+### Layers of rock
+
+`[rocks]` is one layer, and the first one in the file is the highest. Each region of the world has another rock from its `pool`, in a shuffled order where each gets its turn.
+
+```
+[rocks upper]
+pool = limestone, sandstone, shale
+thick = 0, 18
+region = 170
+
+[rocks middle]
+pool = granite, diorite
+
+[rocks bottom]
+pool = basalt
+thick = 8, 20
+from core = yes
+```
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `pool` | The rocks. They take the place of the `deep` block of the landscape | Needed |
+| `thick` | From how many to how many blocks. With `0` the layer is missing in some places | All that is left |
+| `region` | About how many meters it is to the next rock | `256` |
+| `from core` | Lies on the core, or on the bottom of the world, instead of below the ones above it | `no` |
+| `biomes` | Only below these, such as volcanic rock below an ashland | Everywhere |
+
+### Clay, gravel and other patches
+
+```
+[deposit clay]
+in = dirt, grass
+below = 1
+every = 40
+size = 6
+thick = 3
+biomes = meadow
+```
+
+A `[deposit]` is a flat patch along the ground, with a radius of `size`. `in` is what it takes the place of, `below` how many blocks of ground stay on top of it, and `over` a list of rocks that have to be below it, so that gravel can follow the rock. `every`, `chance` and `biomes` are the same as for a plant, and `block` can be another block than the name. Later ones in the file lie on top of earlier ones.
 
 A block with an `item` can also give more of it to a lucky player:
 

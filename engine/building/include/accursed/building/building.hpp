@@ -56,6 +56,9 @@ public:
     [[nodiscard]] virtual bool isBuilt(const std::string& scene, const BlockPlace& at, int reach) const = 0;
     // The name of the biome there, or empty when the scene has none.
     [[nodiscard]] virtual std::string biome(const std::string& scene, int x, int z) const = 0;
+    // How much of the ground is ore that nobody dug up yet, from 0 to 1 for the name of each [ore] that is there.
+    // Looks this many blocks around a place, or with down at everything below it.
+    [[nodiscard]] virtual std::map<std::string, double> oreNear(const std::string& scene, const BlockPlace& at, int reach, bool down) const = 0;
     // In degrees Celsius: the climate at the surface, colder up high, and hot near the bottom.
     [[nodiscard]] virtual double temperature(const std::string& scene, const BlockPlace& at) const = 0;
 };

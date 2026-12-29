@@ -107,7 +107,7 @@ int main() {
 
     test("seedlings and saplings grow, on the right ground", [] {
         TestFolder game;
-        game.write("game.txt", blocks + "[growing sprout]\nbecomes = ripe\nseconds = 4\non = grass\nfaster = green\n[growing sapling]\nbecomes = tree\nseconds = 2\n[value grown]\n").write("structures/tree.txt", tree).write("scenes/a.txt", land + hero);
+        game.write("game.txt", blocks + "[growing sprout]\nbecomes = ripe\nseconds = 4\non = grass, dirt\nfaster = green\n[soil dirt]\ntimes = 4\n[growing sapling]\nbecomes = tree\nseconds = 2\n[value grown]\n").write("structures/tree.txt", tree).write("scenes/a.txt", land + hero);
         Playing playing(game.folder);
         playing.run(0.2);
         const auto& growing = playing.kernel.get<Growing>();
@@ -131,6 +131,12 @@ int main() {
         CHECK(growing.left({6, top, 0}).value_or(0) <= 2);
         playing.say("set block sprout at 6, " + std::to_string(top + 1) + ", 0");
         CHECK(!growing.left({6, top + 1, 0}));
+        // Better ground is quicker as well.
+        playing.say("set green to 0");
+        playing.say("set block dirt at 6, " + std::to_string(top - 1) + ", 0");
+        put("nothing", 6);
+        put("sprout", 6);
+        CHECK(growing.left({6, top, 0}).value_or(9) <= 1 + 1e-6);
         // Digging it up ends it.
         put("sprout", 7);
         put("nothing", 7);

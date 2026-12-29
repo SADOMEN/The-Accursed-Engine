@@ -391,6 +391,82 @@ int main() {
         CHECK_FAILS(checkGame(game.folder), "in = stone");
     });
 
+    test("rock lies in layers that differ from region to region", [] {
+        TestFolder game;
+        std::string text = ground;
+        text.replace(text.find("hills = 0"), 9, "hills = 6\ndepth = 60\ncore depth = 4\ncore = magma\ndeep = rock\nunder = sand\nseed = 3");
+        const std::string rocks = "[block chalk]\n[block slate]\n[block granite]\n[block marble]\n[block basalt]\n[block rock]\n[block magma]\n[block clay]\n[block tin]\n[block rich tin]\n[block tin stone]\nsolid = no\n";
+        const std::string layers = "[rocks upper]\npool = chalk, slate\nthick = 4, 12\nregion = 30\n[rocks middle]\npool = granite, marble\nregion = 40\n[rocks bottom]\npool = basalt\nthick = 6\nfrom core = yes\n";
+        const std::string rest = "[deposit clay]\nin = sand\nevery = 16\nchance = 0.8\nsize = 4\nthick = 2\nbelow = 1\nover = chalk\n[ore tin]\nin = chalk, granite\nheart = rich tin\nsign = tin stone\nsign depth = 12\nevery = 8\nchance = 0.6\nsize = 3\nthick = 1\nfrom = 5\nto = 60\n";
+        game.write("game.txt", rocks + layers + rest).write("scenes/a.txt", text);
+        Playing playing(game.folder);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        std::map<std::string, int> count;
+        int signs = 0, wrongSigns = 0, wide = 0, tall = 0;
+        const auto name = [&](int x, int y, int z) { const BlockId id = grid.at({x, y, z}); return id == air ? std::string() : grid.kinds().kind(id).name; };
+        const int low = grid.landscape().lowest();
+        for (int x = -48; x < 48; ++x) {
+            for (int z = -48; z < 48; ++z) {
+                const int top = grid.landscape().surface(x, z);
+                int last = 0; // each layer comes after the ones above it
+                for (int y = top - 1; y >= low; --y) {
+                    const std::string here = name(x, y, z);
+                    ++count[here];
+                    const int layer = here == "chalk" || here == "slate" ? 1 : here == "granite" || here == "marble" ? 2 : here == "basalt" ? 3 : 0;
+                    CHECK(layer == 0 || layer >= last);
+                    if (layer > 0) last = layer;
+                    if (here == "clay") CHECK(y == top - 2 || y == top - 3);
+                    if (here == "basalt") CHECK(y == low || (y > low + 4 && y <= low + 10));
+                    if (here == "tin") {
+                        CHECK(top - y >= 5);
+                        wide += name(x + 1, y, z).ends_with("tin");
+                        tall += name(x, y + 1, z).ends_with("tin");
+                    }
+                }
+                CHECK(name(x, low, z) == "basalt");
+                if (name(x, top, z) != "tin stone") continue;
+                ++signs;
+                bool below = false;
+                for (int dx = -5; dx <= 5; ++dx) {
+                    for (int dz = -5; dz <= 5; ++dz) {
+                        for (int y = top - 18; y < top; ++y) below = below || name(x + dx, y, z + dz).ends_with("tin");
+                    }
+                }
+                wrongSigns += !below;
+            }
+        }
+        CHECK(count["rock"] == 0 && count["chalk"] > 1000 && count["slate"] > 1000 && count["granite"] > 1000 && count["marble"] > 1000 && count["clay"] > 50);
+        CHECK(count["tin"] > count["rich tin"] && count["rich tin"] > 20 && wide > tall * 1.5);
+        CHECK(signs > 5 && wrongSigns * 10 <= signs);
+        // The same seed gives the same ground, whichever part comes first.
+        Playing again(game.folder);
+        const BlockGrid& other = *again.kernel.get<Blocks>().find("a");
+        for (int x = 47; x > -48; x -= 5) {
+            for (int z = 47; z > -48; z -= 3) {
+                for (int y = low; y < 10; ++y) CHECK(other.at({x, y, z}) == grid.at({x, y, z}));
+            }
+        }
+        // Prospecting finds it, until it is dug up.
+        const auto& building = playing.kernel.get<WorldBuilding>();
+        const auto found = building.oreNear("a", {0, 0, 0}, 16, true);
+        CHECK(found.size() == 1 && found.contains("tin") && found.at("tin") > 0);
+        CHECK(playing.say("prospect below 8") && playing.say("prospect 4") && !playing.say("prospect 99"));
+        for (int x = -3; x <= 3; ++x) {
+            for (int z = -3; z <= 3; ++z) {
+                for (int y = -13; y <= 0; ++y) playing.say("set block nothing at " + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z));
+            }
+        }
+        CHECK(building.oreNear("a", {0, -5, 0}, 3, false).empty());
+        const auto refused = [&](const std::string& extra, const std::string& why) {
+            game.write("game.txt", rocks + extra);
+            CHECK_FAILS(checkGame(game.folder), why);
+        };
+        refused("[rocks a]\n", "pool = limestone");
+        refused("[rocks a]\npool = moon\n", "named 'moon'");
+        refused("[rocks a]\npool = chalk\nthick = 9, 2\n", "thick");
+        refused("[deposit clay]\nbiomes = sea\n", "no [biome sea]");
+    });
+
     test("generated houses differ, stand on hills, and have a door", [] {
         TestFolder game;
         std::string text = ground;
