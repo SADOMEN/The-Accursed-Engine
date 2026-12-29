@@ -2,6 +2,8 @@
 // How NPCs think and find their way, and what grows in landscapes.
 
 #include <array>
+#include <map>
+#include <set>
 
 #include "accursed/ai/ai.hpp"
 #include "accursed/blocks/blocks.hpp"
@@ -289,6 +291,122 @@ int main() {
         CHECK_FAILS(checkGame(game.folder), "wider than the grid");
         game.write("scenes/a.txt", ground + "[structures ruins]\n");
         CHECK_FAILS(checkGame(game.folder), "pool = house, tower");
+    });
+
+    test("dungeons have rooms that can all be reached from the surface", [] {
+        TestFolder game;
+        const std::string crypt = "[block brick]\n[block moss]\n[block tile]\n[block lamp]\n[block gold]\n[dungeon crypt]\nwalls = brick, moss\nfloor = tile\nlamp = lamp\ntreasure = gold\nrooms = 12\nfloors = 2\ndepth = 14\n";
+        game.write("game.txt", crypt).write("scenes/a.txt", "core heat = 500\n" + ground + "hills = 4\n" + "[structures below]\npool = crypt\nevery = 200\nchance = 1\n");
+        std::string text = ground;
+        text.replace(text.find("hills = 0"), 9, "hills = 4\ndepth = 40");
+        game.write("scenes/a.txt", text + "[structures below]\npool = crypt\nevery = 200\nchance = 1\n");
+        std::vector<int> sizes;
+        for (const int middle : {0, 200, 400}) {
+            Playing playing(game.folder);
+            const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+            const auto& nature = playing.kernel.get<WorldBuilding>();
+            const auto is = [&](const BlockPlace& at, const std::string& name) { return grid.at(at) == *grid.kinds().find(name); };
+            // Every open place below the ground, one step at a time from the way in.
+            std::set<BlockPlace> open, seen;
+            int gold = 0, lamps = 0;
+            for (int x = middle - 99; x <= middle + 99; ++x) {
+                for (int z = -99; z <= 99; ++z) {
+                    for (int y = grid.landscape().surface(x, z) - 1; y > grid.landscape().lowest(); --y) {
+                        if (grid.at({x, y, z}) == air) open.insert({x, y, z});
+                        gold += is({x, y, z}, "gold");
+                        lamps += is({x, y, z}, "lamp");
+                    }
+                }
+            }
+            CHECK(open.size() > 1000 && gold >= 1 && lamps >= 8);
+            std::vector<BlockPlace> next;
+            for (const auto& at : open) {
+                if (at.y == grid.landscape().surface(at.x, at.z) - 1) next.push_back(at);
+            }
+            CHECK(!next.empty());
+            seen.insert(next.begin(), next.end());
+            while (!next.empty()) {
+                const BlockPlace at = next.back();
+                next.pop_back();
+                for (const auto& [dx, dy, dz] : {std::array{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
+                    const BlockPlace beside{at.x + dx, at.y + dy, at.z + dz};
+                    if (open.contains(beside) && seen.insert(beside).second) next.push_back(beside);
+                }
+            }
+            CHECK(seen.size() == open.size());
+            sizes.push_back(static_cast<int>(open.size()));
+            const BlockPlace deepest = *std::min_element(open.begin(), open.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
+            CHECK(playing.kernel.get<WorldBuilding>().isBuilt("a", {deepest.x, 0, deepest.z}, 0));
+            playing.scene().place(playing.project().player(), {{static_cast<double>(deepest.x), deepest.y + 0.5, static_cast<double>(deepest.z)}, {}});
+            CHECK(playing.value("inside") == "crypt" && nature.natural("a", deepest) == air);
+        }
+        CHECK(sizes[0] != sizes[1] && sizes[1] != sizes[2]); // another one everywhere
+        game.write("scenes/a.txt", ground + "[structures below]\npool = crypt\nevery = 30\n");
+        CHECK_FAILS(checkGame(game.folder), "should be at least");
+        game.write("game.txt", "[dungeon crypt]\nrooms = 3\n");
+        CHECK_FAILS(checkGame(game.folder), "walls = stone, brick");
+    });
+
+    test("generated houses differ, stand on hills, and have a door", [] {
+        TestFolder game;
+        std::string text = ground;
+        text.replace(text.find("hills = 0"), 9, "hills = 14");
+        game.write("game.txt", "[block brick]\n[block roof]\n[block glass]\n[building house]\nwalls = brick\nwindow = glass\nroof = roof\nfloor = wood\nfloors = 3\n").write("structures/post.txt", "[blocks]\nw = wood\n[layer]\n1 = w\n").write("scenes/a.txt", text + "[structures town]\npool = house, post\nevery = 40\nchance = 1\n");
+        std::set<int> sizes;
+        std::map<BlockPlace, BlockId> first;
+        for (int again = 0; again < 2; ++again) {
+            Playing playing(game.folder);
+            const Landscape& land = playing.kernel.get<Blocks>().find("a")->landscape();
+            const BlockKinds& kinds = playing.kernel.get<Blocks>().find("a")->kinds();
+            const auto at = [&](int x, int y, int z) {
+                std::array<BlockId, chunkSize> column{};
+                land.column(x, z, y, column);
+                return column[0];
+            };
+            int houses = 0;
+            for (int cx = -2; cx <= 2; ++cx) {
+                for (int cz = -2; cz <= 2; ++cz) {
+                    int bricks = 0, highest = -1000;
+                    for (int x = cx * 40 - 16; x <= cx * 40 + 16; ++x) {
+                        for (int z = cz * 40 - 16; z <= cz * 40 + 16; ++z) {
+                            std::array<BlockId, chunkSize * 5> all{};
+                            const int low = land.surface(x, z) - 16;
+                            for (int part = 0; part < 5; ++part) land.column(x, z, low + part * chunkSize, std::span<BlockId, chunkSize>(all.data() + part * chunkSize, chunkSize));
+                            for (std::size_t i = 0; i < all.size(); ++i) {
+                                bricks += all[i] == *kinds.find("brick");
+                                if (all[i] == *kinds.find("roof")) highest = std::max(highest, low + static_cast<int>(i));
+                                if (again == 0) first[{x, low + static_cast<int>(i), z}] = all[i];
+                                else CHECK((first.at({x, low + static_cast<int>(i), z}) == all[i])); // the same seed, the same house
+                            }
+                        }
+                    }
+                    if (bricks == 0) continue;
+                    ++houses;
+                    sizes.insert(bricks);
+                    CHECK(highest > land.surface(cx * 40, cz * 40) && highest < land.highest());
+                    if (again == 1) continue;
+                    // Out of the house through its door, because the windows have glass.
+                    int y = land.surface(cx * 40, cz * 40);
+                    while (at(cx * 40, y, cz * 40) != air) ++y;
+                    CHECK(y < highest);
+                    std::set<BlockPlace> seen{{cx * 40, y, cz * 40}};
+                    std::vector<BlockPlace> next(seen.begin(), seen.end());
+                    bool out = false;
+                    while (!next.empty() && !out) {
+                        const BlockPlace from = next.back();
+                        next.pop_back();
+                        out = std::abs(from.x - cx * 40) == 15 || std::abs(from.z - cz * 40) == 15;
+                        for (const auto& [dx, dy, dz] : {std::array{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
+                            const BlockPlace beside{from.x + dx, from.y + dy, from.z + dz};
+                            if (beside.y < highest && first.contains(beside) && first.at(beside) == air && seen.insert(beside).second) next.push_back(beside);
+                        }
+                    }
+                    CHECK(out);
+                }
+            }
+            CHECK(houses >= 11 && houses <= 14);
+        }
+        CHECK(sizes.size() >= 8);
     });
 
     test("what was built by hand is written shortly, and is there in the game", [] {

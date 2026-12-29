@@ -233,6 +233,24 @@ int main() {
         }
     });
 
+    test("the camera stays in front of a wall, and not of something that moves", [] {
+        for (const std::string body : {"still", "moving", "none"}) {
+            TestGame game;
+            game.write("game.txt", "title = x\n").write("scenes/a.txt", "environment = 3D\n" + floorText + "[object p]\ncontrols = player\n[object wall]\nposition = 0, 3, -4\nsize = 8, 8, 1\n" + (body == "none" ? "" : "body = " + body + "\n"));
+            Running engine(game.folder);
+            engine.run(0.2);
+            const auto size = engine.kernel.get<Platform>().windowSize();
+            const Vec3 eye = engine.kernel.get<Rendering>().sightAt(size.width / 2.0, size.height / 2.0).from;
+            if (body == "still") CHECK(eye.z > -3.5 && eye.z < -2.5);
+            else CHECK(eye.z < -10);
+            // Back to its usual place when the wall is gone.
+            if (body != "still") continue;
+            engine.scene().remove(3);
+            engine.run(3);
+            CHECK(engine.kernel.get<Rendering>().sightAt(size.width / 2.0, size.height / 2.0).from.z < -10);
+        }
+    });
+
     test("touching can collect, restart and change scene", [] {
         TestGame game;
         game.write("game.txt", "start = a\n")

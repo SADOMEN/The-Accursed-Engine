@@ -1,6 +1,7 @@
 // Made by AI
 #include "accursed/building/building.hpp"
 #include "climate.hpp"
+#include "makers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -45,6 +47,16 @@ struct GrowthData {
     int line = 0;
 };
 
+// A [building] or [dungeon].
+struct MakerData {
+    std::string scene;
+    Maker maker; // without its blocks
+    std::vector<std::string> walls, treasure;
+    std::string floor, roof, lamp, window;
+    std::string file;
+    int line = 0;
+};
+
 // The same, for one landscape, with the numbers of its blocks.
 struct Biome {
     std::string name;
@@ -66,6 +78,8 @@ struct Growth {
     double chance = 1;
     std::optional<Vec3> at;
     bool ground = true;
+    std::optional<Maker> maker;      // then it is another one everywhere, instead of the columns
+    std::string name;
 };
 
 // Structures in a randomized rotation, each on a crossing of a grid over the whole world.
@@ -111,6 +125,18 @@ public:
     }
 
     [[nodiscard]] std::string biomeName(int x, int z) const { return biomes_.empty() ? "" : biomes_[biomeAt(x, z)].name; }
+    // The building or dungeon that has something of its own at this place, or empty.
+    [[nodiscard]] std::string insideOf(const BlockPlace& at) const {
+        std::string name;
+        for (std::size_t i = 0; i < pools_.size() && name.empty(); ++i) {
+            const auto found = crossing(pools_[i], 900001 + 2 * static_cast<std::uint32_t>(i), at.x, at.z);
+            if (!found.one || !found.one->maker) continue;
+            const auto made = madeAt(*found.one, 900001 + 2 * static_cast<std::uint32_t>(i), found.x, found.z);
+            const auto column = made->find({at.x, at.z});
+            if (column != made->end() && column->second.contains(at.y)) name = found.one->name;
+        }
+        return name;
+    }
     // Whether a structure has anything in this column.
     [[nodiscard]] bool built(int x, int z) const {
         bool found = false;
@@ -176,14 +202,43 @@ private:
         for (std::size_t i = 0; i < pools_.size(); ++i) fromPool(pools_[i], 900001 + 2 * static_cast<std::uint32_t>(i), x, z, set);
     }
     // One crossing at most can reach a column, because the structures are smaller than the grid.
-    template <typename Set> void fromPool(const Pool& pool, std::uint32_t what, int x, int z, const Set& set) const {
+    struct Crossing {
+        const Growth* one = nullptr;
+        int x = 0, z = 0;
+    };
+    [[nodiscard]] Crossing crossing(const Pool& pool, std::uint32_t what, int x, int z) const {
         const int cx = cellOf(x + pool.reach, pool.every), cz = s_.flat ? 0 : cellOf(z + pool.reach, pool.every);
         const int ox = cx * pool.every, oz = cz * pool.every;
-        if (x - ox > pool.reach || z - oz > pool.reach) return;
+        if (x - ox > pool.reach || z - oz > pool.reach) return {};
         const auto there = [&](int ax, int az) { return chance(s_.seed, ax, az, what) < pool.chance; };
-        if (!there(cx, cz) || !fits(pool.biomes, pool.on, ox, oz)) return;
-        const Growth& one = pool.choices[Rotation(s_.seed, what + 1, pool.choices.size(), s_.flat).at(cx, cz, there)];
-        put(one, ox, surface(ox, oz) - pool.sink, oz, x, z, set);
+        if (!there(cx, cz) || !fits(pool.biomes, pool.on, ox, oz)) return {};
+        return {&pool.choices[Rotation(s_.seed, what + 1, pool.choices.size(), s_.flat).at(cx, cz, there)], ox, oz};
+    }
+    template <typename Set> void fromPool(const Pool& pool, std::uint32_t what, int x, int z, const Set& set) const {
+        const auto found = crossing(pool, what, x, z);
+        if (!found.one) return;
+        if (!found.one->maker) {
+            put(*found.one, found.x, surface(found.x, found.z) - pool.sink, found.z, x, z, set);
+            return;
+        }
+        const auto made = madeAt(*found.one, what, found.x, found.z);
+        if (const auto column = made->find({x, z}); column != made->end()) {
+            for (const auto& [y, block] : column->second) set(Growth::Piece{.y = y, .block = block}, y);
+        }
+    }
+    // Making one is a lot more work than looking something up in it, so the last ones are kept.
+    // Landscapes can be asked by several threads at once.
+    [[nodiscard]] std::shared_ptr<const Made> madeAt(const Growth& one, std::uint32_t what, int x, int z) const {
+        const std::scoped_lock lock(madeLock_);
+        auto& made = made_[{what, x, z}];
+        if (made) return made;
+        const auto height = [this](int ax, int az) { return surface(ax, az); };
+        const Dice dice(s_.seed, what + 500000, x, z);
+        const int low = lowest() + s_.coreDepth + 1;
+        auto now = std::make_shared<const Made>(one.maker->dungeon ? makeDungeon(*one.maker, dice, x, z, low, height) : makeBuilding(*one.maker, dice, x, z, low, height));
+        if (made_.size() > mostMade) made_.clear(); // those in use stay until nobody needs them
+        made_[{what, x, z}] = now;
+        return now;
     }
     template <typename Set> void grow(const Growth& one, std::uint32_t number, int x, int z, const Set& set) const {
         if (one.at) {
@@ -220,6 +275,9 @@ private:
     std::vector<Growth> growths_;
     std::vector<Pool> pools_;
     int above_;
+    static constexpr std::size_t mostMade = 64;
+    mutable std::mutex madeLock_;
+    mutable std::map<std::tuple<std::uint32_t, int, int>, std::shared_ptr<const Made>> made_;
 };
 
 // On top of everything else, what was built by hand. It can change while the world is there.
@@ -233,6 +291,10 @@ public:
 
     [[nodiscard]] const std::string& scene() const { return scene_; }
     [[nodiscard]] const BuiltBlocks& blocks() const { return blocks_; }
+    [[nodiscard]] std::string insideOf(const BlockPlace& at) const {
+        const auto* grown = dynamic_cast<const Grown*>(base_.get());
+        return grown ? grown->insideOf(at) : "";
+    }
     [[nodiscard]] std::string biomeName(int x, int z) const {
         const auto* grown = dynamic_cast<const Grown*>(base_.get());
         return grown ? grown->biomeName(x, z) : "";
@@ -416,10 +478,18 @@ public:
             blocks_->setBlock(scene_, at ? blockAt(*at) : placeOf(doer), *block);
         }, [](const std::string& rest) { (void)nameAndPlace(rest); }});
         commands.addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
-            if (name != "temperature" || !climates_.contains(scene_) || !blocks_->find(scene_)) return std::nullopt;
+            if ((name != "temperature" && name != "inside" && name != "biome") || !climates_.contains(scene_) || !blocks_->find(scene_)) return std::nullopt;
             const Scene* scene = world_->findScene(scene_);
             for (const ObjectId id : {doer.object, doer.player}) {
-                if (scene && id != 0 && scene->has(id)) return std::to_string(std::lround(temperature(scene_, blockAt(scene->placement(id).position))));
+                if (!scene || id == 0 || !scene->has(id)) continue;
+                const BlockPlace at = blockAt(scene->placement(id).position);
+                if (name == "temperature") return std::to_string(std::lround(temperature(scene_, at)));
+                std::string there = biome(scene_, at.x, at.z);
+                if (name == "inside") {
+                    const auto* built = dynamic_cast<const Built*>(&gridOf(scene_).landscape());
+                    there = built ? built->insideOf(at) : "";
+                }
+                return there.empty() ? "none" : there;
             }
             return std::nullopt;
         });
@@ -486,7 +556,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"biome", "plant", "structure", "structures", "built"}; }
+    std::vector<std::string> sections() const override { return {"building", "dungeon", "biome", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
     std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat"}; }
 
@@ -500,6 +570,12 @@ public:
         std::vector<GrowthData> growths;
         std::map<std::string, Sizes> sizes;
         std::map<std::string, BuiltBlocks> built;
+        std::map<std::string, MakerData> makers;
+        for (const auto& [scene, section] : game.others) {
+            if (section.kind != "building" && section.kind != "dungeon") continue;
+            if (structures.contains(section.name) || makers.contains(section.name)) throw ProjectError(section.file, section.line, "There is already a structure named '" + section.name + "'");
+            makers[section.name] = readMaker(section, scene);
+        }
         for (const auto& [name, scene] : game.scenes) {
             const Section section = othersOf(scene);
             Fields fields(section);
@@ -522,9 +598,10 @@ public:
             } else if (section.kind == "built") {
                 if (scene.empty()) throw ProjectError(section.file, section.line, "[built] belongs in a scene");
                 if (!built.emplace(scene, readBuilt(section)).second) throw ProjectError(section.file, section.line, "A scene can only have one [built]");
-            } else if (section.kind == "plant" || section.kind == "structure" || section.kind == "structures") growths.push_back(readGrowth(section, scene, structures));
+            } else if (section.kind == "plant" || section.kind == "structure" || section.kind == "structures") growths.push_back(readGrowth(section, scene, structures, makers));
         }
         structures_ = std::move(structures);
+        makers_ = std::move(makers);
         biomes_ = std::move(biomes);
         growths_ = std::move(growths);
         sizes_ = std::move(sizes);
@@ -592,24 +669,65 @@ private:
         }
     }
 
-    static GrowthData readGrowth(const Section& section, const std::string& scene, const std::map<std::string, Structure>& structures) {
+    static std::vector<std::string> namesIn(const std::string& text) {
+        std::vector<std::string> all;
+        std::istringstream words(text);
+        for (std::string name; std::getline(words, name, ',');) all.push_back(trimmed(name));
+        return all;
+    }
+
+    static MakerData readMaker(const Section& section, const std::string& scene) {
+        const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+        if (section.name.empty()) wrong("This needs a name, such as [" + section.kind + " crypt]");
+        Fields fields(section);
+        MakerData made{.scene = scene, .file = section.file, .line = section.line};
+        Maker& maker = made.maker;
+        maker.dungeon = section.kind == "dungeon";
+        const auto whole = [&](const std::string& key, int usual, int low, int high) {
+            const double number = fields.number(key, usual);
+            if (number < low || number > high || number != std::floor(number)) wrong("'" + key + "' should be a whole number from " + std::to_string(low) + " to " + std::to_string(high));
+            return static_cast<int>(number);
+        };
+        made.walls = namesIn(fields.text("walls", ""));
+        if (made.walls.empty()) wrong("Say what it is made of, such as: walls = stone, brick");
+        made.floor = fields.text("floor", made.walls.front());
+        made.lamp = fields.text("lamp", "");
+        maker.fewest = whole("smallest", maker.dungeon ? 5 : 7, maker.dungeon ? 3 : 7, 31);
+        maker.most = whole("biggest", maker.dungeon ? 9 : 13, maker.fewest, 31);
+        maker.tall = whole("height", maker.dungeon ? 4 : 3, 3, maker.dungeon ? 12 : 4);
+        maker.floors = whole("floors", 1, 1, 8);
+        if (maker.dungeon) {
+            made.treasure = namesIn(fields.text("treasure", ""));
+            maker.rooms = whole("rooms", 10, 1, 60);
+            maker.depth = whole("depth", 16, maker.tall + 3, 200);
+        } else {
+            made.roof = fields.text("roof", made.floor);
+            made.window = fields.text("window", "");
+            maker.reach = maker.most / 2 + 8;
+        }
+        fields.finish();
+        return made;
+    }
+
+    static GrowthData readGrowth(const Section& section, const std::string& scene, const std::map<std::string, Structure>& structures, const std::map<std::string, MakerData>& makers) {
         const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
         if (section.name.empty()) wrong("This needs a name, such as [" + section.kind + " oak]");
         GrowthData made{.name = section.name, .scene = scene, .file = section.file, .line = section.line};
         Fields fields(section);
         made.plant = section.kind == "plant";
         if (made.plant) made.block = fields.text("block", "");
-        const auto names = [](const std::string& text) {
-            std::vector<std::string> all;
-            std::istringstream words(text);
-            for (std::string name; std::getline(words, name, ',');) all.push_back(trimmed(name));
-            return all;
-        };
+        const auto& names = namesIn;
         const bool grid = section.kind == "structures";
         if (grid) {
             made.pool = names(fields.text("pool", ""));
             if (made.pool.empty()) wrong("Say which structures there are, such as: pool = house, tower");
             for (const auto& name : made.pool) {
+                if (const auto maker = makers.find(name); maker != makers.end()) {
+                    if (!maker->second.scene.empty() && maker->second.scene != scene) wrong("'" + name + "' belongs to another scene");
+                    const int least = maker->second.maker.dungeon ? 4 * maker->second.maker.pitch() : 2 * maker->second.maker.reach + 1;
+                    if (fields.number("every", 200) < least) wrong("'every' should be at least " + std::to_string(least) + " for '" + name + "'");
+                    continue;
+                }
                 const auto found = structures.find(name);
                 if (found == structures.end()) wrong("There is no structures/" + name + ".txt");
                 if (found->second.reach * 2 + 1 > fields.number("every", 200)) wrong("The structure '" + name + "' is wider than the grid");
@@ -677,6 +795,24 @@ private:
             if (!data.pool.empty()) {
                 Pool pool{.biomes = made.biomes, .on = made.on, .every = made.every, .sink = made.sink, .chance = made.chance};
                 for (const auto& name : data.pool) {
+                    if (const auto maker = makers_.find(name); maker != makers_.end()) {
+                        const MakerData& from = maker->second;
+                        Growth& one = pool.choices.emplace_back();
+                        one.name = name;
+                        one.maker = from.maker;
+                        if (settings.flat) throw ProjectError(from.file, from.line, "Buildings and dungeons from rooms need a 3D world");
+                        for (const auto& wall : from.walls) one.maker->walls.push_back(block(wall, from.file, from.line));
+                        for (const auto& treasure : from.treasure) one.maker->treasure.push_back(block(treasure, from.file, from.line));
+                        one.maker->floor = block(from.floor, from.file, from.line);
+                        one.maker->roof = block(from.roof, from.file, from.line);
+                        one.maker->lamp = block(from.lamp, from.file, from.line);
+                        one.maker->window = block(from.window, from.file, from.line);
+                        if (one.maker->dungeon) one.maker->reach = std::min((data.every - 1) / 2, 120);
+                        else tall = std::max(tall, one.maker->floors * (one.maker->tall + 1) + one.maker->most / 4 + 2);
+                        one.reach = one.maker->reach;
+                        pool.reach = std::max(pool.reach, one.reach);
+                        continue;
+                    }
                     shape(pool.choices.emplace_back(), name);
                     pool.reach = std::max(pool.reach, pool.choices.back().reach);
                 }
@@ -711,6 +847,7 @@ private:
     }
 
     std::map<std::string, Structure> structures_;
+    std::map<std::string, MakerData> makers_;
     std::vector<BiomeData> biomes_;
     std::vector<GrowthData> growths_;
     std::map<std::string, Sizes> sizes_; // by scene

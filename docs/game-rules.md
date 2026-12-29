@@ -288,6 +288,48 @@ w = planks
 3 = w_w
 ```
 
+#### Made from rooms
+
+A `[dungeon]` and a `[building]` can be in a `pool` too. They are made from rooms by the seed, so there is another one at every place.
+
+```
+[dungeon crypt]
+walls = brick, moss
+floor = tile
+lamp = lantern
+treasure = gold, iron
+rooms = 12
+floors = 2
+depth = 16
+
+[building house]
+walls = planks, brick
+floor = planks
+roof = slate
+window = glass
+floors = 2
+
+[structures below]
+pool = crypt
+every = 280
+chance = 0.6
+```
+
+| Setting | What it does | If left out |
+|---|---|---|
+| `walls` | Blocks. A dungeon mixes them, and a building picks one | Has to be there |
+| `floor` | A block | The first of `walls` |
+| `roof`, `window` | Blocks, for a building | The `floor`, and an opening |
+| `lamp` | A block in the ceiling | None |
+| `treasure` | Blocks in the rooms at the end of a way, for a dungeon | None |
+| `smallest`, `biggest` | Of the inside of a room, or the outside of a building | `5` and `9`, or `7` and `13` |
+| `height` | Of a room | `4`, or `3` |
+| `floors` | A dungeon has up to this many, and a building picks from 1 to this | `1` |
+| `rooms` | At most, for a dungeon | `10` |
+| `depth` | From the surface to the floor of the highest rooms, for a dungeon | `16` |
+
+A dungeon has stairs up to the surface when it is not too deep for its grid. `{inside}` is the name of the dungeon or building where the player is, or `none`, and `{biome}` is the biome. `when = inside = crypt` works in a rule.
+
 `build house` puts one where the player is, and `set block stone at 3, 0, 5` changes one block.
 
 What you [build by hand](model-editor.md#building-by-hand) in the editor is in the `[built]` of a scene. Each line is a block and its places, along x, up, and along z. `3..7` is a row, and `nothing` is a hole.

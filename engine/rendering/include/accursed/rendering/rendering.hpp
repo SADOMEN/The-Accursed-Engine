@@ -1,6 +1,7 @@
 // Made by AI
 #pragma once
 
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -97,7 +98,9 @@ public:
     // An empty list takes them away.
     virtual void setLights(const std::string& scene, ObjectId object, std::vector<Light> lights) = 0;
     virtual void setDaylight(const Daylight& daylight) = 0;
-    virtual void lookAt(Vec3 focus) = 0;
+    // The camera stays at most this many meters from the focus, such as in front of a wall.
+    // It only matters to a camera where distance makes things smaller.
+    virtual void lookAt(Vec3 focus, double furthest = std::numeric_limits<double>::infinity()) = 0;
     virtual void setBackground(Color color) = 0;
     // A flat picture over everything else, such as text, by a name of your own. left and top
     // are in pixels, and so is its size. Those with later names are drawn last. Null takes it away.

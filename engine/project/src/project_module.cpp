@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <functional>
 #include <map>
 #include <numbers>
@@ -34,6 +35,9 @@ namespace {
 
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
 constexpr double hitReach = 3.5;             // meters from the player to the nearest side of what they can hit
+constexpr double cameraLine = 40;            // meters behind the player that are searched for walls
+constexpr double cameraGap = 0.35;           // meters between the camera and a wall
+constexpr double cameraBack = 0.15;          // meters that it moves back in each step when the wall is gone
 constexpr double forgetAfter = 5;            // seconds until an object that was made and is gone is forgotten
 constexpr double buildReach = 6;             // meters from the player to a block they can change
 constexpr double walkSpeed = 3;              // meters per second at which the walk animation has its own speed
@@ -102,7 +106,7 @@ public:
         return {"AI_accursed-project",
                 {0, 1},
                 {{"project", {1, 4}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 8}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 10}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -819,8 +823,25 @@ private:
         }
     }
 
-    void look(const Vec3& focus) {
-        rendering_->lookAt(focus);
+    // How far the camera can be from a player before a wall or the ground is between them.
+    [[nodiscard]] double cameraRoom(const Vec3& focus, ObjectId player) const {
+        const WindowSize size = platform_->windowSize();
+        const Vec3 back = geometry::times(rendering_->sightAt(size.width / 2.0, size.height / 2.0).direction, -1);
+        double gone = 0;
+        // Past anything that can move, so that the camera does not jump when a creature walks by.
+        for (int i = 0; i < 8 && gone < cameraLine; ++i) {
+            const auto hit = physics_->firstHit(current_, geometry::plus(focus, geometry::times(back, gone)), back, cameraLine - gone, player);
+            if (!hit) break;
+            gone += hit->distance;
+            if (hit->object == 0 || physics_->body(current_, hit->object).kind == BodyKind::still) return std::max(gone - cameraGap, cameraGap);
+            gone += 0.01;
+        }
+        return cameraLine;
+    }
+
+    void look(const Vec3& focus, double furthest = std::numeric_limits<double>::infinity()) {
+        cameraFurthest_ = std::min(furthest, cameraLine);
+        rendering_->lookAt(focus, furthest);
         if (blocks_->find(current_)) blocks_->lookAt(current_, focus);
     }
 
@@ -1109,7 +1130,11 @@ private:
             if (player.rigged) lookAround(player, walksDeep ? walking : Vec3{across, 0, zIsHeight ? along : 0.0});
         }
         if (!running_.players.empty() && scene.has(running_.players.front().id)) {
-            look(scene.placement(running_.players.front().id).position);
+            const Character& first = running_.players.front();
+            const Vec3 focus = scene.placement(first.id).position;
+            // Nearer at once, so that it is never inside a wall, and back again slowly.
+            if (walksDeep) look(focus, std::min(cameraRoom(focus, first.id), cameraFurthest_ + cameraBack));
+            else look(focus);
         }
     }
 
@@ -1393,6 +1418,7 @@ private:
     World* world_ = nullptr;
     Physics* physics_ = nullptr;
     Rendering* rendering_ = nullptr;
+    double cameraFurthest_ = cameraLine;
     Rigging* rigging_ = nullptr;
     Animation* animation_ = nullptr;
     Blocks* blocks_ = nullptr;

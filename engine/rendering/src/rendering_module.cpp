@@ -90,7 +90,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 9}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 10}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -172,7 +172,10 @@ public:
         daylight_ = daylight;
         if (daylight_.from) daylight_.from = unit(*daylight_.from);
     }
-    void lookAt(Vec3 focus) override { focus_ = focus; }
+    void lookAt(Vec3 focus, double furthest) override {
+        focus_ = focus;
+        furthest_ = furthest;
+    }
     void setBackground(Color color) override { background_ = color; }
     void setPicture(const std::string& name, std::shared_ptr<const Image> picture, int left, int top) override {
         if (!picture) {
@@ -186,7 +189,7 @@ public:
     }
     Sight sightAt(double x, double y) const override {
         if (!camera_) return {{}, {0, 0, 1}};
-        const CameraView view = camera_->look(focus_);
+        const CameraView view = looking();
         const WindowSize size = platform_->windowSize();
         const double tall = view.heightShown > 0 ? view.heightShown : 2 * std::tan(view.angleShown * std::numbers::pi / 360);
         const double scale = tall / std::max(size.height, 1);
@@ -203,6 +206,14 @@ private:
         throw RenderingError("There is no scene named '" + name + "' to draw");
     }
 
+    [[nodiscard]] CameraView looking() const {
+        CameraView view = camera_->look(focus_);
+        const Vec3 away = plus(view.eye, times(focus_, -1));
+        const double distance = std::sqrt(dot(away, away));
+        if (view.heightShown <= 0 && distance > furthest_) view.eye = plus(focus_, times(away, furthest_ / distance));
+        return view;
+    }
+
     Image draw(bool capture) {
         const WindowSize size = platform_->windowSize();
         if (size.width <= 0 || size.height <= 0) return {};
@@ -214,7 +225,7 @@ private:
     }
 
     void fill(Frame& frame, const Scene& scene) {
-        const CameraView view = camera_->look(focus_);
+        const CameraView view = looking();
         frame.flat = view.flat;
         const Vec3 towards = daylight_.from.value_or(view.towardsLight);
         frame.towardsLight = {static_cast<float>(towards.x), static_cast<float>(towards.y), static_cast<float>(towards.z)};
@@ -359,6 +370,7 @@ private:
     ScreenLook screen_;
     std::map<std::string, FlatPicture> pictures_;
     Vec3 focus_;
+    double furthest_ = std::numeric_limits<double>::infinity(); // of the camera from the focus
     Daylight daylight_;
     Color background_{0.09f, 0.10f, 0.14f};
     Subscription sceneRemoved_;
