@@ -23,6 +23,21 @@ struct SceneEntered {
 struct GameEnds {};
 
 // The "project" contract: plays a game made of text files.
+// How a player digs one block.
+struct Digging {
+    double seconds = 0;
+    bool gives = true; // or the block is only gone
+};
+
+// Something that knows about tools.
+class Digger {
+public:
+    virtual ~Digger() = default;
+    [[nodiscard]] virtual Digging digging(const std::string& block, const BlockSounds& about) const = 0;
+    // The player has dug one up by hand, after that long.
+    virtual void dug(const std::string& block, const BlockSounds& about) = 0;
+};
+
 class Project {
 public:
     virtual ~Project() = default;
@@ -63,6 +78,8 @@ public:
 
     // Digs up a block as if the player did it, with all that it gives. False when there is nothing to dig.
     virtual bool digUp(const BlockPlace& place) = 0;
+    // Decides how long players dig, instead of the hardness of each block alone. Null takes it away.
+    virtual void useDigger(Digger* digger) = 0;
 
     // Reads the game's files again at the next update, also when none was saved.
     virtual void reload() = 0;

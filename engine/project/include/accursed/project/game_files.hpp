@@ -89,6 +89,9 @@ struct BlockSounds {
     std::string found;     // the same for each one it gave, unless a player had put it there
     std::string bonus;     // a value that gives more of the item then, or empty
     std::string title;     // what players call it, or empty for the title of its item
+    double hardness = 0;   // seconds to dig it with bare hands, or 0 for at once
+    std::string tool;      // the kind of tool that is made for it, or empty
+    int toolLevel = 0;     // how good that has to be to get anything out of it
 };
 
 // The [landscape] of a scene, made of blocks or tiles.

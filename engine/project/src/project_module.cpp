@@ -52,6 +52,11 @@ constexpr double eyeHeight = 0.375;          // above the middle, as a part of t
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 constexpr double pointerSpeed = 0.9;         // of the window's height each second, with a controller
 constexpr double useReach = 2.5;             // meters from the player to something they can use
+constexpr double betweenBlocks = 0.2;         // seconds between blocks that take no time, while the button is down
+constexpr double knockEvery = 0.35;          // seconds between two sounds of digging
+constexpr Color crackColor{0.07f, 0.06f, 0.07f};
+// The cracks in a block that is being dug, in sixteenths of a side: left, bottom, width and height. They grow from the middle.
+constexpr std::array<std::array<int, 4>, 14> crackLines{{{7, 7, 3, 1}, {9, 8, 1, 3}, {5, 6, 2, 1}, {10, 10, 2, 1}, {5, 3, 1, 3}, {7, 4, 1, 3}, {11, 11, 1, 3}, {3, 3, 2, 1}, {8, 3, 3, 1}, {12, 13, 3, 1}, {5, 8, 1, 4}, {1, 2, 2, 1}, {11, 2, 1, 1}, {2, 11, 3, 1}}};
 constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
 
 // A player or an NPC.
@@ -105,7 +110,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 6}}},
+                {{"project", {1, 7}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 10}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -168,6 +173,7 @@ public:
         }
         makeNoises(seconds);
         hear();
+        keepDigging(seconds);
         showSample();
         updateParts(seconds);
         forgetGone(seconds);
@@ -188,7 +194,9 @@ public:
         carried_.clear();
         others_.clear();
         pointer_.reset();
-        sample_ = 0;
+        sample_ = cracks_ = 0;
+        holds_ = false;
+        dug_.reset();
         running_ = {};
         current_.clear();
         next_.clear();
@@ -255,7 +263,14 @@ public:
         if (part == 1) paces_.erase(object);
         else paces_[object] = std::max(part, 0.0);
     }
-    bool digUp(const BlockPlace& place) override {
+    bool digUp(const BlockPlace& place) override { return digOut(place, true); }
+    void useDigger(Digger* digger) override {
+        digger_ = digger;
+        letGo();
+    }
+
+    // Takes a block out of the ground. It can also give nothing.
+    bool digOut(const BlockPlace& place, bool giving) {
         const BlockGrid* grid = blocks_->find(current_);
         if (!grid || running_.players.empty() || !builds() || place.y <= grid->landscape().lowest()) return false;
         const BlockId block = grid->at(place);
@@ -265,6 +280,11 @@ public:
         const auto found = sounds.find(grid->kinds().kind(block).name);
         const BlockSounds made = found == sounds.end() ? BlockSounds{} : found->second; // a copy, because commands can change everything
         const bool natural = placedHere_.erase(place) == 0;
+        if (!giving) {
+            if (!made.dig.empty()) audio_->playAt(made.dig, current_, middleOf(place));
+            blocks_->setBlock(current_, place, air);
+            return true;
+        }
         int gives = made.item.empty() ? 0 : 1;
         if (natural && gives > 0 && !made.bonus.empty()) {
             // With a bonus of 3 it is anything from nothing up to 3 more, and nothing more twice as often.
@@ -513,14 +533,16 @@ private:
                 const auto found = nextBlock() == air ? sounds.end() : sounds.find(blocks_->find(current_)->kinds().kind(nextBlock()).name);
                 return found == sounds.end() ? "" : found->second.item;
             }
-            if ((name == "pointed block" || name == "pointed block item") && builds()) {
+            if ((name == "pointed block" || name == "pointed block item" || name == "pointed kind") && builds()) {
                 const auto place = pointer_ ? placeAt(pointer_->first, pointer_->second, true) : std::nullopt;
                 const BlockGrid* grid = blocks_->find(current_);
                 if (!place || !grid || grid->at(*place) == air) return "";
+                if (name == "pointed kind") return grid->kinds().kind(grid->at(*place)).name;
                 const auto& sounds = game_.scenes.at(current_).landscape->sounds;
                 const auto found = sounds.find(grid->kinds().kind(grid->at(*place)).name);
                 return found == sounds.end() ? "" : name == "pointed block" ? found->second.title : found->second.item;
             }
+            if (name == "digging") return std::to_string(dug_ && dug_->seconds > 0 ? static_cast<int>(100 * std::min(dug_->done / dug_->seconds, 1.0)) : 0);
             // "left coins" is how many copies of an object there still are.
             if (!name.starts_with("left ") || current_.empty()) return std::nullopt;
             const std::string wanted = name.substr(5);
@@ -835,7 +857,9 @@ private:
             else world_->removeScene(current_);
         }
         current_.clear();
-        sample_ = 0;
+        sample_ = cracks_ = 0;
+        holds_ = false;
+        dug_.reset();
         const SceneData& data = game_.scenes.at(name);
         if (opens) {
             const auto game = restoring_->find("game");
@@ -1115,7 +1139,10 @@ private:
         const auto place = placeAt(pointer->x, pointer->y, digging);
         if (!place) return;
         if (digging) {
-            (void)digUp(*place);
+            // Those that take time are dug in keepDigging().
+            if (aboutBlock(*place).hardness <= 0) (void)digUp(*place);
+            holds_ = hard();
+            rest_ = betweenBlocks;
             return;
         }
         const BlockGrid& grid = *blocks_->find(current_);
@@ -1133,6 +1160,95 @@ private:
         }
         blocks_->setBlock(current_, *place, building, blockTurn_);
         lookAtCarried();
+    }
+
+    // What the files say about the block there.
+    [[nodiscard]] BlockSounds aboutBlock(const BlockPlace& place) const {
+        const BlockGrid* grid = blocks_->find(current_);
+        if (!grid || grid->at(place) == air) return {};
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const auto found = sounds.find(grid->kinds().kind(grid->at(place)).name);
+        BlockSounds about = found == sounds.end() ? BlockSounds{} : found->second;
+        if (building_ == "free") about.hardness = 0;
+        return about;
+    }
+    // Whether anything here takes time to dig. Otherwise each click digs one block, as always.
+    [[nodiscard]] bool hard() const {
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        return std::any_of(sounds.begin(), sounds.end(), [](const auto& one) { return one.second.hardness > 0; });
+    }
+
+    void letGo() {
+        dug_.reset();
+        showCracks();
+    }
+    // While the player holds the button, one block after the other.
+    void keepDigging(double seconds) {
+        if (!holds_) return;
+        if (!input_->held("dig") || !builds()) {
+            holds_ = false;
+            letGo();
+            return;
+        }
+        rest_ -= seconds;
+        const auto pointer = input_->pointer();
+        const auto place = pointer ? placeAt(pointer->x, pointer->y, true) : std::nullopt;
+        const BlockId block = place ? blocks_->find(current_)->at(*place) : air;
+        if (dug_ && (!place || dug_->place != *place || dug_->block != block)) letGo();
+        if (!place || block == air) return;
+        const BlockSounds about = aboutBlock(*place);
+        const std::string name = blocks_->find(current_)->kinds().kind(block).name; // a copy, because commands can change everything
+        if (!dug_) {
+            if (about.hardness <= 0 && rest_ > 0) return;
+            const Digging how = about.hardness <= 0 ? Digging{} : digger_ ? digger_->digging(name, about) : Digging{about.hardness};
+            dug_ = Dug{*place, block, 0, how.seconds, how.gives};
+        }
+        const double before = dug_->done;
+        dug_->done += seconds;
+        if (!about.dig.empty() && std::floor(dug_->done / knockEvery) > std::floor(before / knockEvery)) audio_->playAt(about.dig, current_, middleOf(*place));
+        if (dug_->done < dug_->seconds) {
+            showCracks();
+            return;
+        }
+        const bool gives = dug_->gives;
+        letGo();
+        rest_ = betweenBlocks;
+        if (digOut(*place, gives) && about.hardness > 0 && digger_) digger_->dug(name, about);
+    }
+    // Dark lines on a whole block, more of them the further it is.
+    void showCracks() {
+        Scene* scene = current_.empty() ? nullptr : world_->findScene(current_);
+        if (!scene) return;
+        const BlockGrid* grid = blocks_->find(current_);
+        int lines = 0;
+        if (dug_ && grid && !grid->flat() && dug_->seconds > 0) {
+            const BlockKinds& kinds = grid->kinds();
+            bool whole = true;
+            for (int side = 0; side < 6; ++side) whole = whole && kinds.covers(dug_->block, side);
+            if (whole) lines = std::min(static_cast<int>(dug_->done / dug_->seconds * (crackLines.size() + 1)), static_cast<int>(crackLines.size()));
+        }
+        if (lines == 0) {
+            if (cracks_ != 0 && scene->has(cracks_)) scene->remove(cracks_);
+            cracks_ = 0;
+            return;
+        }
+        const Placement at{middleOf(dug_->place), {}};
+        if (cracks_ == 0 || !scene->has(cracks_)) cracks_ = scene->add(at);
+        else if (lines == crackCount_ && scene->placement(cracks_).position == at.position) return;
+        else scene->place(cracks_, at);
+        crackCount_ = lines;
+        Look look{.size = {}, .layer = 1};
+        for (int i = 0; i < lines; ++i) {
+            const auto& [left, low, wide, high] = crackLines.at(static_cast<std::size_t>(i));
+            const double u = (left + wide / 2.0) / 16 - 0.5, v = (low + high / 2.0) / 16 - 0.5, w = wide / 16.0, h = high / 16.0;
+            constexpr double out = 0.502, thin = 0.004;
+            for (const double side : {-out, out}) {
+                look.parts.push_back({.position = {side, v, u}, .size = {thin, h, w}, .color = crackColor, .light = false});
+                look.parts.push_back({.position = {u, side, v}, .size = {w, thin, h}, .color = crackColor, .light = false});
+                look.parts.push_back({.position = {u, v, side}, .size = {w, h, thin}, .color = crackColor, .light = false});
+            }
+        }
+        rendering_->setLook(current_, cracks_, look);
     }
 
     // A small block where the mouse is, turned like the one that would be built there.
@@ -1615,6 +1731,18 @@ private:
     bool fresh_ = false;                      // the next scene starts from the beginning, also when it is kept
     std::map<std::string, SaveData> kept_;    // how the player left scenes with 'keeps = yes'
     std::optional<SaveData> restoring_;       // a saved game to open with the next scene
+    struct Dug {
+        BlockPlace place;
+        BlockId block = air;
+        double done = 0, seconds = 0;
+        bool gives = true;
+    };
+    std::optional<Dug> dug_;                  // the block that is being dug now
+    bool holds_ = false;                      // whether the button that digs is still down
+    double rest_ = 0;                         // seconds until the next block that takes no time
+    Digger* digger_ = nullptr;
+    ObjectId cracks_ = 0;                     // shows how far that is, or 0
+    int crackCount_ = 0;
     BlockId chosen_ = 1;
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0

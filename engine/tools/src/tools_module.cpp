@@ -1,0 +1,221 @@
+// Made by AI
+#include "accursed/tools/tools.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <utility>
+
+#include "accursed/commands/commands.hpp"
+#include "accursed/gameplay/gameplay.hpp"
+#include "accursed/interface/interface.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/project/project.hpp"
+
+namespace accursed {
+
+namespace {
+
+class ToolsModule final : public Module, public Tools, public GamePart, public Digger {
+public:
+    ModuleInfo info() const override {
+        return {"AI_accursed-tools", {0, 1}, {{"tools", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}}};
+    }
+
+    void start(Kernel& kernel) override {
+        interface_ = &kernel.get<Interface>();
+        commands_ = &kernel.get<Commands>();
+        gameplay_ = &kernel.get<Gameplay>();
+        parts_ = &kernel.get<GameParts>();
+        parts_->add(*this);
+        commands_->add({"mend tools", "mend tools: every tool of the player is like new", [this](const std::string&, const Doer&) { mend(); }, {}});
+        commands_->addReader([this](const std::string& name, const Doer&) { return read(name); });
+        kernel.provide<Tools>(*this);
+    }
+    void stop() noexcept override {
+        parts_->remove(*this);
+        project_ = nullptr;
+        kinds_.clear();
+        used_.clear();
+    }
+
+    // ---- The contract ----
+
+    const std::map<std::string, ToolKind>& kinds() const override { return kinds_; }
+
+    const ToolKind* toolFor(const std::string& block) const override {
+        const BlockSounds* about = aboutOf(block);
+        return about ? best(*about) : nullptr;
+    }
+    int left(const std::string& item) const override {
+        const auto kind = kinds_.find(item);
+        if (kind == kinds_.end() || kind->second.lasts <= 0) return 0;
+        const auto used = used_.find(item);
+        return std::max(static_cast<int>(std::ceil(lasting(kind->second) - (used == used_.end() ? 0 : used->second))), 1);
+    }
+    void mend() override { used_.clear(); }
+
+    // ---- For the project, which does the digging ----
+
+    Digging digging(const std::string&, const BlockSounds& about) const override {
+        const ToolKind* tool = best(about);
+        const bool enough = about.toolLevel <= (tool ? tool->level : 0);
+        double seconds = about.hardness * (enough ? 1 : without_);
+        if (tool) seconds /= tool->times;
+        if (!faster_.empty()) seconds /= std::max(1 + gameplay_->value(faster_) / 100, 0.01);
+        return {seconds, enough};
+    }
+    void dug(const std::string&, const BlockSounds& about) override {
+        const ToolKind* tool = best(about);
+        if (!tool || tool->lasts <= 0) return;
+        const std::string item = tool->item; // copies, because commands can change everything
+        if (++used_[item] < lasting(*tool)) return;
+        used_.erase(item);
+        gameplay_->give(item, -1);
+        interface_->say(interface_->translate(titleOf(item)) + " " + interface_->translate("broke"));
+        if (!whenBroken_.empty() && project_) (void)commands_->run(whenBroken_, {project_->currentScene(), project_->player(), 0});
+    }
+
+    // ---- As a part of the game ----
+
+    std::vector<std::string> sections() const override { return {"tool", "digging"}; }
+
+    void load(const GameData& game) override {
+        std::map<std::string, ToolKind> kinds;
+        std::string faster, longer, whenBroken;
+        double without = 3;
+        bool any = false;
+        for (const auto& [scene, section] : game.others) {
+            const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            if (section.kind == "digging") {
+                if (std::exchange(any, true)) wrong("There can only be one [digging]");
+                Fields fields(section);
+                faster = fields.text("faster", "");
+                longer = fields.text("lasts longer", "");
+                without = fields.number("without the tool", without);
+                whenBroken = fields.text("when broken", "");
+                fields.finish();
+                for (const auto& value : {faster, longer}) {
+                    if (!value.empty() && !gameplay_->values().contains(value)) wrong("There is no [value " + value + "]");
+                }
+                if (without < 1) wrong("'without the tool' is how many times as long it takes, such as 3");
+            }
+            if (section.kind != "tool") continue;
+            if (!gameplay_->items().contains(section.name)) wrong("There is no [item " + section.name + "]");
+            Fields fields(section);
+            ToolKind made{.item = section.name};
+            std::istringstream pieces(fields.text("digs", ""));
+            for (std::string piece; std::getline(pieces, piece, ',');) {
+                if (!trimmed(piece).empty()) made.digs.push_back(trimmed(piece));
+            }
+            made.level = static_cast<int>(fields.number("level", made.level));
+            made.times = fields.number("times", made.times);
+            made.lasts = fields.number("lasts", made.lasts);
+            fields.finish();
+            if (made.digs.empty()) wrong("Say what kind of tool it is, such as: digs = pick");
+            if (made.times <= 0) wrong("'times' should be more than 0");
+            if (made.level < 0 || made.lasts < 0) wrong("'level' and 'lasts' should be 0 or more");
+            if (!kinds.emplace(section.name, std::move(made)).second) wrong("There are two of these named '" + section.name + "'");
+        }
+        kinds_ = std::move(kinds);
+        faster_ = std::move(faster);
+        longer_ = std::move(longer);
+        whenBroken_ = std::move(whenBroken);
+        without_ = without;
+    }
+    void check(const GameData& game) override {
+        if (!whenBroken_.empty()) commands_->check(whenBroken_);
+        // A block that no tool can dig is a slip of the pen, unless a game has no tools at all.
+        for (const auto& [name, scene] : game.scenes) {
+            if (!scene.landscape || kinds_.empty()) continue;
+            for (const auto& [block, about] : scene.landscape->sounds) {
+                if (!about.tool.empty() && !weakest(about)) throw ProjectError(scene.file, 1, "[block " + block + "] asks for a '" + about.tool + "' of level " + std::to_string(about.toolLevel) + ", but there is no such [tool]");
+            }
+        }
+    }
+
+    void enter(Project& project, const RunningScene&) override {
+        project_ = &project;
+        project.useDigger(this);
+    }
+
+    void save(SaveData& to) const override {
+        for (const auto& [item, used] : used_) to["tools"][item] = textOf(used);
+    }
+    void restore(const SaveData& from) override {
+        used_.clear();
+        const auto all = from.find("tools");
+        if (all == from.end()) return;
+        for (const auto& [item, used] : all->second) {
+            if (kinds_.contains(item)) used_[item] = numberIn(used).value_or(0);
+        }
+    }
+
+private:
+    [[nodiscard]] static bool fits(const ToolKind& kind, const BlockSounds& about) {
+        return !about.tool.empty() && std::find(kind.digs.begin(), kind.digs.end(), about.tool) != kind.digs.end();
+    }
+    // One that is good enough comes first, and then the fastest.
+    [[nodiscard]] const ToolKind* best(const BlockSounds& about) const {
+        const ToolKind* found = nullptr;
+        const auto rank = [&](const ToolKind& kind) { return std::pair{kind.level >= about.toolLevel, kind.times}; };
+        for (const auto& [item, kind] : kinds_) {
+            if (fits(kind, about) && (!found || rank(kind) > rank(*found)) && gameplay_->count(item) > 0) found = &kind;
+        }
+        return found;
+    }
+    // The simplest one that gets something out of a block, or null.
+    [[nodiscard]] const ToolKind* weakest(const BlockSounds& about) const {
+        const ToolKind* found = nullptr;
+        for (const auto& [item, kind] : kinds_) {
+            if (fits(kind, about) && kind.level >= about.toolLevel && (!found || std::pair{kind.level, kind.times} < std::pair{found->level, found->times})) found = &kind;
+        }
+        return found;
+    }
+    [[nodiscard]] double lasting(const ToolKind& kind) const { return kind.lasts * (longer_.empty() ? 1 : std::max(1 + gameplay_->value(longer_) / 100, 0.01)); }
+    [[nodiscard]] const BlockSounds* aboutOf(const std::string& block) const {
+        if (!project_ || !project_->game().scenes.contains(project_->currentScene())) return nullptr;
+        const auto& land = project_->game().scenes.at(project_->currentScene()).landscape;
+        if (!land) return nullptr;
+        const auto found = land->sounds.find(block);
+        return found == land->sounds.end() ? nullptr : &found->second;
+    }
+    [[nodiscard]] std::string titleOf(const std::string& item) const {
+        const auto found = gameplay_->items().find(item);
+        return found == gameplay_->items().end() || found->second.title.empty() ? item : found->second.title;
+    }
+
+    // "pointed tool" is what the player would dig with at what they point at, or what they are missing.
+    [[nodiscard]] std::optional<std::string> read(const std::string& name) const {
+        if (name != "pointed tool") return std::nullopt;
+        const auto block = commands_->read("pointed kind", {});
+        const BlockSounds* about = block && !block->empty() ? aboutOf(*block) : nullptr;
+        if (!about || about->tool.empty()) return "";
+        const ToolKind* tool = best(*about);
+        if (about->toolLevel > (tool ? tool->level : 0)) {
+            const ToolKind* needed = weakest(*about);
+            return needed ? interface_->translate("Needs") + " " + interface_->translate(titleOf(needed->item)) : "";
+        }
+        if (!tool) return "";
+        const int more = left(tool->item);
+        return interface_->translate(titleOf(tool->item)) + (more > 0 ? " (" + std::to_string(more) + ")" : "");
+    }
+
+    std::map<std::string, ToolKind> kinds_;
+    std::map<std::string, double> used_; // blocks that the one in use of each kind has dug
+    std::string faster_, longer_, whenBroken_;
+    double without_ = 3;
+    Interface* interface_ = nullptr;
+    Commands* commands_ = nullptr;
+    Gameplay* gameplay_ = nullptr;
+    GameParts* parts_ = nullptr;
+    Project* project_ = nullptr;
+};
+
+} // namespace
+
+std::unique_ptr<Module> makeTools() { return std::make_unique<ToolsModule>(); }
+
+} // namespace accursed

@@ -329,6 +329,43 @@ A `[food]` has the name of an `[item]`, and using that item eats it.
 
 Hunger itself is only a value, such as one with `each second = -0.05`, and rules that ask for it.
 
+### Tools
+
+```
+[block stone]
+item = stone
+hardness = 2
+tool = pick
+tool level = 1
+
+[item wood pick]
+
+[tool wood pick]
+digs = pick
+level = 1
+times = 2
+lasts = 45
+
+[digging]
+faster = dig speed
+lasts longer = tool care
+```
+
+`hardness` is how many seconds it takes to dig a block with bare hands. The player holds the button until the block is gone, and goes on with the next one. A block without it is dug at once.
+
+A `[tool]` has the name of an `[item]`. The best tool that the player carries is used by itself, so nobody has to choose one first.
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `digs` | What kinds of tool it is, such as `pick, axe`. A block asks for one of them with `tool` | Needed |
+| `level` | How good it is. A block gives nothing to a tool below its `tool level` | `1` |
+| `times` | As fast as bare hands | `2` |
+| `lasts` | How many blocks it digs until it breaks | For ever |
+
+With `tool` and no `tool level`, a block also gives its item to bare hands. With one, digging without a good enough tool takes `without the tool` (`3`) times as long, and the block is only gone.
+
+In `[digging]`, `faster` and `lasts longer` are values in percent, which perks can add to, and `when broken` has commands. The command `mend tools` makes all tools like new. `{digging}` is how far the block is, from 0 to 100, for a `[bar]`. `{pointed tool}` is what the player digs with there, or what they need for it. Spells and `building free` do not need tools.
+
 ### Things that grow
 
 ```

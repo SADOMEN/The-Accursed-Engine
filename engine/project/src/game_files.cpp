@@ -431,6 +431,14 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     kind.light = readOwnLight(fields);
     kind = turned(std::move(kind), readBlockTurn(fields));
     kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", ""), fields.text("when used", ""), fields.text("when dug", ""), fields.text("when found", ""), fields.text("bonus", ""), fields.text("title", "")};
+    BlockSounds& made = kindSounds[section.name];
+    made.hardness = fields.number("hardness", 0);
+    made.tool = fields.text("tool", "");
+    made.toolLevel = static_cast<int>(fields.number("tool level", 0));
+    if (made.hardness < 0 || made.hardness > 10000) throw ProjectError(section.file, section.line, "'hardness' should be from 0 to 10000 seconds");
+    if (made.toolLevel < 0) throw ProjectError(section.file, section.line, "'tool level' should be 0 or more");
+    if (made.toolLevel > 0 && made.tool.empty()) throw ProjectError(section.file, section.line, "'tool level' needs a 'tool', such as: tool = pick");
+    if (!made.tool.empty() && made.hardness == 0) throw ProjectError(section.file, section.line, "'tool' needs a 'hardness', because without one the block is dug at once");
     if (!kindSounds[section.name].bonus.empty() && kindSounds[section.name].item.empty()) throw ProjectError(section.file, section.line, "'bonus' needs an 'item' to give more of");
     fields.finish();
     kinds.add(std::move(kind));

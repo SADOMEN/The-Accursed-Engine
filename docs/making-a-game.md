@@ -453,7 +453,7 @@ deep = stone
 | `daylight reach` | 2D: how many meters the daylight gets into the ground, up to 64. `0` is everywhere | `8` |
 | `build` | Whether the player can dig and build. With `carried`, only blocks can be chosen that the player has the `item` of. The command `building free` lets them build everything without items, `building carried` is the opposite, and `building usual` goes back to what the scene says | `yes` |
 
-While playing, the left mouse button digs and the right one builds, up to 6 meters away. The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp, 6 is a lantern, 7 is a spotlight and 8 is a set of stairs.
+While playing, the left mouse button digs and the right one builds, up to 6 meters away. Blocks can take time to dig, and need [tools](game-rules.md#tools). The keys 1 to 9 choose the block, in the order they are listed. In the sample, 5 is a lamp, 6 is a lantern, 7 is a spotlight and 8 is a set of stairs.
 
 Three keys turn the next block by 90 degrees. Together they reach all 24 ways a block can face. A small copy where the mouse is shows how it will be placed, and the window's title shows the degrees.
 
