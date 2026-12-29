@@ -57,12 +57,12 @@ when least = restart
 | `each second` | How much it changes by itself |
 | `resets` | `yes` to start again with every scene |
 
-`add 1 coins`, `add -1 hearts` and `set coins to 0` change them. The number can be another value: `add -damage hearts to this`. Every object also has its own: `add -1 hearts to wolf`, or `to nearest`, `to this` and `to player`. A condition can ask for `hearts of wolf`.
+`add 1 coins`, `add -1 hearts` and `set coins to 0` change them. The number can be another value, or a few together: `add -damage-strength hearts to this`. Every object also has its own: `add -1 hearts to wolf`, or `to nearest`, `to this` and `to player`. A condition can ask for `hearts of wolf`.
 
 | Section | Settings | Commands |
 | --- | --- | --- |
 | `[item apple]` | `title`, `text`, `most`, `weight`, `when used`, `used up` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
-| `[recipe torch]` | `needs = 1 wood, 1 gem`, `makes = 2 torch` | `craft torch`, `crafting` |
+| `[recipe torch]` | `needs = 1 wood, 1 gem`, `makes = 2 torch`, `station`, `when`, `when made` | `craft torch`, `crafting` |
 | `[quest gems]` | `title`, `text`, `starts`, `done when`, `when done` | `start quest gems`, `finish quest gems`, `quests`. A condition can ask for `quest gems = open`, `done` or `hidden` |
 | `[talk hello]` | `who`, `text`, `answer 1` to `answer 9`, `then` | `talk hello` |
 | `[ability dash]` | `key`, `do`, `needs`, `costs`, `wait` | `use ability dash` |
@@ -80,6 +80,51 @@ crawl = 0.2
 ```
 
 `most` is a number, or the name of a value that can grow while someone plays. `crawl` is how much of the usual speed is left. Players sprint with Shift when they have a `sprint`, such as `sprint = 1.6`. Conditions and texts can use `weight` and `most weight`.
+
+### Skills and perks
+
+A skill grows by being used. Any commands can train it, such as those of a block, a recipe or an attack.
+
+```
+[skill mining]
+text = Grows when you dig
+
+[block stone]
+when dug = train 5 mining
+
+[perk miner]
+title = Strong back
+text = Carry 50 more
+skill = mining
+level = 10
+when taken = add 50 strength
+
+[leveling]
+skill levels = 5
+```
+
+| Section | Settings |
+| --- | --- |
+| `[skill]` | `title`, `text`, `start` (`1`), `most` (`100`), `first`: the training for the first level (`100`), `growth`: how many times more each next level needs (`1.05`), `when level` |
+| `[perk]` | `title`, `text`, `skill`, `level`, `needs`: other perks, `cost` in points (`1`), `when taken` |
+| `[leveling]` | `skill levels`: how many levels of all skills together are one level of the player (`5`), `points` for perks that each of those gives (`1`), `when level` |
+
+`train 5 mining` trains a skill, `skills` opens the menu, and `take perk miner` takes a perk. Conditions and texts can use `mining` for its level, `progress of mining` in percent, `level`, `perk points`, and `perk miner`, which is `yes` or `no`.
+
+### Crafting stations
+
+```
+[block anvil]
+when used = crafting anvil
+
+[recipe sword]
+needs = 2 iron
+station = anvil
+when = smithing >= 10
+when made = train 20 smithing
+```
+
+`crafting anvil` shows the recipes with `station = anvil`, and `crafting` those without one. A recipe with `when` can only be made when that is so. A block with `when used` works with the key for using things, and `when dug` is for when a player digs it up.
 
 A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next.
 

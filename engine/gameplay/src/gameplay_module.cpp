@@ -123,6 +123,7 @@ public:
 
     bool canCraft(const std::string& recipe) const override {
         const RecipeKind& kind = named(kinds_.recipes, recipe, "recipe");
+        if (!allowed(kind)) return false;
         return std::all_of(kind.needs.begin(), kind.needs.end(), [&](const Amount& need) { return count(need.item) >= need.count; });
     }
     bool craft(const std::string& recipe) override {
@@ -130,6 +131,7 @@ public:
         const RecipeKind kind = named(kinds_.recipes, recipe, "recipe");
         for (const auto& need : kind.needs) (void)give(need.item, -need.count);
         for (const auto& made : kind.makes) (void)give(made.item, made.count);
+        if (!kind.whenMade.empty()) (void)commands_->run(kind.whenMade, doer());
         return true;
     }
 
@@ -208,6 +210,11 @@ public:
                 RecipeKind made{.name = section.name, .title = titleOf(fields, section)};
                 made.needs = amounts(fields.text("needs", ""), section);
                 made.makes = amounts(fields.text("makes", section.name), section);
+                made.station = fields.text("station", "");
+                made.when = fields.text("when", "");
+                made.whenMade = fields.text("when made", "");
+                all.lines.push_back({made.whenMade, section});
+                if (!made.when.empty()) all.lines.push_back({"if " + made.when + ": close", section});
                 all.recipes[section.name] = made;
             } else if (kind == "quest") {
                 QuestKind made{.name = section.name, .title = titleOf(fields, section)};
@@ -446,12 +453,39 @@ private:
         double number = 1;
         std::string name, object;
     };
-    // The number can also be a value of the game, such as "damage" or "-damage".
+    [[nodiscard]] bool allowed(const RecipeKind& kind) const {
+        try {
+            return kind.when.empty() || commands_->isSo(kind.when, doer());
+        } catch (const std::exception&) {
+            return false; // something it is about is not there now
+        }
+    }
+
+    // Such as "5", "damage", "-damage" or "-damage-might".
+    [[nodiscard]] std::optional<double> amountIn(const std::string& text) const {
+        if (const auto number = numberIn(text)) return number;
+        const auto one = [&](const std::string& name) { return kinds_.values.contains(name) ? std::optional(value(name, "")) : numberIn(name); };
+        double all = 0;
+        for (std::size_t from = 0; from < text.size();) {
+            const double sign = text[from] == '-' ? -1 : 1;
+            if (text[from] == '-' || text[from] == '+') ++from;
+            // The longest name that fits, because a name can have a - in it.
+            std::size_t to = text.size();
+            std::optional<double> number;
+            while (to > from && !(number = one(text.substr(from, to - from)))) {
+                to = text.find_last_of("+-", to - 1);
+                if (to == std::string::npos) return std::nullopt;
+            }
+            if (!number) return std::nullopt;
+            all += sign * *number;
+            from = to;
+        }
+        return text.empty() ? std::nullopt : std::optional(all);
+    }
+    // The number can also be made of values of the game.
     [[nodiscard]] Change changeIn(const std::string& rest, const std::string& example) const {
         const auto [first, after] = firstWord(rest);
-        auto number = numberIn(first);
-        const bool minus = first.starts_with("-");
-        if (const std::string name = first.substr(minus ? 1 : 0); !number && kinds_.values.contains(name)) number = value(name, "") * (minus ? -1 : 1);
+        const auto number = amountIn(first);
         if (!number || after.empty()) throw CommandError("This needs a number and a name, such as '" + example + "'");
         Change change{*number, after, ""};
         if (const auto to = after.find(" to "); to != std::string::npos) {
@@ -536,7 +570,9 @@ private:
         commands_->add({"talk", "talk <talk>: starts a conversation", [this](const std::string& rest, const Doer& who) { talk(rest, who); }, [this](const std::string& rest) { (void)named(kinds_.talks, rest, "talk"); }});
         commands_->add({"use ability", "use ability <ability>: the same as its key", [this](const std::string& rest, const Doer& who) { useAbility(rest, who); }, [this](const std::string& rest) { (void)named(kinds_.abilities, rest, "ability"); }});
         commands_->add({"inventory", "inventory: shows what the player carries", [this](const std::string&, const Doer& who) { showItems(who); }, {}});
-        commands_->add({"crafting", "crafting: shows what the player can make", [this](const std::string&, const Doer&) { showRecipes(); }, {}});
+        commands_->add({"crafting", "crafting: shows what the player can make. 'crafting anvil' shows the recipes with 'station = anvil'", [this](const std::string& rest, const Doer&) { showRecipes(rest); }, [this](const std::string& rest) {
+            if (!rest.empty() && std::none_of(kinds_.recipes.begin(), kinds_.recipes.end(), [&](const auto& one) { return one.second.station == rest; })) throw CommandError("There is no recipe with 'station = " + rest + "'");
+        }});
         commands_->add({"quests", "quests: shows the quests that are open and done", [this](const std::string&, const Doer&) { showQuests(); }, {}});
         commands_->addReader([this](const std::string& name, const Doer& who) -> std::optional<std::string> {
             if (kinds_.values.contains(name)) return textOf(value(name, ""));
@@ -604,15 +640,17 @@ private:
         interface_->open(std::move(menu));
     }
 
-    void showRecipes() {
+    void showRecipes(const std::string& station) {
         MenuData menu{.title = interface_->translate("Crafting"), .text = "", .choices = {}};
         for (const auto& [name, kind] : kinds_.recipes) {
+            if (kind.station != station) continue;
             std::string needs;
             for (const auto& need : kind.needs) needs += (needs.empty() ? "" : ", ") + std::to_string(count(need.item)) + "/" + std::to_string(need.count) + " " + interface_->translate(itemKind(need.item).title);
-            menu.choices.push_back({interface_->translate(kind.title) + (needs.empty() ? "" : "   " + needs), [this, name] {
+            menu.choices.push_back({interface_->translate(kind.title) + (allowed(kind) ? "" : "   " + interface_->translate("Needs") + " " + kind.when) + (needs.empty() ? "" : "   " + needs), [this, name, station] {
+                if (const auto found = kinds_.recipes.find(name); found == kinds_.recipes.end() || !allowed(found->second)) return;
                 (void)commands_->run("craft " + name, doer());
-                showRecipes();
-            }});
+                showRecipes(station);
+            }, allowed(kind)});
         }
         if (menu.choices.empty()) menu.text = interface_->translate("There is nothing to make");
         interface_->open(std::move(menu));

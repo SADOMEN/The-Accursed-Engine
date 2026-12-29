@@ -14,7 +14,7 @@ Every module has a first version, kept simple so that it is easy to change. What
 10. **Interface** (`engine/interface`): layout, controls, text, themes, translation, in-game display, main menu and world creation (`engine/mainmenu`)
 11. **AI** (`engine/ai`): pathfinding, senses (sight only), decision making, group behaviour
 12. **World Building** (`engine/blocks`, `engine/building`, `engine/fluids`, `engine/sky`, `engine/creatures`): terrain, blocks, generators, biomes with climates, temperature, plants, structures on a grid, fluids, meteorites and comets, creatures that appear by themselves
-13. **Gameplay** (`engine/gameplay`): stats, items, carry weight, abilities, quests, dialogue, crafting. *Not built: factions, apart from groups of NPCs that call each other*
+13. **Gameplay** (`engine/gameplay`, `engine/skills`): stats, items, carry weight, abilities, quests, dialogue, crafting with stations, skills and perks. *Not built: factions, apart from groups of NPCs that call each other*
 14. **Networking** (`engine/network`): connections, object syncing, lag handling, finding games nearby. *Not built: voice, and lobbies over the internet*
 15. **Modding** (`engine/modding`): mod loader, script runner, permissions, load order, conflict checks
 16. **Tools** (`engine/editor`, `engine/console`, `engine/launcher`): editor, inspector, console, profiler, packaging. The editor builds scenes, models, skins, rigs and animations, and exports a game

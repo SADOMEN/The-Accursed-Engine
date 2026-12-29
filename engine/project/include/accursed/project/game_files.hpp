@@ -80,6 +80,7 @@ struct ObjectData {
 struct BlockSounds {
     std::string dig, build;
     std::string item; // what a player gets for digging it up and needs to build it, or empty
+    std::string used, dug; // commands, for when a player uses it or digs it up
 };
 
 // The [landscape] of a scene, made of blocks or tiles.

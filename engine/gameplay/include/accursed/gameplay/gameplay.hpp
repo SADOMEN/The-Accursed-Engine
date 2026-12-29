@@ -41,6 +41,8 @@ struct Amount {
 struct RecipeKind {
     std::string name, title;
     std::vector<Amount> needs, makes;
+    std::string station;          // only in "crafting <station>", or empty for anywhere
+    std::string when, whenMade;   // a condition, and commands
 };
 
 enum class QuestState { hidden, open, done };

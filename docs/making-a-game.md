@@ -344,6 +344,7 @@ These settings say what makes a sound:
 | `jump sound` | players and NPCs | When they jump |
 | `chase sound` | NPCs | When they start to chase the player |
 | `dig sound`, `build sound` | blocks and tiles | When one is dug out or placed |
+| `when used`, `when dug` | blocks and tiles | [Commands](game-rules.md#crafting-stations) for when a player uses one or digs it up |
 
 An object with a `touch sound` can be walked through, unless you give it another `body`.
 

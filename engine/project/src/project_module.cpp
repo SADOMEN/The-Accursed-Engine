@@ -302,6 +302,14 @@ private:
         for (const auto& [name, scene] : game.scenes) {
             if (!scene.landscape) continue;
             for (const auto& [block, sounds] : scene.landscape->sounds) {
+                for (const auto& [line, what] : {std::pair{sounds.used, "when used"}, {sounds.dug, "when dug"}}) {
+                    if (line.empty()) continue;
+                    try {
+                        commands_->check(line);
+                    } catch (const std::exception& error) {
+                        throw ProjectError("[block " + block + "]: '" + what + "': " + error.what());
+                    }
+                }
                 if (sounds.item.empty()) continue;
                 try {
                     commands_->check("give 1 " + sounds.item);
@@ -816,11 +824,42 @@ private:
                 nearest = distance;
                 best = object;
             }
-            if (best == 0) continue;
+            if (best == 0) {
+                if (useBlock(at, one.id)) return;
+                continue;
+            }
             const std::string line = running_.used.at(best); // a copy, because it may take the object away
             (void)commands_->run(line, {current_, one.id, best});
             return;
         }
+    }
+
+    // Does what the nearest block with 'when used' is for.
+    bool useBlock(const Vec3& at, ObjectId player) {
+        const BlockGrid* grid = blocks_->find(current_);
+        const auto& landscape = game_.scenes.at(current_).landscape;
+        if (!grid || !landscape) return false;
+        const BlockPlace middle = blockAt(at);
+        const int reach = static_cast<int>(std::ceil(useReach));
+        double nearest = useReach + 0.5; // to its middle
+        std::string line;
+        for (int x = middle.x - reach; x <= middle.x + reach; ++x) {
+            for (int y = middle.y - reach; y <= middle.y + reach; ++y) {
+                for (int z = middle.z - reach; z <= middle.z + reach; ++z) {
+                    const BlockId block = grid->at({x, y, z});
+                    if (block == air) continue;
+                    const auto found = landscape->sounds.find(grid->kinds().kind(block).name);
+                    if (found == landscape->sounds.end() || found->second.used.empty()) continue;
+                    const Vec3 way = geometry::minus(middleOf({x, y, z}), at);
+                    const double distance = std::sqrt(geometry::dot(way, way));
+                    if (distance >= nearest) continue;
+                    nearest = distance;
+                    line = found->second.used;
+                }
+            }
+        }
+        if (!line.empty()) (void)commands_->run(line, {current_, player, 0});
+        return !line.empty();
     }
 
     // How far the camera can be from a player before a wall or the ground is between them.
@@ -967,8 +1006,13 @@ private:
             const std::string& sound = digging ? made->second.dig : made->second.build;
             if (!sound.empty()) audio_->playAt(sound, current_, middleOf(*place));
         }
+        std::string dug;
+        if (digging) {
+            if (const auto made = sounds.find(grid.kinds().kind(grid.at(*place)).name); made != sounds.end()) dug = made->second.dug;
+        }
         if (digging) blocks_->setBlock(current_, *place, air);
         else blocks_->setBlock(current_, *place, nextBlock(), blockTurn_);
+        if (!dug.empty()) (void)commands_->run(dug, {current_, running_.players.front().id, 0});
     }
 
     // A small block where the mouse is, turned like the one that would be built there.

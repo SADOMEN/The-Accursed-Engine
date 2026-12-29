@@ -42,6 +42,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Plants, structures and biomes | `engine/building/src/building_module.cpp` |
 | How fluids flow, freeze and mix, and how many places get a turn | `engine/fluids/src/fluids_module.cpp` |
 | Creatures that appear by themselves, and their attacks | `engine/creatures/src/creatures_module.cpp` |
+| Skills and perks | `engine/skills/src/skills_module.cpp` |
 | Meteorites and comets | `engine/sky/src/sky_module.cpp` |
 | What computers tell each other, and how often | `engine/network/src/network_module.cpp` |
 | How messages get from one computer to another | `engine/network/src/tcp_transport.cpp`, or add your own to `Network::transports()` |
