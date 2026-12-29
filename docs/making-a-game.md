@@ -449,3 +449,15 @@ To use your own C++ modules, add them in [engine/game/src/engine_modules.cpp](..
 [modules]
 rendering = your-module-name
 ```
+
+## Colors in Notepad++
+
+![A scene in Notepad++](images/AI_notepad.png)
+
+Notepad++ can color these files too: notes, headings, settings and numbers.
+
+1. In Notepad++, choose **Language**, **User Defined Language**, **Open User Defined Language folder...**
+2. Copy a file from [extras/notepad++](../extras/notepad++) into that folder. `AI_Accursed_Engine_dark.udl.xml` is for dark mode, and the other one is for a light window.
+3. Start Notepad++ again, open a file of your game, and choose **AI_Accursed Engine** near the end of the **Language** menu.
+
+It is not chosen by itself, because the files end in `.txt` and all your other text files would get these colors as well.
