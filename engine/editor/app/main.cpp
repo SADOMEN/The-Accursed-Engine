@@ -104,7 +104,7 @@ enum Id : int {
     idNoMirror = 660, idHalvesAlike, idCopyAlike, // in the order of the list
     idKeysPage = 670, idPhysicsPage, idSubstance, idSoftness, idSpringsBack, idWobble, // three sliders, and then their numbers
     idSoftnessNumber, idSpringsBackNumber, idWobbleNumber, idHold, idFall, idHitFrom, idHitTime, idHitSpeed,
-    idPaintPage, idSoftWhat, idSoftAmount, idSoftStrength, idSoftAmountNumber, idSoftStrengthNumber, idSoftSize, idSoftSmooth, idSoftBothSides, idSoftFill, idSoftClear,
+    idPaintPage, idSoftWhat, idSoftAmount, idSoftStrength, idSoftAmountNumber, idSoftStrengthNumber, idSoftSize, idSoftSmooth, idSoftBothSides, idSoftFill, idSoftClear, idRipples,
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
@@ -725,6 +725,7 @@ private:
             SendMessageW(item(id), TBM_SETTHUMBLENGTH, static_cast<WPARAM>(MulDiv(18, static_cast<int>(GetDpiForWindow(window_)), 96)), 0);
             control(L"STATIC", "", SS_RIGHT | SS_CENTERIMAGE | WS_GROUP, id + 3);
         }
+        control(L"BUTTON", "One ripple for each step", BS_AUTOCHECKBOX | BS_PUSHLIKE, idRipples);
         label("Its joint is");
         control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | group, idHold);
         for (const char* text : holdNames) SendMessageW(item(idHold), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
@@ -1083,13 +1084,14 @@ private:
             put(item(id + 3), x + across - 28, rigTop, 28, row);
             rigTop += row + 2;
         }
-        rigTop += 4;
+        put(item(idRipples), x, rigTop + 2, across, row);
+        rigTop += row + 6;
         rigRow("Its joint is");
         put(item(idHold), x, rigTop, across, 300);
-        rigTop += row + 14;
+        rigTop += row + 6;
         put(labels_["Falls from this many meters"], x, rigTop + 4, across - 54, 20);
         put(item(idFall), x + across - 50, rigTop, 50, row);
-        rigTop += row + 8;
+        rigTop += row + 4;
         rigRow("What hits the model");
         put(item(idHitFrom), x, rigTop, across, 300);
         rigTop += row + 6;
@@ -1249,7 +1251,7 @@ private:
         for (const auto& [id, on] : {std::pair{idKeysPage, keys}, {idPhysicsPage, physics}, {idPaintPage, softPaint}}) show(item(id), animate), check(id, on);
         for (const int id : {idSoftWhat, idSoftAmount, idSoftStrength, idSoftAmountNumber, idSoftStrengthNumber, idSoftSize, idSoftSmooth, idSoftBothSides, idSoftFill, idSoftClear}) show(item(id), softPaint);
         for (const char* text : {"The brush paints", "Amount", "Each touch", "Blue is 0, green is 50 and red is 100."}) show(labels_[text], softPaint);
-        for (const int id : {idSubstance, idSoftness, idSpringsBack, idWobble, idSoftnessNumber, idSpringsBackNumber, idWobbleNumber, idHold, idFall, idHitFrom, idHitTime, idHitSpeed}) show(item(id), physics);
+        for (const int id : {idSubstance, idSoftness, idSpringsBack, idWobble, idSoftnessNumber, idSpringsBackNumber, idWobbleNumber, idRipples, idHold, idFall, idHitFrom, idHitTime, idHitSpeed}) show(item(id), physics);
         for (const char* text : {"This part is made of", "Softness", "Springs back", "Wobble", "Its joint is", "Falls from this many meters", "What hits the model", "after", "seconds, at", "m/s"}) show(labels_[text], physics);
         if (!view_->physicsShown()) physicsUndo_.clear(), physicsRedo_.clear();
         show(item(idPoseHelp), rig || animate);
@@ -1574,6 +1576,7 @@ private:
         const auto& usual = usualSubstances();
         Substance alike = substance;
         alike.hold = Hold::stiff;
+        alike.ripples = false;
         const bool painted = part && substance.paint;
         const auto found = painted ? usual.end() : std::find_if(usual.begin(), usual.end(), [&](const NamedSubstance& each) { return each.substance == alike || (each.substance.softness <= 0 && alike.softness <= 0); });
         SendMessageW(item(idSubstance), CB_SETCURSEL, part ? static_cast<WPARAM>(found - usual.begin()) : static_cast<WPARAM>(-1), 0);
@@ -1584,8 +1587,11 @@ private:
         }
         for (const int id : {idSubstance, idHold}) enable(id, part);
         enable(idSoftness, part && !painted); // the paint says it for each spot
-        enable(idSpringsBack, part && substance.soft());
-        enable(idWobble, part && (painted ? substance.hold != Hold::stiff : !substance.still()));
+        const bool ripples = substance.soft() && substance.ripples;
+        check(idRipples, ripples);
+        enable(idRipples, part && substance.soft());
+        enable(idSpringsBack, part && substance.soft() && !ripples);
+        enable(idWobble, part && !ripples && (painted ? substance.hold != Hold::stiff : !substance.still()));
         SendMessageW(item(idSoftWhat), CB_SETCURSEL, static_cast<WPARAM>(view_->softBrush.what), 0);
         for (const auto& [id, value] : {std::pair{idSoftAmount, view_->softBrush.value}, {idSoftStrength, view_->softBrush.strength}}) {
             SendMessageW(item(id), TBM_SETPOS, TRUE, std::lround(value / substanceStep));
@@ -3408,14 +3414,17 @@ private:
                 changeSubstance([&](Substance& substance) {
                     if (line >= usualSubstances().size()) return;
                     const Hold hold = substance.hold;
+                    const bool ripples = substance.ripples;
                     substance = usualSubstances()[line].substance; // also instead of its paint
                     substance.hold = hold;
+                    substance.ripples = ripples;
                 });
             }
             break;
         case idHold:
             if (notice == CBN_SELCHANGE) changeSubstance([&](Substance& substance) { substance.hold = static_cast<Hold>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)); });
             break;
+        case idRipples: changeSubstance([](Substance& substance) { substance.ripples = !substance.ripples; }); break;
         case idHitFrom:
             if (notice == CBN_SELCHANGE) {
                 applyHappening();

@@ -83,6 +83,74 @@ int main() {
         say("after moving", run.box());
         CHECK(near_(run.box().size().x, 1, 0.01) && near_(run.box().middle().x, 0, 0.01));
     }
+    // With ripples, each landing sends one bulge from the bottom to the top, and nothing goes on wobbling after it.
+    {
+        Substance substance = jelly;
+        substance.ripples = true;
+        Model model{"", {cube("body", {0, 0.5, 0}, {1, 1, 1}, substance), cube("hat", {0, 1.1, 0}, {0.5, 0.2, 0.5})}};
+        model.parts[1].color.red = 0.25f;
+        model.parts[1].attachedTo = "body";
+        Run run(model);
+        const auto points = [&] {
+            std::vector<Vec3> all;
+            for (const auto& look : run.solver->shown().parts) {
+                if (std::abs(look.color.red - 0.8f) > 0.001f) continue;
+                for (const auto& p : look.mesh->points) all.push_back(plus(look.position, {p.x * look.size.x, p.y * look.size.y, p.z * look.size.z}));
+            }
+            return all;
+        };
+        const std::vector<Vec3> first = points();
+        // How much wider the points are that began at this height. Its picture is cut in 7.
+        const auto widthAt = [&](double height) {
+            const std::vector<Vec3> now = points();
+            double most = 0;
+            for (std::size_t p = 0; p < now.size(); ++p) {
+                if (std::abs(first[p].y - height) < 0.01) most = std::max(most, now[p].x);
+            }
+            return most * 2 - 1;
+        };
+        CHECK(run.solver->resting());
+        for (int hop = 0; hop < 2; ++hop) {
+            for (int i = 1; i <= 15; ++i) run.solver->step({}, {}, {0, i * 0.05, 0}, frame);
+            CHECK(near_(run.box().size().x, 1, 1e-6) && near_(run.box().size().y, 1, 1e-6)); // going up is no step
+            for (int i = 14; i >= 0; --i) run.solver->step({}, {}, {0, i * 0.05, 0}, frame);
+            CHECK(near_(run.box().size().x, 1, 1e-6));
+            std::array<double, 5> when{}, most{};
+            std::array<int, 5> bulges{};
+            std::array<double, 5> before{};
+            std::array<bool, 5> rising{};
+            double hat = 0;
+            for (int i = 1; i <= 75; ++i) {
+                run.go(frame);
+                hat = std::max(hat, std::abs(run.box(0.25f).low.y - 1));
+                CHECK(run.box().low.y > -0.001);
+                for (std::size_t h = 0; h < 5; ++h) {
+                    const double wide = widthAt(static_cast<double>(h + 1) / 7);
+                    CHECK(wide > -0.001); // it never swings back the other way
+                    if (wide > before[h] + 1e-4) rising[h] = true;
+                    else if (rising[h] && wide < before[h] - 1e-4) rising[h] = false, ++bulges[h];
+                    if (wide > most[h]) most[h] = wide, when[h] = i;
+                    before[h] = wide;
+                }
+            }
+            std::cout << "ripple:";
+            for (std::size_t h = 0; h < 5; ++h) std::cout << " " << most[h] * 100 << " cm after " << when[h] << " frames, " << bulges[h] << " times;";
+            std::cout << " hat " << hat * 100 << " cm\n";
+            for (std::size_t h = 0; h < 5; ++h) CHECK(bulges[h] == 1 && most[h] > 0.05 && (h == 0 || when[h] > when[h - 1]));
+            CHECK(hat > 0.01 && near_(run.box(0.25f).low.y, 1, 1e-6));
+            CHECK(near_(run.box().size().x, 1, 1e-6) && run.solver->resting());
+        }
+        // A blow does the same, and a fall still squashes it.
+        run.solver->push({3, 0, 0});
+        run.go(0.25);
+        CHECK(!run.solver->resting() && run.box().size().x > 1.03);
+        run.go(1);
+        CHECK(run.solver->resting() && near_(run.box().size().x, 1, 1e-6));
+        Run falling(model, {.fall = 1});
+        falling.go(0.55);
+        CHECK(falling.box().size().y < 0.95);
+        CHECK(parseModel(writeModel(model), "test").parts.front().substance == substance);
+    }
     // How far each one is squashed by the same fall, and what stays of it.
     {
         const auto fall = [](const std::string& name, const Substance& substance) {

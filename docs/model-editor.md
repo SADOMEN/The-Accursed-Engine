@@ -442,6 +442,8 @@ In the Animate layer, press **Physics** to say what each part is made of, and to
 | **Springs back** | Keeps every dent, like clay | Takes its own shape again |
 | **Wobble** | Is still at once | Goes on wobbling for a long time |
 
+**One ripple for each step** makes a soft part keep still, except for one ripple that goes up through it each time a foot comes down or the model lands. A harder landing gives a larger ripple, and so does a softer part. It then does not use **Springs back** and **Wobble**. This works with any animation in which the body goes down a little with each step, like the walk that comes with the engine. A fall or a ball still squashes the part as usual, and so does hanging it on something that swings.
+
 **Its joint is** says how a part is held. A stiff joint does what the animation says. A springy one follows it late and swings on, such as an antenna or long hair. A loose one hangs down, such as a rope or an arm of someone who fell asleep. When the model falls, make its joints loose to let it collapse.
 
 Up to about 75, a soft part keeps its shape and jiggles around it: rubber is 30, flesh 49 and jelly 70. Above that it sinks down more and more, until it is a puddle on the ground at 100. Firm parts that sit on it, such as eyes, stay on top.
@@ -454,8 +456,8 @@ Only the parts that you choose are soft. All others keep following the animation
 
 ![A slime, a brute and a villager in a game](images/AI_jiggle.gif)
 
-- **AI_slime:** its whole body is soft, so it squashes when it lands. It [hops](making-a-game.md) to get around, and its eyes and mouth are hard parts that sit on it.
-- **AI_brute:** its double chin is soft, and its belly is painted: soft in front, and firm where it is held. It also shakes when something hits it.
+- **AI_slime:** its whole body is soft, and a ripple goes up through it each time it lands. It [hops](making-a-game.md) to get around, and its eyes and mouth are hard parts that sit on it.
+- **AI_brute:** its double chin is soft, and its belly is painted: soft in front, and firm where it is held. Each step sends one ripple up through both, and so does something that runs into it.
 - **AI_villager_woman:** her thighs, belly and chest are painted a little soft, and the rest of her body and legs is firm.
 
 To make only a region jiggle, paint it. Or make it a part of its own, and attach it to the part behind it in the Rig layer, with its joint where it is fastened.

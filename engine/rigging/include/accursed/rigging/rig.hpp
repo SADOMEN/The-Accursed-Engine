@@ -43,6 +43,7 @@ struct Substance {
     double wobble = 40;       // how long it goes on wobbling, from 0 to 100
     Hold hold = Hold::stiff;
     std::shared_ptr<const SoftPaint> paint = {}; // or empty when it is the same everywhere. It goes before softness and wobble
+    bool ripples = false; // each step or landing sends one ripple up through it, and it never wobbles
 
     bool operator==(const Substance&) const = default;
     [[nodiscard]] bool soft() const { return paint ? paint->anySoft() : softness > 0; }

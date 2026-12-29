@@ -496,6 +496,7 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         part.substance.softness = within("softness", part.substance.softness, 0, 100);
         part.substance.springsBack = within("springs back", part.substance.springsBack, 0, 100);
         part.substance.wobble = within("wobble", part.substance.wobble, 0, 100);
+        part.substance.ripples = fields.yes("ripples", false);
         readPaint(fields, part.substance);
         if (const auto* hold = fields.find("held")) {
             const std::string chosen = fields.text("held", "");
@@ -546,6 +547,7 @@ std::string writeModel(const Model& model) {
         if (part.substance.softness != usual.softness) text << "softness = " << number(part.substance.softness) << "\n";
         if (part.substance.springsBack != usual.springsBack) text << "springs back = " << number(part.substance.springsBack) << "\n";
         if (part.substance.wobble != usual.wobble) text << "wobble = " << number(part.substance.wobble) << "\n";
+        if (part.substance.ripples) text << "ripples = yes\n";
         if (part.substance.hold != usual.hold) text << "held = " << holds.at(static_cast<std::size_t>(part.substance.hold)) << "\n";
         if (part.substance.paint) text << "painted softness = " << written(part.substance.paint->softness) << "\n" << "painted wobble = " << written(part.substance.paint->jiggle) << "\n";
         if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";

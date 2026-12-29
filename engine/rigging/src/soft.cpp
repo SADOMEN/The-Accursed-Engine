@@ -43,6 +43,13 @@ constexpr double springyJoint = 2.2;       // swings each second
 constexpr double furthestJump = 3;         // meters in one step. Further is not moving but being put somewhere else
 constexpr double ballSize = 0.22;          // compared with the height of the model
 constexpr double ballWeight = 0.5;         // compared with the weight of the model
+constexpr double rippleSize = 0.2;         // how much wider a ripple makes the softest parts, after a hard landing
+constexpr double rippleWidth = 0.25;       // from the middle of a ripple to its edge, compared with all that it goes through
+constexpr double rippleTime = 0.5;         // seconds it takes to go up. Quicker steps make quicker ripples, so there is one at a time
+constexpr double leastRippleTime = 0.15;
+constexpr double softRipple = 0.6;         // the size after the softest step, compared with the hardest landing
+constexpr double hardLanding = 5;          // meters a second, which gives the largest ripple
+constexpr double leastStep = 0.2;          // meters a second. Going down slower than this is not a step
 constexpr double stillMove = 0.004;        // meters. What moves less than this,
 constexpr double stillTime = 0.5;          // for this many seconds, has come to rest
 constexpr std::size_t mostTouching = 260;  // points of each part that can touch something
@@ -99,15 +106,18 @@ struct Body {
     Vec3 middle, size, apart;     // its box before anything moves, and the distance between its weights
     Rotation way;                 // how that box is turned
     double weight = 1;            // of each of its weights
+    bool ripples = false;         // no springs: it goes where the animation says, except for the ripple of each step
     bool painted = false;         // each spot has its own softness. Its firm spots go where the animation says when it is held
     std::vector<int> firm;        // the weights that keep their shape among each other
     Vec3 firmMiddle;              // of those
     double yield = 1, creep = 0;  // where dents begin, and how fast they stay
+    double low = 0;               // the height of its lowest weights before anything moves
     double melt = 0;              // from 0 to 1, a puddle
     std::size_t firstLink = 0, lastLink = 0, firstRoom = 0, lastRoom = 0;
     std::vector<Spot> touching;   // points that can touch the ground or the ball
     std::vector<Skin> skins;
 
+    [[nodiscard]] bool fixed() const { return held && (!painted || ripples); } // nothing in it moves by springs
     [[nodiscard]] int weights() const { return count[0] * count[1] * count[2]; }
     [[nodiscard]] int number(int x, int y, int z) const { return first + x + count[0] * (y + count[1] * z); }
 
@@ -155,6 +165,9 @@ struct Plan {
     std::vector<Link> links;
     std::vector<Room> rooms;
     double floor = 0, height = 1, ballRadius = 0.2, ballLight = 1;
+    int rippling = -1;        // the first part that ripples, or -1
+    double rippleLow = 0, rippleHigh = 0; // the heights that a ripple goes through
+    bool allFixed = false;    // no part needs small steps
     bool bounces = false;     // whether anything in it can store a push, like a spring
 };
 
@@ -256,9 +269,11 @@ public:
         if (length(minus(at, at_)) > furthestJump) return begin(pose, facing, at);
         seconds = std::min(seconds, 0.1); // a slow moment is not made up for
         auto next = placesOf(*plan_->rig, pose, facing), nextLying = lyingAt(facing);
-        const int steps = std::max(static_cast<int>(std::ceil(seconds * stepsPerSecond - 1e-6)), 1);
+        feelSteps(next, at, seconds);
+        ripple(next, time_ + seconds);
+        const int steps = plan_->allFixed ? 1 : std::max(static_cast<int>(std::ceil(seconds * stepsPerSecond - 1e-6)), 1);
         const double each = seconds / steps;
-        const std::vector<Vec3> heldFrom = targetsAt(places_, lying_, at_), heldTo = targetsAt(next, nextLying, at);
+        const std::vector<Vec3> heldFrom = targetsAt(places_, lying_, at_, time_), heldTo = targetsAt(next, nextLying, at, time_ + seconds);
         for (int i = 1; i <= steps; ++i) {
             const double share = static_cast<double>(i) / steps;
             oneStep(heldFrom, heldTo, share, plan_->floor + at_.y + (at.y - at_.y) * share, each);
@@ -267,6 +282,7 @@ public:
         places_ = std::move(next);
         lying_ = std::move(nextLying);
         at_ = at;
+        std::erase_if(ripples_, [&](const Ripple& one) { return time_ >= one.begun + one.lasts; });
         const auto moved = [&] {
             if (calmAt_.size() != now_.size()) return true;
             for (std::size_t w = 0; w < now_.size(); ++w) {
@@ -299,6 +315,7 @@ public:
 
     void push(const Vec3& speed) override {
         if (!plan_) return;
+        if (length(speed) >= leastStep && ripples_.empty()) beginRipple(length(speed), rippleTime);
         for (const auto& body : plan_->bodies) {
             for (int w = body.first; w < body.first + body.weights(); ++w) {
                 if (plan_->light[index(w)] > 0) speed_[index(w)] = plus(speed_[index(w)], speed);
@@ -307,7 +324,7 @@ public:
         calm_ = 0;
     }
 
-    bool resting() const override { return calm_ > stillTime && (plan_->happening.hit == Happening::Hit::none || time_ > plan_->happening.hitTime + 1); }
+    bool resting() const override { return calm_ > stillTime && ripples_.empty() && (plan_->happening.hit == Happening::Hit::none || time_ > plan_->happening.hitTime + 1); }
 
     std::unique_ptr<SoftSolver> copy() const override { return std::make_unique<Solver>(*this); }
 
@@ -315,6 +332,10 @@ private:
     struct Ball {
         Vec3 at, speed;
         bool touched = false; // before that it flies in a straight line
+    };
+
+    struct Ripple {
+        double begun = 0, lasts = 0, size = 0; // size: from 0 to 1
     };
 
     // ---- Making it ready ----
@@ -352,6 +373,7 @@ private:
             const Substance& substance = rig.joints[i].substance;
             body.soft = substance.soft() && !pieces[i].empty();
             body.painted = body.soft && substance.paint;
+            body.ripples = body.soft && substance.ripples && !plan.happening.any(); // a fall or a hit needs springs
             Vec3 least{-0.05, -0.05, -0.05}, most{0.05, 0.05, 0.05};
             body.middle = rig.joints[i].place;
             if (!pieces[i].empty()) {
@@ -377,7 +399,7 @@ private:
                 double& size = part(body.size, d);
                 size = std::max(size, longest * 0.05); // flat pictures too
                 auto& count = body.count[static_cast<std::size_t>(d)];
-                if (body.painted) count = 1 + std::clamp(static_cast<int>(std::lround(size / longest * paintedRooms)), 2, paintedRooms);
+                if (body.painted || body.ripples) count = 1 + std::clamp(static_cast<int>(std::lround(size / longest * paintedRooms)), 2, paintedRooms);
                 else if (body.soft && rig.joints[i].substance.softness > melting) count = mostRooms + 1; // to become round
                 else count = body.soft ? 1 + std::clamp(static_cast<int>(std::lround(size / longest * mostRooms)), 1, mostRooms) : 2;
                 // Weights at these places turn as easily as a solid box.
@@ -391,9 +413,10 @@ private:
         // What moves by itself: soft parts, joints that swing, and all that hangs on those.
         const auto work = [&](const auto& self, std::size_t i, std::size_t depth) -> std::pair<bool, bool> { // free, falls
             const Substance& substance = rig.joints[i].substance;
-            std::pair<bool, bool> result{falls || (plan.bodies[i].soft && !firmInside(plan.bodies[i], substance)) || substance.hold != Hold::stiff, falls || substance.hold == Hold::loose};
+            const bool firm = !plan.bodies[i].soft || plan.bodies[i].ripples || firmInside(plan.bodies[i], substance);
+            std::pair<bool, bool> result{falls || !firm || substance.hold != Hold::stiff, falls || substance.hold == Hold::loose};
             if (carrierOf(i) < 0) {
-                if (!falls && (!plan.bodies[i].soft || firmInside(plan.bodies[i], substance))) result = {false, false}; // nothing to hang on
+                if (!falls && firm) result = {false, false}; // nothing to hang on
             } else if (depth <= joints) {
                 const auto [carrierFree, carrierFalls] = self(self, static_cast<std::size_t>(carrierOf(i)), depth + 1);
                 result.first |= carrierFree;
@@ -407,6 +430,7 @@ private:
             const Substance& substance = rig.joints[i].substance;
             const auto [isFree, isFalling] = work(work, i, 0);
             body.held = !isFree;
+            body.ripples &= body.held; // on something that swings it has springs
             body.falls = isFalling;
             body.first = static_cast<int>(plan.rest.size());
             const double all = body.size.x * body.size.y * body.size.z;
@@ -420,12 +444,12 @@ private:
                         const double soft = body.painted ? SoftPaint::at(substance.paint->softness, {own.x / body.size.x, own.y / body.size.y, own.z / body.size.z}) : body.soft ? 100 : 0;
                         const bool isFirm = soft < firmEnough;
                         if (isFirm) body.firm.push_back(static_cast<int>(plan.light.size()));
-                        plan.light.push_back(body.held && isFirm ? 0 : 1 / body.weight);
+                        plan.light.push_back(body.held && (isFirm || body.ripples) ? 0 : 1 / body.weight);
                     }
                 }
             }
             for (const int w : body.firm) body.firmMiddle = plus(body.firmMiddle, times(plan.rest[index(w)], 1.0 / static_cast<double>(body.firm.size())));
-            body.melt = body.soft && !body.painted ? std::clamp((substance.softness - melting) / (100 - melting), 0.0, 1.0) : 0;
+            body.melt = body.soft && !body.painted && !body.ripples ? std::clamp((substance.softness - melting) / (100 - melting), 0.0, 1.0) : 0;
             plan.melts |= body.melt > 0;
             plan.bounces |= body.soft || substance.hold == Hold::springy || plan.happening.hit != Happening::Hit::none;
             addShape(body, pieces[i]);
@@ -434,9 +458,19 @@ private:
                 if (piece.joint == static_cast<int>(i)) plan.hard.pieces.push_back(piece);
             }
         }
+        plan.allFixed = plan.happening.hit == Happening::Hit::none && std::all_of(plan.bodies.begin(), plan.bodies.end(), [](const Body& body) { return body.fixed(); });
+        for (std::size_t i = 0; i < joints; ++i) {
+            const Body& body = plan.bodies[i];
+            if (!body.ripples) continue;
+            const auto [bottom, top] = heightsOf(body, plan.rest);
+            plan.bodies[i].low = bottom;
+            plan.rippleLow = plan.rippling < 0 ? bottom : std::min(plan.rippleLow, bottom);
+            plan.rippleHigh = plan.rippling < 0 ? top : std::max(plan.rippleHigh, top);
+            if (plan.rippling < 0) plan.rippling = static_cast<int>(i);
+        }
         melt(plan);
         for (std::size_t i = 0; i < joints; ++i) {
-            if (plan.bodies[i].soft && (!plan.bodies[i].held || plan.bodies[i].painted)) spring(plan, plan.bodies[i], rig.joints[i].substance);
+            if (plan.bodies[i].soft && !plan.bodies[i].fixed()) spring(plan, plan.bodies[i], rig.joints[i].substance);
         }
         plan.ballRadius = plan.height * ballSize;
         plan.ballLight = 1 / std::max(whole * ballWeight, 1e-9);
@@ -628,13 +662,20 @@ private:
         body.lastRoom = plan.rooms.size();
     }
 
+    // The lowest and the highest of its weights.
+    static std::pair<double, double> heightsOf(const Body& body, const std::vector<Vec3>& rest) {
+        std::pair<double, double> result{1e9, -1e9};
+        for (int w = body.first; w < body.first + body.weights(); ++w) result = {std::min(result.first, rest[index(w)].y), std::max(result.second, rest[index(w)].y)};
+        return result;
+    }
+
     // Cuts the pieces of a soft part finer, and chooses the points of any part that can touch things.
     static void addShape(Body& body, const std::vector<LookPart>& pieces) {
         std::set<std::array<long long, 3>> used;
         std::vector<Vec3> all;
         for (const auto& piece : pieces) {
             const Mesh& mesh = piece.mesh ? *piece.mesh : boxMesh();
-            int cuts = body.painted ? paintedRooms : mostRooms;
+            int cuts = body.painted || body.ripples ? paintedRooms : mostRooms;
             while (cuts > 1 && mesh.faces.size() * static_cast<std::size_t>(cuts * cuts) > mostFaces) --cuts;
             if (!body.soft) cuts = mesh.faces.size() <= 6 ? 6 : mesh.faces.size() <= 24 ? 3 : 1;
             const Finer fine = finer(mesh, cuts);
@@ -675,6 +716,10 @@ private:
         lying_ = lyingAt(facing);
         at_ = at;
         time_ = 0;
+        ripples_.clear();
+        fastestDown_ = 0;
+        lastStep_ = -rippleTime * 2;
+        lastHeight_ = plan.rippling < 0 ? 0 : heightOf(places_, at);
         calm_ = plan.melts || std::any_of(plan_->bodies.begin(), plan_->bodies.end(), [](const Body& body) { return body.falls; }) ? 0 : 2 * stillTime; // nothing moves until something moves it
         calmAt_.clear();
         ball_.reset();
@@ -704,6 +749,81 @@ private:
 
     static std::size_t index(int number) { return static_cast<std::size_t>(number); }
 
+    // ---- Ripples ----
+
+    [[nodiscard]] double heightOf(const std::vector<JointPlace>& places, const Vec3& at) const {
+        return places[index(plan_->rippling)].of(plan_->rig->joints[index(plan_->rippling)].place).y + at.y;
+    }
+
+    // A foot comes down when the body stops going down, and so does something that hops. This works for any animation.
+    void feelSteps(const std::vector<JointPlace>& next, const Vec3& at, double seconds) {
+        if (plan_->rippling < 0) return;
+        const double height = heightOf(next, at), down = (lastHeight_ - height) / seconds;
+        lastHeight_ = height;
+        if (down > leastStep / 10) {
+            fastestDown_ = std::max(fastestDown_, down);
+            return;
+        }
+        if (fastestDown_ >= leastStep) {
+            // A little quicker than the steps, so that the last one is at the top when the next one begins.
+            beginRipple(fastestDown_, (time_ - lastStep_) * 0.95);
+            lastStep_ = time_;
+        }
+        fastestDown_ = 0;
+    }
+
+    void beginRipple(double speed, double lasts) {
+        if (plan_->rippling < 0) return;
+        ripples_.push_back({time_, std::clamp(lasts, leastRippleTime, rippleTime), softRipple + (1 - softRipple) * std::min(speed / hardLanding, 1.0)});
+        calm_ = 0;
+    }
+
+    // How far ripples move a place of a part, both before the animation turns it.
+    [[nodiscard]] Vec3 rippleAt(std::size_t i, const Vec3& place, double when) const {
+        const Plan& plan = *plan_;
+        const Body& body = plan.bodies[i];
+        const Joint& joint = plan.rig->joints[i];
+        if (!body.ripples || ripples_.empty()) return {};
+        double soft = joint.substance.softness;
+        if (body.painted) {
+            const Vec3 own = undo(body.way, minus(place, body.middle));
+            soft = SoftPaint::at(joint.substance.paint->softness, {own.x / body.size.x, own.y / body.size.y, own.z / body.size.z});
+        }
+        const double width = std::max((plan.rippleHigh - plan.rippleLow) * rippleWidth, 1e-6);
+        Vec3 sum;
+        for (const auto& one : ripples_) {
+            const double share = (when - one.begun) / one.lasts;
+            if (share <= 0 || share >= 1) continue;
+            const double middle = plan.rippleLow - width + share * (plan.rippleHigh - plan.rippleLow + 2 * width);
+            const auto along = [&](double height) { return std::clamp((height - middle) / width, -1.0, 1.0); };
+            // How much of the ripple is below a height. What gets wider gets lower too, so that it keeps its volume.
+            const auto below = [&](double height) { return width * (along(height) + 1 + std::sin(std::numbers::pi * along(height)) / std::numbers::pi) / 2; };
+            const double wider = rippleSize * one.size * soft / 100, bulge = wider * (1 + std::cos(std::numbers::pi * along(place.y))) / 2;
+            sum = plus(sum, {(place.x - joint.place.x) * bulge, -2 * wider * (below(place.y) - below(body.low)), (place.z - joint.place.z) * bulge});
+        }
+        return sum;
+    }
+
+    // What sits on a part that ripples goes along with it, and leans over the way its surface does.
+    void ripple(std::vector<JointPlace>& places, double when) const {
+        if (ripples_.empty()) return;
+        const auto& joints = plan_->rig->joints;
+        const std::vector<JointPlace> still = places;
+        for (std::size_t i = 0; i < joints.size(); ++i) {
+            for (std::size_t child = i; joints[child].parent >= 0; child = index(joints[child].parent)) {
+                const std::size_t parent = index(joints[child].parent);
+                if (!plan_->bodies[parent].ripples) continue;
+                const Vec3& place = joints[child].place;
+                const double reach = plan_->bodies[parent].size.y * 0.05;
+                const Vec3 leans = times(minus(rippleAt(parent, plus(place, {0, reach, 0}), when), rippleAt(parent, minus(place, {0, reach, 0}), when)), 1 / (2 * reach));
+                const Vec3 axis = apply(still[parent].turn, cross({0, 1, 0}, leans)), around = still[parent].of(place);
+                const Vec3 by = apply(still[parent].turn, rippleAt(parent, place, when));
+                const Rotation lean = turnedBy(axis, {});
+                places[i] = {combine(lean, places[i].turn), plus(plus(around, by), apply(lean, minus(places[i].move, around)))};
+            }
+        }
+    }
+
     // A puddle does not swing its arms, so it only turns with the whole model.
     [[nodiscard]] std::vector<JointPlace> lyingAt(const Facing& facing) const {
         Facing way;
@@ -717,12 +837,12 @@ private:
     }
 
     // Where the animation wants what it holds: the weights of parts that are held, and then the points of joints.
-    [[nodiscard]] std::vector<Vec3> targetsAt(const std::vector<JointPlace>& places, const std::vector<JointPlace>& lying, const Vec3& at) const {
+    [[nodiscard]] std::vector<Vec3> targetsAt(const std::vector<JointPlace>& places, const std::vector<JointPlace>& lying, const Vec3& at, double when) const {
         const Plan& plan = *plan_;
         std::vector<Vec3> targets;
         for (std::size_t i = 0; i < plan.bodies.size(); ++i) {
             const Body& body = plan.bodies[i];
-            for (int w = body.first; body.held && w < body.first + body.weights(); ++w) targets.push_back(plus(places[i].of(plan.rest[index(w)]), at));
+            for (int w = body.first; body.held && w < body.first + body.weights(); ++w) targets.push_back(plus(places[i].of(plus(plan.rest[index(w)], rippleAt(i, plan.rest[index(w)], when))), at));
         }
         for (const auto& joint : plan.joined) {
             const JointPlace& own = places[index(joint.body)];
@@ -798,11 +918,11 @@ private:
         }
         moveBall(floor, seconds);
         for (const auto& body : plan.bodies) {
-            if (body.soft && (!body.held || body.painted)) useSprings(body, seconds);
+            if (body.soft && !body.fixed()) useSprings(body, seconds);
         }
         for (int tries = 0; tries < (settles ? triesInFall : 1); ++tries) useJoints(joints, floor, seconds);
         for (const auto& body : plan.bodies) {
-            if (body.held && !body.painted) continue;
+            if (body.fixed()) continue;
             for (int w = body.first; w < body.first + body.weights(); ++w) speed_[index(w)] = times(minus(now_[index(w)], before_[index(w)]), 1 / seconds);
             if (body.soft) calmDown(body, seconds);
         }
@@ -1157,6 +1277,9 @@ private:
     std::vector<Vec3> calmAt_; // where everything was when it last moved
     double calm_ = 0;          // seconds since then
     bool backwards_ = false;
+    std::vector<Ripple> ripples_;
+    double lastStep_ = -rippleTime;           // when that was
+    double lastHeight_ = 0, fastestDown_ = 0; // of the first part that ripples
     std::vector<Vec3> now_, before_, speed_; // of every weight
     std::vector<double> lengths_;            // of the springs, which dents change
     std::vector<Rotation> turned_;           // each hard part
