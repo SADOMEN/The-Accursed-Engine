@@ -634,6 +634,7 @@ private:
             Ready made{item, 0, 0, {}};
             if (item->kind == "text" || item->kind == "button") {
                 const std::string text = written(item->text);
+                if (text.empty()) continue; // nothing to say now, so no empty box either
                 const auto [wide, high] = painter().measure(text, theme_.font, size, static_cast<int>(window.width * 0.5));
                 made.width = wide + 2 * pad;
                 made.height = high + pad;

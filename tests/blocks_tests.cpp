@@ -171,6 +171,13 @@ int main(int count, char** arguments) {
         for (const auto& p : tiles.chunkMesh({-3, -1, 0}, true)->points) CHECK(std::abs(p.x) <= 0.5 && std::abs(p.y) <= 0.5);
     });
 
+    test("parts that overlap do not hide what is next to them, unless they cover all of it", [] {
+        BlockKinds kinds;
+        const auto low = [](double x, double wide, double deep) { return LookPart{.position = {x, 0.05, 0}, .size = {wide, 0.1, deep}, .color = {1, 1, 1}}; };
+        const BlockId moss = kinds.add({.name = "moss", .parts = {low(0, 0.9, 0.7), low(0, 0.6, 0.92)}}), slab = kinds.add({.name = "slab", .parts = {low(-0.25, 0.5, 1), low(0.25, 0.5, 1)}});
+        CHECK(!kinds.covers(moss, 2) && kinds.covers(slab, 2) && !kinds.covers(slab, 3));
+    });
+
     test("a line finds the first block, from any direction", [] {
         BlockGrid grid(threeKinds(), makeLandscape(shaped("level")), false);
         const auto down = firstBlock(grid, {0.3, 9.5, -0.7}, {0, -1, 0}, 50);

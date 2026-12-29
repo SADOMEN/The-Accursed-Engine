@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 #include "accursed/blocks/block_grid.hpp"
 #include "accursed/world/geometry.hpp"
@@ -89,6 +90,30 @@ PicturePoint BlockKinds::place(const Image& skin) {
     return {static_cast<float>(x), static_cast<float>(y)};
 }
 
+namespace {
+
+// Whether these faces leave no hole in a side of the block. Their areas together do not tell, because they can overlap.
+bool leavesNoHole(const std::vector<std::vector<Vec3>>& faces, int axis) {
+    constexpr int samples = 32;
+    const auto flat = [axis](const Vec3& p) { return axis == 0 ? std::pair{p.z + 0.5, p.y} : axis == 1 ? std::pair{p.x + 0.5, p.z + 0.5} : std::pair{p.x + 0.5, p.y}; };
+    for (int i = 0; i < samples * samples; ++i) {
+        const double u = (i % samples + 0.5) / samples, v = (i / samples + 0.5) / samples;
+        const bool in = std::any_of(faces.begin(), faces.end(), [&](const std::vector<Vec3>& points) {
+            bool inside = false;
+            for (std::size_t a = 0, b = points.size() - 1; a < points.size(); b = a++) {
+                const auto [au, av] = flat(points[a]);
+                const auto [bu, bv] = flat(points[b]);
+                if ((av > v) != (bv > v) && u < (bu - au) * (v - av) / (bv - av) + au) inside = !inside;
+            }
+            return inside;
+        });
+        if (!in) return false;
+    }
+    return true;
+}
+
+} // namespace
+
 BlockId BlockKinds::add(BlockKind kind) {
     Known known;
     std::array<double, 6> filled{};
@@ -130,7 +155,12 @@ BlockId BlockKinds::add(BlockKind kind) {
         if (kind.solid && !points.empty()) known.boxes.push_back({times(plus(low, high), 0.5), minus(high, low)});
     }
     for (int side = 0; side < 6; ++side) {
-        if (filled.at(static_cast<std::size_t>(side)) > 1 - closeEnough) known.covered |= 1 << side;
+        if (filled.at(static_cast<std::size_t>(side)) <= 1 - closeEnough) continue;
+        std::vector<std::vector<Vec3>> faces;
+        for (const auto& face : known.faces) {
+            if (face.side == side) faces.push_back(face.points);
+        }
+        if (leavesNoHole(faces, side / 2)) known.covered |= 1 << side;
     }
     // A block that is full on every side is one solid box, however many parts it has.
     if (kind.solid && known.covered == 63) known.boxes = {{{0, 0.5, 0}, {1, 1, 1}}};

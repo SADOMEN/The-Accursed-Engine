@@ -35,7 +35,22 @@ int counted(Playing& playing, const std::string& name, int y) {
 
 } // namespace
 
+void startsWell() {
+    test("worlds can start in a climate that is good to start in", [] {
+        for (int seed = 1; seed <= 12; ++seed) {
+            TestFolder game;
+            std::string biomes;
+            for (const std::string climate : {"cold", "cool", "warm", "hot"}) biomes += "[biome " + climate + " land]\nclimate = " + climate + "\nsurface = stone\n";
+            game.write("game.txt", "[block stone]\n").write("scenes/a.txt", "environment = 3D\nstart climate = warm\n[landscape]\nseed = " + std::to_string(seed) + "\nhills = 10\ndepth = 8\nsurface = stone\nunder = stone\ndeep = stone\nview = 16\n" + biomes + "[object hero]\ncontrols = player\nposition = 0, 0, 0\n");
+            Playing playing(game.folder);
+            playing.run(0.1);
+            CHECK(playing.value("biome") == "warm land");
+        }
+    });
+}
+
 int main() {
+    startsWell();
     test("paths go around walls, up steps and never through gaps that are too small", [] {
         Kernel kernel;
         kernel.add(makeAi());

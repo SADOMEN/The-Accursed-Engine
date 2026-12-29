@@ -692,6 +692,7 @@ It gets half a degree colder with each meter above the usual height of the groun
 | --- | --- | --- |
 | `climate size` | About how many meters it is from one climate to another | 8 times `biome size` |
 | `core heat` | Degrees Celsius at the bottom of the world | `1200` |
+| `start climate` | Climates that the middle of the world can have, such as `cool, warm`, so that nobody starts on a glacier | Any |
 
 Conditions and texts can use `temperature`, in degrees Celsius where the player is. This hurts players who dig too deep:
 

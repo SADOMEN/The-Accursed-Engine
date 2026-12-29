@@ -545,6 +545,7 @@ Structure readStructure(const std::vector<Section>& sections, const std::string&
 struct Sizes {
     double biome = 96, climate = 768; // in meters
     double core = 1200;               // degrees Celsius at the bottom of the world
+    std::vector<std::size_t> start;   // climates that the middle of the world can have, or empty for any
 };
 
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
@@ -656,7 +657,7 @@ public:
 
     std::vector<std::string> sections() const override { return {"variant", "building", "dungeon", "ore", "biome", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
-    std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat"}; }
+    std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat", "start climate"}; }
 
     void load(const GameData& game) override {
         std::map<std::string, Structure> structures;
@@ -706,6 +707,12 @@ public:
             if (size.biome < 8 || size.biome > 10000) throw ProjectError(scene.file, 1, "'biome size' should be from 8 to 10000");
             size.climate = fields.number("climate size", size.biome * 8);
             if (size.climate < 32 || size.climate > 100000) throw ProjectError(scene.file, 1, "'climate size' should be from 32 to 100000");
+            std::istringstream starts(lowercase(fields.text("start climate", "")));
+            for (std::string piece; std::getline(starts, piece, ',');) {
+                const auto climate = std::find(climateNames.begin(), climateNames.end(), trimmed(piece));
+                if (climate == climateNames.end()) throw ProjectError(scene.file, 1, "'start climate' should be some of cold, cool, warm and hot");
+                size.start.push_back(static_cast<std::size_t>(climate - climateNames.begin()));
+            }
             size.core = fields.number("core heat", size.core);
             if (size.core < -273 || size.core > 10000) throw ProjectError(scene.file, 1, "'core heat' should be from -273 to 10000 degrees");
         }
@@ -999,7 +1006,8 @@ private:
         }
         const auto given = sizes_.find(settings.scene);
         const Sizes size = given == sizes_.end() ? Sizes{} : given->second;
-        const auto climate = std::make_shared<const Climate>(base, settings, size.climate, size.core);
+        const auto climate = std::make_shared<Climate>(base, settings, size.climate, size.core);
+        climate->startIn(size.start);
         climates_[settings.scene] = climate;
         if (!biomes.empty() || !growths.empty() || !pools.empty() || !ores.empty()) {
             base = std::make_shared<const Grown>(std::move(base), settings, std::move(biomes), size.biome, climate, std::move(growths), std::move(pools), std::move(ores), above);
