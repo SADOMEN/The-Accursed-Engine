@@ -1,12 +1,16 @@
 // Made by AI
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <stdexcept>
 #include <string>
 
 #include "accursed/editor/model_editor.hpp"
 #include "accursed/project/face_grids.hpp"
+#include "accursed/project/importers.hpp"
 #include "accursed/project/joints.hpp"
+#include "accursed/rendering/image_file.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/editor/sculpt_tools.hpp"
 #include "check.hpp"
@@ -240,6 +244,43 @@ int main() {
         other.at.x = -0.2;
         const Mesh both = dabbed(mesh, SculptTool::pull, {top, other});
         CHECK(std::all_of(both.points.begin(), both.points.end(), [&](const Vec3& p) { return std::any_of(both.points.begin(), both.points.end(), [&](const Vec3& q) { return close(q, {-p.x, p.y, p.z}); }); }));
+    });
+
+    test("OBJ files from other programs are read", [] {
+        namespace fs = std::filesystem;
+        const fs::path folder = fs::temp_directory_path() / "accursed obj test";
+        fs::create_directories(folder);
+        const auto put = [&](const char* name, const std::string& text) { std::ofstream(folder / name, std::ios::binary) << text; };
+        std::string cube = "mtllib box.mtl\no Cube[1]\nv -1 0 -1\nv 1 0 -1\nv 1 0 1\nv -1 0 1\nv -1 4 -1\nv 1 4 -1\nv 1 4 1\nv -1 4 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl red paint\ns 1\n";
+        const std::string sides = "f 1/1 2/2 3/3 4/4\r\nf 5/1 8/2 7/3 6/4\nf 4/1 3/2 7/3 8/4\nf -7/1 -8/2 -4/3 -3/4\nf 3/1 2/2 6/3 7/4\nf 1/1 4/2 8/3 5/4\n";
+        put("box.obj", cube + sides + "o Cube[1]\nusemtl plain\nf 1//1 2//1 3//1\n");
+        put("box.mtl", "newmtl red paint\nKd 1 0 0\nmap_Kd skin.png\nnewmtl plain\nKd 0 0.5 0\n");
+        Image skin{512, 300, std::vector<std::uint8_t>(512 * 300 * 4, 255)};
+        for (std::size_t i = 0; i < 512 * 4; ++i) skin.pixels[i] = static_cast<std::uint8_t>(i % 4 == 3 ? 255 : 9); // a dark line at the top
+        writeImage(skin, folder / "skin.png");
+        const Model model = readObj(folder / "box.obj", "box.obj");
+        CHECK(model.parts.size() == 2 && model.parts[0].name == "Cube 1" && model.parts[1].name == "Cube 1 2");
+        const ModelPart& box = model.parts[0];
+        CHECK(close(box.size, {2, 4, 2}) && close(box.position, {0, 2, 0}) && box.smooth && box.color.red == 1 && box.color.green == 0);
+        CHECK(closed(meshOf(box)) && close(volume(meshOf(box)), 16)); // more than 0, so the right way out
+        CHECK(close(faceNormal(*box.mesh, box.mesh->faces[2]), {0, 0, -1})); // the front
+        CHECK(box.grids && box.grids->grids.at(0).width == 256 && box.grids->grids[0].height == 150 && box.gridSkin);
+        CHECK(!model.parts[1].grids && close(model.parts[1].color.green, 0.5));
+        // It can be saved like any other model.
+        saveModel(model, folder / "saved.txt");
+        CHECK(loadModel(folder / "saved.txt", "saved.txt").parts.size() == 2);
+        const auto wrong = [&](const std::string& text, const std::string& message) {
+            put("wrong.obj", text);
+            try {
+                (void)readObj(folder / "wrong.obj", "wrong.obj");
+            } catch (const ProjectError& problem) {
+                return std::string(problem.what()).find(message) != std::string::npos;
+            }
+            return false;
+        };
+        CHECK(wrong("v 0 0 0\nv 1 0 0\nf 1 2 9\n", "There is no point 9") && wrong("v 0 zero 0\n", "line 1") && wrong("", "no shapes"));
+        CHECK(modelImporters().contains(".obj"));
+        fs::remove_all(folder);
     });
 
     test("points are merged without holes", [] {

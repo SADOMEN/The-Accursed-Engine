@@ -5,7 +5,7 @@ Every module has a first version, kept simple so that it is easy to change. What
 1. **Platform** (`engine/platform`, `engine/work`): window, files, clock, background work
 2. **Input** (`engine/input`, `engine/controls`): devices, action mapping, rebinding. *Not built: touch gestures*
 3. **World** (`engine/world`, `engine/project`): environments ([2D, 2.5D, 3D](world-environments.md)), objects and their parts, scenes, templates, level streaming. *Level streaming only works for worlds of blocks*
-4. **Assets** (`engine/project`): importers, cache, live reload, content packs. *Importers for other 3D programs can be added, but there are none yet*
+4. **Assets** (`engine/project`): importers, cache, live reload, content packs. It reads OBJ models from other 3D programs. *Importers for glTF and FBX can be added, but there are none yet*
 5. **Saves** (`engine/saves`): save format, storage, version upgrades, autosave
 6. **Rendering** (`engine/rendering`, `engine/effects`): graphics backend, 2D, 3D, camera, lighting, materials, particles, screen effects
 7. **Animation** (`engine/animation`, `engine/rigging`, `engine/effects`): clips, blending, skeletons, sprite animation. *Not built: foot and hand placement*

@@ -1,5 +1,6 @@
 // Made by AI
 #include "accursed/project/assets.hpp"
+#include "accursed/project/importers.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -51,6 +52,7 @@ private:
 class AssetLibrary final : public Module, public Assets {
 public:
     AssetLibrary() {
+        for (const auto& [ending, importer] : modelImporters()) models_.importers[ending] = importer;
         models_.importers[".txt"] = loadModel;
         for (const char* ending : {".png", ".jpg", ".bmp"}) pictures_.importers[ending] = [](const fs::path& file, const std::string&) { return readImage(file); };
         sounds_.importers[".wav"] = [](const fs::path& file, const std::string& name) { return readWav(readTextFile(file, name)); };
@@ -120,6 +122,8 @@ public:
     }
 
     std::shared_ptr<const Model> model(const std::string& name) override {
+        // The engine's own file first, because that is the one the editor changes.
+        if (const auto file = find("models/" + name + ".txt")) return read(models_, *file, "models/" + name + ".txt");
         for (const auto& [ending, importer] : models_.importers) {
             if (const auto file = find("models/" + name + ending)) return read(models_, *file, "models/" + name + ending);
         }

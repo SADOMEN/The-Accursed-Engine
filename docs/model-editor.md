@@ -81,6 +81,10 @@ Press **Models** in the bar. It opens with an empty scene.
 
 **To open something you saved**, double-click its picture under **Saved models**. The list has every player, enemy, item, block and tile of the game. **Empty scene** closes the model again.
 
+**To use a model from another program**, press **Import...** and choose an `.obj` file. Blender and most other 3D programs can export those. Its shapes, colors and names come along, and one picture for each material, made smaller when it is larger than 256 pixels. Bones and animations do not, because OBJ files have none. Give it a **Type** and press **Save**, and from then on it is a model like any other. Keep the `.mtl` file and the pictures in the same folder, or the colors are missing.
+
+![A lamp from an OBJ file](images/AI_import.png)
+
 **To make something new:**
 
 1. Under **Make a**, choose Player, Enemy, Item, Block or Tile.
@@ -511,9 +515,11 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Places in the bar:** the top of [main.cpp](../engine/editor/app/main.cpp) says how to add one, such as a window for a module of your own.
 - **Tools:** what the mouse and the keys do is in [viewport.cpp](../engine/editor/src/viewport.cpp). The window itself is in [main.cpp](../engine/editor/app/main.cpp).
 - **Menus:** the lines of the right-click menu are in `showMenu` in [main.cpp](../engine/editor/app/main.cpp), and what they do is in `command`.
+- **Importing other kinds of files:** write a function like `readObj` in [importers.cpp](../engine/project/src/importers.cpp), and give it a line in `modelImporters`. The Import button and the games then know it too.
 - **Colors of dark mode:** change `darkColors` in [theme.cpp](../engine/editor/app/theme.cpp).
 
 ## Not built yet
 
 - **More of Blender:** modifiers other than the mirror, and more sculpting brushes.
+- **Importing:** glTF and FBX files, and bones and animations from other programs.
 - **Landscapes:** a window for the settings of [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles), such as how high the hills are.

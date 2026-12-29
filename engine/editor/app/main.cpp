@@ -40,6 +40,7 @@
 #include "accursed/editor/viewport.hpp"
 #include "accursed/game/packing.hpp"
 #include "accursed/physics/physics.hpp"
+#include "accursed/project/importers.hpp"
 #include "accursed/project/paint_layers.hpp"
 #include "accursed/rendering/image_file.hpp"
 #include "ask_dialog.hpp"
@@ -99,7 +100,7 @@ enum Id : int {
     idPaintShape = 601, idFaceTurn, idFaceFlip, idFaceFlipDown,
     idLayers = 610, idLayerNew, idLayerCopy, idLayerMerge, idLayerDelete, idLayerUp, idLayerDown, idLayerName, idLayerShown, idLayerStrength,
     idMaterial, idHeight, idPattern, idStamp, idStampSave,
-    idBevel = 640, idKnife, idMerge, idMergeClose, idSeparate, idJoin, idSmooth, idLiveMirror, idSculpt, idSculptTool, idSculptSize, idDetailMore,
+    idBevel = 640, idKnife, idMerge, idMergeClose, idSeparate, idJoin, idSmooth, idLiveMirror, idSculpt, idSculptTool, idSculptSize, idDetailMore, idImport,
     idNoMirror = 660, idHalvesAlike, idCopyAlike, // in the order of the list
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
@@ -183,6 +184,23 @@ struct Settings {
         to << "captions = " << (captions ? "yes" : "no") << "\n";
     }
 };
+
+// The same for a model from another program.
+fs::path askForModel(HWND window) {
+    std::string endings;
+    for (const auto& [ending, importer] : modelImporters()) endings += (endings.empty() ? "*" : ";*") + ending;
+    std::wstring filter = wide("Models (" + endings + ")") + L'\0' + wide(endings) + L'\0';
+    std::vector<wchar_t> file(32768);
+    OPENFILENAMEW question{};
+    question.lStructSize = sizeof(question);
+    question.hwndOwner = window;
+    question.lpstrFilter = filter.c_str();
+    question.lpstrFile = file.data();
+    question.nMaxFile = static_cast<DWORD>(file.size());
+    question.lpstrTitle = L"Choose a model from another program";
+    question.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    return GetOpenFileNameW(&question) ? fs::path(file.data()) : fs::path();
+}
 
 // Empty when the person cancels.
 fs::path askForGame(HWND window) {
@@ -488,7 +506,7 @@ private:
             menu.line(idDelete, "Delete", "X", count < all);
         } else {
             menu.title(all == 0 ? "Empty scene" : "Nothing selected");
-            menu.more("&Add", add).gap();
+            menu.more("&Add", add).line(idImport, "&Import a model...").gap();
             menu.line(idMenuAll, "Select a&ll", "A", all > 0).line(idMenuBox, "&Box select", "B", all > 0).gap();
             menu.line(idMenuFrameAll, "Loo&k at everything", "Home").more("&View", look).more("La&yer", layers).gap();
             menu.line(idTest, "View in ed&itor", "F5").line(idCode, all == 0 ? "See the game's c&ode" : "See the c&ode", "Shift+F11");
@@ -583,6 +601,7 @@ private:
         control(WC_LISTVIEWW, "", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | WS_GROUP | WS_TABSTOP, idModels);
         SendMessageW(item(idModels), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_DOUBLEBUFFER, LVS_EX_DOUBLEBUFFER);
         button("Open", idOpen);
+        button("Import...", idImport);
         button("Empty scene", idEmpty);
 
         label("Model name");
@@ -856,9 +875,9 @@ private:
         int y = first;
         put(labels_["Make a"], gap, y, 200, 20);
         y += 22;
-        const int third = (left - 2 * gap - 2 * 4) / 3;
+        const int piece = (left - 2 * gap - 2 * 4) / 3;
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) {
-            put(item(idKind + i), gap + (i % 3) * (third + 4), y + (i / 3) * (row + 4), third, row);
+            put(item(idKind + i), gap + (i % 3) * (piece + 4), y + (i / 3) * (row + 4), piece, row);
         }
         y += (static_cast<int>(modelKinds().size() + 2) / 3) * (row + 4) + 6;
         put(labels_["Layer: what to work on"], gap, y, 200, 20);
@@ -876,8 +895,10 @@ private:
         y += 22 + bases + row + 14;
         put(labels_["Saved models"], gap, y, 200, 20);
         put(item(idModels), gap, y + 22, left - 2 * gap, saved);
-        put(item(idOpen), gap, y + 22 + saved + 4, (left - 2 * gap - 4) / 2, row);
-        put(item(idEmpty), gap + (left - 2 * gap - 4) / 2 + 4, y + 22 + saved + 4, (left - 2 * gap - 4) / 2, row);
+        const int third = (left - 2 * gap - 8) / 3;
+        put(item(idOpen), gap, y + 22 + saved + 4, third - 14, row);
+        put(item(idImport), gap + third - 10, y + 22 + saved + 4, third, row);
+        put(item(idEmpty), gap + 2 * third - 6, y + 22 + saved + 4, left - 2 * gap - 2 * third + 6, row);
 
         // Right: the model's name, its parts, and the chosen part.
         const int x = width - right + gap, across = right - 2 * gap;
@@ -1104,7 +1125,7 @@ private:
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) show(item(idKind + i), models);
         for (const auto& [id, name] : layerNames) show(item(id), models);
-        for (const int id : {idBases, idNew, idModels, idOpen, idEmpty, idName, idSave, idType, idParts, idUndo, idRedo, idGrid, idCorner, idFront, idSide, idTop, idCompare}) show(item(id), models);
+        for (const int id : {idBases, idNew, idModels, idOpen, idImport, idEmpty, idName, idSave, idType, idParts, idUndo, idRedo, idGrid, idCorner, idFront, idSide, idTop, idCompare}) show(item(id), models);
         for (const char* text : {"Make a", "Layer: what to work on", "Start from", "Saved models", "Model name", "Type", "Parts", "View", "Next to"}) show(labels_[text], models);
         for (const int id : {idSound, idVolume, idCaptions, idRange}) show(item(id), world);
         for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], world);
@@ -2417,6 +2438,27 @@ private:
         showNewModel();
     }
 
+    // Opens a model that was made in another program. It is only in the game once it is saved.
+    void import() {
+        if (!mayLeave()) return;
+        const fs::path file = askForModel(window_);
+        if (file.empty()) return;
+        std::string ending = toText(file.extension());
+        for (char& letter : ending) letter = letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter + 32) : letter;
+        const auto importer = modelImporters().find(ending);
+        if (importer == modelImporters().end()) throw std::runtime_error("Files that end in " + ending + " cannot be imported");
+        Model model = importer->second(file, toText(file.filename())); // before anything changes, in case it has a mistake
+        const Vec3 size = boundsOf(model).size();
+        const auto parts = model.parts.size();
+        stopTest();
+        startEmpty();
+        editor_.change(std::move(model));
+        showNewModel();
+        view_->frame();
+        setText(idName, toText(file.stem()));
+        say("Imported " + std::to_string(parts) + (parts == 1 ? " part, " : " parts, ") + number(size.x) + " x " + number(size.y) + " x " + number(size.z) + " meters. Choose a Type and press Save to use it in the game.");
+    }
+
     void showNewModel() {
         chooseType(kind_);
         setText(idName, name_);
@@ -2991,6 +3033,7 @@ private:
             }
             break;
         case idOpen: openChosen(); break;
+        case idImport: import(); break;
         case idEmpty:
             if (mayLeave()) startEmpty();
             break;

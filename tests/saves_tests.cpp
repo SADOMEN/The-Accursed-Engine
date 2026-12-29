@@ -80,12 +80,16 @@ int main() {
             model.parts.resize(std::stoul(textIn(file)));
             return model;
         });
-        CHECK(assets->model("item/ship")->parts.size() == 4 && assets->modelEndings().size() == 2);
+        CHECK(assets->model("item/ship")->parts.size() == 4 && assets->modelEndings().size() == 3);
+        pack.write("models/item/both.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+        CHECK(assets->model("item/both")->parts.size() == 1);
+        pack.write("models/item/both.txt", "[part a]\n[part b]\n");
+        CHECK(assets->model("item/both")->parts.size() == 2);
         CHECK_FAILS((void)assets->picture("nope.png"), "no file named pictures/nope.png");
         pack.write("sounds/a.ogg", "x");
         CHECK_FAILS((void)assets->sound("a.ogg"), "The endings that can are: .wav");
         const SaveTimes times = assets->times();
-        CHECK(times.size() == 8 && !times.contains(game.folder / "saves" / "game.txt"));
+        CHECK(times.size() == 10 && !times.contains(game.folder / "saves" / "game.txt"));
     });
 
     test("games are saved to files and opened again", [] {

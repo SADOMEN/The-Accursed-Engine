@@ -7,6 +7,7 @@ add_library(accursed_project STATIC
     src/game_files.cpp
     src/game_parts.cpp
     src/glow.cpp
+    src/importers.cpp
     src/joints.cpp
     src/model.cpp
     src/paint_layers.cpp
