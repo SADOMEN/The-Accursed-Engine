@@ -71,7 +71,10 @@ int main() {
         CHECK(interface_.menu() && interface_.menu()->choices.size() == 1 && interface_.menu()->choices[0].text.find("Stick") == 0);
         interface_.close();
         playing.say("crafting anvil");
-        CHECK(interface_.menu() && interface_.menu()->choices.size() == 1 && interface_.menu()->choices[0].text.find("smithing >= 2") != std::string::npos);
+        CHECK(interface_.menu() && interface_.menu()->choices.size() == 1 && interface_.menu()->choices[0].dim);
+        bool told = false;
+        for (const auto& detail : interface_.menu()->choices[0].details()) told = told || (detail.text == "Needs smithing at least 2" && detail.look == MenuDetail::Look::bad);
+        CHECK(told);
         interface_.choose();
         CHECK(playing.value("sword") == "0" && playing.value("iron") == "3");
         interface_.close();

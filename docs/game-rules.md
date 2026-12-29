@@ -61,8 +61,8 @@ when least = restart
 
 | Section | Settings | Commands |
 | --- | --- | --- |
-| `[item apple]` | `title`, `text`, `most`, `weight`, `when used`, `used up` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
-| `[recipe torch]` | `needs = 1 wood, 1 gem`, `makes = 2 torch`, `station`, `when`, `when made` | `craft torch`, `crafting` |
+| `[item apple]` | `title`, `text`, `category`, `most`, `weight`, `when used`, `used up` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
+| `[recipe torch]` | `needs = 1 wood, 1 gem`, `makes = 2 torch`, `category`, `station`, `when`, `when made` | `craft torch`, `crafting` |
 | `[quest gems]` | `title`, `text`, `starts`, `done when`, `when done` | `start quest gems`, `finish quest gems`, `quests`. A condition can ask for `quest gems = open`, `done` or `hidden` |
 | `[talk hello]` | `who`, `text`, `answer 1` to `answer 9`, `then` | `talk hello` |
 | `[ability dash]` | `key`, `do`, `needs`, `costs`, `wait` | `use ability dash` |
@@ -111,6 +111,20 @@ skill levels = 5
 
 `train 5 mining` trains a skill, `skills` opens the menu, and `take perk miner` takes a perk. Conditions and texts can use `mining` for its level, `progress of mining` in percent, `level`, `perk points`, and `perk miner`, which is `yes` or `no`.
 
+### Categories
+
+The inventory has a tab for crafting. `inventory` opens it at what the player carries, and `crafting` at what can be made. Tab, Q and the shoulder buttons change tabs.
+
+```
+[crafting]
+categories = Weapons, Food, Building
+
+[item sword]
+category = Weapons / Swords
+```
+
+A `category` can have others inside it, with a `/` between them. A recipe is in the category of what it makes, unless it has its own. Categories come in the order of `[crafting]`, and then in the order of the files. Without any category, there is one list.
+
 ### Crafting stations
 
 ```
@@ -124,7 +138,29 @@ when = smithing >= 10
 when made = train 20 smithing
 ```
 
-`crafting anvil` shows the recipes with `station = anvil`, and `crafting` those without one. A recipe with `when` can only be made when that is so. A block with `when used` works with the key for using things, and `when dug` is for when a player digs it up.
+`crafting anvil` shows the recipes with `station = anvil`. With `station = anvil, forge` either one will do. A recipe with `when` can only be made when that is so. A block with `when used` works with the key for using things, and `when dug` is for when a player digs it up.
+
+A `[station]` says more about one. The crafting tab then shows its recipes too. They can be made while the station is at most 4 blocks away.
+
+```
+[station anvil]
+
+[station smithy]
+title = Smithy
+text = Master work in steel
+block = master anvil
+shape = smithy
+also = anvil, forge
+```
+
+| `[station]` | What it does |
+| --- | --- |
+| `title`, `text` | Its name, and a line about it |
+| `block` | The block that is used. Without it, the one with the name of the station |
+| `shape` | A file in the folder `structures`, for a station of many blocks. It needs the `block` somewhere in it, and can be built in all four directions. What is in holes does not matter |
+| `also` | Other stations whose recipes it can make as well |
+
+A player who uses the block of an unfinished shape sees what is missing, and can build it from what they carry. A recipe that only has a station with a `shape` cannot be made at any single block.
 
 A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
 

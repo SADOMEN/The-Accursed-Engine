@@ -31,6 +31,7 @@ struct ItemKind {
     double weight = 0;       // of one
     std::string whenUsed;    // commands
     bool usedUp = true;      // whether using it takes one away
+    std::vector<std::string> category; // and the category inside that, and so on
 };
 
 struct Amount {
@@ -41,8 +42,9 @@ struct Amount {
 struct RecipeKind {
     std::string name, title;
     std::vector<Amount> needs, makes;
-    std::string station;          // only in "crafting <station>", or empty for anywhere
+    std::vector<std::string> stations; // one of these is needed, or empty for anywhere
     std::string when, whenMade;   // a condition, and commands
+    std::vector<std::string> category; // empty for the one of what it makes
 };
 
 enum class QuestState { hidden, open, done };
@@ -71,6 +73,8 @@ struct QuestChanged {
     QuestState state = QuestState::hidden;
 };
 
+class CraftingStations; // in stations.hpp
+
 // The "gameplay" contract. Games use it with sections and commands. This is for modules.
 class Gameplay {
 public:
@@ -91,6 +95,9 @@ public:
 
     [[nodiscard]] virtual bool canCraft(const std::string& recipe) const = 0;
     virtual bool craft(const std::string& recipe) = 0;
+    [[nodiscard]] virtual const std::map<std::string, RecipeKind>& recipes() const = 0;
+    // Null takes them away.
+    virtual void useStations(CraftingStations* stations) = 0;
 
     [[nodiscard]] virtual QuestState quest(const std::string& name) const = 0;
     virtual void setQuest(const std::string& name, QuestState state) = 0;

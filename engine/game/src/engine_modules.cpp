@@ -30,6 +30,7 @@
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/saves/saves.hpp"
 #include "accursed/skills/skills.hpp"
+#include "accursed/stations/stations.hpp"
 #include "accursed/sky/sky.hpp"
 #include "accursed/work/work.hpp"
 #include "accursed/world/world_module.hpp"
@@ -95,6 +96,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeMachines());
     kernel.add(makeGameplay());
     kernel.add(makeSkills());
+    kernel.add(makeStations());
     kernel.add(makeNetwork());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);

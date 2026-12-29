@@ -43,6 +43,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | How fluids flow, freeze and mix, and how many places get a turn | `engine/fluids/src/fluids_module.cpp` |
 | Creatures that appear by themselves, and their attacks | `engine/creatures/src/creatures_module.cpp` |
 | Machines, the order of their parts, and the time they get in each frame | `engine/machines/src/machines_module.cpp` |
+| Tabs, categories and details in menus | `drawLists` in `engine/interface/src/interface_module.cpp` |
+| Crafting stations and their shapes | `engine/stations/src/stations_module.cpp` |
 | Skills and perks | `engine/skills/src/skills_module.cpp` |
 | Meteorites and comets | `engine/sky/src/sky_module.cpp` |
 | What computers tell each other, and how often | `engine/network/src/network_module.cpp` |

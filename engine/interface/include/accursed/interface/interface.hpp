@@ -21,11 +21,22 @@ struct GameTheme {
     double solid = 0.92; // how much the back hides of the game, from 0 to 1
 };
 
+// A line of text about the choice.
+struct MenuDetail {
+    enum class Look { usual, title, good, bad } look = Look::usual;
+    std::string text; // empty leaves some room
+};
+
 // One line of a menu that can be chosen.
 struct MenuChoice {
     std::string text;
     std::function<void()> chosen;
     bool closes = true; // the menu, before chosen is called
+
+    // ---- For long lists ----
+    std::vector<std::string> path = {};                      // its category, the category inside that, and so on
+    std::function<std::vector<MenuDetail>()> details = {};   // written at the side while it is chosen
+    bool dim = false;                                        // cannot be chosen now
 
     // ---- For lines that set something ----
     std::function<std::string()> value = {};                 // shown at the right
@@ -45,6 +56,11 @@ struct MenuData {
     std::string name = {};    // so that each [button] with this menu is in it too
     bool alone = false;       // hides everything else on the screen, with a large title, such as for a main menu
     std::string picture = {}; // fills the window behind it, from the folder pictures
+
+    // ---- Tabs, and lists that change while the menu is open ----
+    std::vector<std::string> tabs = {};
+    std::size_t tab = 0;                          // the open one
+    std::function<void(MenuData&)> refill = {};   // makes the text and the choices again: at the start, for another tab, and after each choice
 };
 
 // The "interface" contract: everything that is written over the game.
@@ -64,6 +80,11 @@ public:
     virtual void move(int by) = 0;
     virtual void choose() = 0;
     [[nodiscard]] virtual std::size_t chosen() const = 0;
+    // With categories, menu() has the choices of the open one. Choosing a category opens it, and
+    // this goes back out of it. False when there is nothing to go back to.
+    virtual bool back() = 0;
+    [[nodiscard]] virtual const std::vector<std::string>& path() const = 0; // of the open category
+    virtual void openTab(std::size_t tab) = 0;
 
     // While this is on, the keys are for something else, such as the console.
     virtual void lendKeys(bool lent) = 0;
