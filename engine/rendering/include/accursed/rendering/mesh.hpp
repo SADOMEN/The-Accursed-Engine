@@ -33,6 +33,9 @@ struct Mesh {
     std::vector<float> pointDaylight;
     // Empty, or where each corner of each face is in the shape's skin.
     std::vector<std::vector<PicturePoint>> facePicture;
+    // Empty, or which way the surface looks at each corner of each face, for shapes that look round. A face
+    // without any looks flat. Like faceNormal they belong to the shape before it is stretched.
+    std::vector<std::vector<Vec3>> cornerNormals;
 };
 
 // A box from -0.5 to 0.5.

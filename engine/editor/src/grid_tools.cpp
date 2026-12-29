@@ -2,6 +2,7 @@
 #include "accursed/editor/grid_tools.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -198,6 +199,71 @@ ModelPart withSideGrids(ModelPart part, GridSize size) {
     carryGrids(part, result);
     for (int i = 0; i < 6; ++i) result = withGridSize(std::move(result), i, size);
     return result;
+}
+
+ModelPart joined(const std::vector<ModelPart>& parts) {
+    ModelPart whole = parts.back();
+    whole.layers.clear();
+    whole.skin.reset();
+    whole.grids.reset();
+    whole.gridSkin.reset();
+    const Color color = whole.color;
+    const auto otherColor = [&](const ModelPart& part) { return part.color.red != color.red || part.color.green != color.green || part.color.blue != color.blue; };
+    const bool painted = std::any_of(parts.begin(), parts.end(), [&](const ModelPart& part) { return part.skin || part.gridSkin || otherColor(part); });
+
+    Mesh mesh;
+    LooseGrids all;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        ModelPart part = parts[i];
+        part.layers.clear();
+        if (isCuboid(part)) {
+            const ModelPart box = part;
+            part.mesh = std::make_shared<const Mesh>(boxMesh());
+            part.skin.reset();
+            carryGrids(box, part);
+        }
+        // The skin of the last one goes along as it is. Everything else gets sharp pixels.
+        const bool last = i + 1 == parts.size();
+        if (painted && !last) {
+            std::set<FaceId> bare;
+            for (FaceId f = 0; f < part.mesh->faces.size(); ++f) {
+                if (!gridOn(part, f)) bare.insert(f);
+            }
+            part = withGrids(std::move(part), bare, {16, 16});
+        }
+        const Mesh piece = meshOf(part);
+        const auto first = static_cast<PointId>(mesh.points.size());
+        mesh.points.insert(mesh.points.end(), piece.points.begin(), piece.points.end());
+        for (auto face : piece.faces) {
+            for (auto& id : face) id += first;
+            mesh.faces.push_back(std::move(face));
+        }
+        LooseGrids loose = looseGrids(part);
+        loose.faces.resize(piece.faces.size());
+        if (otherColor(part)) {
+            // Its own color shows where nothing was painted.
+            const std::array<float, 3> under{part.color.red, part.color.green, part.color.blue};
+            for (auto& picture : loose.pictures) {
+                for (std::size_t p = 0; p + 3 < picture.pixels.size(); p += 4) {
+                    const float cover = static_cast<float>(picture.pixels[p + 3]) / 255.0f;
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        const float mixed = static_cast<float>(picture.pixels[p + c]) * cover + std::clamp(under[c], 0.0f, 1.0f) * 255.0f * (1 - cover);
+                        picture.pixels[p + c] = static_cast<std::uint8_t>(std::lround(mixed));
+                    }
+                    picture.pixels[p + 3] = 255;
+                }
+            }
+        }
+        for (auto& use : loose.faces) {
+            if (use.grid >= 0) use.grid += static_cast<int>(all.pictures.size());
+            all.faces.push_back(std::move(use));
+        }
+        for (auto& picture : loose.pictures) all.pictures.push_back(std::move(picture));
+    }
+    whole = withMesh(std::move(whole), mesh, true);
+    if (!isCuboid(parts.back()) && parts.back().skin) whole.skin = carriedOver(parts.back(), whole);
+    if (!all.pictures.empty()) setGrids(whole, std::move(all));
+    return whole;
 }
 
 void carryPaint(const ModelPart& from, ModelPart& to, bool mirror) {

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -79,7 +80,13 @@ public:
     void add(const ShapeKind& shape = shapeKinds().front());
     void copy();
     void mirror(); // adds the selected parts again on the other side, left to right
+    // Keeps the selected parts and those on the other side mirror images of each other from now on, whichever
+    // of the two is changed. A part whose name has left or right in it uses the one with the other name.
+    void linkMirror(bool on);
+    [[nodiscard]] bool mirrorLinked(std::size_t part) const;
     void remove(); // one part always stays
+    void join();   // makes one part of the selected ones, which keeps the name of the active part
+    void separate(const std::set<FaceId>& faces); // makes a new part of some faces of the active part
 
     // The model with a second copy of each selected part, and those copies selected.
     [[nodiscard]] std::pair<Model, Selection> doubled() const;
@@ -111,11 +118,14 @@ private:
     };
     [[nodiscard]] const State& now() const { return history_.at(at_); }
     void remember(State state);
+    void follow(); // parts that are mirror images, during a drag
+    void unfollow(Model& model) const;
 
     std::vector<State> history_{State{}};
     std::size_t at_ = 0;
     std::size_t saved_ = 0;
     std::optional<State> beforeDrag_;
+    std::set<std::string> followed_;
 };
 
 } // namespace accursed

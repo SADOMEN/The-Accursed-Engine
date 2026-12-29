@@ -172,8 +172,50 @@ Select a part and press **Edit shape** or Tab. Then choose **Points**, **Edges**
 | Inset | I | Makes a smaller face inside each selected face |
 | Loop cut | Ctrl+R | Cuts all the way around. Point at an edge, and turn the wheel for more cuts |
 | Subdivide | | Cuts each selected face into smaller ones |
+| Bevel | Ctrl+B | Cuts the selected edges off, or those around the selected faces. Turn the wheel to make them round |
+| Knife | K | Click where a cut starts and where it ends. It snaps to corners and to the middle of edges |
+| Merge | M | Makes one point of everything selected, in the middle |
+| Merge close | | Joins points that are less than 1 centimeter apart: the selected ones, or all of them when nothing is selected |
+| Separate | P | Makes the selected faces a part of their own |
 
 For example, to put a spike on a box: select its top face, press I and click, press E and click, then press S and make it small.
+
+![Cutting a face with the knife](images/AI_knife.png)
+
+The knife cuts the faces that you see under the line, each from one side to the other. Press C before the second click to cut through the back as well.
+
+**Join** makes one part of several. Select them with Shift, the one that should keep its name last, and press **Join** or Ctrl+J outside of Edit shape. Their paint comes along, but its layers become one, and parts with another color get grids in that color. Joining does not close the space between them. To do that, make their edges meet, and use **Merge close**.
+
+### Smooth
+
+**Smooth** makes the light go softly over a part, so that a ball looks round instead of made of flat pieces. Edges sharper than 50 degrees stay sharp. It only changes how the part looks, not its shape, and it works in 2D, 2.5D and 3D.
+
+### A mirror that keeps working
+
+The list next to **Smooth** keeps two sides the same while you work:
+
+- **Both halves alike** is for a part in the middle, such as a head. Whatever you do to its left half also happens to its right half, and the other way around. When you turn it on, the half you selected something in is kept. With nothing selected, that is the half on the side of the red handle.
+- **Copy on other side** is for parts that come in pairs, such as arms. Shape, place, turn, color and paint of the two stay mirror images, whichever one you change. A part with left or right in its name uses the one with the other name if there is one, and that one then becomes like the selected part.
+- **No live mirror** lets go again. Both sides stay as they are.
+
+The **Mirror** button makes a copy on the other side just once.
+
+### Sculpting
+
+![Shaping a box with a brush](images/AI_sculpt.png)
+
+**Sculpt** shapes a part with a round brush, as if it were clay. A brush can only move points that are there, so press **More detail** a few times first. Each time cuts every face into smaller ones.
+
+| Brush | What it does |
+| --- | --- |
+| Pull out, Push in | Raises the surface, or presses it in |
+| Smooth | Evens out bumps. Holding Shift does this with any brush |
+| Flatten | Makes a flat place |
+| Grab | Takes hold of the surface and pulls it along with the mouse |
+
+The brush stays the same size on the screen, so zoom in for small details. Each stroke is one step to undo. Esc goes back, and Tab goes to the points. With **Both halves alike** on, the brush works on both sides at once.
+
+More points take more work to draw, so a part stops taking more detail at about 6000 faces. For blocks and tiles that fill a world, stay far below that.
 
 ## Painting skins
 
@@ -460,6 +502,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Materials in model files:** `skin material = 64` and `grid material` work the same way as the glow. In that part of the picture red is how shiny a pixel is, green is how much it is metal, and blue is its height, with 128 for level.
 - **Layers in model files:** `layer 1 = Base` names the bottom layer. `layer 1 skin = 0, 128` says that its pixels are 0 to the right and 128 below those of the skin, and `layer 1 grids` does that for grids. `shown = no` and `strength = 0.5` go with it in the same way, such as `layer 1 shown = no`. When you change the skin itself in a paint program, those pixels get a layer of their own called Changed outside. This is in [paint_layers.cpp](../engine/project/src/paint_layers.cpp).
 - **More materials, patterns and stamps:** add a line to `materialKinds()` or a case to `patterned()` in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp). Pictures in `base-stamps` are stamps for every game.
+- **Smooth and mirrored parts in model files:** `smooth = yes`, `symmetric = yes` for both halves alike, and `mirror of = left arm` for a part that follows another.
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. `bends with = tail` makes it copy the bending of another part, and `bend style` is `together` or `wave`. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
 - **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
@@ -472,5 +515,5 @@ The object's size comes from the model unless you set `size`. That changes only 
 
 ## Not built yet
 
-- **More of Blender:** bevel, knife, merging points, joining parts, modifiers, smooth shading and sculpting.
+- **More of Blender:** modifiers other than the mirror, and more sculpting brushes.
 - **Landscapes:** a window for the settings of [block and tile worlds](making-a-game.md#worlds-of-blocks-and-tiles), such as how high the hills are.

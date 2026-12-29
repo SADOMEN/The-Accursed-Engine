@@ -25,6 +25,10 @@ namespace accursed {
 // painted there. The sides of a cuboid itself are always square.
 [[nodiscard]] ModelPart withSideGrids(ModelPart part, GridSize size);
 
+// Makes one part of several. It keeps the name, the color and the joint of the last one. What is painted
+// comes along, with its layers merged, and other colors turn into grids of that color.
+[[nodiscard]] ModelPart joined(const std::vector<ModelPart>& parts);
+
 // Gives a changed shape all the paint of the one it was, in every layer. mirrored takes it from the
 // other side of the model, left to right.
 void carryPaint(const ModelPart& from, ModelPart& to, bool mirrored = false);

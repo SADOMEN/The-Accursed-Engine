@@ -12,6 +12,8 @@
 #include "accursed/project/game_files.hpp"
 #include "accursed/project/skin.hpp"
 #include "accursed/world/geometry.hpp"
+#include "accursed/project/face_grids.hpp"
+#include "accursed/project/smooth.hpp"
 #include "check.hpp"
 #include "mesh_checks.hpp"
 
@@ -435,6 +437,134 @@ int main(int count, char** arguments) {
         CHECK(!e.view->editingShape() && e.editor.selectedPart()->mesh);
     });
 
+    test("bevel, knife, merging, separating and joining with the mouse and keys", [] {
+        Editing e("block/AI_Block_Base_Cube_1");
+        e.view->turnTo(30, 30);
+        const auto now = [&] { return meshOf(e.part("cube")); };
+        const auto back = [&] { while (e.editor.canUndo()) e.editor.undo(); e.view->refresh(); };
+        e.keys("tab 2");
+        e.click(e.view->onScreen({0, 1, -0.5}));
+        e.keys("ctrl+b period 2 enter");
+        CHECK(closed(now()) && close(volume(now()), 0.98) && e.view->elementsSelected() == 4);
+        back();
+        e.click(e.view->onScreen({0, 1, -0.5}));
+        e.keys("ctrl+b period 2");
+        for (int i = 0; i < 3; ++i) e.kernel.messages().publish(MouseWheelTurned{1});
+        e.keys("enter");
+        CHECK(closed(now()) && now().faces.size() == 10 && volume(now()) > 0.985);
+        back();
+        e.click(e.view->onScreen({0, 1, -0.5}));
+        e.keys("ctrl+b period 2 escape");
+        CHECK(!e.editor.canUndo() && !e.part("cube").mesh);
+
+        // From the middle of one edge of the top to the middle of the opposite one. It snaps.
+        e.keys("alt+a k");
+        e.click(geometry::plus(e.view->onScreen({0, 1, -0.5}), {3, 2, 0}));
+        CHECK(e.view->busy());
+        e.click(geometry::plus(e.view->onScreen({0, 1, 0.5}), {-3, 2, 0}));
+        CHECK(!e.view->busy() && closed(now()) && now().faces.size() == 7 && close(volume(now()), 1) && e.view->elementsSelected() == 1);
+        const auto cut = now();
+        CHECK(std::count_if(cut.points.begin(), cut.points.end(), [](const Vec3& p) { return close(p.x, 0) && close(p.y, 1); }) == 2);
+        back();
+        // All the way through, seen from the front.
+        e.view->turnTo(0, 0);
+        e.keys("k");
+        e.click(e.view->onScreen({0, 1.2, -0.5}));
+        e.keys("c");
+        e.click(e.view->onScreen({0, -0.2, -0.5}));
+        CHECK(closed(now()) && now().faces.size() >= 9 && close(volume(now()), 1));
+        back();
+        e.keys("k escape");
+        CHECK(!e.view->busy() && !e.editor.canUndo());
+
+        e.view->turnTo(30, 30);
+        e.keys("3");
+        e.click(e.view->onScreen({0, 1, 0}));
+        e.keys("m"); // a pyramid
+        CHECK(closed(now()) && now().points.size() == 5 && close(volume(now()), 1.0 / 3));
+        back();
+        e.keys("a m");
+        CHECK(!e.editor.canUndo()); // nothing would be left of it
+
+        e.keys("alt+a");
+        e.click(e.view->onScreen({0, 1, 0}));
+        e.keys("p");
+        CHECK(e.editor.model().parts.size() == 2 && !e.view->editingShape() && meshOf(e.part("cube 2")).faces.size() == 1 && now().faces.size() == 5);
+        e.keys("a ctrl+j");
+        CHECK(e.editor.model().parts.size() == 1);
+        e.keys("tab");
+        e.view->mergeSelected(true);
+        CHECK(closed(meshOf(e.editor.model().parts.at(0))) && close(volume(meshOf(e.editor.model().parts.at(0))), 1));
+    });
+
+    test("the two halves of a shape stay alike while it is edited", [] {
+        Editing e("block/AI_Block_Base_Cube_1");
+        e.view->turnTo(30, 30);
+        const auto now = [&] { return meshOf(e.part("cube")); };
+        const auto alike = [&] {
+            const Mesh mesh = now();
+            return std::all_of(mesh.points.begin(), mesh.points.end(), [&](const Vec3& p) {
+                return std::any_of(mesh.points.begin(), mesh.points.end(), [&](const Vec3& q) { return close(q, {-p.x, p.y, p.z}); });
+            });
+        };
+        e.keys("tab 1");
+        e.view->keepSymmetric(true);
+        CHECK(closed(now()) && now().faces.size() == 10 && close(volume(now()), 1));
+        e.click(e.view->onScreen({-0.5, 1, -0.5}));
+        CHECK(e.view->elementsSelected() == 1);
+        e.keys("g y 1 enter");
+        CHECK(closed(now()) && alike() && close(boundsOf(e.editor.model()).high.y, 2) && e.view->elementsSelected() == 1);
+        e.editor.undo();
+        e.view->refresh();
+        e.keys("alt+a 3");
+        e.click(e.view->onScreen({-0.25, 1, 0}));
+        CHECK(e.view->elementsSelected() == 1);
+        e.keys("i period 1 enter");
+        CHECK(closed(now()) && alike() && now().faces.size() == 18);
+        e.keys("e 1 enter"); // two horns
+        CHECK(closed(now()) && alike() && now().faces.size() == 26 && close(boundsOf(e.editor.model()).high.y, 2));
+        e.keys("ctrl+b period 0 5 enter");
+        CHECK(closed(now()) && alike());
+        CHECK(e.part("cube").symmetric);
+        e.view->keepSymmetric(false);
+        e.keys("alt+a 1");
+        e.click(e.view->onScreen({-0.5, 1, -0.5}));
+        e.keys("g y period 5 enter");
+        CHECK(closed(now()) && !alike());
+    });
+
+    test("sculpting with the mouse", [] {
+        Editing e("block/AI_Block_Base_Cube_1");
+        e.view->turnTo(0, 0);
+        const auto now = [&] { return meshOf(e.part("cube")); };
+        e.editor.select(0);
+        for (int i = 0; i < 4; ++i) e.view->addDetail();
+        CHECK(now().faces.size() == 1536 && close(volume(now()), 1));
+        e.view->sculpt(true);
+        e.view->sculptSize = 30;
+        CHECK(e.view->sculpting() && !e.view->editingShape());
+        const Vec3 a = e.view->onScreen({-0.2, 0.5, -0.5}), b = e.view->onScreen({0.2, 0.5, -0.5});
+        e.drag(a, b);
+        const double pulled = volume(now());
+        CHECK(closed(now()) && pulled > 1.002 && boundsOf(e.editor.model()).low.z < -0.51);
+        e.editor.undo(); // all of the stroke at once
+        CHECK(close(volume(now()), 1));
+        e.view->sculptTool = SculptTool::grab;
+        e.drag(e.view->onScreen({0, 0.97, -0.5}), e.view->onScreen({0, 1.4, -0.5}));
+        CHECK(boundsOf(e.editor.model()).high.y > 1.3 && closed(now()));
+        e.editor.undo();
+        e.view->keepSymmetric(true);
+        e.view->sculptTool = SculptTool::pull;
+        e.drag(a, a);
+        const Mesh mesh = now();
+        CHECK(volume(mesh) > 1.0005 && std::all_of(mesh.points.begin(), mesh.points.end(), [&](const Vec3& p) {
+            return std::any_of(mesh.points.begin(), mesh.points.end(), [&](const Vec3& q) { return close(q, {-p.x, p.y, p.z}); });
+        }));
+        CHECK(!e.view->key("g", false, false, false) && !e.view->busy());
+        e.keys("tab");
+        CHECK(!e.view->sculpting() && e.view->editingShape());
+    });
+
     test("Blender's view keys look straight at a model without perspective", [] {
         Editing e("player/AI_Block_Base_Model_6");
         e.keys("num1");
@@ -452,6 +582,51 @@ int main(int count, char** arguments) {
         e.drag({5, 5, 0}, {55, 5, 0}, MouseButton::right);
         CHECK(e.view->orbit().flat);
         CHECK(!e.view->key("q", false, false, false));
+    });
+
+    test("smooth shapes look round in every kind of world, and keep their outline", [] {
+        const auto cylinder = shapeKinds().at(1).mesh;
+        const auto round = smoothMesh(cylinder, {1, 2, 1});
+        CHECK(round == smoothMesh(cylinder, {1, 2, 1}) && round != smoothMesh(cylinder, {2, 2, 1}) && !smoothMesh(nullptr, {1, 1, 1}));
+        for (std::size_t f = 0; f < round->faces.size(); ++f) {
+            const Vec3 flat = faceNormal(*round, round->faces[f]);
+            for (std::size_t i = 0; i < round->faces[f].size(); ++i) {
+                const Vec3& p = round->points[round->faces[f][i]];
+                const Vec3 normal = geometry::unit(round->cornerNormals.at(f).at(i));
+                // Around the side it looks straight away from the middle, and the ends stay flat.
+                CHECK(close(normal, std::abs(flat.y) > 0.9 ? flat : geometry::unit({p.x, 0, p.z})));
+            }
+        }
+        Model saved{"", {{.name = "a", .mesh = cylinder, .smooth = true}}};
+        CHECK(parseModel(writeModel(saved), "a").parts.at(0).smooth && writeModel(saved).find("smooth = yes") != std::string::npos);
+
+        for (const EnvironmentChoice& world : {EnvironmentChoice{.environment = "2D"}, {.environment = "2.5D"}, {.environment = "2.5D", .style = "angled-view"}, {.environment = "3D"}}) {
+            Kernel kernel;
+            kernel.add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+            kernel.add(std::make_unique<WorldModule>(world));
+            kernel.add(makeRendering());
+            kernel.start();
+            Scene& scene = kernel.get<World>().createScene("a");
+            Rendering& rendering = kernel.get<Rendering>();
+            rendering.show("a");
+            const auto id = scene.add({});
+            const auto seen = [&](bool smooth) {
+                ModelPart ball{.name = "ball", .size = {1.5, 1, 1}, .turn = {10, 20, 30}, .color = {0.9f, 0.6f, 0.3f}, .mesh = shapeKinds().at(3).mesh, .smooth = smooth};
+                rendering.setLook("a", id, {.parts = looksOf(ball)});
+                const Image image = rendering.capture();
+                std::pair<int, std::set<std::array<int, 3>>> result{0, {}};
+                for (std::size_t i = 0; i < image.pixels.size(); i += 4) {
+                    const std::array<int, 3> color{image.pixels[i], image.pixels[i + 1], image.pixels[i + 2]};
+                    if (color == std::array<int, 3>{image.pixels[0], image.pixels[1], image.pixels[2]}) continue;
+                    ++result.first;
+                    result.second.insert(color);
+                }
+                return result;
+            };
+            const auto flat = seen(false), smooth = seen(true);
+            CHECK(flat.first > 250 && std::abs(flat.first - smooth.first) <= flat.first / 200);
+            CHECK(world.environment == "2D" || smooth.second.size() > flat.second.size() * 2);
+        }
     });
 
     test("other shapes and marks are drawn", [] {

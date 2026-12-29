@@ -117,6 +117,11 @@ ModelPart slice(const ModelPart& part, int along, double low, double high) {
 Chain splitInChain(const Model& given, std::size_t number, int pieces) {
     if (pieces < 2) throw std::runtime_error("A chain needs at least 2 joints.");
     Model model = withJoints(given);
+    // Its pieces are no mirror images of anything.
+    const std::string own = model.parts.at(number).name;
+    for (auto& part : model.parts) {
+        if (part.name == own || part.mirrorOf == own) part.mirrorOf.clear();
+    }
     const ModelPart whole = model.parts.at(number);
     const auto pieceName = [&](int i) { return i == 0 ? whole.name : whole.name + " joint " + std::to_string(i + 1); };
     for (int i = 1; i < pieces; ++i) {

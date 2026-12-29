@@ -159,6 +159,10 @@ LookPart swapUp(const LookPart& part) {
         // Swapping two directions is a mirror, which turns every face inside out.
         for (auto& face : mesh.faces) std::reverse(face.begin(), face.end());
         for (auto& corners : mesh.facePicture) std::reverse(corners.begin(), corners.end());
+        for (auto& corners : mesh.cornerNormals) {
+            std::reverse(corners.begin(), corners.end());
+            for (auto& normal : corners) normal = geometry::swapUp(normal);
+        }
         result.mesh = std::make_shared<const Mesh>(std::move(mesh));
     }
     return result;

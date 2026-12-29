@@ -1,6 +1,8 @@
 // Made by AI
 #include "accursed/project/face_grids.hpp"
 
+#include "accursed/project/smooth.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -204,9 +206,10 @@ OnFace nearestOnFace(const Mesh& mesh, const Mesh::Face& face, const std::vector
 }
 
 std::vector<LookPart> looksOf(const ModelPart& part, const Vec3& offset) {
-    LookPart look{minus(part.position, offset), part.turn, part.size, part.color, part.mesh, true, part.skin};
+    const auto shape = part.smooth ? smoothMesh(part.mesh, part.size) : part.mesh;
+    LookPart look{minus(part.position, offset), part.turn, part.size, part.color, shape, true, part.skin};
     if (!part.mesh || !part.grids || !part.gridSkin) {
-        if (part.skin) look.mesh = skinMesh(part.mesh);
+        if (part.skin) look.mesh = skinMesh(shape);
         return {look};
     }
     // Made once for each shape and its grids, so the graphics card gets them only once as well.
@@ -217,9 +220,9 @@ std::vector<LookPart> looksOf(const ModelPart& part, const Vec3& offset) {
     };
     static std::map<std::pair<const Mesh*, const FaceGrids*>, Made> made;
     std::erase_if(made, [](const auto& entry) { return entry.second.mesh.expired() || entry.second.grids.expired(); });
-    Made& known = made[{part.mesh.get(), part.grids.get()}];
+    Made& known = made[{shape.get(), part.grids.get()}];
     if (!known.gridded) {
-        const auto all = skinMesh(part.mesh);
+        const auto all = skinMesh(shape);
         Mesh gridded, rest;
         gridded.points = rest.points = all->points;
         const float width = static_cast<float>(part.gridSkin->width), height = static_cast<float>(part.gridSkin->height);
@@ -227,6 +230,7 @@ std::vector<LookPart> looksOf(const ModelPart& part, const Vec3& offset) {
             const auto* use = gridOn(part, f);
             Mesh& target = use ? gridded : rest;
             target.faces.push_back(all->faces[f]);
+            if (!all->cornerNormals.empty()) target.cornerNormals.push_back(all->cornerNormals[f]);
             if (!use) {
                 target.facePicture.push_back(all->facePicture[f]);
                 continue;
@@ -239,7 +243,7 @@ std::vector<LookPart> looksOf(const ModelPart& part, const Vec3& offset) {
             }
             target.facePicture.push_back(std::move(corners));
         }
-        known = {part.mesh, part.grids, std::make_shared<const Mesh>(std::move(gridded)),
+        known = {shape, part.grids, std::make_shared<const Mesh>(std::move(gridded)),
                  rest.faces.empty() ? nullptr : std::make_shared<const Mesh>(std::move(rest))};
     }
     std::vector<LookPart> result;

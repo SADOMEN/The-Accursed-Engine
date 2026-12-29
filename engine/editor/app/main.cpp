@@ -99,6 +99,8 @@ enum Id : int {
     idPaintShape = 601, idFaceTurn, idFaceFlip, idFaceFlipDown,
     idLayers = 610, idLayerNew, idLayerCopy, idLayerMerge, idLayerDelete, idLayerUp, idLayerDown, idLayerName, idLayerShown, idLayerStrength,
     idMaterial, idHeight, idPattern, idStamp, idStampSave,
+    idBevel = 640, idKnife, idMerge, idMergeClose, idSeparate, idJoin, idSmooth, idLiveMirror, idSculpt, idSculptTool, idSculptSize, idDetailMore,
+    idNoMirror = 660, idHalvesAlike, idCopyAlike, // in the order of the list
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
@@ -106,6 +108,8 @@ constexpr std::array<std::pair<const wchar_t*, double>, 5> steps{
     {{L"1/16 block", 1.0 / 16}, {L"1/8 block", 1.0 / 8}, {L"1/4 block", 1.0 / 4}, {L"1/2 block", 1.0 / 2}, {L"Free", 0}}};
 
 // The slider for the volume of a sound, which is how many meters away it can be heard.
+constexpr std::array<const char*, 3> mirrorNames{"No live mirror", "Both halves alike", "Copy on other side"};
+constexpr std::array<std::pair<const char*, int>, 5> sculptSizes{{{"Small brush", 30}, {"Medium brush", 60}, {"Large brush", 110}, {"Huge brush", 200}, {"Tiny brush", 15}}}; // pixels
 constexpr std::array<int, 10> layerStrengths{100, 90, 80, 70, 60, 50, 40, 30, 20, 10}; // percent
 constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
 
@@ -463,17 +467,22 @@ private:
             menu.title(some == 0 ? "Nothing selected" : std::to_string(some) + " " + name + (some == 1 ? "" : "s"));
             menu.line(idExtrude, "&Extrude", "E", chosen && element != Element::point);
             menu.line(idInset, "&Inset", "I", chosen && face).line(idLoopCut, "&Loop cut", "Ctrl+R").line(idSubdivide, "Subdi&vide", "", chosen && face);
+            menu.line(idBevel, "&Bevel", "Ctrl+B", chosen).line(idKnife, "&Knife", "K");
+            menu.line(idMerge, "Merge to one poin&t", "M", chosen).line(idMergeClose, "Merge points that nearly touc&h").line(idSeparate, "Make this a part of its o&wn", "P", chosen);
             menu.line(idGridFaces, "Insert &grid", "", chosen && face).gap();
             menu.line(idMenuMove, "&Move", "G", chosen).line(idMenuRotate, "&Rotate", "R", chosen).line(idMenuScale, "&Scale", "S", chosen).gap();
             menu.line(idPoints, "&Points", "1", true, element == Element::point).line(idEdges, "E&dges", "2", true, element == Element::edge);
             menu.line(idFaces, "&Faces", "3", true, face).gap();
-            menu.line(idMenuAll, "Select &all", "A").line(idMenuFrame, "Loo&k at it", ".", chosen).more("&View", look).gap();
+            menu.line(idMenuAll, "Select &all", "A").line(idMenuFrame, "L&ook at it", ".", chosen).more("&View", look).gap();
             menu.line(idEditShape, "&Done editing", "Tab").line(idDelete, "Delete", "X", chosen);
         } else if (part) {
             menu.title(count == 1 ? part->name : std::to_string(count) + " parts");
             menu.line(idEditShape, "&Edit shape", "Tab").line(idSkinLayer, "&Paint its skin").line(idRigLayer, "Ri&g it").line(idMenuColor, "Use the &color").gap();
             menu.line(idMenuMove, "&Move", "G").line(idMenuRotate, "&Rotate", "R").line(idMenuScale, "&Scale", "S").gap();
-            menu.line(idMenuDuplicate, "&Duplicate", "Shift+D").line(idMirror, "M&irror", "Ctrl+M").line(idRename, "Re&name", "F2").more("&Add", add).gap();
+            Menu alike;
+            for (int i = 0; i < 3; ++i) alike.line(idNoMirror + i, mirrorNames[static_cast<std::size_t>(i)], "", true, mirrorNow() == i);
+            menu.line(idSculpt, "Sc&ulpt", "", true, view_->sculpting()).line(idSmooth, "Smoot&h", "", true, part->smooth).more("Li&ve mirror", alike);
+            menu.line(idMenuDuplicate, "&Duplicate", "Shift+D").line(idMirror, "M&irror", "Ctrl+M").line(idJoin, "&Join", "Ctrl+J", count > 1).line(idRename, "Re&name", "F2").more("&Add", add).gap();
             menu.line(idMenuAll, "Select a&ll", "A").line(idMenuFrame, "Loo&k at it", ".").more("&View", look).gap();
             menu.line(idPartCode, "See its c&ode").more("La&yer", layers).gap();
             menu.line(idDelete, "Delete", "X", count < all);
@@ -588,6 +597,7 @@ private:
         button("Add", idAdd);
         button("Copy", idCopy);
         button("Mirror", idMirror);
+        button("Join", idJoin);
         button("Delete", idDelete);
         label("Part name");
         edit(idPartName);
@@ -717,6 +727,22 @@ private:
         button("Loop cut", idLoopCut);
         button("Subdivide", idSubdivide);
         button("Insert grid", idGridFaces);
+        control(L"BUTTON", "Sculpt", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idSculpt);
+        control(L"BUTTON", "Smooth", BS_AUTOCHECKBOX | BS_PUSHLIKE | group, idSmooth);
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idLiveMirror);
+        for (const char* text : mirrorNames) SendMessageW(item(idLiveMirror), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idSculptTool);
+        for (const auto& name : sculptNames()) SendMessageW(item(idSculptTool), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+        SendMessageW(item(idSculptTool), CB_SETCURSEL, 0, 0);
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idSculptSize);
+        for (const auto& [name, pixels] : sculptSizes) SendMessageW(item(idSculptSize), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+        SendMessageW(item(idSculptSize), CB_SETCURSEL, 1, 0);
+        button("More detail", idDetailMore);
+        button("Bevel", idBevel);
+        button("Knife", idKnife);
+        button("Merge", idMerge);
+        button("Merge close", idMergeClose);
+        button("Separate", idSeparate);
         button("Remove", idRemoveGrid);
         label("View");
         button("Corner", idCorner);
@@ -876,7 +902,8 @@ private:
         put(item(idAdd), x + half + 4, y, half, row);
         put(item(idCopy), x, y + row + 4, half, row);
         put(item(idMirror), x + half + 4, y + row + 4, half, row);
-        put(item(idDelete), x, y + 2 * (row + 4), across, row);
+        put(item(idJoin), x, y + 2 * (row + 4), half, row);
+        put(item(idDelete), x + half + 4, y + 2 * (row + 4), half, row);
         y += 3 * (row + 4) + 4;
         put(labels_["Part name"], x, y, across, 20);
         put(item(idPartName), x, y + 22, across, row);
@@ -1036,6 +1063,18 @@ private:
         next(item(idGlowReach), 44, fourth);
         at += 8;
         next(item(idDarkness), 116, fourth);
+        // As has working on shapes
+        at = left;
+        next(item(idSculpt), 56, fourth);
+        next(item(idSmooth), 58, fourth);
+        next(item(idLiveMirror), 146, fourth, 300);
+        at += 12;
+        const int same = at; // sculpting has other tools in the same place
+        for (const auto& [id, size] : {std::pair{idBevel, 54}, {idKnife, 54}, {idMerge, 56}, {idMergeClose, 86}, {idSeparate, 74}}) next(item(id), size, fourth);
+        at = same;
+        next(item(idSculptTool), 90, fourth, 300);
+        next(item(idSculptSize), 110, fourth, 300);
+        next(item(idDetailMore), 86, fourth);
         // And a fifth, for what the paint is made of.
         const int fifth = fourth + row + 6;
         at = left;
@@ -1046,9 +1085,15 @@ private:
         at += 8;
         next(labels_["Stamp"], 40, fifth);
         next(item(idStamp), 140, fifth, 400);
-        const int top = (view_ && view_->paintingSkins() ? fifth : third_) + row + 8;
+        const int top = (view_ && view_->paintingSkins() ? fifth : view_ && (view_->editingRig() || view_->animating()) ? third_ : fourth) + row + 8;
         if (picture) put(picture, left, top, width - left - right, height - top - 30);
         put(status_, left, height - 24, width - left - right, 20);
+    }
+
+    void showSculpting(bool shape) {
+        const bool sculpting = shape && view_->sculpting();
+        for (const int id : {idBevel, idKnife, idMerge, idMergeClose, idSeparate}) ShowWindow(item(id), shape && !sculpting ? SW_SHOWNA : SW_HIDE);
+        for (const int id : {idSculptTool, idSculptSize, idDetailMore}) ShowWindow(item(id), sculpting ? SW_SHOWNA : SW_HIDE);
     }
 
     // Shows the tools of the place that is open. Among the models, each layer has its own, in the same places.
@@ -1065,7 +1110,8 @@ private:
         for (const char* text : {"Sound", "Volume", "Meters"}) show(labels_[text], world);
         show(status_, place_ != Place::code && !editsScene()); // which have a line of their own
         for (const int id : {idShape, idAdd, idCopy, idMirror, idDelete, idPartName, idMove, idRotate, idResize, idPaint, idEditShape,
-                             idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces}) show(item(id), shape);
+                             idPoints, idEdges, idFaces, idExtrude, idInset, idLoopCut, idSubdivide, idGridFaces, idJoin, idSculpt, idSmooth, idLiveMirror}) show(item(id), shape);
+        showSculpting(shape);
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), shape);
         for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn"}) show(labels_[text], shape);
         for (const int id : {idParent, idGuess, idClip, idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual, idClipNote}) show(item(id), rig);
@@ -1776,13 +1822,37 @@ private:
             say("Move the slider to a time, then drag a part to bend it. Space plays and stops. Drag the background to turn the view.");
             return;
         }
+        if (view_->sculpting()) {
+            const ModelPart* part = editor_.selectedPart();
+            say(part && (part->mesh ? part->mesh->faces.size() : 6) < 90 ? "This part has too few points to sculpt. Press More detail a few times first."
+                                                                        : "Drag over the part to shape it. Hold Shift to smooth. Drag the background to turn the view. Esc goes back.");
+            return;
+        }
         if (view_->editingShape()) {
-            say("Click points, edges or faces, with Shift for more. G moves, R rotates, S scales, E extrudes, I insets, Ctrl+R cuts. Tab goes back.");
+            say("Click points, edges or faces, with Shift for more. G moves, R rotates, S scales, E extrudes, I insets, Ctrl+R and K cut, Ctrl+B bevels. Tab goes back.");
             return;
         }
         const char* tools[] = {"Drag a part, or a colored handle, to move it.", "Drag a part, or a colored ring, to turn it.",
                                "Drag a side of a part to stretch it.", "Click a part to color it."};
         say(std::string(tools[static_cast<int>(view_->tool())]) + " Drag the background to turn the view, or hold Shift to slide it. The wheel zooms.");
+    }
+
+    // The line of mirrorNames for the active part.
+    [[nodiscard]] int mirrorNow() const {
+        const auto at = editor_.selected();
+        return !at ? 0 : editor_.model().parts.at(*at).symmetric ? 1 : editor_.mirrorLinked(*at) ? 2 : 0;
+    }
+    void keepMirrored(int how) {
+        const int now = mirrorNow();
+        if (how == now) return;
+        if (now == 1) view_->keepSymmetric(false);
+        if (now == 2) editor_.linkMirror(false);
+        if (how == 1) view_->keepSymmetric(true);
+        if (how == 2) editor_.linkMirror(true);
+        view_->refresh();
+        showModel();
+        const ModelPart* part = editor_.selectedPart();
+        if (how == 2 && part && std::abs(part->position.x) < 0.01) say("The copy is in the same place, because this part is in the middle. Move it to one side, and the copy goes to the other.");
     }
 
     [[nodiscard]] std::string textOf(HWND box) const {
@@ -1833,8 +1903,18 @@ private:
         const bool shaping = view_->editingShape(), chosen = view_->elementsSelected() > 0;
         enable(idDelete, shaping ? chosen : part && editor_.selection().size() < parts.size());
         enable(idEditShape, part || parts.size() == 1);
-        for (const int id : {idPoints, idEdges, idFaces, idLoopCut}) enable(id, shaping);
-        for (const int id : {idExtrude, idInset, idSubdivide, idGridFaces}) enable(id, shaping && chosen);
+        for (const int id : {idPoints, idEdges, idFaces, idLoopCut, idKnife, idMergeClose}) enable(id, shaping);
+        for (const int id : {idExtrude, idInset, idSubdivide, idGridFaces, idBevel, idMerge, idSeparate}) enable(id, shaping && chosen);
+        enable(idJoin, !shaping && editor_.selection().size() > 1);
+        for (const int id : {idSmooth, idLiveMirror, idSculpt}) enable(id, part);
+        enable(idDetailMore, view_->canAddDetail());
+        check(idSmooth, part && part->smooth);
+        check(idSculpt, view_->sculpting());
+        SendMessageW(item(idLiveMirror), CB_SETCURSEL, static_cast<WPARAM>(mirrorNow()), 0);
+        if (layer() == idShapeLayer && place_ == Place::models && (IsWindowVisible(item(idSculptTool)) != FALSE) != view_->sculpting()) {
+            showSculpting(true);
+            sayHelp();
+        }
         check(idEditShape, shaping);
         const int element = idPoints + static_cast<int>(view_->element());
         for (const int id : {idPoints, idEdges, idFaces}) check(id, shaping && id == element);
@@ -3161,6 +3241,34 @@ private:
         case idInset: view_->begin(Action::inset, true); break;
         case idLoopCut: view_->begin(Action::loopCut, true); break;
         case idSubdivide: view_->subdivideSelected(); break;
+        case idBevel: view_->begin(Action::bevel, true); break;
+        case idKnife: view_->begin(Action::knife, true); break;
+        case idMerge: view_->mergeSelected(); break;
+        case idMergeClose: view_->mergeSelected(true); break;
+        case idSeparate: view_->separateSelected(); break;
+        case idJoin: editor_.join(); edited(); break;
+        case idSmooth: {
+            Model model = editor_.model();
+            const bool on = editor_.selectedPart() && !editor_.selectedPart()->smooth;
+            for (const auto i : editor_.selection()) model.parts.at(i).smooth = on;
+            editor_.change(std::move(model));
+            edited();
+            break;
+        }
+        case idSculpt: view_->sculpt(!view_->sculpting()); break;
+        case idDetailMore: view_->addDetail(); sayHelp(); break;
+        case idSculptTool:
+            if (notice == CBN_SELCHANGE) view_->sculptTool = static_cast<SculptTool>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+            break;
+        case idSculptSize:
+            if (notice == CBN_SELCHANGE) view_->sculptSize = sculptSizes.at(static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0))).second;
+            break;
+        case idLiveMirror:
+            if (notice == CBN_SELCHANGE) keepMirrored(static_cast<int>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)));
+            break;
+        case idNoMirror:
+        case idHalvesAlike:
+        case idCopyAlike: keepMirrored(id - idNoMirror); break;
         case idCorner: view_->turnTo(30, 20); view_->frame(); break;
         case idFront: view_->turnTo(0, 0); view_->frame(); break;
         case idSide: view_->turnTo(-90, 0); view_->frame(); break;

@@ -54,13 +54,82 @@ bool same(const std::vector<PaintLayer>& a, const std::vector<PaintLayer>& b) {
     });
 }
 
+bool sameShape(const ModelPart& p, const ModelPart& q) {
+    return p.position == q.position && p.size == q.size && p.turn == q.turn && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
+           same(p.mesh, q.mesh) && p.smooth == q.smooth && p.symmetric == q.symmetric && p.joint == q.joint && p.glowStrength == q.glowStrength && p.glowReach == q.glowReach;
+}
+
+bool samePaint(const ModelPart& p, const ModelPart& q) {
+    return same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && same(p.layers, q.layers) && p.grids == q.grids;
+}
+
 bool same(const Model& a, const Model& b) {
     return a.base == b.base && std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(), [](const ModelPart& p, const ModelPart& q) {
-        return p.name == q.name && p.position == q.position && p.size == q.size && p.turn.x == q.turn.x && p.turn.y == q.turn.y &&
-               p.turn.z == q.turn.z && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
-               same(p.mesh, q.mesh) && same(p.skin, q.skin) && same(p.gridSkin, q.gridSkin) && same(p.layers, q.layers) && p.grids == q.grids &&
-               p.glowStrength == q.glowStrength && p.glowReach == q.glowReach && p.joint == q.joint && p.attachedTo == q.attachedTo && p.bendsWith == q.bendsWith && p.wave == q.wave;
+        return p.name == q.name && sameShape(p, q) && samePaint(p, q) && p.attachedTo == q.attachedTo && p.bendsWith == q.bendsWith && p.wave == q.wave && p.mirrorOf == q.mirrorOf;
     });
+}
+
+// A part as it is on the other side, left to right.
+ModelPart otherWay(const ModelPart& given, bool paint) {
+    ModelPart part = given;
+    part.position.x = -part.position.x;
+    part.turn = {part.turn.x, -part.turn.y, -part.turn.z};
+    if (part.mesh) {
+        Mesh mesh = *part.mesh;
+        for (auto& point : mesh.points) point.x = -point.x;
+        for (auto& face : mesh.faces) std::reverse(face.begin(), face.end()); // or it would be inside out
+        part.mesh = std::make_shared<const Mesh>(std::move(mesh));
+    }
+    if (paint) carryPaint(given, part, true);
+    if (part.joint) part.joint->x = -part.joint->x;
+    return part;
+}
+
+const ModelPart* named(const Model& model, const std::string& name) {
+    const auto found = std::find_if(model.parts.begin(), model.parts.end(), [&](const ModelPart& part) { return part.name == name; });
+    return found == model.parts.end() ? nullptr : &*found;
+}
+
+// Parts that are mirror images of each other stay so, whichever of the two was changed. While dragging, paint
+// waits until the end. Gives the names of the parts that followed.
+std::set<std::string> followMirrors(const Model& before, Model& after, bool dragging) {
+    std::set<std::string> followed;
+    for (std::size_t i = 0; i < after.parts.size(); ++i) {
+        const std::string of = after.parts[i].mirrorOf;
+        if (of.empty()) continue;
+        const auto* source = named(after, of);
+        if (!source || of == after.parts[i].name) {
+            after.parts[i].mirrorOf.clear();
+            continue;
+        }
+        const auto j = static_cast<std::size_t>(source - after.parts.data());
+        const auto changed = [&](const ModelPart& part) {
+            const ModelPart* old = named(before, part.name);
+            return !old || !sameShape(*old, part) || (!dragging && !samePaint(*old, part));
+        };
+        const ModelPart* linked = named(before, after.parts[i].name);
+        const bool fromSource = changed(after.parts[j]) || !linked || linked->mirrorOf != of;
+        if (!fromSource && !changed(after.parts[i])) continue;
+        const ModelPart& from = after.parts[fromSource ? j : i];
+        ModelPart& to = after.parts[fromSource ? i : j];
+        ModelPart next = otherWay(from, !dragging);
+        if (dragging) {
+            // Its own paint fits as long as it has the same faces.
+            const bool fits = to.mesh ? next.mesh && to.mesh->faces == next.mesh->faces : !next.mesh;
+            next.skin = fits ? to.skin : nullptr;
+            next.grids = fits ? to.grids : nullptr;
+            next.gridSkin = fits ? to.gridSkin : nullptr;
+            next.layers = fits ? to.layers : std::vector<PaintLayer>{};
+        }
+        next.name = to.name;
+        next.attachedTo = to.attachedTo;
+        next.bendsWith = to.bendsWith;
+        next.wave = to.wave;
+        next.mirrorOf = to.mirrorOf;
+        followed.insert(next.name);
+        to = std::move(next);
+    }
+    return followed;
 }
 
 } // namespace
@@ -259,6 +328,7 @@ void ModelEditor::toggle(std::size_t part) {
 }
 
 void ModelEditor::remember(State state) {
+    (void)followMirrors(model(), state.model, false);
     if (same(state.model, model())) {
         history_.at(at_).selection = state.selection;
         return;
@@ -270,6 +340,7 @@ void ModelEditor::remember(State state) {
     ++at_;
     const auto skinBytes = [&] {
         std::set<const Image*> counted;
+        std::set<const Mesh*> shapes;
         std::size_t bytes = 0;
         for (const auto& old : history_) {
             for (const auto& part : old.model.parts) {
@@ -278,6 +349,7 @@ void ModelEditor::remember(State state) {
                 };
                 count(part.skin);
                 count(part.gridSkin);
+                if (part.mesh && shapes.insert(part.mesh.get()).second) bytes += part.mesh->points.size() * sizeof(Vec3) + part.mesh->faces.size() * 64;
                 for (const auto& layer : part.layers) count(layer.skin), count(layer.gridSkin);
             }
         }
@@ -301,6 +373,7 @@ void ModelEditor::change(const ModelPart& part) {
         for (auto& each : state.model.parts) {
             if (each.attachedTo == name) each.attachedTo = part.name;
             if (each.bendsWith == name) each.bendsWith = part.name;
+            if (each.mirrorOf == name) each.mirrorOf = part.name;
         }
     }
     remember(std::move(state));
@@ -340,6 +413,11 @@ std::pair<Model, ModelEditor::Selection> ModelEditor::doubled() const {
             if (parts[copy].bendsWith == name) parts[copy].bendsWith = parts.at(result.second[i]).name;
         }
     }
+    for (std::size_t i = 0; i < result.second.size(); ++i) {
+        std::string& of = parts[result.second[i]].mirrorOf;
+        const auto source = std::find_if(selection().begin(), selection().end(), [&](std::size_t each) { return model().parts.at(each).name == of; });
+        of = source == selection().end() ? "" : parts[result.second[static_cast<std::size_t>(source - selection().begin())]].name;
+    }
     return result;
 }
 
@@ -357,18 +435,9 @@ void ModelEditor::mirror() {
     if (selection().empty()) return;
     State state{model(), {}};
     for (const auto i : selection()) {
-        ModelPart part = model().parts.at(i);
+        ModelPart part = otherWay(model().parts.at(i), true);
         part.name = freeName(state.model, otherSide(part.name));
-        part.position.x = -part.position.x;
-        part.turn = {part.turn.x, -part.turn.y, -part.turn.z};
-        if (part.mesh) {
-            Mesh mesh = *part.mesh;
-            for (auto& point : mesh.points) point.x = -point.x;
-            for (auto& face : mesh.faces) std::reverse(face.begin(), face.end()); // or it would be inside out
-            part.mesh = std::make_shared<const Mesh>(std::move(mesh));
-        }
-        carryPaint(model().parts.at(i), part, true);
-        if (part.joint) part.joint->x = -part.joint->x;
+        part.mirrorOf.clear();
         state.model.parts.push_back(part);
         state.selection.push_back(state.model.parts.size() - 1);
     }
@@ -411,23 +480,132 @@ void ModelEditor::remove() {
     remember(std::move(state));
 }
 
-void ModelEditor::beginDrag() { beforeDrag_ = now(); }
+void ModelEditor::join() {
+    if (selection().size() < 2) return;
+    const std::size_t active = selection().back();
+    std::vector<ModelPart> pieces;
+    std::set<std::string> gone;
+    for (const auto i : selection()) {
+        pieces.push_back(model().parts.at(i));
+        if (i != active) gone.insert(pieces.back().name);
+    }
+    ModelPart whole = joined(pieces);
+    // It goes along with the first part further up that is still there.
+    for (std::size_t steps = 0; steps < model().parts.size() && (gone.contains(whole.attachedTo) || whole.attachedTo == whole.name); ++steps) {
+        const auto parent = std::find_if(model().parts.begin(), model().parts.end(), [&](const ModelPart& part) { return part.name == whole.attachedTo; });
+        whole.attachedTo = parent->attachedTo;
+    }
+    if (whole.attachedTo == whole.name || gone.contains(whole.attachedTo)) whole.attachedTo.clear();
+    if (gone.contains(whole.bendsWith)) whole.bendsWith.clear(), whole.wave = false;
+    State state;
+    state.model.base = model().base;
+    for (std::size_t i = 0; i < model().parts.size(); ++i) {
+        if (i != active && isSelected(i)) continue;
+        ModelPart part = i == active ? whole : model().parts[i];
+        if (gone.contains(part.attachedTo)) part.attachedTo = whole.name;
+        if (gone.contains(part.bendsWith)) part.bendsWith = whole.name;
+        if (i == active) state.selection = {state.model.parts.size()};
+        state.model.parts.push_back(std::move(part));
+    }
+    remember(std::move(state));
+}
+
+void ModelEditor::separate(const std::set<FaceId>& faces) {
+    const ModelPart* part = selectedPart();
+    if (!part) return;
+    const Mesh mesh = meshOf(*part);
+    std::set<FaceId> rest;
+    for (FaceId f = 0; f < mesh.faces.size(); ++f) {
+        if (!faces.contains(f)) rest.insert(f);
+    }
+    if (faces.empty() || rest.empty()) return;
+    State state = now();
+    ModelPart piece = withMesh(*part, removeFaces(mesh, rest).mesh, true);
+    piece.name = freeName(state.model, part->name);
+    piece.mirrorOf.clear();
+    state.model.parts.at(state.selection.back()) = withMesh(*part, removeFaces(mesh, faces).mesh, true);
+    state.model.parts.push_back(std::move(piece));
+    state.selection = {state.model.parts.size() - 1};
+    remember(std::move(state));
+}
+
+void ModelEditor::linkMirror(bool on) {
+    if (selection().empty()) return;
+    State state = now();
+    const auto chosen = state.selection;
+    for (const auto i : chosen) {
+        const std::string name = state.model.parts.at(i).name;
+        // Loose from any other part first.
+        state.model.parts[i].mirrorOf.clear();
+        for (auto& part : state.model.parts) {
+            if (part.mirrorOf == name) part.mirrorOf.clear();
+        }
+        if (!on) continue;
+        const std::string other = otherSide(name);
+        const ModelPart* twin = other == name ? nullptr : named(state.model, other);
+        const bool alsoChosen = twin && std::find(chosen.begin(), chosen.end(), static_cast<std::size_t>(twin - state.model.parts.data())) != chosen.end();
+        if (alsoChosen && static_cast<std::size_t>(twin - state.model.parts.data()) < i) continue; // the first one of the two is the example
+        if (twin) {
+            state.model.parts.at(static_cast<std::size_t>(twin - state.model.parts.data())).mirrorOf = name;
+            continue;
+        }
+        ModelPart part = otherWay(state.model.parts[i], true);
+        part.name = freeName(state.model, other);
+        part.mirrorOf = name;
+        for (std::string* link : {&part.attachedTo, &part.bendsWith}) {
+            if (named(state.model, otherSide(*link))) *link = otherSide(*link);
+        }
+        state.model.parts.push_back(std::move(part));
+    }
+    remember(std::move(state));
+}
+
+bool ModelEditor::mirrorLinked(std::size_t i) const {
+    const ModelPart& part = model().parts.at(i);
+    return !part.mirrorOf.empty() || std::any_of(model().parts.begin(), model().parts.end(), [&](const ModelPart& each) { return each.mirrorOf == part.name; });
+}
+
+void ModelEditor::beginDrag() {
+    beforeDrag_ = now();
+    followed_.clear();
+}
+
+void ModelEditor::follow() {
+    Model& shown = history_.at(at_).model;
+    unfollow(shown);
+    followed_ = followMirrors(beforeDrag_->model, shown, true);
+}
+
+// What only followed goes back to how it was, so that it is clear which part was changed.
+void ModelEditor::unfollow(Model& model) const {
+    for (auto& part : model.parts) {
+        const ModelPart* old = followed_.contains(part.name) ? named(beforeDrag_->model, part.name) : nullptr;
+        if (old) part = *old;
+    }
+}
 
 void ModelEditor::drag(const ModelPart& part) {
-    if (beforeDrag_ && !selection().empty()) history_.at(at_).model.parts.at(selection().back()) = part;
+    if (!beforeDrag_ || selection().empty()) return;
+    history_.at(at_).model.parts.at(selection().back()) = part;
+    follow();
 }
 
 void ModelEditor::drag(Model model) {
-    if (beforeDrag_) history_.at(at_).model = std::move(model);
+    if (!beforeDrag_) return;
+    history_.at(at_).model = std::move(model);
+    follow();
 }
 
 void ModelEditor::drag(Model model, Selection selection) {
-    if (beforeDrag_) history_.at(at_) = {std::move(model), std::move(selection)};
+    if (!beforeDrag_) return;
+    history_.at(at_) = {std::move(model), std::move(selection)};
+    follow();
 }
 
 void ModelEditor::endDrag() {
     if (!beforeDrag_) return;
     State result = now();
+    unfollow(result.model);
     cancelDrag();
     remember(std::move(result));
 }

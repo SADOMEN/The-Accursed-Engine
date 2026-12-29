@@ -55,5 +55,17 @@ struct Changed {
 // Cuts each chosen face into smaller four-sided ones.
 [[nodiscard]] Changed subdivide(const Mesh& mesh, const std::set<FaceId>& faces);
 [[nodiscard]] Changed removeFaces(const Mesh& mesh, const std::set<FaceId>& faces);
+// Cuts edges off, as wide as amount on each side. More steps make it rounder. The new sides
+// are the chosen faces. It stops before parts of the shape would turn around.
+[[nodiscard]] Changed bevelEdges(const Mesh& mesh, const std::set<Edge>& edges, double amount, int steps = 1);
+// Cuts faces in two where a flat surface goes through them: the one through a point that looks along normal.
+[[nodiscard]] Changed cutFaces(const Mesh& mesh, const std::set<FaceId>& faces, const Vec3& point, const Vec3& normal);
+// Makes both sides of a flat surface alike: the one through a point that looks along normal. What is in
+// front of it is kept, or what is behind it, and the other side becomes its mirror image.
+[[nodiscard]] Mesh symmetric(const Mesh& mesh, const Vec3& point, const Vec3& normal, bool keepFront = true);
+// Makes one point of all of them, in their middle.
+[[nodiscard]] Changed mergePoints(const Mesh& mesh, const std::set<PointId>& points);
+// Makes one point of those that are at most this far apart, in meters.
+[[nodiscard]] Changed mergeClose(const Mesh& mesh, const std::set<PointId>& points, double reach);
 
 } // namespace accursed

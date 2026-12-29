@@ -14,6 +14,7 @@
 #include "accursed/editor/grid_tools.hpp"
 #include "accursed/editor/mesh_tools.hpp"
 #include "accursed/editor/model_editor.hpp"
+#include "accursed/editor/sculpt_tools.hpp"
 #include "accursed/editor/skin_tools.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
@@ -29,7 +30,7 @@ enum class Tool { move, rotate, resize, paint };
 enum class Element { point, edge, face };
 
 // Things that follow the mouse until they are confirmed or cancelled.
-enum class Action { move, rotate, scale, duplicate, extrude, inset, loopCut, boxSelect };
+enum class Action { move, rotate, scale, duplicate, extrude, inset, loopCut, bevel, knife, boxSelect };
 
 // How some joints bend: each by itself, all at the same moment, or one after the other.
 enum class Bending { alone, together, wave };
@@ -88,12 +89,23 @@ public:
     // Editing the points, edges and faces of the active part.
     void editShape(bool on);
     [[nodiscard]] bool editingShape() const { return editing_; }
+    // Shaping the surface of a part with a brush.
+    void sculpt(bool on);
+    [[nodiscard]] bool sculpting() const { return sculpting_; }
+    SculptTool sculptTool = SculptTool::pull;
+    int sculptSize = 60; // how wide the brush is from its middle, in pixels of the screen
+    void addDetail(); // cuts every face of the part in four
+    [[nodiscard]] bool canAddDetail() const;
     void setElement(Element element);
     [[nodiscard]] Element element() const { return element_; }
     [[nodiscard]] std::size_t elementsSelected() const;
     void selectAll();
     void selectNone();
     void subdivideSelected();
+    void mergeSelected(bool onlyClose = false); // one point of all of them, or of those that nearly touch
+    void separateSelected(); // makes the selected faces a part of their own
+    // Whether the left and the right half of the active part stay alike.
+    void keepSymmetric(bool on);
     void removeSelected();
     // Selects what is at a place in the picture. False when nothing is there, and then the selection stays.
     bool selectAt(int x, int y);
@@ -252,6 +264,7 @@ private:
         Mesh mesh;                        // editing a shape: the shape to change, in the model's space
         std::set<PointId> points;         // and the points that move
         Elements before;                  // what to select again after cancelling
+        Elements chosen;                  // what is selected in mesh, while it moves
         Vec3 pivot;
         Vec3 grabbed;                     // the spot that stays under the mouse while moving
         std::optional<Vec3> along;        // extrude: the way out of the faces
@@ -262,9 +275,10 @@ private:
         bool releaseEnds = false; // a drag, which ends when the button comes up
         bool waiting = false;     // started from a button, so the first mouse movement is the start
         bool moved = false;
-        bool pressed = false;     // box select: the corner has been chosen
+        bool pressed = false;     // box select and knife: the first corner has been chosen
         bool adding = false;      // box select: keep what was selected
-        int cuts = 1;             // loop cut
+        int cuts = 1;             // loop cut, and how round a bevel is
+        bool through = false;     // knife: also cuts what is hidden
         std::optional<std::size_t> clicked; // the part under the mouse when a drag began
         bool clickedShape = false;          // or a point, edge or face
         std::string status;
@@ -281,10 +295,16 @@ private:
     [[nodiscard]] static Elements elementsOf(const Changed& changed);
     [[nodiscard]] std::set<PointId> selectedPoints(const Mesh& mesh) const;
     [[nodiscard]] std::set<FaceId> selectedFaces(const Mesh& mesh) const;
+    [[nodiscard]] std::set<Edge> selectedEdges(const Mesh& mesh) const;
+    // Where the knife goes: at a corner or the middle of an edge when one is close.
+    [[nodiscard]] std::pair<double, double> knifeSpot(const Mesh& mesh, double x, double y) const;
+    void updateKnife(Operation& op);
     bool pickElement(int x, int y, bool adding);
     [[nodiscard]] std::optional<Edge> edgeUnder(double x, double y, const Mesh& mesh, double reach) const;
     [[nodiscard]] bool visible(const Vec3& point) const;
     void commitShape(const Changed& changed);
+    // Gives a part another shape, with these selected in it. Keeps its two halves alike if it has to.
+    void putShape(ModelPart& part, const Mesh& mesh, const Elements& chosen, bool finished = false);
 
     void press(const MouseButtonChanged& button);
     void moved(int x, int y);
@@ -298,6 +318,19 @@ private:
     [[nodiscard]] int handleUnder(int x, int y) const; // -1, or the direction of the handle
     void stretch(int x, int y);
     void tell();
+
+    // Sculpting.
+    struct SculptStroke {
+        ModelPart start;
+        Mesh mesh; // of start
+        Vec3 grabbed, normal, last;
+        SculptTool tool = SculptTool::pull;
+        std::pair<Vec3, Vec3> mirror; // the surface between its two halves
+    };
+    bool pressSculpt(const MouseButtonChanged& button);
+    void sculptTo(int x, int y);
+    void touch(const Hit& hit);
+    [[nodiscard]] std::vector<Dab> dabsAt(const Dab& dab) const;
 
     // The skin layer.
     bool pressSkin(const MouseButtonChanged& button);
@@ -372,6 +405,9 @@ private:
 
     Tool tool_ = Tool::move;
     bool editing_ = false;
+    bool sculpting_ = false;
+    std::optional<SculptStroke> sculptStroke_;
+    std::optional<Hit> sculptAt_; // under the mouse
     std::size_t editedPart_ = 0;
     bool flatForNow_ = false; // until the view is turned by hand
     Element element_ = Element::face;

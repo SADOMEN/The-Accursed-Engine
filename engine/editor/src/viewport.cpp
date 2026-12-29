@@ -194,6 +194,7 @@ void Viewport::tell() {
 void Viewport::refresh() {
     // An undo may have changed which points and faces there are.
     if (editor_.selected() != editedPart_) editing_ = false;
+    if (!editor_.selectedPart()) sculpting_ = false;
     if (!editing_) chosen_ = {};
     if (editing_ && !operation_) {
         const Mesh mesh = activeMesh();
@@ -267,6 +268,19 @@ void Viewport::drawMarks() {
                 marks.parts.push_back(dot3(middle, thick(middle, 7), selectionColor));
             }
         }
+    } else if (sculpting_) {
+        // The edge of the brush, lying on the surface.
+        if (sculptAt_) {
+            const Vec3 normal = sculptAt_->normal, one = unit(cross(normal, std::abs(normal.y) < 0.9 ? Vec3{0, 1, 0} : Vec3{1, 0, 0})), two = cross(normal, one);
+            const double wide = thick(sculptAt_->point, sculptSize);
+            Vec3 before;
+            for (int i = 0; i <= 32; ++i) {
+                const double angle = 2 * std::numbers::pi * i / 32;
+                const Vec3 at = plus(sculptAt_->point, plus(times(one, std::cos(angle) * wide), times(two, std::sin(angle) * wide)));
+                if (i > 0) marks.parts.push_back(bar(before, at, thick(at, 1.5), {1, 1, 1}));
+                before = at;
+            }
+        }
     } else if (!previewing()) {
         const Model shown = shownModel();
         for (const auto i : editor_.selection()) {
@@ -283,7 +297,7 @@ void Viewport::drawMarks() {
 
     if (rigging_ && !previewing()) drawJoints(marks);
     // Handles to pull or turn by.
-    if (!skinning_ && !rigging_ && !operation_ && !stretch_ && anythingSelected() && (tool_ == Tool::move || tool_ == Tool::rotate)) {
+    if (!skinning_ && !rigging_ && !sculpting_ && !operation_ && !stretch_ && anythingSelected() && (tool_ == Tool::move || tool_ == Tool::rotate)) {
         const Vec3 middle = pivot();
         const double reach = thick(middle, handleLength);
         for (int d = 0; d < 3; ++d) {
@@ -308,11 +322,21 @@ void Viewport::drawMarks() {
     if (operation_) {
         const auto& op = *operation_;
         // The direction it is locked to.
-        const bool moves = op.action != Action::loopCut && op.action != Action::boxSelect && op.action != Action::inset;
+        const bool moves = op.action != Action::loopCut && op.action != Action::boxSelect && op.action != Action::inset && op.action != Action::bevel && op.action != Action::knife;
         for (int d = 0; moves && op.axis >= 0 && d < 3; ++d) {
             if ((d == op.axis) == op.plane) continue;
             const Vec3 far_ = times(axisOf(d), orbit_->distance * 4);
             marks.parts.push_back(bar(minus(op.pivot, far_), plus(op.pivot, far_), thick(op.pivot, 1.5), axisColors.at(static_cast<std::size_t>(d))));
+        }
+        if (op.action == Action::knife) {
+            const auto place = [&](double x, double y) {
+                const Ray ray = rayAt(x, y);
+                return plus(ray.from, times(ray.direction, orbit_->distance / dot(ray.direction, viewFrom(*orbit_).forward)));
+            };
+            const auto [x, y] = knifeSpot(op.mesh, lastX_, lastY_);
+            const Vec3 end = place(x, y);
+            if (op.pressed) marks.parts.push_back(bar(place(op.startX, op.startY), end, thick(end, 1.5), {1, 1, 1}));
+            if (!op.waiting) marks.parts.push_back(dot3(end, thick(end, 7), {1, 1, 1}));
         }
         if (op.action == Action::boxSelect && op.pressed) {
             const auto corner = [&](double x, double y) {
@@ -340,6 +364,7 @@ void Viewport::showGrid(bool show) {
 void Viewport::setTool(Tool tool) {
     cancel();
     tool_ = tool;
+    if (sculpting_) sculpt(false);
     drawMarks();
 }
 
@@ -475,6 +500,22 @@ std::set<FaceId> Viewport::selectedFaces(const Mesh& mesh) const {
     return faces;
 }
 
+std::set<Edge> Viewport::selectedEdges(const Mesh& mesh) const {
+    if (element_ == Element::edge) return chosen_.edges;
+    std::set<Edge> edges;
+    if (element_ == Element::face) {
+        for (const auto f : chosen_.faces) {
+            const auto& face = mesh.faces.at(f);
+            for (std::size_t i = 0; i < face.size(); ++i) edges.insert(edgeOf(face[i], face[(i + 1) % face.size()]));
+        }
+        return edges;
+    }
+    for (const auto& edge : edgesOf(mesh)) {
+        if (chosen_.points.contains(edge.first) && chosen_.points.contains(edge.second)) edges.insert(edge);
+    }
+    return edges;
+}
+
 // The middle of whatever is selected.
 Vec3 Viewport::pivot() const {
     Vec3 sum;
@@ -498,6 +539,7 @@ void Viewport::editShape(bool on) {
     cancel();
     if (on && !editor_.selected() && editor_.model().parts.size() == 1) editor_.select(0);
     editing_ = on && !skinning_ && editor_.selectedPart();
+    if (editing_) sculpting_ = false;
     if (editing_) editor_.select(editedPart_ = *editor_.selected()); // one part at a time
     chosen_ = {};
     refresh();
@@ -645,9 +687,9 @@ void Viewport::beginBy(Action action, bool drag, int axis) {
     op.startY = lastY_;
     op.releaseEnds = drag;
     op.axis = axis;
-    const bool shapeOnly = action == Action::extrude || action == Action::inset || action == Action::loopCut;
+    const bool shapeOnly = action == Action::extrude || action == Action::inset || action == Action::loopCut || action == Action::bevel || action == Action::knife;
     if (shapeOnly && !editing_) return;
-    if (action != Action::boxSelect && action != Action::loopCut && !anythingSelected()) return;
+    if (action != Action::boxSelect && action != Action::loopCut && action != Action::knife && !anythingSelected()) return;
     op.pivot = op.grabbed = pivot();
 
     if (action == Action::duplicate) {
@@ -675,8 +717,10 @@ void Viewport::beginBy(Action action, bool drag, int axis) {
             op.points = selectedPoints(op.mesh);
         }
         if (action == Action::inset && selectedFaces(op.mesh).empty()) return;
+        if (action == Action::bevel && selectedEdges(op.mesh).empty()) return;
     }
     if (action != Action::boxSelect) editor_.beginDrag();
+    op.chosen = chosen_;
     operation_ = std::move(op);
     update();
 }
@@ -700,8 +744,7 @@ void Viewport::update() {
         ModelPart& part = model.parts.at(op.selection.back());
         if (op.moved) {
             const Changed changed = insetFaces(op.mesh, selectedFaces(op.mesh), amount);
-            part = withMesh(part, changed.mesh, !part.mesh || !part.skin); // fitted each time, unless that is slow
-            chosen_ = elementsOf(changed);
+            putShape(part, changed.mesh, elementsOf(changed), !part.mesh || !part.skin); // fitted each time, unless that is slow
         }
         editor_.drag(std::move(model));
         op.status = "Inset  " + shortNumber(std::max(amount, 0.0));
@@ -715,19 +758,85 @@ void Viewport::update() {
         chosen_ = {};
         if (edge) {
             const Changed changed = loopCut(op.mesh, *edge, op.cuts);
-            part = withMesh(part, changed.mesh);
-            chosen_ = elementsOf(changed);
+            putShape(part, changed.mesh, elementsOf(changed));
         }
         editor_.drag(std::move(model));
         op.status = "Loop cut  " + std::to_string(op.cuts) + (op.cuts == 1 ? " cut" : " cuts") +
                     ". Point at an edge. The wheel changes how many.";
         break;
     }
+    case Action::bevel: {
+        const Vec3 middle = onScreen(op.pivot);
+        const double pulled = std::hypot(lastX_ - middle.x, lastY_ - middle.y) - std::hypot(op.startX - middle.x, op.startY - middle.y);
+        const double amount = op.typed.empty() ? editor_.snap(op.waiting ? 0 : pulled * unitsPerPixel(op.pivot)) : typedNumber(op.typed).value_or(0);
+        chosen_ = op.before;
+        op.moved = false;
+        Model model = op.start;
+        if (amount > 0) {
+            ModelPart& part = model.parts.at(op.selection.back());
+            const Changed changed = bevelEdges(op.mesh, selectedEdges(op.mesh), amount, op.cuts);
+            op.moved = !changed.faces.empty();
+            if (op.moved) {
+                putShape(part, changed.mesh, elementsOf(changed), !part.mesh || !part.skin);
+            }
+        }
+        editor_.drag(std::move(model));
+        op.status = "Bevel  " + shortNumber(std::max(amount, 0.0)) + (op.cuts == 1 ? "" : ", " + std::to_string(op.cuts) + " steps") + ". The wheel makes it rounder.";
+        break;
+    }
+    case Action::knife: updateKnife(op); break;
     case Action::boxSelect:
         op.status = op.pressed ? "Box select" : "Box select. Drag a box around what you want.";
         break;
     }
     if (!op.releaseEnds && op.action != Action::boxSelect) op.status += "     Click to finish, or Esc to cancel";
+}
+
+std::pair<double, double> Viewport::knifeSpot(const Mesh& mesh, double x, double y) const {
+    std::pair<double, double> best{x, y};
+    double nearest = pickReach;
+    const auto look = [&](const Vec3& point) {
+        const Vec3 at = onScreen(point);
+        const double away = std::hypot(at.x - x, at.y - y);
+        if (at.z > 0 && away < nearest && visible(point)) nearest = away, best = {at.x, at.y};
+    };
+    for (const auto& point : mesh.points) look(point);
+    if (nearest < pickReach) return best; // corners come first
+    for (const auto& [a, b] : edgesOf(mesh)) look(times(plus(mesh.points[a], mesh.points[b]), 0.5));
+    return best;
+}
+
+// The line on the screen cuts straight away from the camera.
+void Viewport::updateKnife(Operation& op) {
+    Model model = op.start;
+    editor_.drag(model); // the shape as it was, for finding what is under the line
+    chosen_ = {};
+    op.moved = false;
+    op.status = std::string(op.pressed ? "Knife. Click where the cut ends." : "Knife. Click where the cut starts.") +
+                (op.through ? " It goes all the way through (C)." : " It cuts what you see. Press C to cut all the way through.");
+    if (!op.pressed) return;
+    const auto [x, y] = knifeSpot(op.mesh, lastX_, lastY_);
+    const double long_ = std::hypot(x - op.startX, y - op.startY);
+    if (long_ < 2) return;
+    const Ray from = rayAt(op.startX, op.startY), to = rayAt(x, y);
+    const Vec3 normal = cross(from.direction, minus(plus(to.from, times(to.direction, orbit_->distance)), from.from));
+    if (length(normal) < 1e-12) return;
+    std::set<FaceId> faces;
+    if (op.through) {
+        for (FaceId f = 0; f < op.mesh.faces.size(); ++f) faces.insert(f);
+    } else {
+        const int looks = std::clamp(static_cast<int>(long_ / 3), 8, 300);
+        for (int i = 0; i < looks; ++i) {
+            const double along = (i + 0.5) / looks;
+            if (const auto hit = hitBy(rayAt(op.startX + (x - op.startX) * along, op.startY + (y - op.startY) * along), op.selection.back())) faces.insert(hit->face);
+        }
+    }
+    const Changed changed = cutFaces(op.mesh, faces, from.from, unit(normal));
+    if (changed.edges.empty()) return;
+    op.moved = true;
+    ModelPart& part = model.parts.at(op.selection.back());
+    putShape(part, changed.mesh, elementsOf(changed));
+    editor_.drag(std::move(model));
 }
 
 void Viewport::updateMove(Operation& op) {
@@ -785,7 +894,8 @@ void Viewport::updateMove(Operation& op) {
         Mesh mesh = op.mesh;
         for (const auto p : op.points) mesh.points.at(p) = plus(mesh.points[p], by);
         ModelPart& active = model.parts.at(op.selection.back());
-        if (op.moved || op.action == Action::extrude) active = withMesh(active, mesh);
+        chosen_ = op.chosen;
+        if (op.moved || op.action == Action::extrude) putShape(active, mesh, op.chosen);
         editor_.drag(std::move(model));
     } else {
         for (const auto i : op.selection) model.parts.at(i).position = plus(model.parts[i].position, by);
@@ -817,7 +927,8 @@ void Viewport::updateRotate(Operation& op) {
     if (editing_) {
         Mesh mesh = op.mesh;
         for (const auto p : op.points) mesh.points.at(p) = around(mesh.points[p]);
-        if (op.moved) model.parts.at(op.selection.back()) = withMesh(model.parts[op.selection.back()], mesh);
+        chosen_ = op.chosen;
+        if (op.moved) putShape(model.parts.at(op.selection.back()), mesh, op.chosen);
     } else if (op.moved) {
         for (const auto i : op.selection) {
             ModelPart& piece = model.parts.at(i);
@@ -853,7 +964,8 @@ void Viewport::updateScale(Operation& op) {
     if (editing_) {
         Mesh mesh = op.mesh;
         for (const auto p : op.points) mesh.points.at(p) = around(mesh.points[p]);
-        if (op.moved) model.parts.at(op.selection.back()) = withMesh(model.parts[op.selection.back()], mesh);
+        chosen_ = op.chosen;
+        if (op.moved) putShape(model.parts.at(op.selection.back()), mesh, op.chosen);
     } else if (op.moved) {
         for (const auto i : op.selection) {
             ModelPart& piece = model.parts.at(i);
@@ -889,7 +1001,7 @@ void Viewport::confirm() {
             return;
         }
     } else {
-        if (editing_ && operation_->action == Action::inset) {
+        if (editing_ && (operation_->action == Action::inset || operation_->action == Action::bevel)) {
             // The skin was fitted while the size was still changing.
             const std::size_t i = operation_->selection.back();
             Model model = editor_.model();
@@ -904,6 +1016,10 @@ void Viewport::confirm() {
 }
 
 void Viewport::cancel() {
+    if (sculptStroke_) {
+        sculptStroke_.reset();
+        editor_.cancelDrag();
+    }
     if (jointDrag_) {
         jointDrag_.reset();
         editor_.cancelDrag();
@@ -946,10 +1062,105 @@ Viewport::Elements Viewport::elementsOf(const Changed& changed) {
     return result;
 }
 
-void Viewport::commitShape(const Changed& changed) {
-    editor_.change(withMesh(*editor_.selectedPart(), changed.mesh));
-    chosen_ = elementsOf(changed);
+namespace {
+
+using PlaceKey = std::array<long long, 3>;
+PlaceKey keyOf(const Vec3& p) { return {std::llround(p.x * 1e6), std::llround(p.y * 1e6), std::llround(p.z * 1e6)}; }
+
+} // namespace
+
+void Viewport::putShape(ModelPart& part, const Mesh& mesh, const Elements& chosen, bool finished) {
+    chosen_ = chosen;
+    if (!part.symmetric) {
+        part = withMesh(part, mesh, finished);
+        return;
+    }
+    // The half with the selection is the one that was changed.
+    const Vec3 normal = rotation(part.turn).x;
+    double side = 0;
+    for (const auto p : chosen.points) side += dot(minus(mesh.points.at(p), part.position), normal);
+    const Mesh both = symmetric(mesh, part.position, normal, side > -1e-6);
+    part = withMesh(part, both, finished);
+
+    // The same things have other numbers now.
+    std::set<PlaceKey> places;
+    for (const auto p : chosen.points) places.insert(keyOf(mesh.points[p]));
+    chosen_ = {};
+    for (PointId p = 0; p < both.points.size(); ++p) {
+        if (places.contains(keyOf(both.points[p]))) chosen_.points.insert(p);
+    }
+    std::set<std::pair<PlaceKey, PlaceKey>> lines;
+    for (const auto& [a, b] : chosen.edges) lines.insert(std::minmax(keyOf(mesh.points.at(a)), keyOf(mesh.points.at(b))));
+    for (const auto& edge : edgesOf(both)) {
+        if (lines.contains(std::minmax(keyOf(both.points[edge.first]), keyOf(both.points[edge.second])))) chosen_.edges.insert(edge);
+    }
+    std::set<std::set<PlaceKey>> areas;
+    std::vector<FaceId> halved; // faces that lie on both sides, and are two faces now
+    for (const auto f : chosen.faces) {
+        std::set<PlaceKey> corners;
+        bool front = false, behind = false;
+        for (const auto p : mesh.faces.at(f)) {
+            corners.insert(keyOf(mesh.points[p]));
+            const double away = dot(minus(mesh.points[p], part.position), normal);
+            front = front || away > 1e-6;
+            behind = behind || away < -1e-6;
+        }
+        if (front && behind) halved.push_back(f);
+        areas.insert(std::move(corners));
+    }
+    for (FaceId f = 0; f < both.faces.size(); ++f) {
+        std::set<PlaceKey> corners;
+        Vec3 middle;
+        for (const auto p : both.faces[f]) {
+            corners.insert(keyOf(both.points[p]));
+            middle = plus(middle, times(both.points[p], 1.0 / static_cast<double>(both.faces[f].size())));
+        }
+        const bool same = areas.contains(corners) || std::any_of(halved.begin(), halved.end(), [&](FaceId old) {
+            const auto& face = mesh.faces[old];
+            return dot(faceNormal(mesh, face), faceNormal(both, both.faces[f])) > 0.9999 &&
+                   nearestOnFace(mesh, face, std::vector<PicturePoint>(face.size()), middle).distance2 < 1e-10;
+        });
+        if (same) chosen_.faces.insert(f);
+    }
+}
+
+void Viewport::keepSymmetric(bool on) {
+    if (!editor_.selectedPart() || busy()) return;
+    ModelPart part = *editor_.selectedPart();
+    part.symmetric = on;
+    if (on) putShape(part, meshOf(part), chosen_, true);
+    editor_.change(part);
     refresh();
+    tell();
+}
+
+void Viewport::commitShape(const Changed& changed) {
+    ModelPart part = *editor_.selectedPart();
+    putShape(part, changed.mesh, elementsOf(changed));
+    editor_.change(part);
+    refresh();
+    tell();
+}
+
+void Viewport::mergeSelected(bool onlyClose) {
+    if (!editing_ || busy()) return;
+    const Mesh mesh = activeMesh();
+    auto points = selectedPoints(mesh);
+    if (onlyClose && points.empty()) {
+        for (PointId p = 0; p < mesh.points.size(); ++p) points.insert(p);
+    }
+    const Changed changed = onlyClose ? mergeClose(mesh, points, 0.01) : mergePoints(mesh, points);
+    if (changed.mesh.faces.empty()) return; // nothing would be left
+    if (changed.mesh.faces == mesh.faces) return;
+    commitShape(changed);
+}
+
+void Viewport::separateSelected() {
+    if (!editing_ || busy()) return;
+    const auto faces = selectedFaces(activeMesh());
+    if (faces.empty() || faces.size() >= activeMesh().faces.size()) return;
+    editor_.separate(faces);
+    editShape(false);
     tell();
 }
 
@@ -996,6 +1207,8 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
             cancel();
         } else if (name == "enter" || name == "space") {
             confirm();
+        } else if (name == "c" && op.action == Action::knife) {
+            op.through = !op.through;
         } else if (name == "x" || name == "y" || name == "z") {
             const int axis = name[0] - 'x';
             const bool again = op.axis == axis && op.plane == shift;
@@ -1057,6 +1270,13 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
         tell();
         return true;
     }
+    if (sculpting_ && (held == "escape" || held == "tab")) {
+        sculpt(false);
+        if (held == "tab") editShape(true);
+        tell();
+        return true;
+    }
+    if (sculpting_ && held != "home" && held != "period" && held.find("num") == std::string::npos) return false; // the rest is for whole parts
     if (held == "g") begin(Action::move);
     else if (held == "r") begin(Action::rotate);
     else if (held == "s") begin(Action::scale);
@@ -1081,6 +1301,11 @@ bool Viewport::key(const std::string& name, bool shift, bool ctrl, bool alt) {
     else if (editing_ && held == "e") begin(Action::extrude);
     else if (editing_ && held == "i") begin(Action::inset);
     else if (editing_ && held == "ctrl+r") begin(Action::loopCut);
+    else if (editing_ && held == "ctrl+b") begin(Action::bevel);
+    else if (editing_ && held == "k") begin(Action::knife);
+    else if (editing_ && held == "m") mergeSelected();
+    else if (editing_ && held == "p") separateSelected();
+    else if (!editing_ && held == "ctrl+j") editor_.join(), refresh();
     else return false;
     tell();
     return true;
@@ -1152,6 +1377,12 @@ void Viewport::press(const MouseButtonChanged& button) {
         }
         if (button.button == MouseButton::right && button.down) {
             cancel();
+        } else if (button.button == MouseButton::left && button.down && op.action == Action::knife && !op.pressed) {
+            std::tie(op.startX, op.startY) = knifeSpot(op.mesh, lastX_, lastY_);
+            op.pressed = true;
+            update();
+            refresh();
+            tell();
         } else if (button.button == MouseButton::left && op.action == Action::boxSelect) {
             if (button.down) {
                 op.pressed = true;
@@ -1169,6 +1400,7 @@ void Viewport::press(const MouseButtonChanged& button) {
     }
     if (!blank_ && skinning_ && pressSkin(button)) return;
     if (!blank_ && rigging_ && pressRig(button)) return;
+    if (!blank_ && sculpting_ && pressSculpt(button)) return;
     if (!button.down) {
         if (stretch_ && button.button == MouseButton::left) {
             stretch_.reset();
@@ -1196,7 +1428,7 @@ void Viewport::press(const MouseButtonChanged& button) {
         return;
     }
 
-    if (const int axis = handleUnder(button.x, button.y); axis >= 0) {
+    if (const int axis = sculpting_ ? -1 : handleUnder(button.x, button.y); axis >= 0) {
         beginBy(tool_ == Tool::rotate ? Action::rotate : Action::move, true, axis);
         // A click without a drag chooses what is behind the handle.
         if (operation_) operation_->clickedShape = editing_;
@@ -1225,7 +1457,7 @@ void Viewport::press(const MouseButtonChanged& button) {
     const auto hit = hitBy(ray);
     if (!hit) {
         // Dragging empty space turns the view.
-        if (!button.shift && !editing_) editor_.select(std::nullopt);
+        if (!button.shift && !editing_ && !sculpting_) editor_.select(std::nullopt);
         looking_ = button.shift ? Looking::sliding : Looking::turning;
         lookButton_ = MouseButton::left;
     } else if (tool_ == Tool::paint) {
@@ -1283,6 +1515,12 @@ void Viewport::moved(int x, int y) {
         return;
     }
     const int dx = x - std::exchange(lastX_, x), dy = y - std::exchange(lastY_, y);
+    if (!blank_ && sculpting_ && looking_ == Looking::no) {
+        sculptTo(x, y);
+        if (sculptStroke_) refresh(), tell();
+        else drawMarks();
+        return;
+    }
     if (!blank_ && skinning_ && looking_ == Looking::no) hover(x, y);
     if (operation_) {
         Operation& op = *operation_;
@@ -1320,7 +1558,7 @@ void Viewport::moved(int x, int y) {
 }
 
 void Viewport::wheel(double steps) {
-    if (operation_ && operation_->action == Action::loopCut) {
+    if (operation_ && (operation_->action == Action::loopCut || operation_->action == Action::bevel)) {
         operation_->cuts = std::clamp(operation_->cuts + (steps > 0 ? 1 : -1), 1, 32);
         update();
         refresh();

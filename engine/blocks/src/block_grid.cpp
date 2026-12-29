@@ -227,6 +227,10 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                         if (!daylight.empty()) mesh.pointDaylight.push_back(daylightAt(inWorld));
                     }
                     mesh.faces.push_back(std::move(corners));
+                    if (!face.normals.empty()) {
+                        mesh.cornerNormals.resize(mesh.faces.size());
+                        for (const auto& normal : face.normals) mesh.cornerNormals.back().push_back(apply(rotationOf(turn), normal));
+                    }
                     const float shade = face.skin.empty() ? shadeOf(place) : 1; // a skin has its own shades
                     if (const auto& picture = kinds_->picture()) {
                         std::vector<PicturePoint> inSkin(face.points.size());

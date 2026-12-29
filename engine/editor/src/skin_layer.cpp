@@ -156,7 +156,7 @@ bool Viewport::canPaint(std::size_t part) {
 void Viewport::paintSkins(bool on) {
     cancel();
     if (on) {
-        editing_ = false;
+        editing_ = sculpting_ = false;
         // One part at a time, and always one, so its pixels can be shown.
         editor_.select(editor_.selected().value_or(0));
     }

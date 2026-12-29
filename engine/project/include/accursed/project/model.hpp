@@ -33,6 +33,7 @@ struct ModelPart {
     Color color{0.8f, 0.8f, 0.8f};
     // Empty for a plain box. Its points go from -0.5 to 0.5, and size stretches them.
     std::shared_ptr<const Mesh> mesh;
+    bool smooth = false; // looks round where faces meet at a wide angle. See smooth.hpp
     // Pixels painted over the color, or empty. See skin.hpp for how they are laid out.
     std::shared_ptr<const Image> skin;
     // Grids of pixels on some faces of a shape, and their pixels. Both or neither. See face_grids.hpp.
@@ -50,6 +51,10 @@ struct ModelPart {
     // wave it does so a little later, as in the tail of a fish. Otherwise at the same time, as in a fist.
     std::string bendsWith;
     bool wave = false;
+    // Kept by the model editor while the part is changed. Its left and right half stay alike, or it stays
+    // the mirror image of the part with this name.
+    bool symmetric = false;
+    std::string mirrorOf;
 };
 
 // Something built from parts: a player, an enemy, an item, a block or a tile.

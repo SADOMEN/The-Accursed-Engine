@@ -423,6 +423,9 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
         part.turn = {turn.x, turn.y, turn.z};
         part.color = fields.color("color", part.color);
         part.mesh = readMesh(fields);
+        part.smooth = fields.yes("smooth", false);
+        part.symmetric = fields.yes("symmetric", false);
+        part.mirrorOf = fields.text("mirror of", "");
         part.skin = readSkin(fields, part, skins);
         readGrids(fields, part, skins);
         readLayers(fields, part, skins);
@@ -483,6 +486,9 @@ std::string writeModel(const Model& model) {
         if (!part.bendsWith.empty()) text << "bends with = " << part.bendsWith << "\n" << "bend style = " << (part.wave ? "wave" : "together") << "\n";
         if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";
         if (part.glowReach != 8) text << "glow reach = " << number(part.glowReach) << "\n";
+        if (part.smooth) text << "smooth = yes\n";
+        if (part.symmetric) text << "symmetric = yes\n";
+        if (!part.mirrorOf.empty() && part.mirrorOf != part.name && std::any_of(model.parts.begin(), model.parts.end(), [&](const ModelPart& each) { return each.name == part.mirrorOf; })) text << "mirror of = " << part.mirrorOf << "\n";
         if (part.mesh) writeMesh(text, *part.mesh);
         if (places.grids.picture) {
             writeGrids(text, *part.grids, places.grids.top);

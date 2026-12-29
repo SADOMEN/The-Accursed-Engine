@@ -113,7 +113,10 @@ BlockId BlockKinds::add(BlockKind kind) {
         }
         for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
             const auto& corners = mesh.faces[f];
-            Face face{{}, piece.color, {}, -1};
+            Face face{{}, piece.color, {}, {}, -1};
+            if (!mesh.cornerNormals.empty()) {
+                for (const auto& n : mesh.cornerNormals.at(f)) face.normals.push_back(unit(apply(turned, {n.x / piece.size.x, n.y / piece.size.y, n.z / piece.size.z})));
+            }
             if (skinned) {
                 for (const auto& at : mesh.facePicture.at(f)) {
                     face.skin.push_back({start.x + at.x * static_cast<float>(piece.skin->width), start.y + at.y * static_cast<float>(piece.skin->height)});

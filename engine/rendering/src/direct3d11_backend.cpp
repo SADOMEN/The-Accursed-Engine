@@ -170,10 +170,11 @@ float3 withHeight(float3 normal, float3 place, float2 at) {
     return normalize(normal - (across * overX + down * overY) * near * 1.5);
 }
 
-float4 pixelMain(Corner corner) : SV_Target {
+float4 pixelMain(Corner corner, bool inFront : SV_IsFrontFace) : SV_Target {
     float size = length(corner.normal);
-    // Flat pictures have no depth, so a side that faces away would cover the one in front of it.
-    if (towardsLight.w > 0 && size > 0 && dot(corner.normal, forward.xyz) > -0.001 * size) discard;
+    // Flat pictures have no depth, so a side that faces away would cover the one in front of it. On a round
+    // shape the light says nothing about that, but the order of the corners does. Some cameras mirror them.
+    if (towardsLight.w > 0 && size > 0 && ((use.z & 8) ? inFront == determinant((float3x3)toScreen) > 0 : dot(corner.normal, forward.xyz) > -0.001 * size)) discard;
     bool bright = size == 0 || use.w > 0 || corner.open > 1.5;
     float3 mirrored = 0;
     float shine = finish.w, metal = 0;
@@ -331,6 +332,19 @@ ComPtr<ID3DBlob> compile(const char* entry, const char* target, const std::strin
 
 class Direct3D11Backend final : public GraphicsBackend {
 public:
+    // Direct3D puts off closing the window's picture until it is told to finish. Without this, the next
+    // window can start while the last one is still being closed.
+    ~Direct3D11Backend() override {
+        target_.Reset();
+        depth_.Reset();
+        screenCopy_.Reset();
+        screenSees_.Reset();
+        swapChain_.Reset();
+        if (!context_) return;
+        context_->ClearState();
+        context_->Flush();
+    }
+
     void start(void* nativeWindow) override {
         DXGI_SWAP_CHAIN_DESC chain{};
         chain.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -437,7 +451,7 @@ public:
             }
             const std::size_t lights = std::min(box.lights.size(), Frame::mostLightsOnBox);
             BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1},
-                         {box.skin ? (box.cutout ? 2u : 1u) : 0u, static_cast<std::uint32_t>(lights), box.skin ? (box.skin->glow.empty() ? 0u : 1u) + (box.skin->surface.empty() ? 0u : 2u) + (box.skin->smooth ? 4u : 0u) : 0u, box.bright ? 1u : 0u}, {},
+                         {box.skin ? (box.cutout ? 2u : 1u) : 0u, static_cast<std::uint32_t>(lights), box.skin ? (box.skin->glow.empty() ? 0u : 1u) + (box.skin->surface.empty() ? 0u : 2u) + (box.skin->smooth ? 4u : 0u) + (shape && shape->round ? 8u : 0u) : shape && shape->round ? 8u : 0u, box.bright ? 1u : 0u}, {},
                          {box.tint.red, box.tint.green, box.tint.blue, box.shine}};
             std::copy_n(box.lights.begin(), lights, data.which);
             if (box.skin && box.skin.get() != skinNow) {
@@ -474,6 +488,7 @@ private:
         std::weak_ptr<const Mesh> mesh;
         ComPtr<ID3D11Buffer> buffer;
         UINT corners = 0;
+        bool round = false; // has directions of its own at its corners
     };
     struct LoadedSkin {
         std::weak_ptr<const Image> image;
@@ -759,10 +774,12 @@ private:
             const auto& face = mesh->faces[f];
             const Color tint = mesh->faceColors.empty() ? Color{} : mesh->faceColors.at(f);
             const bool glows = !mesh->faceGlows.empty() && mesh->faceGlows.at(f);
-            const Vec3 normal = faceNormal(*mesh, face);
+            const Vec3 flat = faceNormal(*mesh, face);
+            const bool round = f < mesh->cornerNormals.size() && !mesh->cornerNormals[f].empty();
             const auto add = [&](std::size_t i) {
                 const PicturePoint at = mesh->facePicture.empty() ? PicturePoint{} : mesh->facePicture.at(f).at(i);
                 const Vec3& p = mesh->points.at(face[i]);
+                const Vec3& normal = round ? mesh->cornerNormals[f].at(i) : flat;
                 corners.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z),
                                    static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z),
                                    tint.red, tint.green, tint.blue, at.x, at.y,
@@ -774,7 +791,7 @@ private:
                 add(i);
             }
         }
-        Loaded made{mesh, nullptr, static_cast<UINT>(corners.size())};
+        Loaded made{mesh, nullptr, static_cast<UINT>(corners.size()), !mesh->cornerNormals.empty()};
         if (!corners.empty()) {
             const CD3D11_BUFFER_DESC description(static_cast<UINT>(corners.size() * sizeof(MeshCorner)),
                                                  D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE);

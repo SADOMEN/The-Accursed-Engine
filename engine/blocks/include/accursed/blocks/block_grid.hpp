@@ -61,6 +61,7 @@ public:
         std::vector<Vec3> points;
         Color color;
         std::vector<PicturePoint> skin; // in pixels of picture(), or empty for a plain color
+        std::vector<Vec3> normals; // which way it looks at each point, or empty when it is flat
         int side = -1; // 0 to 5 when it lies against that side of the block, so a neighbour can hide it
     };
     [[nodiscard]] const std::vector<Face>& faces(BlockId id) const { return kinds_.at(id - 1u).faces; }

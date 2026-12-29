@@ -49,7 +49,7 @@ const std::vector<std::string>& partRoles() {
 
 void Viewport::enterPosing(bool rig, bool animating) {
     cancel();
-    if (rig) editing_ = false;
+    if (rig) editing_ = sculpting_ = false;
     rigging_ = rig;
     animating_ = animating;
     playing_ = false;
