@@ -2306,18 +2306,27 @@ private:
         if (!fs::exists(program)) throw std::runtime_error("accursed.exe is needed for this. It should be in the same folder as this program.");
         using Kind = AskField::Kind;
         const std::string title = readGameInfo(game_).title;
+        const fs::path linuxProgram = programFolder() / "linux" / "accursed";
+        const std::vector<std::string> systems{"Windows", "Linux", "Windows and Linux"};
         std::vector<AskField> fields{{.label = "Name", .value = problemWithName(title).empty() ? title : "My game"},
                                      {.kind = Kind::folder, .label = "In the folder", .value = toText(documents())},
+                                     {.kind = Kind::choice, .label = "For", .value = systems[0], .choices = systems},
                                      {.kind = Kind::picture, .label = "Icon"},
                                      {.kind = Kind::check, .label = "Also make one zip file, to upload or send", .value = "yes"},
                                      {.kind = Kind::check, .label = "Players can open the console", .value = "no"},
-                                     {.kind = Kind::note, .label = "Players do not need the engine. They start the program in the new folder. The icon can be any picture, and can be left empty."}};
+                                     {.kind = Kind::note, .label = "Players do not need the engine. They start the program in the new folder. The icon can be any picture, and can be left empty. For Linux there is always a zip file, because Windows cannot mark a file in a folder as a program for Linux."}};
         fs::path made;
         const bool yes = ask(window_, theme_.dark(), "Export the game", fields, "Export", [&](const std::vector<AskField>& all) -> std::string {
             if (const std::string problem = problemWithName(all[0].value); !problem.empty()) return problem;
             if (!fs::is_directory(toPath(all[1].value))) return "There is no folder " + all[1].value;
-            made = toPath(all[1].value) / toPath(all[0].value);
-            (void)packGame(game_, program, made, {.icon = toPath(all[2].value), .zip = all[3].value == "yes", .console = all[4].value == "yes"});
+            const bool forWindows = all[2].value != systems[1], forLinux = all[2].value != systems[0];
+            if (forLinux && !fs::exists(linuxProgram)) return "The program for Linux is missing. Get the file 'accursed' from the branch linux-build of the engine on GitHub, and put it in a folder named linux next to accursed_engine.exe";
+            const fs::path plain = toPath(all[1].value) / toPath(all[0].value), other = toPath(all[1].value) / toPath(all[0].value + " for Linux");
+            PackOptions options{.icon = toPath(all[3].value), .zip = true, .console = all[5].value == "yes"};
+            made = forWindows ? plain : other;
+            if (forLinux) (void)packGame(game_, linuxProgram, other, options);
+            options.zip = all[4].value == "yes";
+            if (forWindows) (void)packGame(game_, program, plain, options);
             return "";
         });
         if (!yes) return;

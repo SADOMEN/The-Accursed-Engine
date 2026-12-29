@@ -33,4 +33,4 @@ To measure your own computer, build the engine as Release and run `how_much`. `h
 - **Files:** sounds are `.wav` only, and models from programs such as Blender cannot be opened.
 - **Speed:** only saving a game uses a second processor core. Land, physics, animation and drawing share one.
 - **Making games:** there is no editor to build a scene with the mouse. Scenes are text files.
-- **Computers:** it only runs on Windows.
+- **Computers:** games run on Windows and Linux. The engine's own window only runs on Windows.

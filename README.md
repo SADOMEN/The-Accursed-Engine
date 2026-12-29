@@ -10,10 +10,10 @@ This engine is made with AI. The models, blocks, items, animations and structure
 ## Where things are
 
 - `engine/kernel`: the small core that loads modules, starts them in order and carries their messages
-- `engine/platform`: the window, clock and key presses (Windows only)
+- `engine/platform`: the window, clock and key presses, for Windows and Linux
 - `engine/world`: the World module, with 2D, 2.5D and 3D environments
 - `engine/physics`: falling, landing, pushing and touching
-- `engine/rendering`: basic drawing, with swappable cameras and graphics backend (Direct3D 11)
+- `engine/rendering`: basic drawing, with swappable cameras and graphics backends (Direct3D 11 on Windows, OpenGL 4.5 on Linux)
 - `engine/blocks`: worlds made of blocks or tiles, and the landscapes in them
 - `engine/rigging`: joints for models, and which way players and NPCs face
 - `engine/animation`: moves the joints, with standing, walking, jumping and falling to start with
@@ -72,6 +72,19 @@ To see the C++ demo:
 
 ```powershell
 .\build\examples\Release\window_demo.exe
+```
+
+## Building on Linux
+
+Games run on Linux. The engine's own window, to make them with, only runs on Windows so far.
+
+GitHub builds and tests the engine on Linux after every change. The newest program that plays games is in the branch [linux-build](https://github.com/SADOMEN/The-Accursed-Engine/tree/linux-build), as `accursed`. To build it yourself on Ubuntu 24.04:
+
+```bash
+sudo apt install g++ cmake ninja-build pkg-config libx11-dev libxi-dev libopengl-dev libgl-dev libegl-dev libpango1.0-dev libpng-dev libturbojpeg0-dev libasound2-dev
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/engine/launcher/accursed games/first-game
 ```
 
 Press 1, 2 or 3 to switch between 2D, 2.5D and 3D, use the arrow keys to move and push the yellow crates, press Space to jump, and press Escape to quit.

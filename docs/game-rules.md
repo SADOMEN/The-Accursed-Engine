@@ -305,20 +305,26 @@ F1 opens a place to type commands while a game runs. The name of a value alone s
 
 ## Giving your game to others
 
-Press **Export** in the bar of [the engine's window](model-editor.md). Choose a name, a folder and a picture for the icon.
+Press **Export** in the bar of [the engine's window](model-editor.md). Choose a name, a folder, a picture for the icon, and whether it is for Windows, Linux or both.
 
-- You get a folder with a program that has the name of your game. Players start that, and need nothing else than Windows 10 or 11. The engine is not in it.
+- You get a folder with a program that has the name of your game. Players start that, and need nothing else than Windows 10 or 11, or Linux. The engine is not in it.
 - You can also get all of it as one zip file, to upload or send.
+- For Linux there is always a zip file, and that is what you give to players. Windows cannot mark a file in a folder as a program for Linux, but the zip file says so.
 - Players cannot open the console, unless you check that. Your own saved games and worlds stay behind.
 - The game is checked first, and nothing is ever written over.
 - Windows may warn players about a program it does not know, because it is not signed. Signing needs a certificate, which costs money.
+
+The program for Linux is not made on your computer, but by GitHub, after every change of the engine. Get the file `accursed` from the branch [linux-build](https://github.com/SADOMEN/The-Accursed-Engine/tree/linux-build), and put it in a folder named `linux` next to `accursed_engine.exe`.
+
+Linux needs to be from 2024 or later, such as Ubuntu 24.04, with a graphics card that knows OpenGL 4.5. A mod with a C++ module needs a `.so` file with the same name next to its `.dll`.
 
 The same without the window, for scripts:
 
 ```powershell
 .\accursed.exe --pack my-game my-game-to-share
+.\accursed.exe --pack my-game my-game-for-linux linux\accursed
 ```
 
-This makes only the folder, with the usual icon, and leaves the console as `game.txt` says.
+These make only the folder, with the usual icon, and leave the console as `game.txt` says.
 
 `accursed.exe --picture my-game picture.png 2` takes a picture of a game after 2 seconds, without showing it.

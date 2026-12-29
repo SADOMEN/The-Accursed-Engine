@@ -69,13 +69,28 @@ Each module has an `include` folder with its contract, which is what other modul
 | How the Code window looks | `engine/editor/app/code_window.cpp` |
 | What players can do, and the keys for it at first | `usualActions` in `engine/project/src/controls.cpp` |
 | What an action does | `act` and `control` in `engine/project/src/project_module.cpp` |
-| How keyboards are told apart | `markOf` in `engine/platform/src/windows_platform.cpp`, and `exactly` and `doneWith` in `engine/input/src/input_module.cpp` |
+| How keyboards are told apart | `markOf` in `engine/platform/src/windows_platform.cpp` and `linux_platform.cpp`, and `exactly` and `doneWith` in `engine/input/src/input_module.cpp` |
 | Which controllers work | `engine/input/src/windows_controllers.cpp` and `linux_controllers.cpp`, or add your own reader to `Input::controllers()` |
 | The settings that Escape opens | `engine/controls/src/controls_menu.cpp`, and its look in `menu_picture.cpp` next to it |
-| Which keys are reported | `namesOfKeys` in `engine/platform/src/windows_platform.cpp` |
+| Which keys are reported | `namesOfKeys` in `engine/platform/src/windows_platform.cpp` and `linux_platform.cpp` |
 | The window's title and size | `WindowSettings`, passed to `makePlatform` |
 | Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |
 | The demo's levels, colours and controls | `examples/window_demo.cpp` |
+
+## Windows and Linux
+
+What a module uses of the operating system is in files of its own, that start with `windows_` or `linux_` and do the same thing:
+
+| What | Windows | Linux |
+| --- | --- | --- |
+| Window, keys and mouse (`engine/platform`) | Win32 | X11 |
+| Graphics (`engine/rendering`) | `direct3d11_backend.cpp` | `opengl_backend.cpp` |
+| Letters and picture files (`engine/rendering`) | GDI, WIC | Pango, libpng, libjpeg-turbo |
+| Speakers (`engine/audio`) | XAudio2 | ALSA |
+| Controllers (`engine/input`) | XInput | `/dev/input` |
+| Questions of the launcher (`engine/launcher`) | Windows | zenity or kdialog |
+
+Whoever adds another system writes these files for it, and sets `ACCURSED_SYSTEM` in the `CMakeLists.txt` at the top. A change to how one graphics backend draws belongs in the other as well. `.github/linux.sh` builds and tests everything on Linux after each push, and puts pictures of the sample games in the branch `linux-build`, to compare them.
 
 ## Adding or swapping a sub-module
 
@@ -166,4 +181,5 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 - Values that objects change by themselves, with `each second`, are not the same for everybody who plays together.
 - Levels are loaded as a whole. Only worlds of blocks load a piece at a time.
 - There is no input for touch screens.
-- Platform, Rendering, Captions and the speakers only run on Windows.
+- The engine's own window only runs on Windows. Everything else also runs on Linux.
+- On Linux, a desktop with Wayland shows the game through XWayland, where several keyboards can look like one.

@@ -23,8 +23,8 @@ mkdir -p made/pictures
 for game in block-worlds village first-game; do
     xvfb-run -a -s '-screen 0 1920x1080x24' build/engine/launcher/accursed --picture games/$game made/pictures/$game.png 1 > picture.log 2>&1 || report "A picture of $game" "$(tail -c 2000 picture.log)"
 done
-cp build/tests/*.png made/pictures/ 2> /dev/null
+xvfb-run -a -s '-screen 0 1280x720x24' bash .github/play.sh > play.log 2>&1 || { worked=1; report "Playing a packed game" "$(tail -c 2000 play.log)"; }
 cp tests.log made/
 [ $worked = 0 ] && cp build/engine/launcher/accursed made/ && strip made/accursed
-[ $worked = 0 ] || report "Tests" "$(grep -vE '^pass|Passed|Start |^ *$' tests.log | head -c 3500)"
+grep -q '^100% tests passed' tests.log || report "Tests" "$(grep -vE '^pass|Passed|Start |^ *$' tests.log | head -c 3500)"
 exit $worked
