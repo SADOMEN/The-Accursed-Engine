@@ -49,6 +49,7 @@ struct ObjectData {
     double speed = 6, jump = 11; // for players
     double watches = 8;          // NPCs turn to a player this many meters away, or 0 for never
     double wanders = 0;          // NPCs walk around, up to this many meters from where they start, or 0 for never
+    double hops = 0;             // NPCs get around by hopping, this many meters a second upwards, or 0 to walk
     double chases = 0;           // NPCs come after a player this many meters away, or 0 for never
     std::string mind;            // decides what an NPC does, or empty for the usual one. See ai.hpp
     std::string group;           // NPCs of one group help each other

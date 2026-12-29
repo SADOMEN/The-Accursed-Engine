@@ -35,6 +35,8 @@ namespace {
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
 constexpr double buildReach = 6;             // meters from the player to a block they can change
 constexpr double walkSpeed = 4;              // meters per second at which the walk animation has its own speed
+constexpr double hopReach = 2.0 / 25;        // seconds in the air for each meter a second upwards, with the usual gravity
+constexpr double hopRest = 0.45;             // seconds that a hopping NPC stays on the ground
 constexpr double npcTurnSpeed = 270;         // degrees per second
 constexpr double pathEvery = 0.8;            // seconds between two looks for a way
 constexpr double callReach = 20;             // meters an NPC can call others of its group
@@ -66,6 +68,7 @@ struct Character {
     std::optional<Vec3> goal = {};   // where it is going. Directions are the model's own: y is up
     std::vector<Vec3> path = {};     // the places on the way there, or empty to go straight
     double pathLeft = 0;             // seconds until it looks for the way again
+    double hops = 0, hopLeft = 0;    // how fast it hops up, or 0 to walk, and seconds until the next hop
 };
 
 // An object that makes a sound by itself.
@@ -672,6 +675,7 @@ private:
             (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound, 0,
                                                                            object.mind, object.group, object.needsToSee, object.chasesWhen.text});
             if (Character& one = object.player ? made.players.back() : made.npcs.back(); object.npc) {
+                one.hops = object.hops;
                 if (!one.mindName.empty() || one.wanders > 0 || one.chases > 0) one.mind = ai_->minds().make(one.mindName.empty() ? "roamer" : one.mindName);
             }
         }
@@ -1122,20 +1126,27 @@ private:
 
             Vec3 velocity = upright(body.velocity);
             velocity.x = velocity.z = 0;
+            // One that hops lies still for a moment after each hop, and only moves through the air.
+            const bool grounded = physics_->onGround(current_, npc.id);
+            if (npc.hops > 0 && grounded) npc.hopLeft -= seconds;
             if (thought.goal) {
                 const Vec3 goal = nextPlace(npc, at, upright(body.size), deep, seconds);
                 const Vec3 way{goal.x - at.x, 0, deep ? goal.z - at.z : 0};
                 const double distance = std::hypot(way.x, way.z);
                 const Vec3 step = distance > 0.25 ? geometry::times(way, 1 / distance) : Vec3{};
-                const Going going = distance > 0.25 ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
+                Going going = distance > 0.25 ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
+                const double speed = npc.speed * std::clamp(thought.speed, 0.0, 10.0);
+                // It also has to be able to land where the hop ends.
+                if (npc.hops > 0 && going == Going::walk && goingTo(npc, at, upright(body.size), step, speed * npc.hops * hopReach) == Going::stuck) going = Going::stuck;
                 npc.arrived = going == Going::arrived;
                 npc.stuck = going == Going::stuck;
-                if (going == Going::walk || going == Going::jump) {
-                    const double speed = npc.speed * std::clamp(thought.speed, 0.0, 10.0);
+                const bool rests = npc.hops > 0 && grounded && npc.hopLeft > 0;
+                if (!rests && (going == Going::walk || going == Going::jump)) {
                     velocity.x = step.x * speed;
                     velocity.z = step.z * speed;
-                    if (going == Going::jump) {
-                        velocity.y = npc.jump;
+                    if (going == Going::jump || (npc.hops > 0 && grounded)) {
+                        velocity.y = going == Going::jump ? npc.jump : npc.hops;
+                        npc.hopLeft = hopRest;
                         play(npc.id, npc.jumpSound);
                     }
                 }
@@ -1187,9 +1198,9 @@ private:
     enum class Going { walk, jump, stuck, arrived };
 
     // Whether an NPC can take its next step. It jumps onto a block, and stops at walls and deep drops.
-    [[nodiscard]] Going goingTo(const Character& npc, const Vec3& at, const Vec3& size, const Vec3& step) const {
+    [[nodiscard]] Going goingTo(const Character& npc, const Vec3& at, const Vec3& size, const Vec3& step, double further = 0) const {
         if (!physics_->onGround(current_, npc.id)) return Going::walk; // in the air, so it is too late to choose
-        const Vec3 ahead = geometry::plus(at, geometry::times(step, std::max(size.x, size.z) / 2 + 0.25));
+        const Vec3 ahead = geometry::plus(at, geometry::times(step, std::max(size.x, size.z) / 2 + 0.25 + further));
         const double feet = at.y - size.y / 2;
         const auto solid = [&](double from, double to) {
             return physics_->solidIn(current_, upright({ahead.x - 0.1, from, ahead.z - 0.1}), upright({ahead.x + 0.1, to, ahead.z + 0.1}));

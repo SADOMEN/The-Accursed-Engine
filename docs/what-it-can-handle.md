@@ -6,7 +6,7 @@ These numbers were measured with the program `how_much`, at 60 pictures a second
 | --- | --- | --- |
 | Crates that fall, bounce and get pushed | 280 | 8,000 |
 | Characters that walk around, with animations | 230 | 1,100 |
-| Characters that walk around with one soft or painted part | | 30 |
+| Characters that walk around with one soft or painted part | | 25 |
 | Characters that walk around with loose arms | | 350 |
 | Characters that all hunt the player at once | 180 | 960 |
 | Things that stand still | 12,000 | 25,000 |

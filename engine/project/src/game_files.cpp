@@ -299,6 +299,8 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     const bool touchable = !object.touched.text.empty() || !object.touchSound.empty();
     object.wanders = numberWithin(fields, "wanders", 0, 0, 1000);
     object.chases = numberWithin(fields, "chases", 0, 0, 1000);
+    object.hops = numberWithin(fields, "hops", 0, 0, 100);
+    if (object.hops > 0 && !object.npc && !isTemplate) throw ProjectError(section.file, section.line, "Only an object with 'controls = npc' can have 'hops'");
     object.mind = lowercase(fields.text("mind", ""));
     object.group = fields.text("group", "");
     if (const auto* setting = fields.find("chases when")) object.chasesWhen = {setting->value, setting->file, setting->line};

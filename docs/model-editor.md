@@ -454,9 +454,9 @@ Only the parts that you choose are soft. All others keep following the animation
 
 ![A slime, a brute and a villager in a game](images/AI_jiggle.gif)
 
-- **AI_slime:** its whole body is soft, and its eyes and mouth are hard parts that sit on it.
-- **AI_brute:** its double chin is soft, and its belly is painted: soft in front, and firm where it is held. It also shakes when something hits it.
-- **AI_villager_woman:** her thighs, belly and chest are painted a little soft, and the rest of her body and legs is firm. Her braid is three hard parts with loose joints.
+- **AI_slime:** its whole body is soft, so it squashes when it lands. It [hops](making-a-game.md) to get around, and its eyes and mouth are hard parts that sit on it.
+- **AI_brute:** its double chin is soft, and its belly is painted: soft in front, and firm where it is held. The belly springs back slowly and wobbles little, so it swings as one heavy mass. It also shakes when something hits it.
+- **AI_villager_woman:** her thighs, belly and chest are painted a little soft, and the rest of her body and legs is firm.
 
 To make only a region jiggle, paint it. Or make it a part of its own, and attach it to the part behind it in the Rig layer, with its joint where it is fastened.
 

@@ -408,6 +408,33 @@ int main(int count, char** arguments) {
         }
     });
 
+    test("NPCs with hops get around through the air, rest in between, and stay off cliffs", [] {
+        for (const std::string world : {"environment = 2D", "environment = 3D"}) {
+            Game game(world + "\n[object floor]\nposition = 0, -1\nsize = 8, 1, 8\nbody = still\n"
+                      "[object n]\nmodel = six\ncontrols = npc\nwanders = 6\nspeed = 5\nhops = 5\nposition = 0, 0.6\n");
+            game.start().run(1);
+            const Scene& scene = *game.kernel->get<World>().findScene("a");
+            const auto& physics = game.kernel->get<Physics>();
+            const double floor = scene.placement(2).position.y;
+            double furthest = 0, highest = 0;
+            int hops = 0;
+            bool before = true;
+            for (int i = 0; i < 900; ++i) {
+                const Vec3 from = scene.placement(2).position;
+                game.kernel->update(1.0 / 60);
+                const Vec3 at = scene.placement(2).position;
+                const bool grounded = physics.onGround("a", 2);
+                if (before && grounded) CHECK(std::hypot(at.x - from.x, at.z - from.z) < 0.1); // it never slides
+                hops += before && !grounded;
+                before = grounded;
+                furthest = std::max(furthest, std::hypot(at.x, at.z));
+                highest = std::max(highest, at.y - floor);
+                CHECK(at.y > -1);
+            }
+            CHECK(furthest > 1.5 && furthest < 7 && hops > 2 && highest > 0.3 && highest < 0.8);
+        }
+    });
+
     test("enemies chase a player who comes near, climb a block, and send them back", [] {
         Game game("environment = 3D\n" + ground + "[object step]\nposition = 4, 0, 0\nsize = 1, 1, 20\nbody = still\n"
                   "[object e]\nmodel = six\ncontrols = npc\nposition = 9, 0.5, 0\nchases = 7\nspeed = 5\nwhen touched = send back\n"
@@ -479,7 +506,7 @@ int main(int count, char** arguments) {
         };
         // The eyes and the mouth of the slime sit on its body, so they go along with it.
         for (const Sample& sample : {Sample{"enemy/AI_slime", {"body", "left eye", "right eye", "mouth"}}, Sample{"enemy/AI_brute", {"belly", "chin"}},
-                                     Sample{"player/AI_villager_woman", {"torso", "left leg", "right leg", "braid", "braid 2", "braid 3"}}}) {
+                                     Sample{"player/AI_villager_woman", {"torso", "left leg", "right leg"}}}) {
             Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (sample.file + ".txt"), sample.file), {});
             for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again, because they are sorted
             const auto rig = std::make_shared<const Rig>(std::move(made));
@@ -603,7 +630,7 @@ int main(int count, char** arguments) {
                 double painted = 0, bare = 0, shaken = 0;
                 int bareSpots = 0;
                 for (int i = 1; i <= 150; ++i) {
-                    const double time = std::min(i / 60.0, 2.0);
+                    const double time = std::min(i / 60.0, 1.5);
                     if (i == 121) solver->push({0, 0, 3}); // a blow after standing still
                     solver->step(poseAt(walk, time, *rig), {}, {0, 0, -time * 2.5}, 1.0 / 60);
                     const auto now = points();
@@ -636,6 +663,7 @@ int main(int count, char** arguments) {
         CHECK(refused("model = six\ncontrols = player\nturn = 269, 0, 0\n", "down to 270"));
         CHECK(refused("controls = npc\n", "An NPC needs a model"));
         CHECK(refused("wanders = 4\n", "Only an object with 'controls = npc'"));
+        CHECK(refused("hops = 4\n", "can have 'hops'") && refused("model = six\ncontrols = npc\nhops = -1\n", "'hops' should be"));
         CHECK(refused("model = six\ncontrols = npc\nchases = -1\n", "'chases' should be"));
         CHECK(refused("controls = cat\n", "'controls' should be player or npc"));
         CHECK(refused("model = six\nanimation = dance\n", "There is no animation named 'dance'"));

@@ -25,6 +25,8 @@ namespace {
 constexpr double stepsPerSecond = 720;     // more is stiffer and more exact, and takes longer
 constexpr int mostRooms = 4;               // along the longest side of a soft part
 constexpr int paintedRooms = 7;            // the same for a painted one, because each spot can be different
+constexpr double together = 2;             // more makes painted spots hang together, and less lets them ripple
+constexpr double calmRipples = 30;         // how fast ripples inside a painted spot end, without slowing down how it swings
 constexpr double narrowSpots = 1;          // more makes small painted spots stiffer
 constexpr double firmEnough = 2;           // softness. A painted spot below this does not move by itself
 constexpr double softest = 5, hardest = 70; // how often the springs would swing each second, for a part of 1 meter
@@ -72,6 +74,7 @@ struct Spot {
 struct Link { // two weights that are held at a distance
     int a = 0, b = 0;
     double give = 0, calm = 0; // how far it gives way, and how fast wobbling ends
+    double even = 0;           // how fast ripples end: both going different ways, in any direction
 };
 struct Room { // eight weights, and the volume between them
     std::array<int, 8> at{};
@@ -575,11 +578,14 @@ private:
             const Vec3 own = undo(body.way, minus(middle, body.middle)), place{own.x / body.size.x, own.y / body.size.y, own.z / body.size.z};
             return std::pair{SoftPaint::at(substance.paint->softness, place), SoftPaint::at(substance.paint->jiggle, place)};
         };
+        const std::set<int> firmSpots(body.firm.begin(), body.firm.end());
         const std::vector<double> narrow = body.painted ? narrowness(plan, body) : std::vector<double>{};
         const auto narrowAt = [&](std::initializer_list<int> weights) {
+            // Only where it is fastened. Further in it hangs together, so that it swings as one mass instead of rippling.
             double least = 1;
-            for (const int w : weights) least = std::min(least, narrow[index(w - body.first)]);
-            return least;
+            bool fastened = false;
+            for (const int w : weights) least = std::min(least, narrow[index(w - body.first)]), fastened |= firmSpots.contains(w);
+            return fastened ? least : std::min(1.0, least * together);
         };
         const double room = body.apart.x * body.apart.y * body.apart.z, side = std::cbrt(room);
         const auto volumeGive = [&](double give) { return give * side * side * side * side / 8; };
@@ -607,6 +613,7 @@ private:
                             if (body.painted) {
                                 const auto [soft, jiggle] = paintAt({link.a, link.b});
                                 link.give = giveOf(1 - soft / melting, narrowAt({link.a, link.b})); // paint goes on getting softer, and never melts
+                                if (!firmSpots.contains(link.a) && !firmSpots.contains(link.b)) link.even = calmRipples * std::pow(std::min(narrow[index(link.a - body.first)], narrow[index(link.b - body.first)]), 2);
                                 link.calm = calmOf(jiggle);
                             }
                             plan.links.push_back(link);
@@ -860,7 +867,7 @@ private:
         const double each = 1 / (seconds * seconds);
         const double stays = body.creep > 0 ? 1 - std::exp(-body.creep * seconds) : 0;
         const auto one = [&](std::size_t i) {
-            const auto& [a, b, give, calm] = plan.links[i];
+            const auto& [a, b, give, calm, even] = plan.links[i];
             const double lightA = plan.light[index(a)], lightB = plan.light[index(b)];
             const Vec3 between = minus(now_[index(a)], now_[index(b)]);
             const double long_ = length(between), off = long_ - lengths_[i];
@@ -903,14 +910,20 @@ private:
 
     // Slows down weights that move compared with their neighbors, but not the part as a whole.
     void calmDown(const Body& body, double seconds) {
-        double calmNow = -1, share = 0;
+        double calmNow = -1, share = 0, evenNow = 0, evenShare = 0;
         for (std::size_t i = body.firstLink; i < body.lastLink; ++i) {
-            const auto& [a, b, give, calm] = plan_->links[i];
+            const auto& [a, b, give, calm, even] = plan_->links[i];
             if (calm != calmNow) calmNow = calm, share = (1 - std::exp(-calm * seconds)) * 0.5;
             const double lightA = plan_->light[index(a)], lightB = plan_->light[index(b)], all = (lightA + lightB) / 2;
             const Vec3 between = minus(now_[index(a)], now_[index(b)]);
             const double long2 = dot(between, between);
             if (long2 < 1e-18) continue;
+            if (even != evenNow) evenNow = even, evenShare = (1 - std::exp(-even * seconds)) * 0.5;
+            if (even > 0) {
+                const Vec3 change = times(minus(speed_[index(a)], speed_[index(b)]), evenShare / all);
+                speed_[index(a)] = minus(speed_[index(a)], times(change, lightA));
+                speed_[index(b)] = plus(speed_[index(b)], times(change, lightB));
+            }
             const Vec3 by = times(between, dot(minus(speed_[index(a)], speed_[index(b)]), between) / long2 * share / all);
             speed_[index(a)] = minus(speed_[index(a)], times(by, lightA));
             speed_[index(b)] = plus(speed_[index(b)], times(by, lightB));

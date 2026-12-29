@@ -109,9 +109,9 @@ step sound = footsteps
 model = enemy/AI_slime
 controls = npc
 size = 1, 0.8, 1
-speed = 2.5
+speed = 5
+hops = 5.5
 wanders = 5
-animation = AI_hop
 
 [template brute]
 model = enemy/AI_brute
