@@ -372,6 +372,32 @@ To translate a game, make `languages/dutch.txt` with lines such as `Coins: {coin
 
 An object can be a flat picture with `picture = cat.png`, from the folder `pictures`. When the picture has more than one frame next to each other, `frames = 4` cuts it up and plays them. `walk frames = 2, 5` uses the second to the fifth while walking, and `stand frames` and `jump frames` work the same. In 3D, `faces camera = yes` turns it to whoever looks.
 
+## What the player looks like
+
+With a `[look]` or more in `game.txt`, players choose what their character looks like. The menu opens by itself in each new world, and with the command `looks`. The body is always the model of the player's `[object]`.
+
+```
+[looks]
+title = Your character
+starts open = yes
+
+[look skin]
+replaces = #D8A47F
+usual = Tan
+colors = Pale #F3D3BC, Dark #6B4229
+
+[look hat]
+choice 1 = None
+choice 2 = Wide hat: looks/wide hat
+```
+
+- `replaces` is a color of the body. Every pixel near it gets the new color, and keeps its light and dark spots. With `parts = head, left arm`, only those parts change. `usual` is the name of the body's own color.
+- A choice can have models, with a comma between them. A choice without any leaves the body as it is.
+- In such a model, a part with the name of a part of the body is only there to hold on to. When it has a skin, that is painted over the body, and clear pixels change nothing. All other parts are worn: `attached to = head` lets them move along with the head.
+- What is worn can have the colors of the body too, so hair in the color of the body's hair changes with it.
+- `wear hat: Wide hat` changes one thing, and `look hat` is what it is now, in a text or a condition.
+- The choices are saved with the world. Players of a shared game see each other's.
+
 ## Music
 
 `music = calm` at the top of a scene plays that `[sound]` as music, and `music = none` ends it. `music battle` is a command, and so are `stop music` and `loudness music 0.5`.

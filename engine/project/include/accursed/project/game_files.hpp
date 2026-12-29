@@ -39,6 +39,7 @@ struct ObjectData {
     std::optional<Light> light; // from its middle
     std::vector<Light> glow;    // from glowing pixels of its model. Filled in by fitted
     std::shared_ptr<const Model> model; // empty when it is one plain box
+    double scale = 1;                   // of the model, which is already that large
     bool ownSize = false, ownSpacing = false; // false when they come from the model
     std::array<int, 3> copies{1, 1, 1};
     Vec3 spacing{1, 1, 1};
@@ -71,6 +72,10 @@ struct ObjectData {
 // The same object, ready for a world where z is height or a world where it is
 // not. Its model stands at the bottom of its body.
 [[nodiscard]] ObjectData fitted(ObjectData object, bool zIsHeight);
+
+// The rig of an object that is ready, with something else in place of its model, such as the same body with a hat.
+// It stands where the object's own model would.
+[[nodiscard]] Rig rigLike(const ObjectData& object, const Model& model, bool zIsHeight);
 
 // The place of every copy, starting with the first. With a landscape, objects
 // that belong on the ground stand on it.

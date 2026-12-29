@@ -54,6 +54,7 @@ struct MenuData {
     bool canClose = true;  // with escape
     bool atBottom = false; // for conversations
     std::string name = {};    // so that each [button] with this menu is in it too
+    bool atSide = false;      // at the left, without the rest of the interface, so that there is something to see next to it
     bool alone = false;       // hides everything else on the screen, with a large title, such as for a main menu
     std::string picture = {}; // fills the window behind it, from the folder pictures
 

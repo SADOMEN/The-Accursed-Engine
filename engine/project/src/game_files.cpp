@@ -261,6 +261,7 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     if (const auto* model = fields.find("model")) object.model = models.get(*model);
     if (const auto* scale = fields.find("scale")) {
         const double times = numberWithin(fields, "scale", 1, 0, 100);
+        object.scale = times;
         if (times < 0.01) throw ProjectError(scale->file, scale->line, "'scale' should be at least 0.01");
         if (object.model) object.model = std::make_shared<const Model>(scaled(*object.model, times));
         else if (!isTemplate) throw ProjectError(scale->file, scale->line, "'scale' is for objects with a model. Use 'size' for a box");
@@ -553,6 +554,24 @@ std::string readTextFile(const fs::path& path, const std::string& name) {
     return {std::istreambuf_iterator<char>(file), {}};
 }
 
+namespace {
+
+// Measured from the middle of the body, which reaches down half its height.
+Vec3 offsetOf(const ObjectData& object, bool zIsHeight) {
+    const Bounds bounds = boundsOf(*object.model);
+    const Vec3 middle = bounds.middle(), size = object.look->size;
+    return {middle.x, bounds.low.y + (zIsHeight ? size.z : size.y) / 2, middle.z};
+}
+
+} // namespace
+
+Rig rigLike(const ObjectData& object, const Model& model, bool zIsHeight) {
+    Rig rig = rigOf(model, offsetOf(object, zIsHeight));
+    if (zIsHeight) rig = accursed::swapUp(std::move(rig));
+    if (object.light) rig.lights.push_back({-1, *object.light});
+    return rig;
+}
+
 ObjectData fitted(ObjectData object, bool zIsHeight) {
     if (!object.model || !object.look) return object;
     using namespace geometry;
@@ -561,13 +580,7 @@ ObjectData fitted(ObjectData object, bool zIsHeight) {
         if (object.body) object.body->size = object.look->size;
     }
     if (!object.ownSpacing) object.spacing = object.look->size;
-    const Vec3 size = object.look->size;
-
-    const Bounds bounds = boundsOf(*object.model);
-    const Vec3 middle = bounds.middle();
-    // Measured from the middle of the body, which reaches down half its height.
-    const double height = zIsHeight ? size.z : size.y;
-    const Vec3 offset{middle.x, bounds.low.y + height / 2, middle.z};
+    const Vec3 offset = offsetOf(object, zIsHeight);
     if (object.moves()) {
         Rig rig = rigOf(*object.model, offset);
         if (zIsHeight) rig = accursed::swapUp(std::move(rig));

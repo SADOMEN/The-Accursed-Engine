@@ -1,0 +1,35 @@
+// Made by AI
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "accursed/kernel/module.hpp"
+#include "accursed/world/scene.hpp"
+
+namespace accursed {
+
+// Sent when the player looks different.
+struct LooksChanged {};
+
+// The "looks" contract: players choose what their character looks like. The body stays the one in the game's
+// files. Games use [looks] and [look], and the commands "looks" and "wear".
+class Looks {
+public:
+    virtual ~Looks() = default;
+
+    // The menu where the player chooses, next to a picture of the character.
+    virtual void open() = 0;
+    [[nodiscard]] virtual bool isOpen() const = 0;
+
+    // Everything that was chosen, as one line of text, such as "hair=Long;skin=Dark".
+    [[nodiscard]] virtual std::string chosen() const = 0;
+    // What it does not know, such as from another version of the game, is left out.
+    virtual void choose(const std::string& looks) = 0;
+    // Dresses something else that has the body of the player, such as somebody who plays along.
+    virtual void dress(ObjectId object, const std::string& looks) = 0;
+};
+
+[[nodiscard]] std::unique_ptr<Module> makeLooks();
+
+} // namespace accursed

@@ -7,7 +7,9 @@
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
+#include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
+#include "accursed/rigging/rigging.hpp"
 #include "playing.hpp"
 
 using namespace accursed;
@@ -66,6 +68,27 @@ int main() {
         host.say("leave game");
         run(0.3, {&host, &guest});
         CHECK(guest.value("network") == "alone" && guest.kernel.get<Interface>().said().size() > 3);
+    });
+
+    test("players see what the others look like", [] {
+        TestFolder game;
+        game.write("game.txt", settings("[looks]\nstarts open = no\n[look hat]\nchoice 1 = None\nchoice 2 = Tall: hat\n"))
+            .write("models/hero.txt", "[part head]\nposition = 0, 0.5, 0\n").write("models/hat.txt", "[part head]\n[part hat]\nposition = 0, 1.5, 0\nattached to = head\n")
+            .write("scenes/a.txt", "environment = 3D\n[object floor]\nposition = 0, -1, 0\nsize = 60, 1, 60\nbody = still\n[object hero]\ncontrols = player\nmodel = hero\n");
+        Playing host(game.folder), guest(game.folder), late(game.folder);
+        const auto pieces = [](Playing& at, int number) {
+            const Rig* rig = at.kernel.get<Rigging>().rig("a", network(at).figure(number));
+            return rig ? rig->pieces.size() : 0;
+        };
+        CHECK(host.say("wear hat: Tall"));
+        together(host, guest);
+        CHECK(pieces(guest, 1) == 2 && pieces(host, 2) == 1);
+        CHECK(guest.say("wear hat: Tall") && host.say("wear hat: None"));
+        run(0.4, {&host, &guest});
+        CHECK(pieces(guest, 1) == 1 && pieces(host, 2) == 2);
+        CHECK(late.say("join 127.0.0.1"));
+        run(0.7, {&host, &guest, &late});
+        CHECK(pieces(late, 1) == 1 && pieces(late, 2) == 2);
     });
 
     test("objects, values and blocks are the same for everybody", [] {

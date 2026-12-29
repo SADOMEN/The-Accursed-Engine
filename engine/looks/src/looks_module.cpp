@@ -1,0 +1,426 @@
+// Made by AI
+#include "accursed/looks/looks.hpp"
+
+#include <algorithm>
+#include <map>
+#include <optional>
+#include <random>
+#include <utility>
+#include <vector>
+
+#include "accursed/animation/animation.hpp"
+#include "accursed/commands/commands.hpp"
+#include "accursed/interface/interface.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/looks/dressing.hpp"
+#include "accursed/mainmenu/main_menu.hpp"
+#include "accursed/project/project.hpp"
+#include "accursed/rendering/rendering.hpp"
+#include "accursed/rigging/rigging.hpp"
+#include "accursed/world/world_module.hpp"
+
+namespace accursed {
+
+namespace {
+
+// ---- Numbers worth changing ----
+constexpr double cameraAway = 2.6;    // from the character, compared with how tall it is
+constexpr double cameraAngle = 38;    // degrees from top to bottom
+constexpr double asideOfMenu = 0.42;  // how far right of the middle the character stands, compared with how tall it is
+constexpr double firstTurn = -20, turnStep = 30; // degrees
+constexpr std::size_t longestLine = 2000;
+const std::string room = "looks room", menuName = "looks", cameraName = "looks camera";
+
+// Straight at the character, from the front.
+class LooksCamera final : public Camera {
+public:
+    CameraView look(Vec3 focus) const override {
+        CameraView view{.eye = {focus.x, focus.y, focus.z - cameraAway}, .right = {1, 0, 0}, .up = {0, 1, 0}, .forward = {0, 0, 1}};
+        view.angleShown = cameraAngle;
+        view.towardsLight = {-0.45, 0.7, -0.6};
+        return view;
+    }
+};
+
+struct LookChoice {
+    std::string title;
+    std::vector<std::shared_ptr<const Model>> models;
+    std::optional<Color> color; // or empty to leave the body as it is
+};
+// One [look]: either a color of the body that can be another one, or things to wear.
+struct LookKind {
+    std::string name, title;
+    std::optional<Color> replaces;
+    std::set<std::string> parts;
+    std::vector<LookChoice> choices; // the first one is what the body looks like by itself
+};
+struct LooksKind {
+    bool there = false, starts = true;
+    std::string title = "Your character", text;
+};
+
+std::string titled(const std::string& name) {
+    std::string usual = name;
+    if (!usual.empty() && usual[0] >= 'a' && usual[0] <= 'z') usual[0] = static_cast<char>(usual[0] - 'a' + 'A');
+    return usual;
+}
+std::vector<std::string> listed(const std::string& text, char by = ',') {
+    std::vector<std::string> all;
+    for (std::size_t from = 0;;) {
+        const auto end = text.find(by, from);
+        if (std::string one = trimmed(text.substr(from, end - from)); !one.empty()) all.push_back(std::move(one));
+        if (end == std::string::npos) return all;
+        from = end + 1;
+    }
+}
+
+class LooksModule final : public Module, public Looks, public GamePart {
+public:
+    ModuleInfo info() const override {
+        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 0}}},
+                {{"world", {1, 0}}, {"rendering", {1, 11}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 5}}}};
+    }
+
+    void start(Kernel& kernel) override {
+        world_ = &kernel.get<World>();
+        rendering_ = &kernel.get<Rendering>();
+        rigging_ = &kernel.get<Rigging>();
+        animation_ = &kernel.get<Animation>();
+        assets_ = &kernel.get<Assets>();
+        commands_ = &kernel.get<Commands>();
+        interface_ = &kernel.get<Interface>();
+        mainMenu_ = kernel.find<MainMenu>();
+        messages_ = &kernel.messages();
+        if (!rendering_->cameras().has(cameraName)) rendering_->cameras().add(cameraName, [] { return std::make_unique<LooksCamera>(); });
+        parts_ = &kernel.get<GameParts>();
+        parts_->add(*this);
+        addCommands();
+        kernel.provide<Looks>(*this);
+    }
+    void stop() noexcept override {
+        parts_->remove(*this);
+        kind_ = {};
+        kinds_.clear();
+        now_.clear();
+        project_ = nullptr;
+        figure_ = 0;
+        open_ = asked_ = false;
+    }
+
+    // ---- The contract ----
+
+    void open() override {
+        if (!kind_.there) throw CommandError("This game has no [looks]");
+        const PlacedObject* player = project_ ? playerObject() : nullptr;
+        if (!player || open_) return;
+        asked_ = true;
+        Scene& scene = world_->findScene(room) ? *world_->findScene(room) : world_->createScene(room, {.environment = "3D"});
+        figure_ = scene.add({});
+        turn_ = firstTurn;
+        showFigure();
+        animation_->play(room, figure_, "stand");
+        const Bounds bounds = boundsOf(*player->data->model);
+        const double tall = std::max(bounds.size().y, 0.1);
+        // The camera belongs to a character of one meter, so a larger one is seen from further away.
+        const ObjectId floor = scene.add({{0, -tall / 2 - 0.05 * tall, 0}, {}});
+        rendering_->setLook(room, floor, {.color = {0.23f, 0.25f, 0.30f}, .size = {tall * 0.9, tall * 0.1, tall * 0.9}});
+        rendering_->setStage(Stage{.scene = room, .camera = cameraName, .focus = {-asideOfMenu * tall, 0, -cameraAway * (tall - 1)},
+                                   .background = {0.10f, 0.11f, 0.14f}, .daylight = {.strength = 1.05, .shade = 0.55}});
+        open_ = true;
+        MenuData menu{.title = kind_.title, .text = kind_.text, .choices = {}, .name = menuName};
+        menu.atSide = true;
+        menu.choices = lines();
+        interface_->open(std::move(menu));
+    }
+    bool isOpen() const override { return open_; }
+
+    std::string chosen() const override { return written(now_); }
+    void choose(const std::string& looks) override {
+        now_ = read(looks);
+        asked_ = true;
+        dressPlayer();
+    }
+    void dress(ObjectId object, const std::string& looks) override {
+        const PlacedObject* player = project_ ? playerObject() : nullptr;
+        if (player) dressLike(project_->currentScene(), object, *player->data, read(looks));
+    }
+
+    // ---- As a part of the game ----
+
+    std::vector<std::string> sections() const override { return {"looks", "look"}; }
+
+    void load(const GameData& game) override {
+        LooksKind kind;
+        std::vector<LookKind> kinds;
+        for (const auto& [scene, section] : game.others) {
+            if (section.kind != "looks" && section.kind != "look") continue;
+            const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            if (!scene.empty()) wrong("This belongs in game.txt, because it is for the whole game");
+            Fields fields(section);
+            if (section.kind == "looks") {
+                if (kind.there) wrong("There can only be one [looks]");
+                kind.there = true;
+                kind.title = fields.text("title", kind.title);
+                kind.text = fields.text("text", "");
+                kind.starts = fields.yes("starts open", true);
+            } else {
+                if (section.name.empty()) wrong("This needs a name, such as [look hair]");
+                if (section.name.find_first_of("=;:|") != std::string::npos) wrong("The name of a [look] cannot have = ; : or |");
+                if (std::any_of(kinds.begin(), kinds.end(), [&section = section](const LookKind& one) { return one.name == section.name; })) wrong("There already is a [look " + section.name + "]");
+                kinds.push_back(readLook(section, fields));
+            }
+            fields.finish();
+        }
+        if (!kinds.empty() && !kind.there) kind.there = true;
+        kind_ = std::move(kind);
+        kinds_ = std::move(kinds);
+    }
+
+    void enter(Project& project, const RunningScene&) override {
+        project_ = &project;
+        dressPlayer();
+    }
+    void leave() override {
+        if (open_) finish();
+        project_ = nullptr;
+    }
+
+    void save(SaveData& to) const override {
+        if (kind_.there && asked_) to["looks"]["chosen"] = chosen();
+    }
+    void restore(const SaveData& from) override {
+        const auto found = from.find("looks");
+        asked_ = found != from.end() && found->second.contains("chosen");
+        // Otherwise it begins with the character of the world before, if any.
+        if (asked_) now_ = read(found->second.at("chosen"));
+        dressPlayer();
+    }
+
+    void tick(double) override {
+        if (!project_ || !kind_.there) return;
+        const MenuData* menu = interface_->menu();
+        if (open_) {
+            if (!menu || menu->name != menuName) finish();
+            return;
+        }
+        // A new world begins with this.
+        if (kind_.starts && !asked_ && !menu && !(mainMenu_ && mainMenu_->isOpen()) && playerObject()) open();
+    }
+
+private:
+    using Chosen = std::map<std::string, std::string>; // [look] to the title of a choice
+
+    LookKind readLook(const Section& section, Fields& fields) const {
+        LookKind kind{.name = section.name, .title = fields.text("title", titled(section.name)), .replaces = {}, .parts = {}, .choices = {}};
+        for (const auto& part : listed(fields.text("parts", ""))) kind.parts.insert(part);
+        const auto wrong = [](const Setting& setting, const std::string& what) { throw ProjectError(setting.file, setting.line, what); };
+        const auto add = [&](const Setting& setting, LookChoice choice) {
+            if (choice.title.empty() || choice.title.find_first_of("=;|") != std::string::npos) wrong(setting, "Each choice needs a name, without = ; or |");
+            if (std::any_of(kind.choices.begin(), kind.choices.end(), [&](const LookChoice& one) { return one.title == choice.title; })) wrong(setting, "'" + choice.title + "' is there twice");
+            kind.choices.push_back(std::move(choice));
+        };
+        if (const auto* setting = fields.find("replaces")) {
+            kind.replaces = fields.color("replaces", {});
+            add(*setting, {.title = fields.text("usual", "Usual"), .models = {}, .color = {}});
+            const auto* colors = fields.find("colors");
+            if (!colors) throw ProjectError(section.file, section.line, "This needs 'colors', such as: colors = Red #B03030, Blue #3050B0");
+            for (const auto& one : listed(colors->value)) {
+                const auto space = one.rfind(' ');
+                if (space == std::string::npos) wrong(*colors, "Each color needs a name and a color, such as: Red #B03030");
+                // The same reader as everywhere, so that it also takes the same colors.
+                const Section small{"", "", colors->file, colors->line, {{"color", trimmed(one.substr(space + 1)), colors->file, colors->line}}};
+                add(*colors, {.title = trimmed(one.substr(0, space)), .models = {}, .color = Fields(small).color("color", {})});
+            }
+            return kind;
+        }
+        for (int i = 1; i <= 99; ++i) {
+            const auto* setting = fields.find("choice " + std::to_string(i));
+            if (!setting) continue;
+            const auto colon = setting->value.find(':');
+            LookChoice choice{.title = trimmed(setting->value.substr(0, colon)), .models = {}, .color = {}};
+            if (colon != std::string::npos) {
+                for (const auto& name : listed(setting->value.substr(colon + 1))) try {
+                    choice.models.push_back(assets_->model(name));
+                } catch (const std::exception& error) {
+                    wrong(*setting, error.what());
+                }
+            }
+            add(*setting, std::move(choice));
+        }
+        if (kind.choices.empty()) throw ProjectError(section.file, section.line, "This needs choices, such as: choice 1 = Long: looks/long hair. Or 'replaces' and 'colors'");
+        return kind;
+    }
+
+    void addCommands() {
+        commands_->add({"looks", "looks: opens the menu where the player chooses what their character looks like", [this](const std::string&, const Doer&) { open(); }, [this](const std::string&) {
+            if (!kind_.there) throw CommandError("This game has no [looks]");
+        }});
+        const auto parted = [this](const std::string& rest) -> std::pair<const LookKind*, std::string> {
+            const auto colon = rest.find(':');
+            const std::string name = trimmed(rest.substr(0, colon)), title = colon == std::string::npos ? "" : trimmed(rest.substr(colon + 1));
+            const LookKind* kind = find(name);
+            if (!kind) throw CommandError("There is no [look " + name + "]");
+            if (!choiceOf(*kind, title)) throw CommandError("'" + name + "' has no choice named '" + title + "'");
+            return {kind, title};
+        };
+        commands_->add({"wear", "wear <look>: <choice>: changes one thing about the player, such as: wear hair: Long", [this, parted](const std::string& rest, const Doer&) {
+            const auto [kind, title] = parted(rest);
+            now_[kind->name] = title;
+            dressPlayer();
+        }, [parted](const std::string& rest) { (void)parted(rest); }});
+        commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
+            if (!name.starts_with("look ")) return std::nullopt;
+            const LookKind* kind = find(name.substr(5));
+            return kind ? std::optional(kind->choices[indexOf(*kind, now_)].title) : std::nullopt;
+        });
+    }
+
+    [[nodiscard]] const LookKind* find(const std::string& name) const {
+        const auto found = std::find_if(kinds_.begin(), kinds_.end(), [&](const LookKind& one) { return one.name == name; });
+        return found == kinds_.end() ? nullptr : &*found;
+    }
+    static const LookChoice* choiceOf(const LookKind& kind, const std::string& title) {
+        const auto found = std::find_if(kind.choices.begin(), kind.choices.end(), [&](const LookChoice& one) { return one.title == title; });
+        return found == kind.choices.end() ? nullptr : &*found;
+    }
+    static std::size_t indexOf(const LookKind& kind, const Chosen& from) {
+        const auto found = from.find(kind.name);
+        const LookChoice* choice = found == from.end() ? nullptr : choiceOf(kind, found->second);
+        return choice ? static_cast<std::size_t>(choice - kind.choices.data()) : 0;
+    }
+
+    [[nodiscard]] std::string written(const Chosen& from) const {
+        std::string text;
+        for (const auto& kind : kinds_) {
+            if (const auto index = indexOf(kind, from); index > 0) text += (text.empty() ? "" : ";") + kind.name + "=" + kind.choices[index].title;
+        }
+        return text;
+    }
+    // It can come from another computer, so only what is in this game's files counts.
+    [[nodiscard]] Chosen read(const std::string& text) const {
+        Chosen all;
+        for (const auto& one : listed(text.substr(0, longestLine), ';')) {
+            const auto equals = one.find('=');
+            if (equals == std::string::npos) continue;
+            const LookKind* kind = find(one.substr(0, equals));
+            if (kind && choiceOf(*kind, one.substr(equals + 1))) all[kind->name] = one.substr(equals + 1);
+        }
+        return all;
+    }
+
+    // ---- The character ----
+
+    [[nodiscard]] const PlacedObject* playerObject() const {
+        for (const auto& object : project_->objects()) {
+            if (object.data->player && object.data->rig && object.data->model) return &object;
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] Rig rigFor(const ObjectData& body, const Chosen& looks, bool zIsHeight) const {
+        std::vector<std::shared_ptr<const Model>> worn;
+        std::vector<Recolor> colors;
+        for (const auto& kind : kinds_) {
+            const LookChoice& choice = kind.choices[indexOf(kind, looks)];
+            worn.insert(worn.end(), choice.models.begin(), choice.models.end());
+            if (kind.replaces) colors.push_back({*kind.replaces, choice.color.value_or(*kind.replaces), kind.parts, !choice.color});
+        }
+        return rigLike(body, dressed(*body.model, worn, colors, body.scale), zIsHeight);
+    }
+
+    void dressLike(const std::string& scene, ObjectId object, const ObjectData& body, const Chosen& looks) {
+        const Rig* before = rigging_->rig(scene, object);
+        const Scene* found = world_->findScene(scene);
+        if (!before || !found || !found->has(object)) return;
+        const Facing facing = rigging_->facing(scene, object);
+        rigging_->setRig(scene, object, rigFor(body, looks, before->zIsHeight), *body.look);
+        rigging_->face(scene, object, facing);
+    }
+
+    void dressPlayer() {
+        if (!project_ || !kind_.there) return;
+        for (const auto& object : project_->objects()) {
+            if (object.data->player && object.data->rig && object.data->model) dressLike(project_->currentScene(), object.id, *object.data, now_);
+        }
+        messages_->publish(LooksChanged{});
+    }
+
+    void showFigure() {
+        const PlacedObject* player = playerObject();
+        if (!player) return;
+        rigging_->setRig(room, figure_, rigFor(*player->data, now_, false), *player->data->look);
+        rigging_->face(room, figure_, {.across = turn_});
+    }
+
+    // ---- The menu ----
+
+    [[nodiscard]] std::vector<MenuChoice> lines() {
+        std::vector<MenuChoice> all;
+        for (const auto& kind : kinds_) {
+            MenuChoice line{kind.title};
+            line.value = [this, name = kind.name]() -> std::string {
+                const LookKind* now = find(name);
+                return now ? interface_->translate(now->choices[indexOf(*now, now_)].title) : "";
+            };
+            line.turned = [this, name = kind.name](int by) {
+                const LookKind* now = find(name);
+                if (!now) return;
+                const auto count = static_cast<int>(now->choices.size());
+                now_[name] = now->choices[static_cast<std::size_t>((static_cast<int>(indexOf(*now, now_)) + by + count) % count)].title;
+                showFigure();
+            };
+            all.push_back(std::move(line));
+        }
+        MenuChoice turn{"Turn around"};
+        turn.value = [] { return std::string(); };
+        turn.turned = [this](int by) {
+            turn_ += by * turnStep;
+            rigging_->turnTo(room, figure_, {.across = turn_}, 240);
+        };
+        all.push_back(std::move(turn));
+        all.push_back({"Surprise me", [this] {
+            for (const auto& kind : kinds_) now_[kind.name] = kind.choices[std::uniform_int_distribution<std::size_t>(0, kind.choices.size() - 1)(luck_)].title;
+            showFigure();
+        }, false});
+        all.push_back({"Start over", [this] {
+            now_.clear();
+            showFigure();
+        }, false});
+        all.push_back({"Done", {}});
+        return all;
+    }
+
+    void finish() {
+        open_ = false;
+        rendering_->setStage(std::nullopt);
+        figure_ = 0;
+        if (world_->findScene(room)) world_->removeScene(room);
+        dressPlayer();
+    }
+
+    World* world_ = nullptr;
+    Rendering* rendering_ = nullptr;
+    Rigging* rigging_ = nullptr;
+    Animation* animation_ = nullptr;
+    Assets* assets_ = nullptr;
+    Commands* commands_ = nullptr;
+    Interface* interface_ = nullptr;
+    MainMenu* mainMenu_ = nullptr;
+    GameParts* parts_ = nullptr;
+    MessageBus* messages_ = nullptr;
+    Project* project_ = nullptr;
+    LooksKind kind_;
+    std::vector<LookKind> kinds_;
+    Chosen now_;
+    ObjectId figure_ = 0;
+    double turn_ = 0;
+    bool open_ = false;
+    bool asked_ = false; // whether the player has chosen in this world
+    std::mt19937 luck_{std::random_device{}()};
+};
+
+} // namespace
+
+std::unique_ptr<Module> makeLooks() { return std::make_unique<LooksModule>(); }
+
+} // namespace accursed

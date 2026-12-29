@@ -1,0 +1,142 @@
+// Made by AI
+#include "accursed/interface/interface.hpp"
+#include "accursed/looks/dressing.hpp"
+#include "accursed/looks/looks.hpp"
+#include "accursed/mainmenu/main_menu.hpp"
+#include "accursed/project/project.hpp"
+#include "accursed/project/skin.hpp"
+#include "accursed/rigging/rigging.hpp"
+#include "accursed/saves/saves.hpp"
+#include "playing.hpp"
+
+using namespace accursed;
+
+namespace {
+
+const std::string body = "[part torso]\nposition = 0, 1, 0\nsize = 0.5, 1, 0.3\ncolor = #3060A0\n[part head]\nposition = 0, 1.75, 0\nsize = 0.5, 0.5, 0.5\ncolor = #D8A47F\n";
+const std::string hat = "[part head]\nposition = 0, 1.75, 0\nsize = 0.5, 0.5, 0.5\n[part hat]\nposition = 0, 2.1, 0\nsize = 0.6, 0.2, 0.6\ncolor = #20A020\nattached to = head\n";
+const std::string rules = "start = field\n[looks]\ntitle = Who are you?\n[look skin]\nreplaces = #D8A47F\nusual = Tan\ncolors = Dark #503020, Pale #F8E0D0\n"
+                          "[look hat]\nchoice 1 = None\nchoice 2 = Green: looks/hat\n";
+const std::string field = "environment = 3D\nkeeps = no\n[object floor]\nposition = 0, -1, 0\nsize = 20, 1, 20\nbody = still\n[object hero]\ncontrols = player\nmodel = hero\nposition = 0, 2, 0\n";
+
+struct Game {
+    TestFolder folder;
+    Game(const std::string& more = "") {
+        folder.write("game.txt", rules + more).write("scenes/field.txt", field).write("models/hero.txt", body).write("models/looks/hat.txt", hat);
+    }
+};
+const Rig& rigOfPlayer(Playing& game) { return *game.kernel.get<Rigging>().rig(game.project().currentScene(), game.project().player()); }
+bool redder(const Color& color, const Color& than) { return color.red > than.red; }
+
+} // namespace
+
+int main() {
+    test("a body gets other colors and things to wear", [] {
+        const Model model = parseModel(body, "hero");
+        const auto cap = std::make_shared<const Model>(parseModel(hat, "hat"));
+        const Recolor skin{{0xD8 / 255.0f, 0xA4 / 255.0f, 0x7F / 255.0f}, {0.2f, 0.1f, 0.1f}, {}};
+        const Model now = dressed(model, {cap, cap}, {skin});
+        CHECK(now.parts.size() == 4); // two hats with names of their own
+        CHECK(now.parts[0].color.blue == model.parts[0].color.blue);
+        CHECK(std::abs(now.parts[1].color.red - 0.2f) < 0.01f);
+        CHECK(now.parts[2].attachedTo == "head" && now.parts[2].name != now.parts[3].name);
+        CHECK(std::abs(now.parts[1].position.y - 1.75) < 1e-9 && std::abs(now.parts[1].size.x - 0.5) < 1e-9);
+        // Only on the parts it is for.
+        Recolor other = skin;
+        other.parts = {"torso"};
+        CHECK(dressed(model, {}, {other}).parts[1].color.red == model.parts[1].color.red);
+    });
+    test("paint goes over the skin of the body", [] {
+        ModelPart part{.name = "head"};
+        Image under = clearSkin(part, 16), over = clearSkin(part, 32);
+        for (std::size_t i = 0; i < under.pixels.size(); ++i) under.pixels[i] = i % 4 == 3 ? 255 : 100;
+        for (std::size_t i = 0; i < 4; ++i) over.pixels[i] = i == 0 || i == 3 ? 255 : 0;
+        part.skin = std::make_shared<const Image>(under);
+        ModelPart paint{.name = "head"};
+        paint.skin = std::make_shared<const Image>(over);
+        const Model now = dressed({"", {part}}, {std::make_shared<const Model>(Model{"", {paint}})}, {});
+        CHECK(now.parts.size() == 1 && now.parts[0].skin->width == over.width);
+        CHECK(now.parts[0].skin->pixels[0] == 255 && now.parts[0].skin->pixels[1] == 0 && now.parts[0].skin->pixels[4] == 100);
+    });
+    test("a new game asks, and the player sees each change", [] {
+        Game files;
+        Playing game(files.folder.folder);
+        game.run(0.1);
+        auto& looks = game.kernel.get<Looks>();
+        auto& menus = game.kernel.get<Interface>();
+        CHECK(looks.isOpen() && menus.menu() && menus.menu()->title == "Who are you?" && game.project().paused());
+        CHECK(menus.menu()->choices.at(0).value() == "Tan");
+        const std::size_t before = rigOfPlayer(game).pieces.size();
+        menus.choose();
+        CHECK(menus.menu()->choices.at(0).value() == "Dark");
+        menus.move(1);
+        menus.choose();
+        CHECK(looks.chosen() == "skin=Dark;hat=Green");
+        const Rig* shown = game.kernel.get<Rigging>().rig("looks room", 1);
+        CHECK(shown && shown->pieces.size() == before + 1);
+        menus.close();
+        game.run(0.1);
+        CHECK(!looks.isOpen() && !game.project().paused() && !game.kernel.get<World>().findScene("looks room"));
+        CHECK(rigOfPlayer(game).pieces.size() == before + 1 && game.value("look skin") == "Dark");
+        game.run(0.5);
+        CHECK(!looks.isOpen()); // only once
+        CHECK(game.say("looks"));
+        CHECK(looks.isOpen());
+    });
+    test("the body stands where it stood, with or without a hat", [] {
+        Game files;
+        Playing game(files.folder.folder);
+        const Vec3 head = rigOfPlayer(game).pieces.at(1).look.position;
+        CHECK(game.say("wear hat: Green"));
+        CHECK(std::abs(rigOfPlayer(game).pieces.at(1).look.position.y - head.y) < 1e-9);
+        CHECK(!game.say("wear hat: Blue") || !game.failed.empty());
+    });
+    test("looks are saved, and nonsense is left out", [] {
+        Game files;
+        Playing game(files.folder.folder);
+        auto& looks = game.kernel.get<Looks>();
+        looks.choose("skin=Pale;hat=Crown;wings=Yes;;=;hat");
+        CHECK(looks.chosen() == "skin=Pale");
+        const SaveData saved = game.project().save();
+        looks.choose("");
+        CHECK(looks.chosen().empty());
+        game.project().restore(saved);
+        game.run(0.1);
+        CHECK(looks.chosen() == "skin=Pale" && !looks.isOpen());
+        CHECK(redder(rigOfPlayer(game).pieces.at(1).look.color, {0.9f, 0, 0}));
+    });
+    test("each new world begins with it, but not the main menu", [] {
+        Game files("[main menu]\n");
+        Playing game(files.folder.folder);
+        auto& looks = game.kernel.get<Looks>();
+        auto& menu = game.kernel.get<MainMenu>();
+        game.run(0.3);
+        CHECK(menu.isOpen() && !looks.isOpen());
+        menu.make({.name = "One", .type = "", .seed = "", .choices = {}});
+        game.run(0.3);
+        CHECK(!menu.isOpen() && looks.isOpen());
+        CHECK(game.say("wear skin: Dark"));
+        game.kernel.get<Interface>().closeAll();
+        game.run(0.1);
+        menu.open();
+        game.run(0.3);
+        CHECK(menu.isOpen() && !looks.isOpen());
+        menu.play("One");
+        game.run(0.3);
+        CHECK(!menu.isOpen() && !looks.isOpen() && looks.chosen() == "skin=Dark");
+    });
+    test("mistakes in the files are named", [] {
+        for (const std::string more : {"[look eyes]\n", "[look eyes]\nreplaces = #FFFFFF\n", "[look eyes]\nreplaces = #FFFFFF\ncolors = Red\n", "[look eyes]\nchoice 1 = A: looks/nothing\n", "[look hat]\nchoice 1 = A\n", "[look eyes]\nchoice 1 = A\nchoice 2 = A\n"}) {
+            Game files(more);
+            bool said = false;
+            try {
+                Playing game(files.folder.folder);
+                said = !game.project().problem().empty();
+            } catch (const std::exception&) {
+                said = true;
+            }
+            CHECK(said);
+        }
+    });
+    return failures == 0 ? 0 : 1;
+}

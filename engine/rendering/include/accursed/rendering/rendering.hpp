@@ -75,6 +75,14 @@ struct Daylight {
     bool shadows = true;      // for the daylight and for the nearest lights. Flat cameras never have any
 };
 
+// Another scene to show in place of everything else for a while, such as a character on a plain floor.
+struct Stage {
+    std::string scene, camera;
+    Vec3 focus;
+    Color background;
+    Daylight daylight;
+};
+
 // A straight line into the scene. direction has length 1.
 struct Sight {
     Vec3 from, direction;
@@ -102,6 +110,8 @@ public:
     // It only matters to a camera where distance makes things smaller.
     virtual void lookAt(Vec3 focus, double furthest = std::numeric_limits<double>::infinity()) = 0;
     virtual void setBackground(Color color) = 0;
+    // Shows a stage, until it is taken away with nothing. What was shown before goes on behind it, and comes back as it is then.
+    virtual void setStage(std::optional<Stage> stage) = 0;
     // A flat picture over everything else, such as text, by a name of your own. left and top
     // are in pixels, and so is its size. Those with later names are drawn last. Null takes it away.
     virtual void setPicture(const std::string& name, std::shared_ptr<const Image> picture, int left, int top) = 0;

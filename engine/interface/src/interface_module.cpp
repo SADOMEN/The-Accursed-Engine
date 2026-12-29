@@ -24,7 +24,7 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr double textPart = 1.0 / 32;    // height of the letters, as a part of the window's
 constexpr double widestMenu = 0.6;       // of the window
-constexpr double tallestMenu = 0.85;
+constexpr double tallestMenu = 0.85, tallestSide = 0.95; // the second is for one at the side, next to something to see
 constexpr double wideList = 0.9, highList = 0.82; // of the window, for menus with tabs, categories or details
 constexpr double groupColumn = 0.19, thingColumn = 0.36; // of such a menu. The details have the rest
 constexpr double dimmed = 0.45;          // how clear a line is that cannot be chosen
@@ -64,7 +64,7 @@ public:
     InterfaceModule() { painters_.add("letters", makeLetterPainter); }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 4}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 5}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -568,7 +568,8 @@ private:
         for (auto& [name, drawn] : drawn_) drawn.now = false;
         letters_ = std::max(static_cast<int>(window.height * textPart * theme_.textSize), 11);
         const bool alone = !open_.empty() && std::any_of(open_.begin(), open_.end(), [](const Open& one) { return one.data.alone; });
-        if (!alone) drawItems(window);
+        const bool side = !open_.empty() && open_.back().data.atSide;
+        if (!alone && !side) drawItems(window);
         else buttons_.clear();
         if (alone && !open_.back().data.picture.empty()) drawBackdrop(window, open_.back().data.picture);
         if (!saying_.empty() && (open_.empty() || !open_.back().data.atBottom)) drawSaid(window);
@@ -792,7 +793,7 @@ private:
         if (menu.data.tabs.size() > 1 || std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return !one.path.empty() || one.details; })) return drawLists(window, menu, all);
         otherRows_.clear();
         tabs_.clear();
-        const int pad = letters_, row = letters_ * 2, most = static_cast<int>(window.width * widestMenu), large = menu.data.alone ? letters_ * 5 / 2 : letters_ * 3 / 2;
+        const int pad = letters_, row = menu.data.atSide ? letters_ * 7 / 5 : letters_ * 2, high = row - (menu.data.atSide ? std::max(letters_ / 12, 1) : letters_ / 4), most = static_cast<int>(window.width * widestMenu), large = menu.data.alone ? letters_ * 5 / 2 : letters_ * 3 / 2;
         const std::string title = written(menu.data.title), text = written(menu.data.text);
         int inside = letters_ * 12, top = pad;
         std::pair<int, int> titleSize{0, 0}, textSize{0, 0};
@@ -824,7 +825,7 @@ private:
             top += textSize.second + pad / 2;
         }
         // Long lists show the part around the choice.
-        const std::size_t fits = std::min(all.size(), static_cast<std::size_t>(std::max((static_cast<int>(window.height * tallestMenu) - top - pad) / row, 1)));
+        const std::size_t fits = std::min(all.size(), static_cast<std::size_t>(std::max((static_cast<int>(window.height * (menu.data.atSide ? tallestSide : tallestMenu)) - top - pad) / row, 1)));
         menu.first = std::min(menu.first, all.size() - fits);
         if (menu.chosen < menu.first) menu.first = menu.chosen;
         if (fits > 0 && menu.chosen >= menu.first + fits) menu.first = menu.chosen + 1 - fits;
@@ -832,10 +833,10 @@ private:
         backArrows_.clear();
         for (std::size_t i = menu.first; i < menu.first + fits; ++i) {
             const bool now = i == menu.chosen;
-            paints.push_back({Paint::Kind::box, pad, top, inside, row - letters_ / 4, now ? theme_.chosen : theme_.button, 1});
-            paints.push_back({Paint::Kind::text, pad + pad / 2, top, inside - pad, row - letters_ / 4, theme_.text, 1, nullptr, all[i].text, letters_, !menu.data.atBottom && !all[i].value});
+            paints.push_back({Paint::Kind::box, pad, top, inside, high, now ? theme_.chosen : theme_.button, 1});
+            paints.push_back({Paint::Kind::text, pad + pad / 2, top, inside - pad, high, theme_.text, 1, nullptr, all[i].text, letters_, !menu.data.atBottom && !all[i].value});
             if (all[i].value) {
-                const int from = pad + std::min(names, inside / 2), wide = inside - (from - pad), high = row - letters_ / 4, edge = std::max(letters_ / 8, 1);
+                const int from = pad + std::min(names, inside / 2), wide = inside - (from - pad), edge = std::max(letters_ / 8, 1);
                 if (all[i].typed) {
                     paints.push_back({Paint::Kind::box, from, top + edge, wide - edge, high - 2 * edge, theme_.back, 1});
                     paints.push_back({Paint::Kind::text, from + pad / 2, top, wide - pad, high, theme_.text, 1, nullptr, values[i] + (now ? "|" : ""), letters_, false});
@@ -848,14 +849,14 @@ private:
                     }
                 }
             }
-            rows_.push_back({{pad, top, inside, row - letters_ / 4}, i});
+            rows_.push_back({{pad, top, inside, high}, i});
             top += row;
         }
         if (menu.first > 0) paints.push_back({Paint::Kind::text, width - pad, pad / 2, pad, row / 2, theme_.title, 1, nullptr, "\xE2\x96\xB2", letters_ * 2 / 3, true});
         if (menu.first + fits < all.size()) paints.push_back({Paint::Kind::text, width - pad, top - row / 2, pad, row / 2, theme_.title, 1, nullptr, "\xE2\x96\xBC", letters_ * 2 / 3, true});
         const int height = top + pad * 3 / 4;
         paints.front() = {Paint::Kind::box, 0, 0, width, height, theme_.back, theme_.solid};
-        const int left = (window.width - width) / 2, down = menu.data.atBottom ? window.height - height - letters_ : (window.height - height) / 2;
+        const int left = menu.data.atSide ? letters_ : (window.width - width) / 2, down = menu.data.atBottom ? window.height - height - letters_ : (window.height - height) / 2;
         show(menuName, left, std::max(down, 0), width, height, paints);
         for (auto& [area, index] : rows_) {
             area.left += left;

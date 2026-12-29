@@ -90,7 +90,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 10}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 11}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -113,6 +113,8 @@ public:
         sceneRemoved_.reset();
         backend_.reset();
         camera_.reset();
+        stage_.reset();
+        stageCamera_.reset();
         looks_.clear();
         materials_.clear();
         specks_ = {};
@@ -177,6 +179,13 @@ public:
         furthest_ = furthest;
     }
     void setBackground(Color color) override { background_ = color; }
+    void setStage(std::optional<Stage> stage) override {
+        if (stage) {
+            (void)find(stage->scene);
+            stageCamera_ = cameras_.make(stage->camera);
+        }
+        stage_ = std::move(stage);
+    }
     void setPicture(const std::string& name, std::shared_ptr<const Image> picture, int left, int top) override {
         if (!picture) {
             pictures_.erase(name);
@@ -215,6 +224,26 @@ private:
     }
 
     Image draw(bool capture) {
+        if (!stage_ || !world_->findScene(stage_->scene)) return drawShown(capture);
+        // The stage takes the place of everything for as long as this takes.
+        const auto change = [this] {
+            std::swap(camera_, stageCamera_);
+            std::swap(shown_, stage_->scene);
+            std::swap(focus_, stage_->focus);
+            std::swap(background_, stage_->background);
+            std::swap(daylight_, stage_->daylight);
+        };
+        const ScreenLook screen = std::exchange(screen_, ScreenLook{});
+        const double furthest = std::exchange(furthest_, std::numeric_limits<double>::infinity());
+        change();
+        Image image = drawShown(capture);
+        change();
+        screen_ = screen;
+        furthest_ = furthest;
+        return image;
+    }
+
+    Image drawShown(bool capture) {
         const WindowSize size = platform_->windowSize();
         if (size.width <= 0 || size.height <= 0) return {};
         Frame frame{.width = size.width, .height = size.height, .background = background_};
@@ -363,6 +392,8 @@ private:
     std::unique_ptr<GraphicsBackend> backend_;
     std::unique_ptr<Camera> camera_;
     std::string shown_;
+    std::optional<Stage> stage_;
+    std::unique_ptr<Camera> stageCamera_;
     std::map<std::string, std::map<ObjectId, Look>> looks_;
     std::map<std::string, std::map<ObjectId, std::vector<Light>>> lights_;
     std::map<std::string, std::map<ObjectId, Material>> materials_;

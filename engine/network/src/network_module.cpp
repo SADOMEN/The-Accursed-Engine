@@ -3,7 +3,8 @@
 //
 // A message is a few lines of text. The first line is its kind:
 //   hello, welcome, no      a guest comes in, or cannot
-//   people                  who plays: number|name
+//   people                  who plays: number|name|what they look like
+//   look                    a guest looks different now
 //   scene, go, enter        everybody is always in the same scene. The host leads, and guests can ask to go
 //   at                      where players are, about twenty times a second
 //   things                  where NPCs and other moving objects are
@@ -28,6 +29,7 @@
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/project/project.hpp"
@@ -48,8 +50,8 @@ constexpr double patience = 10;          // seconds for connecting, and for sayi
 constexpr double searchesFor = 1;        // seconds to wait for answers of games nearby
 constexpr std::size_t linesAtOnce = 1000; // in one message
 constexpr std::size_t mostMade = 2000;   // objects that guests can add to one scene
-constexpr std::size_t longestText = 200;
-constexpr const char* protocol = "1";    // change this when messages change, so old and new do not mix
+constexpr std::size_t longestText = 200, longestLooks = 2000;
+constexpr const char* protocol = "2";    // change this when messages change, so old and new do not mix
 
 using Lines = std::vector<std::string>;
 
@@ -128,7 +130,14 @@ public:
         assets_ = &kernel.get<Assets>();
         interface_ = &kernel.get<Interface>();
         gameplay_ = &kernel.get<Gameplay>();
+        looks_ = kernel.find<Looks>();
         messages_ = &kernel.messages();
+        lookChanges_ = messages_->subscribe<LooksChanged>([this](const LooksChanged&) {
+            if (!connected() || !looks_ || looks_->chosen() == toldLooks_) return;
+            toldLooks_ = looks_->chosen();
+            if (role_ == NetworkRole::host) tellPeople();
+            else tell({"look", toldLooks_});
+        });
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         blockChanges_ = messages_->subscribe<BlockChanged>([this](const BlockChanged& change) {
@@ -144,6 +153,8 @@ public:
     void stop() noexcept override {
         blockChanges_.reset();
         valueChanges_.reset();
+        lookChanges_.reset();
+        looks_ = nullptr;
         parts_->remove(*this);
         transport_.reset();
         role_ = NetworkRole::alone;
@@ -289,6 +300,7 @@ private:
     };
     struct Other {
         std::string name;
+        std::string looks = {};
         ObjectId figure = 0;
         std::optional<Where> where = {};
     };
@@ -313,6 +325,7 @@ private:
 
     void setRole(NetworkRole role) {
         role_ = role;
+        toldLooks_.clear();
         if (project_) project_->setGuided(role == NetworkRole::guest);
         messages_->publish(NetworkChanged{role});
     }
@@ -424,6 +437,9 @@ private:
         } else if (kind == "name") {
             others_.at(peer.number).name = nameFor(plain(part(message, 1)), peer.number);
             tellPeople();
+        } else if (kind == "look") {
+            setLooks(others_.at(peer.number), part(message, 1));
+            tellPeople();
         } else if (kind == "chat") {
             const std::string text = plain(part(message, 1));
             const std::string& name = others_.at(peer.number).name;
@@ -522,10 +538,10 @@ private:
     }
 
     void people(const Lines& message) {
-        std::map<int, std::string> now;
+        std::map<int, std::pair<std::string, std::string>> now;
         for (std::size_t i = 1; i < message.size(); ++i) {
             const auto line = split(message[i], '|');
-            now[whole(numberOf(line[0]))] = plain(part(line, 1));
+            now[whole(numberOf(line[0]))] = {plain(part(line, 1)), part(line, 2)};
         }
         now.erase(number_);
         for (auto other = others_.begin(); other != others_.end();) {
@@ -535,8 +551,22 @@ private:
                 other = others_.erase(other);
             }
         }
-        for (const auto& [number, name] : now) others_[number].name = name;
+        for (const auto& [number, person] : now) {
+            others_[number].name = person.first;
+            setLooks(others_[number], person.second);
+        }
         messages_->publish(NetworkChanged{role_});
+    }
+
+    // Whoever knows less looks than there are leaves the others out.
+    void setLooks(Other& other, const std::string& looks) {
+        if (looks.size() > longestLooks || looks == other.looks) return;
+        other.looks = looks;
+        dress(other);
+    }
+    void dress(const Other& other) {
+        const Scene* now = scene();
+        if (looks_ && now && other.figure != 0 && now->has(other.figure)) looks_->dress(other.figure, other.looks);
     }
 
     // Nobody can take the name of someone else.
@@ -622,7 +652,10 @@ private:
 
     void tellPeople() {
         Lines message{"people"};
-        for (const auto& player : players()) message.push_back(std::to_string(player.number) + "|" + player.name);
+        for (const auto& player : players()) {
+            const auto other = others_.find(player.number);
+            message.push_back(std::to_string(player.number) + "|" + player.name + "|" + (other != others_.end() ? other->second.looks : looks_ ? looks_->chosen() : ""));
+        }
         tell(message);
         messages_->publish(NetworkChanged{role_});
     }
@@ -733,6 +766,7 @@ private:
             if (other.figure == 0) {
                 other.figure = project_->makeFigure(to.position);
                 if (other.figure == 0) continue; // this game has no player to look like
+                dress(other);
                 isNew = true;
             }
             if (!now->has(other.figure)) continue;
@@ -905,6 +939,9 @@ private:
     Gameplay* gameplay_ = nullptr;
     GameParts* parts_ = nullptr;
     MessageBus* messages_ = nullptr;
+    Looks* looks_ = nullptr;
+    std::string toldLooks_;
+    Subscription lookChanges_;
     Project* project_ = nullptr;
     Subscription blockChanges_, valueChanges_;
 };

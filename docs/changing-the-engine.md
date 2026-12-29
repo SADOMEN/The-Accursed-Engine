@@ -45,6 +45,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Machines, the order of their parts, and the time they get in each frame | `engine/machines/src/machines_module.cpp` |
 | Tabs, categories and details in menus | `drawLists` in `engine/interface/src/interface_module.cpp` |
 | Crafting stations and their shapes | `engine/stations/src/stations_module.cpp` |
+| What players choose for their character, and how a body is dressed | `engine/looks/src/looks_module.cpp`, `dressing.cpp` |
 | Stations that work by themselves, power, and lines between them | `engine/processing/src/processing_module.cpp` |
 | Skills and perks | `engine/skills/src/skills_module.cpp` |
 | Meteorites and comets | `engine/sky/src/sky_module.cpp` |

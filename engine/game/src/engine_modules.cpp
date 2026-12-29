@@ -30,6 +30,7 @@
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/saves/saves.hpp"
+#include "accursed/looks/looks.hpp"
 #include "accursed/skills/skills.hpp"
 #include "accursed/stations/stations.hpp"
 #include "accursed/sky/sky.hpp"
@@ -99,6 +100,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeSkills());
     kernel.add(makeStations());
     kernel.add(makeProcessing());
+    kernel.add(makeLooks());
     kernel.add(makeNetwork());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);
