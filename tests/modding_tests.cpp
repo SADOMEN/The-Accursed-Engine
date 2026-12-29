@@ -121,9 +121,16 @@ int main() {
         TestFolder game;
         game.write("game.txt", "").write("scenes/a.txt", flatScene).write("mods/wave/mod.txt", "module = test_mod.dll\n");
         const std::filesystem::path built = TEST_MOD;
+        const std::string found = readMods(game.folder)[0].module;
+#ifdef _WIN32
+        CHECK(found == "test_mod.dll");
+#else
+        CHECK(found == "test_mod.so");
+#endif
         const std::filesystem::path file = game.folder / "mods" / "wave" / "not a module.dll";
         const std::string print = fingerprint(built);
         CHECK(print.size() == 64 && print == fingerprint(built));
+        CHECK(fingerprint(game.folder / "game.txt") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"); // of an empty file
         // Playing by itself never loads it.
         CHECK(Playing(game.folder).value("wave") == "nothing");
         Playing playing(game.folder, {}, false, [&](Kernel& kernel) { addNativeModules(kernel, built, print); });

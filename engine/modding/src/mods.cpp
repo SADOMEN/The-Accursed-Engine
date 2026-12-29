@@ -78,6 +78,10 @@ ModData readMod(const fs::path& folder) {
         // Only a file of the mod itself.
         const fs::path module = toPath(mod.module);
         if (!mod.module.empty() && (module.has_parent_path() || module.has_root_path() || lowercase(toText(module.extension())) != ".dll")) throw ProjectError("'module' should be the name of a .dll file right in the folder of the mod");
+#ifndef _WIN32
+        // A mod for both systems has two files with the same name.
+        if (!mod.module.empty()) mod.module = toText(toPath(mod.module).replace_extension(".so"));
+#endif
     } catch (const std::exception& error) {
         mod.problem = error.what();
     }

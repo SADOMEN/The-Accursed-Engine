@@ -145,6 +145,7 @@ public:
     virtual Image draw(const Frame& frame, bool capture) = 0;
 };
 
-[[nodiscard]] std::unique_ptr<GraphicsBackend> makeDirect3D11Backend();
+// The one for this operating system: direct3d11_backend.cpp on Windows, and opengl_backend.cpp on Linux.
+[[nodiscard]] std::unique_ptr<GraphicsBackend> makeGraphics();
 
 } // namespace accursed

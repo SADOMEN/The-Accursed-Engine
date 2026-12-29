@@ -114,6 +114,6 @@ public:
 // The Rendering module that comes with the engine. Pass a different way to make
 // a backend to swap the graphics system.
 [[nodiscard]] std::unique_ptr<Module> makeRendering(
-    PartShelf<GraphicsBackend>::Factory backend = makeDirect3D11Backend);
+    PartShelf<GraphicsBackend>::Factory backend = makeGraphics);
 
 } // namespace accursed

@@ -1,14 +1,18 @@
 // Made by AI
 #include "accursed/game/packing.hpp"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "accursed/game/engine_modules.hpp"
@@ -34,12 +38,21 @@ std::string fileName(const std::string& title) {
 // The part of Visual C++ that the program uses, which not every computer has.
 std::vector<fs::path> libraries() {
     std::vector<fs::path> all;
+#ifdef _WIN32
     for (const wchar_t* name : {L"vcruntime140.dll", L"vcruntime140_1.dll", L"msvcp140.dll", L"msvcp140_atomic_wait.dll"}) {
         const HMODULE library = GetModuleHandleW(name);
         std::vector<wchar_t> file(32768);
         if (library && GetModuleFileNameW(library, file.data(), static_cast<DWORD>(file.size())) > 0) all.emplace_back(file.data());
     }
+#endif
     return all;
+}
+
+// Programs for Linux say so in their first letters.
+bool forLinux(const fs::path& program) {
+    char first[4]{};
+    std::ifstream(program, std::ios::binary).read(first, 4);
+    return std::string(first, 4) == "\x7F" "ELF";
 }
 
 std::string bytesOf(const fs::path& file) {
@@ -129,6 +142,7 @@ std::string withoutConsole(const std::string& text) {
 
 } // namespace
 
+#ifdef _WIN32
 void setIcon(const fs::path& program, const fs::path& picture) {
     const Image image = readImage(picture);
     constexpr std::array<int, 6> sizes{256, 64, 48, 32, 24, 16};
@@ -161,6 +175,9 @@ void setIcon(const fs::path& program, const fs::path& picture) {
     }
     throw ProjectError("The icon could not be put in " + toText(program));
 }
+#else
+void setIcon(const fs::path&, const fs::path&) { throw ProjectError("The icon of a program for Windows can only be changed on Windows"); }
+#endif
 
 void zipFolder(const fs::path& folder, const fs::path& zip) {
     std::error_code none;
@@ -196,12 +213,12 @@ void zipFolder(const fs::path& folder, const fs::path& zip) {
             throw ProjectError("The game is too large for one zip file");
         }
         put(index, 0x02014B50, 4);
-        put(index, 20, 2);
+        put(index, 3 << 8 | 20, 2); // with the permissions of Linux, or a program would not start there
         index += about;
         put(index, 0, 2);
         put(index, 0, 2);
         put(index, 0, 2);
-        put(index, 0, 4);
+        put(index, (forLinux(entry.path()) ? 0100755u : 0100644u) << 16, 4);
         put(index, static_cast<std::uint32_t>(at), 4);
         index += name;
         std::string head;
@@ -226,6 +243,7 @@ void zipFolder(const fs::path& folder, const fs::path& zip) {
 
 fs::path packGame(const fs::path& game, const fs::path& program, const fs::path& to, const PackOptions& options) {
     checkGame(game);
+    const bool onLinux = forLinux(program);
     if (!options.icon.empty()) (void)readImage(options.icon); // before anything is made
     std::error_code none;
     fs::path zip = to;
@@ -242,14 +260,16 @@ fs::path packGame(const fs::path& game, const fs::path& program, const fs::path&
             if (name == "saves" || name.starts_with(".")) continue;
             fs::copy(entry.path(), to / "game" / entry.path().filename(), fs::copy_options::recursive);
         }
-        const fs::path made = to / toPath(fileName(readGameInfo(game).title) + ".exe");
+        const fs::path made = to / toPath(fileName(readGameInfo(game).title) + (onLinux ? "" : ".exe"));
         fs::copy_file(program, made);
-        for (const auto& library : libraries()) fs::copy_file(library, to / library.filename());
+        if (onLinux) fs::permissions(made, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add);
+        else for (const auto& library : libraries()) fs::copy_file(library, to / library.filename());
         if (!options.console) {
             const std::string text = withoutConsole(bytesOf(to / "game" / "game.txt"));
             std::ofstream(to / "game" / "game.txt", std::ios::binary | std::ios::trunc) << text;
         }
-        if (!options.icon.empty()) setIcon(made, options.icon);
+        if (!options.icon.empty() && onLinux) writeImage(square(readImage(options.icon), 128), to / "icon.png");
+        else if (!options.icon.empty()) setIcon(made, options.icon);
         if (options.zip) zipFolder(to, zip);
         return made;
     } catch (const fs::filesystem_error& error) {

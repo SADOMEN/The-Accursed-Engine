@@ -57,7 +57,7 @@ struct Area {
 
 class InterfaceModule final : public Module, public Interface, public GamePart {
 public:
-    InterfaceModule() { painters_.add("windows", makeWindowsPainter); }
+    InterfaceModule() { painters_.add("letters", makeLetterPainter); }
 
     ModuleInfo info() const override {
         return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 2}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
@@ -172,7 +172,7 @@ public:
         std::vector<Item> items;
         std::vector<NamedMenu> menus;
         std::map<std::string, GameTheme> themes;
-        std::string language, painter = "windows";
+        std::string language, painter = "letters";
         for (const bool whole : {true, false}) {
             for (const auto& [scene, section] : game.others) {
                 if (section.kind == "theme" && scene.empty() == whole) themes[scene] = readTheme(section, themes[""], whole ? &painter : nullptr);
@@ -738,7 +738,7 @@ private:
 
     PartShelf<Painter> painters_{"painter"};
     std::unique_ptr<Painter> painter_;
-    std::string painterName_ = "windows";
+    std::string painterName_ = "letters";
     std::vector<Item> items_;
     std::vector<NamedMenu> menus_;
     std::map<std::string, GameTheme> themes_; // by scene. Without a name is for the whole game

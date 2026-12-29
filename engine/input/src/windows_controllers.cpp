@@ -71,6 +71,6 @@ private:
 
 } // namespace
 
-std::unique_ptr<ControllerReader> makeXInput() { return std::make_unique<XInputReader>(); }
+std::unique_ptr<ControllerReader> makeControllerReader() { return std::make_unique<XInputReader>(); }
 
 } // namespace accursed

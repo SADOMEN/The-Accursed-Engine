@@ -261,7 +261,7 @@ private:
     // ---- Drawing ----
 
     Painter& painter() {
-        if (!painter_) painter_ = interface_->painters().make("windows");
+        if (!painter_) painter_ = interface_->painters().make("letters");
         return *painter_;
     }
 

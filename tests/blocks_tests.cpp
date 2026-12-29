@@ -47,7 +47,7 @@ LandscapeSettings shaped(const std::string& shape, int ground = 0) {
 struct Playing {
     Kernel kernel;
     explicit Playing(const std::string& scene) {
-        kernel.add(makeWindowsPlatform({.width = 480, .height = 360, .visible = false}));
+        kernel.add(makePlatform({.width = 480, .height = 360, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makePhysics());
         kernel.add(makeRendering());
@@ -183,7 +183,7 @@ int main(int count, char** arguments) {
 
     test("bodies stand on blocks, slabs and each other's ground", [] {
         Kernel kernel;
-        kernel.add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+        kernel.add(makePlatform({.width = 320, .height = 240, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makePhysics());
         kernel.add(makeRendering());

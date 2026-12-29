@@ -1,5 +1,11 @@
 // Made by AI
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+#undef None
+#endif
 
 #include <array>
 #include <cstdlib>
@@ -8,6 +14,7 @@
 #include <vector>
 
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/platform/linux_window.hpp"
 #include "accursed/platform/platform.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/world/world_module.hpp"
@@ -23,7 +30,7 @@ constexpr Color red{1, 0, 0}, green{0, 1, 0}, black{0, 0, 0};
 struct Running {
     Kernel kernel;
     explicit Running(EnvironmentChoice choice) {
-        kernel.add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+        kernel.add(makePlatform({.width = 320, .height = 240, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(std::move(choice)));
         kernel.add(makeRendering());
         kernel.start();
@@ -33,7 +40,43 @@ struct Running {
     }
     Scene& scene() { return *kernel.get<World>().findScene("a"); }
     Rendering& rendering() { return kernel.get<Rendering>(); }
+#ifdef _WIN32
     HWND window() { return static_cast<HWND>(kernel.get<Platform>().nativeWindow()); }
+    void resize(int width, int height) { SetWindowPos(window(), nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
+    void press(char key, bool down) { PostMessageW(window(), down ? WM_KEYDOWN : WM_KEYUP, key == '<' ? VK_LEFT : static_cast<WPARAM>(key), 0); }
+    void leave() { SendMessageW(window(), WM_KILLFOCUS, 0, 0); }
+    void close() { PostMessageW(window(), WM_CLOSE, 0, 0); }
+#else
+    const LinuxWindow& window() { return *static_cast<const LinuxWindow*>(kernel.get<Platform>().nativeWindow()); }
+    Display* display() { return window().display.get(); }
+    void resize(int width, int height) { XResizeWindow(display(), window().window, static_cast<unsigned>(width), static_cast<unsigned>(height)); }
+    void send(XEvent& event) {
+        event.xany.window = window().window;
+        XSendEvent(display(), window().window, False, 0, &event);
+        XSync(display(), False);
+    }
+    void press(char key, bool down) {
+        XEvent event{};
+        event.type = down ? KeyPress : KeyRelease;
+        event.xkey.root = DefaultRootWindow(display());
+        event.xkey.keycode = XKeysymToKeycode(display(), key == '<' ? XK_Left : static_cast<KeySym>(key - 'A') + XK_a);
+        send(event);
+    }
+    void leave() {
+        XEvent event{};
+        event.type = FocusOut;
+        event.xfocus.mode = NotifyNormal;
+        send(event);
+    }
+    void close() {
+        XEvent event{};
+        event.type = ClientMessage;
+        event.xclient.message_type = XInternAtom(display(), "WM_PROTOCOLS", False);
+        event.xclient.format = 32;
+        event.xclient.data.l[0] = static_cast<long>(XInternAtom(display(), "WM_DELETE_WINDOW", False));
+        send(event);
+    }
+#endif
     ObjectId box(Vec3 position, Color color, int layer = 0) {
         const auto id = scene().add(Placement{position, Turn{}});
         rendering().setLook("a", id, Look{color, Vec3{1, 1, 1}, layer});
@@ -341,7 +384,7 @@ int main() {
         for (const std::string environment : {"2D", "3D"}) {
             std::vector<ObjectId> seen;
             Kernel kernel;
-            kernel.add(makeWindowsPlatform({.width = 400, .height = 400, .visible = false}));
+            kernel.add(makePlatform({.width = 400, .height = 400, .visible = false}));
             kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = environment}));
             kernel.add(makeRendering([&] { return std::make_unique<Counting>(seen); }));
             kernel.start();
@@ -389,7 +432,7 @@ int main() {
     test("the picture follows the window size", [] {
         Running engine({.environment = "3D"});
         CHECK(engine.rendering().capture().width == 320);
-        SetWindowPos(engine.window(), nullptr, 0, 0, 700, 500, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        engine.resize(700, 500);
         const Image image = engine.rendering().capture();
         const WindowSize size = engine.kernel.get<Platform>().windowSize();
         CHECK(size.width > 600 && image.width == size.width && image.height == size.height);
@@ -400,17 +443,17 @@ int main() {
         std::string heard;
         const auto listening = engine.kernel.messages().subscribe<KeyChanged>(
             [&](const KeyChanged& change) { heard += (change.down ? "+" : "-") + change.key; });
-        PostMessageW(engine.window(), WM_KEYDOWN, 'A', 0);
-        PostMessageW(engine.window(), WM_KEYDOWN, 'A', 0); // a repeat
-        PostMessageW(engine.window(), WM_KEYDOWN, VK_LEFT, 0);
-        PostMessageW(engine.window(), WM_KEYUP, 'A', 0);
+        engine.press('A', true);
+        engine.press('A', true); // a repeat
+        engine.press('<', true);
+        engine.press('A', false);
         engine.kernel.update(0.016);
         CHECK(heard == "+a+left-a");
-        SendMessageW(engine.window(), WM_KILLFOCUS, 0, 0);
+        engine.leave();
         engine.kernel.update(0.016);
         CHECK(heard == "+a+left-a-left");
         CHECK(!engine.kernel.get<Platform>().closeRequested());
-        PostMessageW(engine.window(), WM_CLOSE, 0, 0);
+        engine.close();
         engine.kernel.update(0.016);
         CHECK(engine.kernel.get<Platform>().closeRequested());
     });

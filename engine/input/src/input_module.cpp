@@ -20,7 +20,7 @@ constexpr DeviceId perReader = 100;  // the most controllers one reader can have
 
 class InputModule final : public Module, public Input {
 public:
-    InputModule() { readers_.add("xinput", makeXInput); }
+    InputModule() { readers_.add("controllers", makeControllerReader); }
 
     ModuleInfo info() const override { return {"AI_accursed-input", {0, 1}, {{"input", {1, 0}}}, {{"platform", {1, 3}}}}; }
 

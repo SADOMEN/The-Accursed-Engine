@@ -5,7 +5,7 @@ report() { # a title, and then the text
     text="${text//$'\r'/}"
     echo "::error title=$1::${text//$'\n'/%0A}"
 }
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release > setup.log 2>&1 || { cat setup.log; report "Setting up" "$(tail -c 3500 setup.log)"; exit 1; }
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > setup.log 2>&1 || { cat setup.log; report "Setting up" "$(tail -c 3500 setup.log)"; exit 1; }
 if ! cmake --build build -- -k 0 > build.log 2>&1; then
     cat build.log
     grep -E "error|undefined reference" build.log | sort -u > mistakes.log

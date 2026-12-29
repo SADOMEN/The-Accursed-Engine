@@ -1,7 +1,9 @@
 // Made by AI
 // The console, the times of modules, and packing a game.
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdlib>
 
@@ -115,30 +117,47 @@ int main() {
         CHECK(failsWith([&] { (void)packGame(game.folder, program, to); }, "already something"));
 
         // With an icon, as a zip, and without the console. The program is this one, because it has to be a real one.
+#ifdef _WIN32
         wchar_t self[1000]{};
         GetModuleFileNameW(nullptr, self, 1000);
+#else
+        const auto self = std::filesystem::read_symlink("/proc/self/exe");
+#endif
         const Image dot{2, 1, {255, 0, 0, 255, 0, 0, 255, 255}};
         writeImage(dot, game.folder / "icon.png");
         game.write("game.txt", readTextFile(game.folder / "game.txt", "game.txt") + "[console]\non = yes\n");
         const auto second = packGame(game.folder, self, out.folder / "second", {.icon = game.folder / "icon.png", .zip = true, .console = false});
+#ifdef _WIN32
         const HMODULE there = LoadLibraryExW(second.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
         CHECK(there && FindResourceW(there, MAKEINTRESOURCEW(1), RT_GROUP_ICON) && FindResourceW(there, MAKEINTRESOURCEW(6), RT_ICON));
         const HICON icon = there ? static_cast<HICON>(LoadImageW(there, MAKEINTRESOURCEW(1), IMAGE_ICON, 32, 32, 0)) : nullptr;
         CHECK(icon != nullptr);
         if (icon) DestroyIcon(icon);
         if (there) FreeLibrary(there);
+#endif
         const std::string text = readTextFile(out.folder / "second" / "game" / "game.txt", "game.txt");
         CHECK(text.find("[console]\non = no\n") != std::string::npos && text.find("on = yes") == std::string::npos);
         checkGame(out.folder / "second" / "game");
         const auto zip = out.folder / "second.zip";
         CHECK(std::filesystem::exists(zip) && std::filesystem::file_size(zip) > std::filesystem::file_size(second));
-        // Windows itself can open it.
+        // The system itself can open it.
+#ifdef _WIN32
         const std::string command = "%SystemRoot%\\System32\\tar.exe -tf \"" + zip.string() + "\" > \"" + (out.folder / "list.txt").string() + "\"";
         CHECK(std::system(("\"" + command + "\"").c_str()) == 0);
+#else
+        CHECK(std::system(("unzip -Z \"" + zip.string() + "\" > \"" + (out.folder / "list.txt").string() + "\"").c_str()) == 0);
+        CHECK(readTextFile(out.folder / "list.txt", "list").find("-rwxr-xr-x") != std::string::npos);
+#endif
         CHECK(readTextFile(out.folder / "list.txt", "list").find("second/game/game.txt") != std::string::npos);
         CHECK(failsWith([&] { zipFolder(out.folder / "second", zip); }, "already a file"));
         CHECK(failsWith([&] { (void)packGame(game.folder, program, game.folder / "out"); }, "outside of the game"));
         CHECK(packedGame(program).empty());
+
+        // A program for Linux has no ending, no libraries of Windows, and its icon next to it. It works from both systems.
+        game.write("for linux", "\x7F" "ELF, but not really");
+        const auto third = packGame(game.folder, game.folder / "for linux", out.folder / "third", {.icon = game.folder / "icon.png", .zip = true});
+        CHECK(third == out.folder / "third" / "My Game" && readImage(out.folder / "third" / "icon.png").width == 128 && !std::filesystem::exists(out.folder / "third" / "msvcp140.dll"));
+        CHECK(readTextFile(out.folder / "third.zip", "zip").find(std::string("\x00\x00\xED\x81", 4)) != std::string::npos);
         game.write("scenes/a.txt", "environment = 7D\n");
         CHECK(failsWith([&] { (void)packGame(game.folder, program, out.folder / "other"); }, "7D") && !std::filesystem::exists(out.folder / "other"));
     });

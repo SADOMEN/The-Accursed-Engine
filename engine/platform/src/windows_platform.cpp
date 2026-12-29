@@ -347,7 +347,7 @@ const std::vector<std::string>& keyboardKeys() {
     return keys;
 }
 
-std::unique_ptr<Module> makeWindowsPlatform(WindowSettings settings) {
+std::unique_ptr<Module> makePlatform(WindowSettings settings) {
     return std::make_unique<WindowsPlatform>(std::move(settings));
 }
 

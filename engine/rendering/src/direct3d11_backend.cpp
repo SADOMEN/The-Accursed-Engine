@@ -873,6 +873,6 @@ private:
 
 } // namespace
 
-std::unique_ptr<GraphicsBackend> makeDirect3D11Backend() { return std::make_unique<Direct3D11Backend>(); }
+std::unique_ptr<GraphicsBackend> makeGraphics() { return std::make_unique<Direct3D11Backend>(); }
 
 } // namespace accursed

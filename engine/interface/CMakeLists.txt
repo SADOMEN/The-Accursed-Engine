@@ -1,5 +1,4 @@
 # Made by AI
-add_library(accursed_interface STATIC src/interface_module.cpp src/windows_painter.cpp)
+add_library(accursed_interface STATIC src/interface_module.cpp src/letter_painter.cpp)
 target_include_directories(accursed_interface PUBLIC include)
-target_link_libraries(accursed_interface PUBLIC accursed_project accursed_controls PRIVATE gdi32 user32)
-target_compile_definitions(accursed_interface PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(accursed_interface PUBLIC accursed_project accursed_controls)

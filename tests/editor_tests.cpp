@@ -32,7 +32,7 @@ struct Editing {
     ModelEditor editor;
     std::unique_ptr<Viewport> view;
     explicit Editing(const std::string& model) {
-        kernel.add(makeWindowsPlatform({.width = 400, .height = 300, .visible = false}));
+        kernel.add(makePlatform({.width = 400, .height = 300, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makeRendering());
         kernel.start();
@@ -602,7 +602,7 @@ int main(int count, char** arguments) {
 
         for (const EnvironmentChoice& world : {EnvironmentChoice{.environment = "2D"}, {.environment = "2.5D"}, {.environment = "2.5D", .style = "angled-view"}, {.environment = "3D"}}) {
             Kernel kernel;
-            kernel.add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+            kernel.add(makePlatform({.width = 320, .height = 240, .visible = false}));
             kernel.add(std::make_unique<WorldModule>(world));
             kernel.add(makeRendering());
             kernel.start();

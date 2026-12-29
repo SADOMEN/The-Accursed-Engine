@@ -226,7 +226,7 @@ public:
     explicit EditorWindow(fs::path game, Settings settings) : game_(std::move(game)), settings_(std::move(settings)) {
         open();
         theme_.use(settings_.dark, window_);
-        kernel_.add(makeWindowsPlatform({.width = 400, .height = 300, .inside = window_}));
+        kernel_.add(makePlatform({.width = 400, .height = 300, .inside = window_}));
         kernel_.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel_.add(makePhysics());
         kernel_.add(makeRendering());

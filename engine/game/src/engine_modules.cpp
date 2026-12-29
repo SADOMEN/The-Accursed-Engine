@@ -58,7 +58,7 @@ public:
 } // namespace
 
 void addEngineModules(Kernel& kernel, const EngineOptions& options) {
-    if (options.draws) kernel.add(makeWindowsPlatform(options.window));
+    if (options.draws) kernel.add(makePlatform(options.window));
     else kernel.add(std::make_unique<NoWindow>());
     kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
     kernel.add(makePhysics());

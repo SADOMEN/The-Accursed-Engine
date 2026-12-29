@@ -3,6 +3,11 @@ add_library(accursed_editor_parts STATIC src/chain_tools.cpp src/clip_editor.cpp
 target_include_directories(accursed_editor_parts PUBLIC include)
 target_link_libraries(accursed_editor_parts PUBLIC accursed_game)
 
+# Its windows are made with Windows itself. The parts above work on Linux too, and are tested there.
+if(NOT WIN32)
+    return()
+endif()
+
 add_executable(accursed_editor WIN32 app/main.cpp app/code_window.cpp app/scene_window.cpp app/ask_dialog.cpp app/theme.cpp)
 target_link_libraries(accursed_editor PRIVATE accursed_editor_parts comctl32 comdlg32 dwmapi ole32 uxtheme)
 target_compile_definitions(accursed_editor PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)

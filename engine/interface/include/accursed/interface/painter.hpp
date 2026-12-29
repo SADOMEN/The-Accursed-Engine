@@ -32,7 +32,7 @@ public:
     [[nodiscard]] virtual Image paint(int width, int height, const std::vector<Paint>& all, const std::string& font) = 0;
 };
 
-// Uses the letters that come with Windows.
-[[nodiscard]] std::unique_ptr<Painter> makeWindowsPainter();
+// Uses the letters that come with the operating system.
+[[nodiscard]] std::unique_ptr<Painter> makeLetterPainter();
 
 } // namespace accursed

@@ -70,10 +70,10 @@ Each module has an `include` folder with its contract, which is what other modul
 | What players can do, and the keys for it at first | `usualActions` in `engine/project/src/controls.cpp` |
 | What an action does | `act` and `control` in `engine/project/src/project_module.cpp` |
 | How keyboards are told apart | `markOf` in `engine/platform/src/windows_platform.cpp`, and `exactly` and `doneWith` in `engine/input/src/input_module.cpp` |
-| Which controllers work | `engine/input/src/xinput.cpp`, or add your own reader to `Input::controllers()` |
+| Which controllers work | `engine/input/src/windows_controllers.cpp` and `linux_controllers.cpp`, or add your own reader to `Input::controllers()` |
 | The settings that Escape opens | `engine/controls/src/controls_menu.cpp`, and its look in `menu_picture.cpp` next to it |
 | Which keys are reported | `namesOfKeys` in `engine/platform/src/windows_platform.cpp` |
-| The window's title and size | `WindowSettings`, passed to `makeWindowsPlatform` |
+| The window's title and size | `WindowSettings`, passed to `makePlatform` |
 | Tile size, depth limit and defaults for 2D, 2.5D and 3D | `engine/world/src/default_environments.cpp` |
 | The demo's levels, colours and controls | `examples/window_demo.cpp` |
 

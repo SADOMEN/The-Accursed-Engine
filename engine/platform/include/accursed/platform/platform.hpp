@@ -20,7 +20,7 @@ struct WindowSettings {
     int width = 1280;
     int height = 720;
     bool visible = true;
-    // Another window to live inside, such as an editor's. An HWND on Windows.
+    // Another window to live inside, such as an editor's. An HWND on Windows, and the number of a window on Linux.
     void* inside = nullptr;
 };
 
@@ -36,7 +36,7 @@ inline constexpr DeviceId unknownDevice = 0;
 struct Device {
     DeviceId id = unknownDevice;
     std::string name; // such as "keyboard 2"
-    std::string mark; // what Windows knows it by, which is the same the next time in the same plug
+    std::string mark; // what the computer knows it by, which is the same the next time in the same plug
 };
 
 // The keys that are reported: "a" to "z", "0" to "9", "left", "space", "shift" and so on.
@@ -88,11 +88,12 @@ public:
     [[nodiscard]] virtual std::vector<Device> devices() const = 0;
     virtual void setTitle(const std::string& title) = 0;
     [[nodiscard]] virtual double secondsSinceStart() const = 0;
-    // The operating system's own handle, for a graphics backend. An HWND on Windows.
+    // The operating system's own handle, for a graphics backend. An HWND on Windows,
+    // and a LinuxWindow* on Linux, see linux_window.hpp.
     [[nodiscard]] virtual void* nativeWindow() const = 0;
 };
 
-// The Platform module for Windows.
-[[nodiscard]] std::unique_ptr<Module> makeWindowsPlatform(WindowSettings settings = {});
+// The Platform module for this operating system: windows_platform.cpp or linux_platform.cpp.
+[[nodiscard]] std::unique_ptr<Module> makePlatform(WindowSettings settings = {});
 
 } // namespace accursed

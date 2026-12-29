@@ -79,7 +79,7 @@ public:
     virtual void setLanguage(const std::string& language) = 0; // empty for the game's own
     [[nodiscard]] virtual const std::string& language() const = 0;
 
-    // Mods add their own ways to draw here. "windows" is there already.
+    // Mods add their own ways to draw here. "letters" is there already.
     [[nodiscard]] virtual PartShelf<Painter>& painters() = 0;
 };
 

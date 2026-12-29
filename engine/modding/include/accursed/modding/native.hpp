@@ -4,7 +4,7 @@
 // Mods with their own C++ modules. Such a mod is a program, and can do anything that its player
 // can, so nothing here is ever loaded before that player has said yes to exactly this file.
 //
-// Write this in the .cpp file of a DLL that is linked with the engine's libraries:
+// Write this in the .cpp file of a DLL, or a .so on Linux, that is linked with the engine's libraries:
 //
 //   #include "accursed/modding/native.hpp"
 //   ACCURSED_MODULE { kernel.add(std::make_unique<MyModule>()); }
@@ -18,15 +18,25 @@
 
 #define ACCURSED_WORDS_(x) #x
 #define ACCURSED_WORDS(x) ACCURSED_WORDS_(x)
-#ifdef _DEBUG
+#ifdef __clang__
+#define ACCURSED_BUILD "accursed 1 clang " ACCURSED_WORDS(__clang_major__)
+#elif defined(__GNUC__)
+#define ACCURSED_BUILD "accursed 1 gcc " ACCURSED_WORDS(__GNUC__)
+#elif defined(_DEBUG)
 #define ACCURSED_BUILD "accursed 1 msvc " ACCURSED_WORDS(_MSC_VER) " debug"
 #else
 #define ACCURSED_BUILD "accursed 1 msvc " ACCURSED_WORDS(_MSC_VER) " release"
 #endif
 
-#define ACCURSED_MODULE                                                                      \
-    extern "C" __declspec(dllexport) const char* accursedBuild() { return ACCURSED_BUILD; }  \
-    extern "C" __declspec(dllexport) void accursedModules(accursed::Kernel& kernel)
+#ifdef _WIN32
+#define ACCURSED_SHOWN __declspec(dllexport)
+#else
+#define ACCURSED_SHOWN __attribute__((visibility("default")))
+#endif
+
+#define ACCURSED_MODULE                                                           \
+    extern "C" ACCURSED_SHOWN const char* accursedBuild() { return ACCURSED_BUILD; }  \
+    extern "C" ACCURSED_SHOWN void accursedModules(accursed::Kernel& kernel)
 
 namespace accursed {
 

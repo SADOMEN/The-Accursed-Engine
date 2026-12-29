@@ -111,7 +111,7 @@ struct Game {
         fs::remove_all(folder, ignored);
     }
     void start() {
-        kernel.add(makeWindowsPlatform({.width = 640, .height = 480, .visible = false}));
+        kernel.add(makePlatform({.width = 640, .height = 480, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makePhysics());
         kernel.add(makeRendering());
@@ -256,7 +256,7 @@ int main() {
         CHECK(desk.told() == "-walk down(pad left stick down) " && desk.input().amount("walk down") == 0);
         CHECK(desk.input().devices().size() == 5);
     });
-    test("Xbox controllers can be looked for", [] { CHECK(makeXInput()->read().size() <= 4); });
+    test("Xbox controllers can be looked for", [] { CHECK(makeControllerReader()->read().size() <= 4); });
     test("a game chooses its keys in game.txt", [] {
         Game game;
         const std::string scene = "environment = 3D\n[object p]\ncontrols = player\n";

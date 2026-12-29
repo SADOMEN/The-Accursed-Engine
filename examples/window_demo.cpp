@@ -182,7 +182,7 @@ int main(int count, char** arguments) {
         const bool pictures = count == 3 && std::string(arguments[1]) == "--pictures";
 
         Kernel kernel;
-        kernel.add(makeWindowsPlatform({.visible = !pictures}));
+        kernel.add(makePlatform({.visible = !pictures}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makePhysics());
         kernel.add(makeRendering());

@@ -31,7 +31,7 @@ struct Editing {
     ModelEditor editor;
     std::unique_ptr<Viewport> view;
     Editing() {
-        kernel.add(makeWindowsPlatform({.width = 400, .height = 400, .visible = false}));
+        kernel.add(makePlatform({.width = 400, .height = 400, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makeRendering());
         kernel.start();

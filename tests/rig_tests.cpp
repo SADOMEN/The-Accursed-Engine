@@ -74,7 +74,7 @@ struct Game {
     Game& operator=(const Game&) = delete;
     Game& start() {
         kernel = std::make_unique<Kernel>();
-        kernel->add(makeWindowsPlatform({.width = 320, .height = 240, .visible = false}));
+        kernel->add(makePlatform({.width = 320, .height = 240, .visible = false}));
         kernel->add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel->add(makePhysics());
         kernel->add(makeRendering());

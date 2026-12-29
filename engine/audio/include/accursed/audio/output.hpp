@@ -21,7 +21,7 @@ public:
     virtual void stop(PlayId id) = 0;
 };
 
-// The speakers or headphones, through XAudio2, which is part of Windows.
+// The speakers or headphones: windows_speakers.cpp or linux_speakers.cpp.
 [[nodiscard]] std::unique_ptr<AudioOutput> makeSpeakers();
 
 } // namespace accursed

@@ -212,7 +212,7 @@ int main() {
         write(game.folder / "game.txt", "title = T\n[sound hum]\ncaption = Humming\nvolume = 10\n[sound step]\ncaption = Steps\nseconds = 0.2\n[sound ding]\nvolume = 20\n");
         write(game.folder / "scenes/a.txt", "environment = 3D\n[object box]\nposition = 4, 0, 0\nsound = hum\n[object far]\nposition = 90, 0, 0\nsound = step\n[object coin]\nposition = 0, 0, 2\nwhen touched = disappear\ntouch sound = ding\n[object floor]\nposition = 0, -1, 0\nsize = 50, 1, 50\nbody = still\n[object p]\ncontrols = player\nstep sound = step\n");
         Kernel kernel;
-        kernel.add(makeWindowsPlatform({.width = 640, .height = 360, .visible = false}));
+        kernel.add(makePlatform({.width = 640, .height = 360, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makePhysics());
         kernel.add(makeRendering());

@@ -1,8 +1,20 @@
 // Made by AI
-// Messages over TCP, and searching for games over UDP, with what comes with Windows.
+// Messages over TCP, and searching for games over UDP, with what comes with Windows and Linux.
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/tcp.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -23,6 +35,37 @@ constexpr std::size_t mostReadAtOnce = 1024 * 1024;     // bytes from each, ever
 constexpr const char* searchWords = "accursed: any games?";
 constexpr const char* answerWords = "accursed: ";
 constexpr std::size_t mostNearby = 50;
+
+// ---- Where Windows and Linux differ ----
+#ifdef _WIN32
+using Size = int;       // of an address
+using Yes = BOOL;       // for turning something on
+constexpr int calmly = 0;
+constexpr int noTakingOver = SO_EXCLUSIVEADDRUSE; // nobody else may take over the port
+bool wouldWait() {
+    const int error = WSAGetLastError();
+    return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS;
+}
+// Windows also reports that nobody listens at a place that was asked.
+bool nobodyThere() { return WSAGetLastError() == WSAECONNRESET; }
+void startNetwork() {
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) throw NetworkError("Windows could not start its network");
+}
+void stopNetwork() { WSACleanup(); }
+#else
+using SOCKET = int;
+using Size = socklen_t;
+using Yes = int;
+constexpr int INVALID_SOCKET = -1, SOCKET_ERROR = -1;
+constexpr int calmly = MSG_NOSIGNAL; // or the program ends when the other one is gone
+constexpr int noTakingOver = SO_REUSEADDR; // that is so already, and with this the port can be used again at once
+int closesocket(int socket) { return ::close(socket); }
+bool wouldWait() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINPROGRESS; }
+bool nobodyThere() { return errno == ECONNREFUSED; }
+void startNetwork() {}
+void stopNetwork() {}
+#endif
 
 class Socket {
 public:
@@ -47,13 +90,17 @@ private:
     SOCKET socket_ = INVALID_SOCKET;
 };
 
-bool wouldWait() {
-    const int error = WSAGetLastError();
-    return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS;
-}
 void neverWait(const Socket& socket) {
+#ifdef _WIN32
     u_long yes = 1;
     ioctlsocket(socket.get(), FIONBIO, &yes);
+#else
+    if (socket.open()) fcntl(socket.get(), F_SETFL, fcntl(socket.get(), F_GETFL) | O_NONBLOCK);
+#endif
+}
+void turnOn(const Socket& socket, int level, int what) {
+    const Yes yes = 1;
+    setsockopt(socket.get(), level, what, reinterpret_cast<const char*>(&yes), sizeof(yes));
 }
 
 sockaddr_in placeOf(std::uint32_t address, int port) {
@@ -72,14 +119,11 @@ std::string textOfPlace(const sockaddr_in& place) {
 
 class TcpTransport final : public Transport {
 public:
-    TcpTransport() {
-        WSADATA data{};
-        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) throw NetworkError("Windows could not start its network");
-    }
+    TcpTransport() { startNetwork(); }
     ~TcpTransport() override {
         close();
         searching_.close();
-        WSACleanup();
+        stopNetwork();
     }
 
     void host(int port, bool onlyHere, const std::string& title) override {
@@ -87,9 +131,7 @@ public:
         const std::uint32_t where = onlyHere ? INADDR_LOOPBACK : INADDR_ANY;
         listening_ = Socket(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
         neverWait(listening_);
-        // Nobody else may take over the port.
-        const BOOL yes = TRUE;
-        setsockopt(listening_.get(), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&yes), sizeof(yes));
+        turnOn(listening_, SOL_SOCKET, noTakingOver);
         const sockaddr_in place = placeOf(where, port);
         if (bind(listening_.get(), reinterpret_cast<const sockaddr*>(&place), sizeof(place)) != 0 || listen(listening_.get(), SOMAXCONN) != 0) {
             listening_.close();
@@ -110,7 +152,7 @@ public:
         if (getaddrinfo(address.c_str(), std::to_string(port).c_str(), &wanted, &found) != 0 || !found) throw NetworkError("There is no computer at '" + address + "'");
         Connection made{.socket = Socket(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP))};
         neverWait(made.socket);
-        const int result = connect(made.socket.get(), found->ai_addr, static_cast<int>(found->ai_addrlen));
+        const int result = connect(made.socket.get(), found->ai_addr, static_cast<Size>(found->ai_addrlen));
         const bool waits = result != 0 && wouldWait();
         freeaddrinfo(found);
         if (result != 0 && !waits) throw NetworkError("Could not connect to '" + address + "'");
@@ -164,8 +206,7 @@ public:
         nearby_.clear();
         searching_ = Socket(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
         neverWait(searching_);
-        const BOOL yes = TRUE;
-        setsockopt(searching_.get(), SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&yes), sizeof(yes));
+        turnOn(searching_, SOL_SOCKET, SO_BROADCAST);
         const std::string words = searchWords;
         for (const std::uint32_t where : {std::uint32_t{INADDR_LOOPBACK}, std::uint32_t{INADDR_BROADCAST}}) {
             if (onlyHere && where != INADDR_LOOPBACK) continue;
@@ -209,10 +250,7 @@ private:
     }
 
     // Small messages should not wait to be sent together.
-    static void quick(const Connection& one) {
-        const BOOL yes = TRUE;
-        setsockopt(one.socket.get(), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&yes), sizeof(yes));
-    }
+    static void quick(const Connection& one) { turnOn(one.socket, IPPROTO_TCP, TCP_NODELAY); }
 
     // Whether a connection that is being made can still work out.
     static bool begin(Connection& one) {
@@ -221,17 +259,22 @@ private:
         FD_ZERO(&failed);
         FD_SET(one.socket.get(), &done);
         FD_SET(one.socket.get(), &failed);
-        const timeval now{};
-        if (select(0, nullptr, &done, &failed, &now) == SOCKET_ERROR || FD_ISSET(one.socket.get(), &failed)) return false;
+        timeval now{};
+        if (select(static_cast<int>(one.socket.get()) + 1, nullptr, &done, &failed, &now) == SOCKET_ERROR || FD_ISSET(one.socket.get(), &failed)) return false;
         one.ready = FD_ISSET(one.socket.get(), &done) != 0;
-        if (one.ready) quick(one);
+        if (!one.ready) return true;
+        // Linux says that it is ready as well when nobody was there.
+        int problem = 0;
+        Size size = sizeof(problem);
+        if (getsockopt(one.socket.get(), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&problem), &size) != 0 || problem != 0) return false;
+        quick(one);
         return true;
     }
 
     static bool write(Connection& one) {
         std::size_t sent = 0;
         while (sent < one.out.size()) {
-            const int count = ::send(one.socket.get(), one.out.data() + sent, static_cast<int>(std::min<std::size_t>(one.out.size() - sent, 65536)), 0);
+            const auto count = ::send(one.socket.get(), one.out.data() + sent, static_cast<int>(std::min<std::size_t>(one.out.size() - sent, 65536)), calmly);
             if (count <= 0) {
                 if (!wouldWait()) return false;
                 break;
@@ -246,7 +289,7 @@ private:
         char piece[16384];
         bool open = true;
         for (std::size_t total = 0; total < mostReadAtOnce;) {
-            const int count = recv(one.socket.get(), piece, sizeof(piece), 0);
+            const auto count = recv(one.socket.get(), piece, sizeof(piece), 0);
             if (count <= 0) {
                 open = count < 0 && wouldWait();
                 break;
@@ -270,12 +313,11 @@ private:
     static std::optional<std::pair<sockaddr_in, std::string>> hear(const Socket& socket) {
         char piece[512];
         sockaddr_in from{};
-        int size = sizeof(from);
+        Size size = sizeof(from);
         for (int tries = 0; tries < 8; ++tries) {
-            const int count = recvfrom(socket.get(), piece, sizeof(piece), 0, reinterpret_cast<sockaddr*>(&from), &size);
+            const auto count = recvfrom(socket.get(), piece, sizeof(piece), 0, reinterpret_cast<sockaddr*>(&from), &size);
             if (count >= 0) return std::pair{from, std::string(piece, static_cast<std::size_t>(count))};
-            // Windows also reports here that nobody listens at a place that was asked.
-            if (WSAGetLastError() != WSAECONNRESET) break;
+            if (!nobodyThere()) break;
         }
         return std::nullopt;
     }

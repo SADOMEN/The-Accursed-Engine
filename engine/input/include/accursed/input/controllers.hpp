@@ -23,7 +23,7 @@ public:
     [[nodiscard]] virtual std::vector<ControllerState> read() = 0;
 };
 
-// Xbox controllers and others that work like them, through XInput, which is part of Windows.
-[[nodiscard]] std::unique_ptr<ControllerReader> makeXInput();
+// Xbox controllers and others that work like them: windows_controllers.cpp or linux_controllers.cpp.
+[[nodiscard]] std::unique_ptr<ControllerReader> makeControllerReader();
 
 } // namespace accursed

@@ -74,7 +74,7 @@ struct Editing {
     ModelEditor editor;
     std::unique_ptr<Viewport> view;
     explicit Editing(Model model) {
-        kernel.add(makeWindowsPlatform({.width = 400, .height = 400, .visible = false}));
+        kernel.add(makePlatform({.width = 400, .height = 400, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel.add(makeRendering());
         kernel.start();
@@ -1077,7 +1077,7 @@ int main(int count, char** arguments) {
 
     test("a 2D world shows the front of things", [] {
         Kernel kernel;
-        kernel.add(makeWindowsPlatform({.width = 300, .height = 300, .visible = false}));
+        kernel.add(makePlatform({.width = 300, .height = 300, .visible = false}));
         kernel.add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "2D"}));
         kernel.add(makeRendering());
         kernel.start();
