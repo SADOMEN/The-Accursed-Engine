@@ -425,6 +425,43 @@ Press **Animate** under **Layer** to make a model move.
 
 One animation works for every model with parts of the same names. Bending turns a part the way you look at it, so turn the view to the **Side** to swing an arm forwards. Animations are text files, and [can be written by hand](making-a-game.md#animations) as well. Moving a part away from its joint can only be done there.
 
+### Physics
+
+In the Animate layer, press **Physics** to say what each part is made of, and to let the model fall or get hit. **Keys** goes back to bending parts.
+
+![A figure of jelly is hit by a ball](images/AI_physics.png)
+
+1. Click a part, or choose it under **Parts**. Hold Shift for more.
+2. Choose what it is made of. The three sliders below change that further.
+3. Let it fall from a height, or let a heavy ball hit it.
+4. Press **Play**, or move the slider above the picture to see any moment.
+
+| Slider | At 0 | At 100 |
+| --- | --- | --- |
+| **Softness** | Firm, and never bends | So soft that only a puddle is left |
+| **Springs back** | Keeps every dent, like clay | Takes its own shape again |
+| **Wobble** | Is still at once | Goes on wobbling for a long time |
+
+**Its joint is** says how a part is held. A stiff joint does what the animation says. A springy one follows it late and swings on, such as an antenna or long hair. A loose one hangs down, such as a rope or an arm of someone who fell asleep. When the model falls, make its joints loose to let it collapse.
+
+Up to about 75, a soft part keeps its shape and jiggles around it: rubber is 30, flesh 49 and jelly 70. Above that it sinks down more and more, until it is a puddle on the ground at 100. Firm parts that sit on it, such as eyes, stay on top.
+
+![The same figure with a softness of 0, 70, 85, 95 and 100](images/AI_softness.png)
+
+Physics works on top of the keys, so a walking figure with a soft belly wobbles with every step. What the parts are made of is saved with the model. The fall and the ball are saved with the animation, so press both **Save** buttons.
+
+Only the parts that you choose are soft. All others keep following the animation exactly. In the game `block-worlds`, open these to see how it is done, or start its scene `jiggle` to watch them:
+
+![A slime, a brute and a villager in a game](images/AI_jiggle.gif)
+
+- **AI_slime:** its whole body is soft, and its eyes and mouth are hard parts that sit on it.
+- **AI_brute:** only its belly and its double chin are soft.
+- **AI_villager_woman:** her wide skirt is soft, and her braid is three hard parts with loose joints.
+
+To make only a region jiggle, such as a belly, make it a part of its own, and attach it to the part behind it in the Rig layer. Put its joint where it is fastened. The further something is from there, the more it moves.
+
+Parts of one model go through each other, and a loose joint can turn any way, also where a real elbow would stop.
+
 ## Comparing sizes
 
 A model is shown alone at first. **Next to** puts it beside a plain block, a plain tile or any model you have saved, or stands it in one of your scenes where the player starts.
@@ -509,7 +546,7 @@ The object's size comes from the model unless you set `size`. That changes only 
 - **Smooth and mirrored parts in model files:** `smooth = yes`, `symmetric = yes` for both halves alike, and `mirror of = left arm` for a part that follows another.
 - **Joints in model files:** `joint = 0, 0.375, 0` is where a part's joint is, measured from the middle of the part, and `attached to = torso` is the part it goes along with. `bends with = tail` makes it copy the bending of another part, and `bend style` is `together` or `wave`. Without these, they are made from the names, in [joints.cpp](../engine/project/src/joints.cpp). The Rig layer is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp).
 - **Skin tools:** what a brush does is in [skin_tools.cpp](../engine/editor/src/skin_tools.cpp), and how the mouse uses it is in [skin_layer.cpp](../engine/editor/src/skin_layer.cpp). The number of pixels each part starts with is in [skin.cpp](../engine/project/src/skin.cpp).
-- **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
+- **Rig and animate layers:** bending with the mouse is in [rig_layer.cpp](../engine/editor/src/rig_layer.cpp), and what happens to the keys is in [clip_editor.cpp](../engine/editor/src/clip_editor.cpp), and how a part is split into a chain is in [chain_tools.cpp](../engine/editor/src/chain_tools.cpp). Physics is in [soft.cpp](../engine/rigging/src/soft.cpp), and what a part can be made of is `usualSubstances` in there. A new layer gets its button from `layerNames` in [main.cpp](../engine/editor/app/main.cpp).
 - **The scene editor:** what the mouse does is in [scene_view.cpp](../engine/editor/src/scene_view.cpp), how the text file is changed is in [scene_text.cpp](../engine/editor/src/scene_text.cpp), and the lists and boxes are in [scene_window.cpp](../engine/editor/app/scene_window.cpp). What can be added is in `thingsToPlace`.
 - **New games and scenes:** the kinds to start from are in [game_maker.cpp](../engine/editor/src/game_maker.cpp).
 - **Places in the bar:** the top of [main.cpp](../engine/editor/app/main.cpp) says how to add one, such as a window for a module of your own.

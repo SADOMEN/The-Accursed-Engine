@@ -51,6 +51,7 @@ struct ModelPart {
     // wave it does so a little later, as in the tail of a fish. Otherwise at the same time, as in a fist.
     std::string bendsWith;
     bool wave = false;
+    Substance substance = {}; // what it is made of, for physics
     // Kept by the model editor while the part is changed. Its left and right half stay alike, or it stays
     // the mirror image of the part with this name.
     bool symmetric = false;
@@ -63,6 +64,9 @@ struct Model {
     std::string base; // the base model it started from, if any
     std::vector<ModelPart> parts;
 };
+
+// Whether any part moves by physics, so that it needs a rig.
+[[nodiscard]] bool hasPhysics(const Model& model);
 
 // The smallest box that fits the whole model.
 struct Bounds {

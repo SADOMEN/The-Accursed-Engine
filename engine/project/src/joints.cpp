@@ -182,7 +182,7 @@ Rig rigOf(const Model& given, Vec3 offset) {
         const ModelPart& part = model.parts[i];
         int parent = parentOf(model, i);
         if (parent >= 0 && wouldLoop(model, i, static_cast<std::size_t>(parent))) parent = -1;
-        rig.joints.push_back({part.name, parent, minus(jointOf(part), offset)});
+        rig.joints.push_back({part.name, parent, minus(jointOf(part), offset), -1, 0, part.substance});
         for (auto& look : looksOf(part, offset)) rig.pieces.push_back({static_cast<int>(i), std::move(look)});
         const auto leader = std::find_if(model.parts.begin(), model.parts.end(), [&](const ModelPart& each) { return !part.bendsWith.empty() && each.name == part.bendsWith; });
         if (leader != model.parts.end() && &*leader != &part) rig.joints.back().leader = static_cast<int>(leader - model.parts.begin());

@@ -193,6 +193,26 @@ repeat = yes
 - Joints have the names of the model's parts. Those a model does not have are left out, so one animation works for many models.
 - A file named `walk.txt` replaces the usual walk, and so on.
 
+An animation can also use [physics](model-editor.md#physics). These go at the top of its file:
+
+| Setting | What it does | When left out |
+| --- | --- | --- |
+| `fall` | The model falls from this many meters when the animation starts | It does not fall |
+| `hit` | A heavy ball comes from `above`, `front`, `back`, `left` or `right` | No ball |
+| `hit time` | Seconds until the ball arrives | 0.5 |
+| `hit speed` | How fast the ball is, in meters a second | 6 |
+
+And these go with a part in the model's file. They work in every game, also without an animation that uses physics:
+
+| Setting | What it does | When left out |
+| --- | --- | --- |
+| `softness` | From 0, which never bends, to 100, which is a puddle. Jelly is 70 | 0 |
+| `springs back` | From 0, which keeps every dent, to 100, which keeps none | 100 |
+| `wobble` | How long it goes on wobbling, from 0 to 100 | 40 |
+| `held` | Its joint is `stiff`, `springy` or `loose` | `stiff` |
+
+This only changes how the model looks. What the player bumps into stays the same box.
+
 ## Templates
 
 A template is a set of settings to reuse. Put it in `game.txt` to use it in every scene, or in one scene to use it there. Settings on the object win over the template's.

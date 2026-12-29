@@ -50,9 +50,9 @@ const std::string person =
     "[part left arm]\nposition = 0.36, 1.1, 0\nsize = 0.22, 0.7, 0.25\n[part right arm]\nposition = -0.36, 1.1, 0\nsize = 0.22, 0.7, 0.25\n"
     "[part left leg]\nposition = 0.13, 0.38, 0\nsize = 0.24, 0.75, 0.25\n[part right leg]\nposition = -0.13, 0.38, 0\nsize = 0.24, 0.75, 0.25\n";
 
-std::string people(int count, const std::string& how) {
+std::string people(int count, const std::string& how, const std::string& model = "person") {
     return space + spread(count, 2.5, [&](int i, double x, double z) {
-        return "[object npc" + std::to_string(i) + "]\nmodel = player/person\ncontrols = npc\nposition = " + place(x, 0.6, z) + "\n" + how;
+        return "[object npc" + std::to_string(i) + "]\nmodel = player/" + model + "\ncontrols = npc\nposition = " + place(x, 0.6, z) + "\n" + how;
     });
 }
 
@@ -69,6 +69,8 @@ std::vector<Case> cases() {
              return space + spread(n, 1.6, [](int i, double x, double z) { return "[object box" + std::to_string(i) + "]\nbody = moving\nbounce = 1\nposition = " + place(x, 1 + i % 3, z) + "\n"; });
          }},
         {"characters walking around", 25, 6400, [](int n) { return people(n, "wanders = 6\n"); }},
+        {"characters walking with a soft belly", 5, 1280, [](int n) { return people(n, "wanders = 6\n", "soft"); }},
+        {"characters walking with loose arms", 5, 1280, [](int n) { return people(n, "wanders = 6\n", "loose"); }},
         {"characters hunting the player", 25, 6400, [](int n) { return people(n, "chases = 200\n"); }},
         {"lamps", 256, 64000, [](int n) {
              return space + spread(n, 4, [](int i, double x, double z) { return "[light lamp" + std::to_string(i) + "]\nreach = 6\ncolor = orange\nposition = " + place(x, 1.5, z) + "\n"; });
@@ -93,6 +95,13 @@ Result measure(const Case& one, int count) {
     TestFolder game;
     game.write("game.txt", "start = scene\nwindow = " + std::to_string(width) + ", " + std::to_string(height) + "\n" + one.more);
     game.write("models/player/person.txt", person);
+    const auto with = [](const std::string& part, const std::string& setting) {
+        std::string text = person;
+        for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size() + setting.size())) text.insert(at + part.size(), setting);
+        return text;
+    };
+    game.write("models/player/soft.txt", with("torso]\n", "hardness = 35\n"));
+    game.write("models/player/loose.txt", with("arm]\n", "held = loose\n"));
     game.write("scenes/scene.txt", one.scene(count));
     Kernel kernel;
     addEngineModules(kernel, {.game = game.folder, .window = {.width = width, .height = height, .visible = false}, .sound = "silent"});

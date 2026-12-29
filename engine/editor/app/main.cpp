@@ -102,6 +102,8 @@ enum Id : int {
     idMaterial, idHeight, idPattern, idStamp, idStampSave,
     idBevel = 640, idKnife, idMerge, idMergeClose, idSeparate, idJoin, idSmooth, idLiveMirror, idSculpt, idSculptTool, idSculptSize, idDetailMore, idImport,
     idNoMirror = 660, idHalvesAlike, idCopyAlike, // in the order of the list
+    idKeysPage = 670, idPhysicsPage, idSubstance, idSoftness, idSpringsBack, idWobble, // three sliders, and then their numbers
+    idSoftnessNumber, idSpringsBackNumber, idWobbleNumber, idHold, idFall, idHitFrom, idHitTime, idHitSpeed,
     idMenuTest = 800  // one for each world to view, and then one for each scene
 };
 
@@ -115,6 +117,9 @@ constexpr std::array<int, 10> layerStrengths{100, 90, 80, 70, 60, 50, 40, 30, 20
 constexpr int mostVolume = 60, volumeSteps = 2; // steps in each meter
 
 constexpr std::array<const char*, 3> bendings{"Each joint on its own", "Together, like a fist", "In a wave, like a fish tail"}; // as in Bending
+constexpr std::array<const char*, 3> holdNames{"Stiff, as in the animation", "Springy, swings back", "Loose, hangs down"}; // as in Hold
+constexpr std::array<const char*, 6> hitNames{"Nothing", "Ball from above", "Ball from the front", "Ball from the back", "Ball from the left", "Ball from the right"}; // as in Happening::Hit
+constexpr int substanceStep = 5; // of the sliders that go from 0 to 100
 constexpr int barHeight = 38; // pixels on an ordinary screen
 constexpr int mostSplit = 12; // joints to split a part into
 constexpr double timeStep = 0.05; // seconds between two places of the slider in the animate layer
@@ -682,6 +687,33 @@ private:
         button("Paste pose", idKeyPaste);
         button("Delete key", idKeyDelete);
         button("Stand straight", idKeyStraight);
+        control(L"BUTTON", "Keys", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idKeysPage);
+        control(L"BUTTON", "Physics", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idPhysicsPage);
+        label("This part is made of");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | group, idSubstance);
+        for (const auto& each : usualSubstances()) SendMessageW(item(idSubstance), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(each.name).c_str()));
+        SendMessageW(item(idSubstance), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Its own mix"));
+        for (const auto& [text, id] : {std::pair{"Softness", idSoftness}, {"Springs back", idSpringsBack}, {"Wobble", idWobble}}) {
+            label(text);
+            control(TRACKBAR_CLASSW, "", TBS_HORZ | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, id);
+            SendMessageW(item(id), TBM_SETRANGE, TRUE, MAKELPARAM(0, 100 / substanceStep));
+            SendMessageW(item(id), TBM_SETPAGESIZE, 0, 2);
+            SendMessageW(item(id), TBM_SETTHUMBLENGTH, static_cast<WPARAM>(MulDiv(18, static_cast<int>(GetDpiForWindow(window_)), 96)), 0);
+            control(L"STATIC", "", SS_RIGHT | SS_CENTERIMAGE | WS_GROUP, id + 3);
+        }
+        label("Its joint is");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | group, idHold);
+        for (const char* text : holdNames) SendMessageW(item(idHold), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
+        label("Falls from this many meters");
+        edit(idFall);
+        label("What hits the model");
+        control(L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, idHitFrom);
+        for (const char* text : hitNames) SendMessageW(item(idHitFrom), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
+        label("after");
+        edit(idHitTime);
+        label("seconds, at");
+        edit(idHitSpeed);
+        label("m/s");
         button("Play", idPlayClip);
         button("<", idKeyBefore);
         control(TRACKBAR_CLASSW, "", TBS_HORZ | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, idTimeline);
@@ -992,6 +1024,35 @@ private:
         rigRow("See it turn: up / down, around, lean");
         for (int i = 0; i < 3; ++i) put(item(idFacing + i), x + i * (cell + 4), rigTop, cell, row);
         rigTop = skinTop + helpHeight + 4;
+        put(item(idKeysPage), x, rigTop, half, row);
+        put(item(idPhysicsPage), x + half + 4, rigTop, half, row);
+        rigTop += row + 8;
+        const int pageTop = rigTop;
+        rigRow("This part is made of");
+        put(item(idSubstance), x, rigTop, across, 300);
+        rigTop += row + 6;
+        for (const auto& [text, id] : {std::pair{"Softness", idSoftness}, {"Springs back", idSpringsBack}, {"Wobble", idWobble}}) {
+            put(labels_[text], x, rigTop + 3, 74, 20);
+            put(item(id), x + 74, rigTop, across - 74 - 28, row);
+            put(item(id + 3), x + across - 28, rigTop, 28, row);
+            rigTop += row + 2;
+        }
+        rigTop += 4;
+        rigRow("Its joint is");
+        put(item(idHold), x, rigTop, across, 300);
+        rigTop += row + 14;
+        put(labels_["Falls from this many meters"], x, rigTop + 4, across - 54, 20);
+        put(item(idFall), x + across - 50, rigTop, 50, row);
+        rigTop += row + 8;
+        rigRow("What hits the model");
+        put(item(idHitFrom), x, rigTop, across, 300);
+        rigTop += row + 6;
+        put(labels_["after"], x, rigTop + 4, 30, 20);
+        put(item(idHitTime), x + 32, rigTop, 40, row);
+        put(labels_["seconds, at"], x + 78, rigTop + 4, 64, 20);
+        put(item(idHitSpeed), x + 144, rigTop, 40, row);
+        put(labels_["m/s"], x + 190, rigTop + 4, across - 190, 20);
+        rigTop = pageTop;
         rigRow("Animation");
         put(item(idAnimation), x, rigTop, across, 400);
         rigTop += row + 4;
@@ -1121,6 +1182,7 @@ private:
     void showLayer() {
         const bool models = place_ == Place::models, world = place_ == Place::world;
         const bool skin = models && view_->paintingSkins(), rig = models && view_->editingRig(), animate = models && view_->animating();
+        const bool physics = animate && view_->physicsShown(), keys = animate && !physics;
         const bool shape = models && !skin && !rig && !animate;
         const auto show = [&](HWND child, bool on) { ShowWindow(child, on ? SW_SHOWNA : SW_HIDE); };
         for (int i = 0; i < static_cast<int>(modelKinds().size()); ++i) show(item(idKind + i), models);
@@ -1136,8 +1198,12 @@ private:
         for (int i = 0; i < 9; ++i) show(item(idNumbers + i), shape);
         for (const char* text : {"Part name", "left / right", "up / down", "front / back", "Position", "Size", "Turn"}) show(labels_[text], shape);
         for (const int id : {idParent, idGuess, idClip, idRole, idJointTop, idJointMiddle, idJointBottom, idJointUsual, idClipNote}) show(item(id), rig);
-        for (const int id : {idAnimation, idAnimationName, idAnimationSave, idLength, idRepeat, idKeys, idKeyCopy, idKeyPaste, idKeyDelete, idKeyStraight}) show(item(id), animate);
-        for (const char* text : {"Animation", "Animation name", "Seconds", "Keys: when something is bent"}) show(labels_[text], animate);
+        for (const int id : {idAnimation, idAnimationName, idAnimationSave, idLength, idRepeat, idKeys, idKeyCopy, idKeyPaste, idKeyDelete, idKeyStraight}) show(item(id), keys);
+        for (const char* text : {"Animation", "Animation name", "Seconds", "Keys: when something is bent"}) show(labels_[text], keys);
+        for (const int id : {idKeysPage, idPhysicsPage}) show(item(id), animate), check(id, (id == idPhysicsPage) == physics);
+        for (const int id : {idSubstance, idSoftness, idSpringsBack, idWobble, idSoftnessNumber, idSpringsBackNumber, idWobbleNumber, idHold, idFall, idHitFrom, idHitTime, idHitSpeed}) show(item(id), physics);
+        for (const char* text : {"This part is made of", "Softness", "Springs back", "Wobble", "Its joint is", "Falls from this many meters", "What hits the model", "after", "seconds, at", "m/s"}) show(labels_[text], physics);
+        physicsUndo_.clear(), physicsRedo_.clear();
         show(item(idPoseHelp), rig || animate);
         for (int i = 0; i < 3; ++i) show(item(idJoint + i), rig), show(item(idFacing + i), rig);
         for (const char* text : {"This part is", "Goes along with", "Joint: left / right, up / down, front / back", "See it move", "See it turn: up / down, around, lean"}) show(labels_[text], rig);
@@ -1367,6 +1433,12 @@ private:
         std::string text;
         if (editor_.model().parts.empty()) {
             text = "Open a model first: double-click one under Start from or Saved models, at the left.";
+        } else if (view_->physicsShown()) {
+            const Happening& happening = view_->clips.clip().happening;
+            text = !hasPhysics(editor_.model()) && !happening.any()
+                       ? "1. Click a part, or choose it in Parts.\n2. Say what it is made of, such as jelly, or make its joint loose.\n3. Press Play."
+                       : part ? part->name + " is chosen. Press Play to see the physics. The slider goes to any moment of it. Keys goes back to bending parts."
+                              : "Press Play to see the physics. Click a part to change what it is made of. Keys goes back to bending parts.";
         } else if (view_->animating()) {
             text = view_->clips.clip().joints.empty()
                        ? "1. Drag an arm or a leg to bend it.\n2. Move the slider above the picture to a later time.\n3. Bend it another way, and press Play."
@@ -1445,6 +1517,83 @@ private:
         if (textOf(item(idTime)) != text) SetWindowTextW(item(idTime), wide(text).c_str());
     }
 
+    void showPhysicsTools() {
+        const auto* part = editor_.selectedPart();
+        const Substance substance = part ? part->substance : Substance{};
+        const auto& usual = usualSubstances();
+        Substance alike = substance;
+        alike.hold = Hold::stiff;
+        const auto found = std::find_if(usual.begin(), usual.end(), [&](const NamedSubstance& each) { return each.substance == alike || (each.substance.softness <= 0 && alike.softness <= 0); });
+        SendMessageW(item(idSubstance), CB_SETCURSEL, part ? static_cast<WPARAM>(found - usual.begin()) : static_cast<WPARAM>(-1), 0);
+        SendMessageW(item(idHold), CB_SETCURSEL, part ? static_cast<WPARAM>(substance.hold) : static_cast<WPARAM>(-1), 0);
+        for (const auto& [id, value] : {std::pair{idSoftness, substance.softness}, {idSpringsBack, substance.springsBack}, {idWobble, substance.wobble}}) {
+            SendMessageW(item(id), TBM_SETPOS, TRUE, std::lround(value / substanceStep));
+            setText(id + 3, part ? number(value) : "");
+        }
+        for (const int id : {idSubstance, idSoftness, idHold}) enable(id, part);
+        enable(idSpringsBack, part && substance.softness > 0);
+        enable(idWobble, part && !substance.still());
+        const Happening& happening = view_->clips.clip().happening;
+        const bool hit = happening.hit != Happening::Hit::none;
+        SendMessageW(item(idHitFrom), CB_SETCURSEL, static_cast<WPARAM>(happening.hit), 0);
+        for (const auto& [id, value] : {std::pair{idFall, happening.fall}, {idHitTime, happening.hitTime}, {idHitSpeed, happening.hitSpeed}}) {
+            if (!typedIn(id)) setText(id, number(value));
+        }
+        for (const int id : {idHitTime, idHitSpeed}) enable(id, hit);
+    }
+
+    // Changes the parts that are selected.
+    void changeSubstance(const std::function<void(Substance&)>& change) {
+        const auto* part = editor_.selectedPart();
+        if (!part) return;
+        Substance substance = part->substance;
+        change(substance);
+        if (substance == part->substance) return showPhysicsTools();
+        physicsUndo_.push_back(true);
+        physicsRedo_.clear();
+        view_->setSubstance(substance);
+        view_->goTo(0);
+    }
+
+    void changeHappening(const Happening& happening) {
+        if (happening == view_->clips.clip().happening) return;
+        physicsUndo_.push_back(false);
+        physicsRedo_.clear();
+        view_->clips.setHappening(happening);
+        view_->goTo(0);
+    }
+
+    // The boxes about falling and being hit.
+    void applyHappening() {
+        if (!typedIn(idFall) && !typedIn(idHitTime) && !typedIn(idHitSpeed)) return;
+        Happening happening = view_->clips.clip().happening;
+        std::string problem;
+        for (const auto& [id, target, least] : {std::tuple{idFall, &happening.fall, 0.0}, {idHitTime, &happening.hitTime, 0.0}, {idHitSpeed, &happening.hitSpeed, 0.1}}) {
+            if (!typedIn(id)) continue;
+            SendMessageW(item(id), EM_SETMODIFY, FALSE, 0);
+            const std::string text = textOf(item(id));
+            double value = 0;
+            const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (result.ec == std::errc{} && result.ptr == text.data() + text.size() && value >= least && value <= 100) *target = value;
+            else problem = "This box needs a number from " + number(least) + " to 100.";
+        }
+        changeHappening(happening);
+        if (view_->physicsShown()) showPhysicsTools();
+        if (!problem.empty()) say(problem);
+    }
+
+    // Undoes what was last done on this page, which can be in the model or in the animation.
+    void undoPhysics(bool redo) {
+        auto &from = redo ? physicsRedo_ : physicsUndo_, &to = redo ? physicsUndo_ : physicsRedo_;
+        if (from.empty()) return;
+        const bool model = from.back();
+        from.pop_back();
+        to.push_back(model);
+        if (model) redo ? editor_.redo() : editor_.undo();
+        else redo ? view_->clips.redo() : view_->clips.undo();
+        view_->goTo(0);
+    }
+
     void showAnimation() {
         const Clip& clip = view_->clips.clip();
         const bool any = !editor_.model().parts.empty(), keys = !clip.joints.empty();
@@ -1473,7 +1622,7 @@ private:
         enable(idKeyPaste, !copied_.empty());
         enable(idKeyDelete, here >= 0);
         enable(idKeyStraight, keys);
-        enable(idAnimationSave, keys);
+        enable(idAnimationSave, !clip.empty());
         for (const int id : {idKeyBefore, idKeyAfter}) enable(id, keys);
         const std::string play = view_->playing() ? "Stop" : "Play";
         if (textOf(item(idPlayClip)) != play) SetWindowTextW(item(idPlayClip), wide(play).c_str());
@@ -1503,7 +1652,7 @@ private:
 
     // False when the person wants to stay with the animation that is not saved.
     bool mayLeaveAnimation() {
-        if (!view_->clips.changed() || view_->clips.clip().joints.empty()) return true;
+        if (!view_->clips.changed() || view_->clips.clip().empty()) return true;
         const std::string& name = view_->clips.clip().name;
         const std::wstring question = L"Save the changes to " + (name.empty() ? std::wstring(L"the new animation") : L"the animation \"" + wide(name) + L"\"") + L"?";
         const int answer = MessageBoxW(window_, question.c_str(), L"The Accursed Engine", MB_YESNOCANCEL | MB_ICONQUESTION);
@@ -1512,9 +1661,11 @@ private:
 
     bool saveAnimation() {
         applyLength();
+        applyHappening();
         const std::string name = textOf(item(idAnimationName));
         if (const std::string problem = nameProblem(name); !problem.empty()) {
             MessageBoxW(window_, wide(name.empty() ? "Give the animation a name first." : problem).c_str(), L"The Accursed Engine", MB_OK | MB_ICONINFORMATION);
+            if (view_->physicsShown()) view_->showPhysics(false), showLayer(), showModel();
             if (view_->animating()) SetFocus(item(idAnimationName));
             return false;
         }
@@ -1839,6 +1990,10 @@ private:
             say(view_->previewing() ? "This only shows how it moves. Stand straight goes back to the rig." : tools[static_cast<int>(view_->rigTool())]);
             return;
         }
+        if (view_->physicsShown()) {
+            say("Space plays and stops the physics. Click a part to choose it, and hold Shift for more. Drag the background to turn the view.");
+            return;
+        }
         if (view_->animating()) {
             say("Move the slider to a time, then drag a part to bend it. Space plays and stops. Drag the background to turn the view.");
             return;
@@ -1967,6 +2122,7 @@ private:
 
         if (view_->editingRig()) showRig(), showRigTools();
         if (view_->animating()) showAnimation();
+        if (view_->physicsShown()) showPhysicsTools();
         if (view_->editingRig() || view_->animating()) showPoseHelp();
 
         // While something follows the mouse, the line below tells what it is doing.
@@ -1976,8 +2132,8 @@ private:
         shownEmpty_ = parts.empty();
         shownDoing_ = doing;
         shownShaping_ = shaping;
-        enable(idUndo, view_->animating() ? view_->clips.canUndo() : editor_.canUndo());
-        enable(idRedo, view_->animating() ? view_->clips.canRedo() : editor_.canRedo());
+        enable(idUndo, view_->physicsShown() ? !physicsUndo_.empty() : view_->animating() ? view_->clips.canUndo() : editor_.canUndo());
+        enable(idRedo, view_->physicsShown() ? !physicsRedo_.empty() : view_->animating() ? view_->clips.canRedo() : editor_.canRedo());
         enable(idSave, !parts.empty());
         enable(idType, !parts.empty());
         enable(idEmpty, !parts.empty());
@@ -2606,6 +2762,7 @@ private:
         applyLayerName();
         applyRig();
         applyLength();
+        applyHappening();
         const auto* chosen = editor_.selectedPart();
         if (!chosen) return;
         ModelPart part = *chosen;
@@ -2981,6 +3138,10 @@ private:
             if (notice == EN_KILLFOCUS) applyLength();
             return;
         }
+        if (id == idFall || id == idHitTime || id == idHitSpeed) {
+            if (notice == EN_KILLFOCUS) applyHappening();
+            return;
+        }
         if (!worksHere(id)) return;
         // Pressing something else ends whatever follows the mouse. Higher notices only tell about the keyboard.
         if (notice <= 2 && view_->busy()) view_->cancel();
@@ -3077,6 +3238,10 @@ private:
         case idDelete: view_->removeSelected(); break;
         case idUndo:
         case idRedo:
+            if (view_->physicsShown()) {
+                undoPhysics(id == idRedo);
+                break;
+            }
             if (view_->animating()) {
                 if (id == idUndo) view_->clips.undo();
                 else view_->clips.redo();
@@ -3149,6 +3314,36 @@ private:
             }
             break;
         case idAnimationSave: saveAnimation(); break;
+        case idKeysPage:
+        case idPhysicsPage:
+            applyBoxes();
+            view_->showPhysics(id == idPhysicsPage);
+            showLayer();
+            showModel();
+            sayHelp();
+            break;
+        case idSubstance:
+            if (notice == CBN_SELCHANGE) {
+                const auto line = static_cast<std::size_t>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+                changeSubstance([&](Substance& substance) {
+                    if (line >= usualSubstances().size()) return;
+                    const Hold hold = substance.hold;
+                    substance = usualSubstances()[line].substance;
+                    substance.hold = hold;
+                });
+            }
+            break;
+        case idHold:
+            if (notice == CBN_SELCHANGE) changeSubstance([&](Substance& substance) { substance.hold = static_cast<Hold>(SendMessageW(item(id), CB_GETCURSEL, 0, 0)); });
+            break;
+        case idHitFrom:
+            if (notice == CBN_SELCHANGE) {
+                applyHappening();
+                Happening happening = view_->clips.clip().happening;
+                happening.hit = static_cast<Happening::Hit>(SendMessageW(item(id), CB_GETCURSEL, 0, 0));
+                changeHappening(happening);
+            }
+            break;
         case idRepeat:
             view_->clips.setRepeat(!view_->clips.clip().repeat);
             showModel();
@@ -3428,6 +3623,12 @@ private:
         case WM_COMMAND: command(LOWORD(first), HIWORD(first)); return 0;
         case WM_HSCROLL:
             if (test_ && reinterpret_cast<HWND>(second) == item(idVolume)) useVolume(LOWORD(first) == TB_ENDTRACK);
+            for (const auto& [id, value] : {std::pair{idSoftness, &Substance::softness}, {idSpringsBack, &Substance::springsBack}, {idWobble, &Substance::wobble}}) {
+                if (!view_ || !view_->physicsShown() || reinterpret_cast<HWND>(second) != item(id)) continue;
+                const double chosen = static_cast<double>(SendMessageW(item(id), TBM_GETPOS, 0, 0)) * substanceStep;
+                setText(id + 3, number(chosen));
+                if (LOWORD(first) == TB_ENDTRACK) changeSubstance([&](Substance& substance) { substance.*value = chosen; }); // once the mouse lets go
+            }
             if (view_ && !test_ && reinterpret_cast<HWND>(second) == item(idTimeline) && LOWORD(first) != TB_ENDTRACK) {
                 const auto at = SendMessageW(item(idTimeline), TBM_GETPOS, 0, 0);
                 view_->goTo(at >= SendMessageW(item(idTimeline), TBM_GETRANGEMAX, 0, 0) ? view_->clips.clip().length : static_cast<double>(at) * timeStep);
@@ -3554,6 +3755,7 @@ private:
     std::vector<const void*> shownSheet_;
     std::vector<int> details_;
     std::vector<Clip> clips_; // to choose from
+    std::vector<bool> physicsUndo_, physicsRedo_; // what was changed on the physics page: the model, or else the animation
     std::vector<std::string> parents_, roles_, shownKeys_;
     std::string shownRole_, shownPoseHelp_;
     Pose copied_;

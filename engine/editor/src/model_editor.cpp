@@ -56,7 +56,7 @@ bool same(const std::vector<PaintLayer>& a, const std::vector<PaintLayer>& b) {
 
 bool sameShape(const ModelPart& p, const ModelPart& q) {
     return p.position == q.position && p.size == q.size && p.turn == q.turn && p.color.red == q.color.red && p.color.green == q.color.green && p.color.blue == q.color.blue &&
-           same(p.mesh, q.mesh) && p.smooth == q.smooth && p.symmetric == q.symmetric && p.joint == q.joint && p.glowStrength == q.glowStrength && p.glowReach == q.glowReach;
+           same(p.mesh, q.mesh) && p.smooth == q.smooth && p.symmetric == q.symmetric && p.joint == q.joint && p.substance == q.substance && p.glowStrength == q.glowStrength && p.glowReach == q.glowReach;
 }
 
 bool samePaint(const ModelPart& p, const ModelPart& q) {

@@ -449,6 +449,45 @@ int main(int count, char** arguments) {
         CHECK(e.kernel.get<Rendering>().capture().pixels == shown.pixels);
     });
 
+    test("physics in the animate layer can be shown at any moment, and undone", [] {
+        Editing e;
+        const auto seen = [&](double seconds) {
+            e.view->goTo(seconds);
+            e.view->refresh();
+            return e.kernel.get<Rendering>().capture().pixels;
+        };
+        e.view->animate(true);
+        e.view->clips.start({.name = "drop", .length = 2});
+        e.view->showPhysics(true);
+        CHECK(e.view->physicsShown() && e.view->previewing());
+        CHECK(seen(0) == seen(1)); // all hard and stiff, so nothing happens
+        // What the parts are made of.
+        e.editor.select(e.index("left arm"));
+        const Substance jelly{.softness = 70, .springsBack = 100, .wobble = 80, .hold = Hold::loose};
+        e.view->setSubstance(jelly);
+        CHECK(e.part("left arm").substance == jelly && e.part("head").substance == Substance{});
+        CHECK(e.editor.canUndo());
+        // A fall and a ball. Going back shows the same moment again.
+        e.view->clips.setHappening({.fall = 1, .hit = Happening::Hit::left, .hitTime = 0.6});
+        const auto start = seen(0), middle = seen(0.4), late = seen(1.5);
+        CHECK(start != middle && middle != late);
+        CHECK(seen(0.4) == middle && seen(0) == start);
+        // Playing shows the same as the slider.
+        e.view->goTo(0);
+        e.view->play(true);
+        for (int i = 0; i < 24; ++i) e.view->advance(1.0 / 60);
+        e.view->refresh();
+        CHECK(e.kernel.get<Rendering>().capture().pixels == middle);
+        // The model itself does not move, and everything can be undone.
+        e.view->clips.undo();
+        CHECK(!e.view->clips.clip().happening.any());
+        e.editor.undo();
+        e.view->refresh();
+        CHECK(e.part("left arm").substance == Substance{} && seen(0) == seen(1));
+        e.view->showPhysics(false);
+        CHECK(!e.view->physicsShown() && !e.view->previewing());
+    });
+
     test("a wave goes along a tail as time goes by", [] {
         const Model lizard = loadModel(root / "base-models/enemy/AI_Block_Base_Lizard_11.txt", "lizard");
         const Rig rig = rigOf(lizard, {});

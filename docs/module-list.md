@@ -8,7 +8,7 @@ Every module has a first version, kept simple so that it is easy to change. What
 4. **Assets** (`engine/project`): importers, cache, live reload, content packs. It reads OBJ models from other 3D programs. *Importers for glTF and FBX can be added, but there are none yet*
 5. **Saves** (`engine/saves`): save format, storage, version upgrades, autosave
 6. **Rendering** (`engine/rendering`, `engine/effects`): graphics backend, 2D, 3D, camera, lighting, materials, particles, screen effects
-7. **Animation** (`engine/animation`, `engine/rigging`, `engine/effects`): clips, blending, skeletons, sprite animation. *Not built: foot and hand placement*
+7. **Animation** (`engine/animation`, `engine/rigging`, `engine/effects`): clips, blending, skeletons, soft and hard parts with physics, sprite animation. *Not built: foot and hand placement*
 8. **Physics** (`engine/physics`): collision shapes (boxes only), movement and forces, character movement, ray tests, triggers
 9. **Audio** (`engine/audio`, `engine/music`, `engine/captions`): playback, mixer, 3D sound, music, captions. *Not built: effects such as an echo*
 10. **Interface** (`engine/interface`): layout, controls, text, themes, translation, in-game display, main menu and world creation (`engine/mainmenu`)

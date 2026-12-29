@@ -23,6 +23,9 @@ struct Clip {
     // The keys of each joint, in order of time. A rig only uses the joints it has, so one clip
     // can suit many models.
     std::map<std::string, std::vector<ClipKey>> joints;
+    Happening happening = {}; // whether the model falls or is hit
+
+    [[nodiscard]] bool empty() const { return joints.empty() && !happening.any(); }
 };
 
 // Empty when the clip can be used, or else what is wrong with it.

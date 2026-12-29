@@ -24,7 +24,7 @@ struct Playing {
 class AnimationModule final : public Module, public Animation {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-animation", {0, 1}, {{"animation", {1, 0}}}, {{"world", {1, 0}}, {"rigging", {1, 0}}}};
+        return {"AI_accursed-animation", {0, 1}, {{"animation", {1, 0}}}, {{"world", {1, 0}}, {"rigging", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -39,7 +39,11 @@ public:
         for (auto& [scene, objects] : scenes_) {
             std::erase_if(objects, [&, &name = scene](const auto& entry) { return !rigging_->rig(name, entry.first) || !world_->findScene(name)->has(entry.first); });
             for (auto& [id, one] : objects) {
+                const Clip& clip = clips_.at(one.clip);
+                const double before = one.time;
                 one.time += seconds * one.speed;
+                // A fall or a hit happens again each time.
+                if (clip.happening.any() && clip.repeat && std::floor(before / clip.length) < std::floor(one.time / clip.length)) rigging_->happen(scene, id, clip.happening);
                 one.since += seconds;
                 rigging_->setPose(scene, id, poseOf(one, *rigging_->rig(scene, id)));
             }
@@ -77,6 +81,7 @@ public:
         one.clip = clip;
         one.time = 0;
         one.since = isNew ? changeSeconds : 0; // nothing to go over from yet
+        rigging_->happen(scene, object, clips_.at(clip).happening);
     }
 
     std::string playing(const std::string& scene, ObjectId object) const override {

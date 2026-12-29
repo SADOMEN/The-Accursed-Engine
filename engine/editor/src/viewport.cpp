@@ -206,6 +206,16 @@ void Viewport::refresh() {
     }
     if (rigging_ && (animating_ || previewing() || bent())) {
         previewRig_ = rigOf(editor_.model(), {});
+        if (physics_) {
+            // Something changed, so it has to be worked out again.
+            std::string now = writeModel(editor_.model()) + writeClip(clips.clip());
+            for (const auto& part : editor_.model().parts) now += ' ' + std::to_string(reinterpret_cast<std::uintptr_t>(part.skin.get())) + ' ' + std::to_string(reinterpret_cast<std::uintptr_t>(part.gridSkin.get()));
+            if (now != simulated_) moments_.clear(), later_.reset();
+            simulated_ = std::move(now);
+        } else {
+            moments_.clear();
+            later_.reset();
+        }
         showPreview();
     } else {
         previewRig_.reset();
@@ -350,7 +360,7 @@ void Viewport::drawMarks() {
         }
     }
     // An empty scene shows the floor as well, or there would be nothing at all.
-    if ((grid_ || editor_.model().parts.empty()) && !inTerrain_) drawFloor(4);
+    if ((grid_ || physics_ || editor_.model().parts.empty()) && !inTerrain_) drawFloor(4);
     rendering_.setLook(previewScene_, linesObject_, lines);
     rendering_.setLook(previewScene_, marksObject_, marks);
     rendering_.setLook(previewScene_, gridObject_, floor);

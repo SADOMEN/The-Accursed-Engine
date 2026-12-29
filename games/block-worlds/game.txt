@@ -97,6 +97,30 @@ step sound = footsteps
 sound = mumbling
 sound every = 7
 
+# These three have soft or loose parts, which jiggle and swing by physics. Which ones is in their model files.
+[template villager woman]
+model = player/AI_villager_woman
+controls = npc
+watches = 8
+wanders = 5
+step sound = footsteps
+
+[template slime]
+model = enemy/AI_slime
+controls = npc
+size = 1, 0.8, 1
+speed = 2.5
+wanders = 5
+animation = AI_hop
+
+[template brute]
+model = enemy/AI_brute
+controls = npc
+size = 1, 1.9, 1
+speed = 2.5
+wanders = 5
+step sound = footsteps
+
 # Roams at night, and comes after a player it notices.
 [template wendigo]
 model = enemy/AI_wendigo

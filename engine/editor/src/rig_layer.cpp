@@ -23,6 +23,9 @@ constexpr Color jointColor{0.45f, 0.85f, 1.0f}, activeColor{1.0f, 0.85f, 0.2f}, 
 constexpr double jointSize = 9, jointReach = 10; // pixels
 constexpr double closestBend = 8;                // pixels. Closer to the joint, a small move would turn too far
 
+constexpr double physicsStep = 1.0 / 60;         // seconds
+constexpr std::size_t mostMoments = 1200;        // steps that are kept, to go back to with the slider
+
 // The same turn, written with the numbers closest to another one, so that an animation goes the short way.
 Turn nearestTo(const Turn& turn, const Turn& other) {
     const auto close = [](double angle, double to) { return angle + std::round((to - angle) / 360) * 360; };
@@ -52,8 +55,8 @@ void Viewport::enterPosing(bool rig, bool animating) {
     if (rig) editing_ = sculpting_ = false;
     rigging_ = rig;
     animating_ = animating;
-    playing_ = false;
-    clipTime_ = 0;
+    playing_ = physics_ = false;
+    clipTime_ = physicsTime_ = 0;
     clip_.reset();
     trying_ = {};
     bend_.clear();
@@ -90,6 +93,7 @@ void Viewport::play(bool on) {
     cancel();
     if (on && !clips.clip().repeat && clipTime_ >= clips.clip().length - 1e-6) clipTime_ = 0;
     playing_ = on;
+    physicsTime_ = clipTime_;
     note_.clear();
     refresh();
     tell();
@@ -97,7 +101,7 @@ void Viewport::play(bool on) {
 
 void Viewport::goTo(double seconds) {
     playing_ = false;
-    clipTime_ = std::clamp(seconds, 0.0, clips.clip().length);
+    physicsTime_ = clipTime_ = std::clamp(seconds, 0.0, clips.clip().length);
     note_.clear();
     refresh();
     tell();
@@ -156,6 +160,8 @@ void Viewport::advance(double seconds) {
         if (!playing_) return;
         const Clip& clip = clips.clip();
         clipTime_ += seconds;
+        physicsTime_ += seconds;
+        if (clip.happening.any() && clip.repeat && clipTime_ >= clip.length) physicsTime_ = std::fmod(clipTime_, clip.length);
         if (clip.repeat) clipTime_ = std::fmod(clipTime_, clip.length);
         else if (clipTime_ >= clip.length) {
             clipTime_ = clip.length;
@@ -173,9 +179,52 @@ void Viewport::advance(double seconds) {
 
 void Viewport::showPreview() {
     if (!previewRig_) return;
-    Posed now = posed(*previewRig_, shownPose(), trying_);
+    Posed now = physics_ ? physicsAt(physicsTime_).shown() : posed(*previewRig_, shownPose(), trying_);
     rendering_.setLook(previewScene_, modelObject_, {.size = {}, .parts = std::move(now.parts)});
     rendering_.setLights(previewScene_, modelObject_, dark_ ? std::move(now.lights) : std::vector<Light>{});
+}
+
+// ---- Physics ----
+
+void Viewport::showPhysics(bool on) {
+    if (!animating_ || on == physics_) return;
+    cancel();
+    playing_ = false;
+    physics_ = on;
+    physicsTime_ = clipTime_;
+    note_.clear();
+    refresh();
+    tell();
+}
+
+void Viewport::setSubstance(const Substance& substance) {
+    Model model = editor_.model();
+    for (const auto i : editor_.selection()) model.parts.at(i).substance = substance;
+    editor_.change(std::move(model));
+    refresh();
+    tell();
+}
+
+// Works out every step from the start once, so that the slider can go back and forth.
+const SoftSolver& Viewport::physicsAt(double seconds) {
+    const Clip& clip = clips.clip();
+    const auto poseOf = [&](std::size_t step) { return poseAt(clip, static_cast<double>(step) * physicsStep, *previewRig_); };
+    if (moments_.empty()) {
+        moments_.push_back(makeSoftSolver());
+        moments_.back()->start(std::make_shared<const Rig>(*previewRig_), clip.happening, poseOf(0), {}, {});
+        later_.reset();
+    }
+    const auto wanted = static_cast<std::size_t>(std::floor(std::max(seconds, 0.0) / physicsStep + 1e-6));
+    if (wanted < moments_.size()) return *moments_[wanted];
+    if (!later_ || laterStep_ > wanted || laterStep_ + 1 < moments_.size()) {
+        later_ = moments_.back()->copy();
+        laterStep_ = moments_.size() - 1;
+    }
+    while (laterStep_ < wanted) {
+        later_->step(poseOf(++laterStep_), {}, {}, physicsStep);
+        if (laterStep_ == moments_.size() && moments_.size() < mostMoments) moments_.push_back(later_->copy());
+    }
+    return *later_;
 }
 
 std::optional<Vec3> Viewport::activeJoint() const {
@@ -413,7 +462,16 @@ bool Viewport::pressRig(const MouseButtonChanged& button) {
         return true;
     }
     note_.clear();
-    if (animating_ && playing_ && hitBy(rayAt(button.x + 0.5, button.y + 0.5))) play(false);
+    if (physics_) {
+        if (const auto hit = hitBy(rayAt(button.x + 0.5, button.y + 0.5))) {
+            if (button.shift) editor_.toggle(hit->part);
+            else editor_.select(hit->part);
+            refresh();
+            tell();
+            return true;
+        }
+    }
+    if (animating_ && playing_ && !physics_ && hitBy(rayAt(button.x + 0.5, button.y + 0.5))) play(false);
     if (!previewing()) {
         const RigTool tool = animating_ ? RigTool::bend : rigTool_;
         const Model model = withJoints(shownModel());

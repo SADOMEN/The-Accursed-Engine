@@ -1,0 +1,38 @@
+# Made by AI
+# Three characters with soft and loose parts, on flat ground. The orange door goes back.
+
+environment = 3D
+background = #8FC1E8
+
+[landscape]
+seed = 3
+hills = 0
+depth = 12
+surface = AI_grass
+under = AI_dirt
+deep = AI_stone
+view = 48
+
+[object slime]
+template = slime
+position = -3, 0, -5
+on ground = yes
+
+[object brute]
+template = brute
+position = 0, 0, -6
+on ground = yes
+
+[object villager woman]
+template = villager woman
+position = 3, 0, -5
+on ground = yes
+
+[object door]
+template = door
+color = orange
+position = -7, 0, 2
+when touched = go to blocks
+
+[object player]
+template = player

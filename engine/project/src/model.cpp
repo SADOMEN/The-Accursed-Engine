@@ -36,6 +36,7 @@ std::string number(double value) {
 
 std::string numbers(double x, double y, double z) { return number(x) + ", " + number(y) + ", " + number(z); }
 
+constexpr std::array<const char*, 3> holds{"stiff", "springy", "loose"}; // in the order of Hold
 constexpr int mostPixels = 8192; // of a picture, each way
 constexpr std::size_t mostPoints = 50000;
 
@@ -372,6 +373,10 @@ Model scaled(Model model, double amount) {
     return model;
 }
 
+bool hasPhysics(const Model& model) {
+    return std::any_of(model.parts.begin(), model.parts.end(), [](const ModelPart& part) { return !part.substance.still(); });
+}
+
 Bounds boundsOf(const Model& model) {
     Bounds bounds;
     bool first = true;
@@ -445,6 +450,15 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
             if (chosen != "wave" && chosen != "together") throw ProjectError(style->file, style->line, "'bend style' should be together or wave");
             part.wave = chosen == "wave";
         }
+        part.substance.softness = within("softness", part.substance.softness, 0, 100);
+        part.substance.springsBack = within("springs back", part.substance.springsBack, 0, 100);
+        part.substance.wobble = within("wobble", part.substance.wobble, 0, 100);
+        if (const auto* hold = fields.find("held")) {
+            const std::string chosen = fields.text("held", "");
+            const auto found = std::find(holds.begin(), holds.end(), chosen);
+            if (found == holds.end()) throw ProjectError(hold->file, hold->line, "'held' should be stiff, springy or loose");
+            part.substance.hold = static_cast<Hold>(found - holds.begin());
+        }
         fields.finish();
         model.parts.push_back(std::move(part));
     }
@@ -484,6 +498,11 @@ std::string writeModel(const Model& model) {
         if (part.joint) text << "joint = " << numbers(part.joint->x, part.joint->y, part.joint->z) << "\n";
         if (parentOf(model, i) >= 0) text << "attached to = " << part.attachedTo << "\n";
         if (!part.bendsWith.empty()) text << "bends with = " << part.bendsWith << "\n" << "bend style = " << (part.wave ? "wave" : "together") << "\n";
+        const Substance usual;
+        if (part.substance.softness != usual.softness) text << "softness = " << number(part.substance.softness) << "\n";
+        if (part.substance.springsBack != usual.springsBack) text << "springs back = " << number(part.substance.springsBack) << "\n";
+        if (part.substance.wobble != usual.wobble) text << "wobble = " << number(part.substance.wobble) << "\n";
+        if (part.substance.hold != usual.hold) text << "held = " << holds.at(static_cast<std::size_t>(part.substance.hold)) << "\n";
         if (part.glowStrength != 1) text << "glow strength = " << number(part.glowStrength) << "\n";
         if (part.glowReach != 8) text << "glow reach = " << number(part.glowReach) << "\n";
         if (part.smooth) text << "smooth = yes\n";

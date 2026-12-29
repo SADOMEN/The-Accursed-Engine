@@ -109,6 +109,12 @@ void ClipEditor::setRepeat(bool repeat) {
     clip_.repeat = repeat;
 }
 
+void ClipEditor::setHappening(const Happening& happening) {
+    if (happening == clip_.happening) return;
+    remember();
+    clip_.happening = happening;
+}
+
 std::vector<double> ClipEditor::times() const {
     std::vector<double> all;
     for (const auto& [joint, keys] : clip_.joints) {

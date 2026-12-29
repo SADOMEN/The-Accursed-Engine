@@ -40,6 +40,10 @@ JointPose poseIn(const Clip& clip, const std::vector<ClipKey>& keys, double seco
 std::string problemOf(const Clip& clip) {
     if (clip.name.empty()) return "An animation needs a name";
     if (!(clip.length > 0) || !(clip.length <= 3600)) return "An animation has to take more than 0 and at most 3600 seconds";
+    const Happening& happening = clip.happening;
+    if (!(happening.fall >= 0 && happening.fall <= 100)) return "A model can fall from 0 to 100 meters";
+    if (!(happening.hitTime >= 0 && happening.hitTime <= 3600)) return "The time of the hit has to be from 0 to 3600 seconds";
+    if (!(happening.hitSpeed > 0 && happening.hitSpeed <= 100)) return "The speed of the hit has to be more than 0 and at most 100 meters per second";
     for (const auto& [joint, keys] : clip.joints) {
         if (keys.empty()) return "Joint '" + joint + "' has no keys";
         for (std::size_t i = 0; i < keys.size(); ++i) {

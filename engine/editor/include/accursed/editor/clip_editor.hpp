@@ -23,6 +23,7 @@ public:
     void removeKeys(double time);
     void setLength(double seconds); // squeezes the keys when they would not fit
     void setRepeat(bool repeat);
+    void setHappening(const Happening& happening); // a fall or a hit
     [[nodiscard]] std::vector<double> times() const; // of all keys, in order
 
     // Everything between these is one step to undo.

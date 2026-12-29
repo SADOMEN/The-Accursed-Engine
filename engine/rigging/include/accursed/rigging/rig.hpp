@@ -18,6 +18,32 @@ namespace accursed {
 constexpr double facingStep = 1.5;    // players and NPCs turn this many degrees at a time
 constexpr double furthestLook = 90; // they can look from straight up to straight down
 
+// How a joint holds the part that hangs on it.
+enum class Hold { stiff, springy, loose }; // stiff follows the animation, springy swings back to it, and loose hangs down
+
+// What a part is made of. A part that is all firm and stiff only moves by its animation. See soft.hpp.
+struct Substance {
+    double softness = 0;      // 0 never changes its shape, 70 is jelly, and 100 is no more than a puddle
+    double springsBack = 100; // 0 keeps every dent, and 100 none
+    double wobble = 40;       // how long it goes on wobbling, from 0 to 100
+    Hold hold = Hold::stiff;
+
+    bool operator==(const Substance&) const = default;
+    [[nodiscard]] bool still() const { return softness <= 0 && hold == Hold::stiff; }
+};
+
+// What happens to a whole model during an animation.
+struct Happening {
+    enum class Hit { none, above, front, back, left, right };
+    double fall = 0;       // it falls from this many meters at the start, or stays when 0
+    Hit hit = Hit::none;   // a heavy ball comes from this side
+    double hitTime = 0.5;  // seconds from the start
+    double hitSpeed = 6;   // meters per second
+
+    bool operator==(const Happening&) const = default;
+    [[nodiscard]] bool any() const { return fall > 0 || hit != Hit::none; }
+};
+
 // A point that pieces turn around, such as a shoulder. When its parent moves, it moves along.
 struct Joint {
     std::string name;
@@ -25,6 +51,7 @@ struct Joint {
     Vec3 place;      // compared with the object
     int leader = -1; // the joint whose turns this one copies on top of its own, or -1
     double behind = 0; // 0 is at the same moment. In a wave it is above 0, up to 1 for the last joint
+    Substance substance = {};
 };
 
 struct Rig {
@@ -52,6 +79,7 @@ struct Rig {
 struct JointPose {
     Turn turn;
     Vec3 move;
+    bool operator==(const JointPose&) const = default;
 };
 using Pose = std::map<std::string, JointPose>; // joints that are left out stay as they are
 
@@ -88,6 +116,9 @@ struct Posed {
     std::vector<Light> lights;
 };
 [[nodiscard]] Posed posed(const Rig& rig, const Pose& pose, const Facing& facing = {});
+[[nodiscard]] Posed posedAt(const Rig& rig, const std::vector<JointPlace>& places); // as from placesOf
+// Puts the parts at the back first, for a rig that needs it.
+void backFirst(const Rig& rig, Posed& posed);
 
 // The same for a world where z is height, and back again.
 [[nodiscard]] LookPart swapUp(const LookPart& part);

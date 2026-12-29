@@ -18,6 +18,7 @@
 #include "accursed/editor/skin_tools.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/platform/platform.hpp"
+#include "accursed/rigging/soft.hpp"
 #include "accursed/project/game_files.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
@@ -202,13 +203,18 @@ public:
     void play(bool on);
     [[nodiscard]] double time() const { return clipTime_; }
     void goTo(double seconds);
+    // Physics in the animate layer: shows what soft, springy and loose parts do, and a fall or a hit. The mouse
+    // then chooses parts instead of bending them. How it works is in engine/rigging/src/soft.cpp.
+    void showPhysics(bool on);
+    [[nodiscard]] bool physicsShown() const { return physics_; }
+    void setSubstance(const Substance& substance); // of all selected parts
     [[nodiscard]] Pose poseNow() const; // of the parts that this model has, without what they copy from others
     [[nodiscard]] Pose shownPose() const; // with that as well
     void playClip(std::optional<Clip> clip); // or empty to stop
     void tryFacing(const Facing& facing);    // turns only what is seen, and not the model
     [[nodiscard]] const Facing& triedFacing() const { return trying_; }
     // Moving by itself or turned, so that nothing can be changed with the mouse.
-    [[nodiscard]] bool previewing() const { return rigging_ && (animating_ ? playing_ : clip_ || trying_ != Facing{}); }
+    [[nodiscard]] bool previewing() const { return rigging_ && (animating_ ? playing_ || physics_ : clip_ || trying_ != Facing{}); }
     void advance(double seconds); // call every frame
     // The active part's joint, measured in the model, and the part it goes along with.
     [[nodiscard]] std::optional<Vec3> activeJoint() const;
@@ -462,6 +468,13 @@ private:
     std::string note_; // what just happened, until the next click
     std::optional<Clip> clip_;
     double clipTime_ = 0;
+    bool physics_ = false;
+    double physicsTime_ = 0; // goes on when a clip starts over, unless it falls or is hit in it
+    std::string simulated_;  // the model and the clip that these belong to
+    std::vector<std::unique_ptr<SoftSolver>> moments_; // one for each step from the start, to go back to
+    std::unique_ptr<SoftSolver> later_;                // after those
+    std::size_t laterStep_ = 0;
+    [[nodiscard]] const SoftSolver& physicsAt(double seconds);
     Facing trying_;
     std::optional<Rig> previewRig_;
     const std::string previewScene_ = "editor preview";

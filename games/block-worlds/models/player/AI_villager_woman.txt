@@ -1,0 +1,102 @@
+# Made by AI
+# A model. Edit it with the model editor, or by hand.
+
+base = AI_Block_Base_Model_6
+
+[part head]
+position = 0, 1.75, 0
+size = 0.44, 0.46, 0.44
+color = #D2A07C
+
+[part hair]
+position = 0, 1.87, 0.03
+size = 0.5, 0.28, 0.48
+color = #6B3A22
+attached to = head
+
+[part hair tie]
+position = 0, 1.86, 0.29
+size = 0.16, 0.16, 0.08
+color = #D8B24A
+attached to = head
+
+[part braid]
+position = 0, 1.7, 0.36
+size = 0.16, 0.28, 0.13
+color = #6B3A22
+attached to = hair tie
+joint = 0, 0.13, 0
+held = loose
+wobble = 45
+
+[part braid 2]
+position = 0, 1.44, 0.36
+size = 0.14, 0.26, 0.12
+color = #6B3A22
+attached to = braid
+joint = 0, 0.13, 0
+held = loose
+wobble = 45
+
+[part braid 3]
+position = 0, 1.21, 0.36
+size = 0.11, 0.2, 0.1
+color = #6B3A22
+attached to = braid 2
+joint = 0, 0.1, 0
+held = loose
+wobble = 45
+
+[part left eye]
+position = -0.1, 1.76, -0.225
+size = 0.06, 0.08, 0.02
+color = #2B2B33
+attached to = head
+
+[part right eye]
+position = 0.1, 1.76, -0.225
+size = 0.06, 0.08, 0.02
+color = #2B2B33
+attached to = head
+
+[part torso]
+position = 0, 1.18, 0
+size = 0.44, 0.66, 0.25
+color = #2F6F73
+
+[part apron]
+position = 0, 1.1, -0.135
+size = 0.3, 0.48, 0.03
+color = #E9E1CF
+attached to = torso
+
+[part skirt]
+position = 0, 0.6, 0
+size = 0.8, 0.62, 1.04
+color = #2F6F73
+attached to = torso
+joint = 0, 0.29, 0
+points = -0.32, 0.5, -0.3; 0.32, 0.5, -0.3; 0.32, 0.5, 0.3; -0.32, 0.5, 0.3; -0.5, -0.5, -0.5; 0.5, -0.5, -0.5; 0.5, -0.5, 0.5; -0.5, -0.5, 0.5
+faces = 3, 2, 1, 0; 4, 5, 6, 7; 0, 1, 5, 4; 1, 2, 6, 5; 2, 3, 7, 6; 3, 0, 4, 7
+softness = 52
+wobble = 45
+
+[part left arm]
+position = -0.32, 1.16, 0
+size = 0.18, 0.7, 0.2
+color = #D2A07C
+
+[part right arm]
+position = 0.32, 1.16, 0
+size = 0.18, 0.7, 0.2
+color = #D2A07C
+
+[part left leg]
+position = -0.11, 0.42, 0
+size = 0.18, 0.84, 0.2
+color = #5A4030
+
+[part right leg]
+position = 0.11, 0.42, 0
+size = 0.18, 0.84, 0.2
+color = #5A4030

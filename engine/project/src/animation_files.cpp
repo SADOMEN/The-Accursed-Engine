@@ -2,6 +2,7 @@
 // Reads and writes the text files in a game's animations folder.
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,11 @@
 
 namespace accursed {
 
+namespace {
+// In the order of Happening::Hit.
+constexpr std::array<const char*, 6> sides{"none", "above", "front", "back", "left", "right"};
+} // namespace
+
 Clip parseClip(const std::string& text, const std::string& name, const std::string& file) {
     Clip clip{.name = name};
     const auto sections = parseText(text, file);
@@ -18,6 +24,15 @@ Clip parseClip(const std::string& text, const std::string& name, const std::stri
     clip.repeat = top.yes("repeat", true);
     const bool ownLength = top.find("length") != nullptr;
     clip.length = top.number("length", 0);
+    clip.happening.fall = top.number("fall", 0);
+    if (const auto* hit = top.find("hit")) {
+        const std::string from = top.text("hit", "");
+        const auto found = std::find(sides.begin(), sides.end(), from);
+        if (found == sides.end()) throw ProjectError(file, hit->line, "'hit' should be above, front, back, left, right or none");
+        clip.happening.hit = static_cast<Happening::Hit>(found - sides.begin());
+    }
+    clip.happening.hitTime = top.number("hit time", clip.happening.hitTime);
+    clip.happening.hitSpeed = top.number("hit speed", clip.happening.hitSpeed);
     top.finish();
     double last = 0;
     for (std::size_t i = 1; i < sections.size(); ++i) {
@@ -64,6 +79,11 @@ std::string writeClip(const Clip& clip) {
     const auto three = [&](double a, double b, double c) { return number(a) + ", " + number(b) + ", " + number(c) + "\n"; };
     std::string text = "# An animation. Each line is a time in seconds, and how far the joint is turned then, in degrees.\n\n";
     text += "length = " + number(clip.length) + "\nrepeat = " + (clip.repeat ? "yes" : "no") + "\n";
+    const Happening& happening = clip.happening;
+    if (happening.fall > 0) text += "fall = " + number(happening.fall) + "\n";
+    if (happening.hit != Happening::Hit::none) {
+        text += std::string("hit = ") + sides.at(static_cast<std::size_t>(happening.hit)) + "\nhit time = " + number(happening.hitTime) + "\nhit speed = " + number(happening.hitSpeed) + "\n";
+    }
     for (const auto& [joint, keys] : clip.joints) {
         text += "\n[joint " + joint + "]\n";
         for (const auto& [time, pose] : keys) {

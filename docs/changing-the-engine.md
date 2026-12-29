@@ -7,6 +7,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | To change | Open |
 | --- | --- |
 | How far the end of a wave is behind, in a tail | `waveLength` in `engine/animation/src/clip.cpp` |
+| What soft parts can be made of, how fast things fall in animations, and how heavy the ball is | `engine/rigging/src/soft.cpp` |
 | Which words make numbered parts a chain | `chainWords` in `engine/project/src/joints.cpp` |
 | Which names a part can have in the Rig layer | `partRoles` in `engine/editor/src/rig_layer.cpp` |
 | How close or how high a camera sits, and where the daylight comes from | `addDefaultCameras` in `engine/rendering/src/cameras.cpp` |
@@ -109,7 +110,7 @@ To play a game with scenes or models that are not in its files, give `makeProjec
 
 A light with `towards` is a beam, and `angle` is how wide it is. Any object can carry lights. Call `rendering.setLights(scene, object, {light, light})` again to change them, for a lamp that flickers for example. `rendering.setDaylight({.color = color, .strength = 0.5})` can turn day into night while playing.
 
-Rigging and Animation are modules of their own. `rigging.setRig(scene, object, rig, look)` gives an object joints, `rigging.turnTo(scene, object, facing)` turns it step by step, and `rigging.setPose(...)` bends it. `animation.setClip(clip)` adds an animation and `animation.play(scene, object, "wave")` starts it.
+Rigging and Animation are modules of their own. `rigging.setRig(scene, object, rig, look)` gives an object joints, `rigging.turnTo(scene, object, facing)` turns it step by step, and `rigging.setPose(...)` bends it. `animation.setClip(clip)` adds an animation and `animation.play(scene, object, "wave")` starts it. `rigging.happen(scene, object, {.fall = 2})` lets a model fall from 2 meters. To use a physics solver of your own for soft parts, write a class based on `SoftSolver`, add it with `rigging.softSolvers().add("mine", ...)` and choose it with `rigging.useSoftSolver("mine")`.
 
 A new kind of landscape works the same way. Write a class based on `Landscape`, which says what block is where, and add it with `blocks.addShape("islands", ...)` before the game starts. Scenes can then use `shape = islands`. The model editor does not know about shapes from mods yet.
 

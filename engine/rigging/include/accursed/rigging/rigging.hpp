@@ -6,7 +6,9 @@
 #include <string>
 
 #include "accursed/kernel/module.hpp"
+#include "accursed/kernel/part_shelf.hpp"
 #include "accursed/rigging/rig.hpp"
+#include "accursed/rigging/soft.hpp"
 
 namespace accursed {
 
@@ -26,6 +28,13 @@ public:
     [[nodiscard]] virtual const Rig* rig(const std::string& scene, ObjectId object) const = 0;
 
     virtual void setPose(const std::string& scene, ObjectId object, Pose pose) = 0;
+
+    // Lets a model fall or be hit, from now on. An empty one ends that. Soft parts and loose joints need no call:
+    // they always move by themselves. See soft.hpp.
+    virtual void happen(const std::string& scene, ObjectId object, const Happening& happening) = 0;
+    // What does the physics of soft parts. "small steps" is there already. The one in use counts for rigs that are set after it.
+    [[nodiscard]] virtual PartShelf<SoftSolver>& softSolvers() = 0;
+    virtual void useSoftSolver(const std::string& name) = 0;
 
     // Faces this way at once, or a little further every frame until it does. Both only
     // go in steps of 1.5 degrees, and never look further than straight up or down.

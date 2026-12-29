@@ -62,7 +62,7 @@ struct ObjectData {
     Facing facing;               // the way a player or NPC with a model faces at first
     std::shared_ptr<const Rig> rig; // for models that move. Filled in by fitted
     std::vector<Setting> others; // settings for parts of the game. See game_part.hpp
-    [[nodiscard]] bool moves() const { return model && look && (player || npc || !animation.empty()); }
+    [[nodiscard]] bool moves() const { return model && look && (player || npc || !animation.empty() || hasPhysics(*model)); }
 };
 
 // The same object, ready for a world where z is height or a world where it is

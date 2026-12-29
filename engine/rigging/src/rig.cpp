@@ -114,8 +114,14 @@ std::vector<JointPlace> placesOf(const Rig& rig, const Pose& pose, const Facing&
     return places;
 }
 
-Posed posed(const Rig& rig, const Pose& pose, const Facing& facing) {
-    const auto places = placesOf(rig, pose, facing);
+Posed posed(const Rig& rig, const Pose& pose, const Facing& facing) { return posedAt(rig, placesOf(rig, pose, facing)); }
+
+void backFirst(const Rig& rig, Posed& posed) {
+    if (rig.zIsHeight) return;
+    std::stable_sort(posed.parts.begin(), posed.parts.end(), [](const LookPart& a, const LookPart& b) { return a.position.z > b.position.z + 1e-9; });
+}
+
+Posed posedAt(const Rig& rig, const std::vector<JointPlace>& places) {
     Posed result;
     for (const auto& piece : rig.pieces) {
         const JointPlace& place = places.at(static_cast<std::size_t>(piece.joint));
@@ -128,9 +134,7 @@ Posed posed(const Rig& rig, const Pose& pose, const Facing& facing) {
         }
         result.parts.push_back(std::move(part));
     }
-    if (!rig.zIsHeight) {
-        std::stable_sort(result.parts.begin(), result.parts.end(), [](const LookPart& a, const LookPart& b) { return a.position.z > b.position.z + 1e-9; });
-    }
+    backFirst(rig, result);
     for (const auto& shine : rig.lights) {
         const JointPlace& place = places.at(shine.joint < 0 ? places.size() - 1 : static_cast<std::size_t>(shine.joint));
         Light light = shine.light;

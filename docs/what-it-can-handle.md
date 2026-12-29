@@ -6,6 +6,8 @@ These numbers were measured with the program `how_much`, at 60 pictures a second
 | --- | --- | --- |
 | Crates that fall, bounce and get pushed | 280 | 8,000 |
 | Characters that walk around, with animations | 230 | 1,100 |
+| Characters that walk around with a soft belly | | 30 |
+| Characters that walk around with loose arms | | 350 |
 | Characters that all hunt the player at once | 180 | 960 |
 | Things that stand still | 12,000 | 25,000 |
 | Things in a 2D scene | 19,000 | 28,000 |
@@ -29,8 +31,8 @@ To measure your own computer, build the engine as Release and run `how_much`. `h
 ## What it cannot do yet
 
 - **Physics:** everything is a box that stays upright and weighs the same. So there are no slopes, round shapes, things that tumble, or heavy and light things.
-- **Pictures:** nothing can be half clear, such as water or glass. A pixel is there or it is a hole. Models do not bend smoothly at their joints.
-- **Files:** sounds are `.wav` only, and models from programs such as Blender cannot be opened.
+- **Physics of models:** parts that are soft or loose bend and fall, but only to look at. They go through each other and through other things.
+- **Pictures:** nothing can be half clear, such as water or glass. A pixel is there or it is a hole. Hard models do not bend smoothly at their joints.
+- **Files:** sounds are `.wav` only, and models from programs such as Blender have to be saved as `.obj` first.
 - **Speed:** only saving a game uses a second processor core. Land, physics, animation and drawing share one.
-- **Making games:** there is no editor to build a scene with the mouse. Scenes are text files.
 - **Computers:** games run on Windows and Linux. The engine's own window only runs on Windows.

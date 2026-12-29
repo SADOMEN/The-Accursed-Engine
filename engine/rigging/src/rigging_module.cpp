@@ -5,6 +5,7 @@
 
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/rigging/rigging.hpp"
+#include "accursed/rigging/soft.hpp"
 #include "accursed/world/world_module.hpp"
 
 namespace accursed {
@@ -12,25 +13,29 @@ namespace accursed {
 namespace {
 
 struct Rigged {
-    Rig rig;
+    std::shared_ptr<const Rig> rig;
     Look look;
     Pose pose;
     Facing facing, wanted;
     double speed = 0;  // degrees per second
     double spare = 0;  // degrees it may still turn, less than one step
     bool stale = true; // has to be drawn again
+    Happening happening;
+    std::unique_ptr<SoftSolver> soft; // moves it by physics, or null when only its animation does
+    Vec3 at;                          // where it was in the last frame, with y up
 };
 
 class RiggingModule final : public Module, public Rigging {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 1}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
         world_ = &kernel.get<World>();
         rendering_ = &kernel.get<Rendering>();
         sceneRemoved_ = kernel.messages().subscribe<SceneRemoved>([this](const SceneRemoved& m) { scenes_.erase(m.scene); });
+        if (!solvers_.has("small steps")) solvers_.add("small steps", makeSoftSolver);
         kernel.provide<Rigging>(*this);
     }
 
@@ -41,7 +46,8 @@ public:
             std::erase_if(objects, [&](const auto& entry) { return !scene->has(entry.first); });
             for (auto& [id, one] : objects) {
                 turn(one, seconds);
-                if (one.stale) draw(name, id, one);
+                if (one.soft) moveSoft(*scene, id, one, seconds);
+                else if (one.stale) draw(name, id, one);
             }
         }
     }
@@ -57,8 +63,9 @@ public:
         const Scene* found = world_->findScene(scene);
         if (!found || !found->has(object)) throw RiggingError("Scene '" + scene + "' has no object " + std::to_string(object));
         if (const std::string problem = problemOf(rig); !problem.empty()) throw RiggingError(problem);
-        Rigged made{.rig = std::move(rig), .look = look};
+        Rigged made{.rig = std::make_shared<const Rig>(std::move(rig)), .look = look};
         made.look.size = {}; // nothing but the pieces
+        begin(*found, object, made);
         draw(scene, object, made);
         scenes_[scene][object] = std::move(made);
     }
@@ -67,13 +74,28 @@ public:
         const auto objects = scenes_.find(scene);
         if (objects == scenes_.end()) return nullptr;
         const auto found = objects->second.find(object);
-        return found == objects->second.end() ? nullptr : &found->second.rig;
+        return found == objects->second.end() ? nullptr : found->second.rig.get();
     }
 
     void setPose(const std::string& scene, ObjectId object, Pose pose) override {
         Rigged& one = get(scene, object);
+        if (one.pose == pose) return;
         one.pose = std::move(pose);
         one.stale = true;
+    }
+
+    void happen(const std::string& scene, ObjectId object, const Happening& happening) override {
+        Rigged& one = get(scene, object);
+        if (!happening.any() && !one.happening.any()) return;
+        one.happening = happening;
+        begin(*world_->findScene(scene), object, one);
+        one.stale = true;
+    }
+
+    PartShelf<SoftSolver>& softSolvers() override { return solvers_; }
+    void useSoftSolver(const std::string& name) override {
+        if (!solvers_.has(name)) throw RiggingError("There is no soft solver named '" + name + "'");
+        solver_ = name;
     }
 
     void face(const std::string& scene, ObjectId object, const Facing& facing) override {
@@ -118,11 +140,32 @@ private:
         one.stale = true;
     }
 
+    [[nodiscard]] static Vec3 placeOf(const Scene& scene, ObjectId object, const Rig& rig) {
+        const Vec3 at = scene.placement(object).position;
+        return rig.zIsHeight ? geometry::swapUp(at) : at;
+    }
+
+    void begin(const Scene& scene, ObjectId object, Rigged& one) {
+        one.soft.reset();
+        if (!hasPhysics(*one.rig) && !one.happening.any()) return;
+        one.soft = solvers_.make(solver_);
+        one.at = placeOf(scene, object, *one.rig);
+        one.soft->start(one.rig, one.happening, one.pose, one.facing, one.at);
+    }
+
+    void moveSoft(const Scene& scene, ObjectId object, Rigged& one, double seconds) {
+        const Vec3 at = placeOf(scene, object, *one.rig);
+        if (!one.stale && at == one.at && one.soft->resting()) return;
+        one.at = at;
+        one.soft->step(one.pose, one.facing, at, seconds);
+        draw(scene.name(), object, one);
+    }
+
     void draw(const std::string& scene, ObjectId object, Rigged& one) {
-        Posed now = posed(one.rig, one.pose, one.facing);
+        Posed now = one.soft ? one.soft->shown() : posed(*one.rig, one.pose, one.facing);
         one.look.parts = std::move(now.parts);
         rendering_->setLook(scene, object, one.look);
-        if (!one.rig.lights.empty()) rendering_->setLights(scene, object, std::move(now.lights));
+        if (!one.rig->lights.empty()) rendering_->setLights(scene, object, std::move(now.lights));
         one.stale = false;
     }
 
@@ -130,6 +173,8 @@ private:
     Rendering* rendering_ = nullptr;
     std::map<std::string, std::map<ObjectId, Rigged>> scenes_;
     Subscription sceneRemoved_;
+    PartShelf<SoftSolver> solvers_{"soft solver"};
+    std::string solver_ = "small steps";
 };
 
 } // namespace

@@ -1,5 +1,5 @@
 # Made by AI
-# A 3D world of blocks. The purple door goes to the 2D world.
+# A 3D world of blocks. The purple door goes to the 2D world, and the orange one to jiggle.
 
 environment = 3D
 background = #8FC1E8
@@ -18,6 +18,13 @@ view = 64
 template = door
 position = -5, 0, 4
 when touched = go to tiles
+
+# To a slime, a brute and a villager that jiggle.
+[object orange door]
+template = door
+color = orange
+position = -8, 0, 4
+when touched = go to jiggle
 
 [object villager]
 template = villager

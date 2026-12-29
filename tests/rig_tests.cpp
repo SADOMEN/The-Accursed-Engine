@@ -6,6 +6,8 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -426,6 +428,104 @@ int main(int count, char** arguments) {
         }
         CHECK(least < 3.5 && x(4) < 0.01 && x(4) > -0.01); // over the step, and the player is back at the start
         CHECK(game.kernel->get<Project>().currentScene() == "a");
+    });
+
+    test("soft and loose parts move by themselves in a game, and an animation can make a model fall", [] {
+        for (const std::string world : {"environment = 2D", "environment = 2.5D\nstyle = angled-view", "environment = 3D"}) {
+            Game game(world + "\n[object n]\nmodel = six\nposition = 0, 0\nanimation = drop\n[object still]\nmodel = hard\nposition = 3, 0\n");
+            fs::copy_file(root / "base-models/player/AI_Block_Base_Model_6.txt", game.folder / "models/hard.txt");
+            Model model = loadModel(game.folder / "models/six.txt", "six");
+            for (auto& part : model.parts) {
+                if (part.name == "left arm") part.substance.hold = Hold::loose;
+                if (part.name == "head") part.substance.softness = 70;
+            }
+            std::ofstream(game.folder / "models/six.txt") << writeModel(model);
+            std::ofstream(game.folder / "animations/drop.txt") << "length = 2\nrepeat = no\nfall = 1\n[joint head]\n0 = 0, 0, 0\n";
+            game.start();
+            const Rig* rig = game.kernel->get<Rigging>().rig("a", 1);
+            CHECK(rig && hasPhysics(*rig) && game.playing(1) == "drop");
+            const auto picture = [&] { return game.kernel->get<Rendering>().capture().pixels; };
+            game.run(1.0 / 60);
+            const auto high = picture();
+            game.run(0.3);
+            const auto lower = picture();
+            CHECK(high != lower);
+            game.run(12);
+            const auto rest = picture();
+            CHECK(rest != lower);
+            game.run(0.5);
+            CHECK(picture() == rest); // it lies still, and then costs nothing
+        }
+        // Someone else's solver can be used in its place.
+        Game game("environment = 3D\n[object n]\nmodel = six\nposition = 0, 0\nanimation = stand\n");
+        game.start();
+        auto& rigging = game.kernel->get<Rigging>();
+        int made = 0;
+        rigging.softSolvers().add("counting", [&made] { ++made; return makeSoftSolver(); });
+        CHECK_FAILS(rigging.useSoftSolver("nobody's"), "no soft solver named");
+        rigging.useSoftSolver("counting");
+        rigging.happen("a", 1, {.fall = 2});
+        CHECK(made == 1);
+        for (int i = 0; i < 120; ++i) rigging.happen("a", 1, {});
+        CHECK(made == 1); // nothing to do for a hard model that does not fall
+        CHECK_FAILS(rigging.happen("a", 9, {.fall = 2}), "");
+    });
+
+    test("only the parts that are meant to jiggle do, and all others follow the animation exactly", [] {
+        const auto& walk = *std::find_if(usualClips().begin(), usualClips().end(), [](const Clip& clip) { return clip.name == "walk"; });
+        struct Sample {
+            std::string file;
+            std::set<std::string> jiggle;
+        };
+        // The eyes and the mouth of the slime sit on its body, so they go along with it.
+        for (const Sample& sample : {Sample{"enemy/AI_slime", {"body", "left eye", "right eye", "mouth"}}, Sample{"enemy/AI_brute", {"belly", "chin"}},
+                                     Sample{"player/AI_villager_woman", {"skirt", "braid", "braid 2", "braid 3"}}}) {
+            Rig made = rigOf(loadModel(root / "games/block-worlds/models" / (sample.file + ".txt"), sample.file), {});
+            for (std::size_t p = 0; p < made.pieces.size(); ++p) made.pieces[p].look.color.red = static_cast<float>(p); // to find them again, because they are sorted
+            const auto rig = std::make_shared<const Rig>(std::move(made));
+            const auto moved = [&] {
+                std::map<std::string, double> most;
+                const auto solver = makeSoftSolver();
+                const auto poseThen = [&](double time) { return time < 2 ? poseAt(walk, time, *rig) : Pose{}; };
+                solver->start(rig, {}, poseThen(0), {}, {});
+                for (int i = 1; i <= 240; ++i) { // walks for 2 seconds, stops and turns around
+                    const double time = i / 60.0;
+                    const Facing facing = way(time < 2 ? 0 : std::min((time - 2) * 360, 180.0));
+                    solver->step(poseThen(time), facing, {0, 0, -std::min(time, 2.0) * 2.5}, 1.0 / 60);
+                    const Posed is = solver->shown(), plain = posed(*rig, poseThen(time), facing);
+                    const auto points = [](const LookPart& part) {
+                        std::vector<Vec3> all;
+                        const Rotation turn = rotation(part.turn);
+                        const Mesh box = boxMesh();
+                        for (const auto& point : (part.mesh ? *part.mesh : box).points) all.push_back(plus(part.position, apply(turn, {point.x * part.size.x, point.y * part.size.y, point.z * part.size.z})));
+                        return all;
+                    };
+                    // How far the ends of each piece are from where the animation alone would have them.
+                    for (std::size_t p = 0; p < rig->pieces.size(); ++p) {
+                        const auto find = [&](const Posed& all) { return points(*std::find_if(all.parts.begin(), all.parts.end(), [&](const LookPart& part) { return part.color.red == static_cast<float>(p); })); };
+                        const auto a = find(is), b = find(plain);
+                        double& off = most[rig->joints[static_cast<std::size_t>(rig->pieces[p].joint)].name];
+                        for (const Vec3 along : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}, Vec3{-1, 0, 0}, Vec3{0, -1, 0}, Vec3{0, 0, -1}}) {
+                            const auto end = [&](const std::vector<Vec3>& all) {
+                                double best = -1e9;
+                                for (const auto& point : all) best = std::max(best, dot(point, along));
+                                return best;
+                            };
+                            off = std::max(off, std::abs(end(a) - end(b)));
+                        }
+                    }
+                }
+                return most;
+            }();
+            std::cout << sample.file << ":";
+            for (const auto& [name, far_] : moved) {
+                std::cout << " " << name << " " << std::round(far_ * 1000) / 10 << " cm,";
+                if (sample.jiggle.contains(name)) CHECK(far_ > 0.015 && far_ < 0.8);
+                else CHECK(far_ < 1e-6);
+            }
+            std::cout << "\n";
+            CHECK(std::all_of(sample.jiggle.begin(), sample.jiggle.end(), [&](const std::string& name) { return moved.contains(name); }));
+        }
     });
 
     test("game files say what is wrong with a turn, an NPC or an animation", [] {
