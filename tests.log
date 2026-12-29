@@ -1,0 +1,70 @@
+Internal ctest changing into directory: /home/runner/work/The-Accursed-Engine/The-Accursed-Engine/build
+Test project /home/runner/work/The-Accursed-Engine/The-Accursed-Engine/build
+      Start  1: kernel_tests
+      Start  2: world_tests
+ 1/32 Test  #1: kernel_tests .....................   Passed    0.00 sec
+      Start  3: physics_tests
+ 2/32 Test  #2: world_tests ......................   Passed    0.02 sec
+      Start  4: environments_demo
+ 3/32 Test  #4: environments_demo ................   Passed    0.00 sec
+      Start  5: rendering_tests
+ 4/32 Test  #3: physics_tests ....................   Passed    0.18 sec
+      Start  6: project_tests
+ 5/32 Test  #6: project_tests ....................   Passed    4.87 sec
+      Start  7: parts_tests
+ 6/32 Test  #7: parts_tests ......................   Passed    0.41 sec
+      Start  8: gameplay_tests
+ 7/32 Test  #8: gameplay_tests ...................   Passed    0.14 sec
+      Start  9: modding_tests
+ 8/32 Test  #9: modding_tests ....................   Passed    0.03 sec
+      Start 10: console_tests
+ 9/32 Test #10: console_tests ....................   Passed    0.09 sec
+      Start 11: network_tests
+10/32 Test #11: network_tests ....................   Passed    1.28 sec
+      Start 12: nature_tests
+11/32 Test #12: nature_tests .....................   Passed    0.58 sec
+      Start 13: interface_tests
+12/32 Test #13: interface_tests ..................   Passed    0.17 sec
+      Start 14: mainmenu_tests
+13/32 Test #14: mainmenu_tests ...................   Passed    0.14 sec
+      Start 15: effects_tests
+14/32 Test #15: effects_tests ....................   Passed    0.59 sec
+      Start 16: saves_tests
+15/32 Test #16: saves_tests ......................   Passed    0.04 sec
+      Start 17: blocks_tests
+16/32 Test  #5: rendering_tests ..................   Passed   28.45 sec
+      Start 18: block_worlds_check
+17/32 Test #18: block_worlds_check ...............   Passed    0.08 sec
+      Start 19: mesh_tests
+18/32 Test #19: mesh_tests .......................   Passed    0.43 sec
+      Start 20: editor_tests
+19/32 Test #20: editor_tests .....................   Passed    2.40 sec
+      Start 21: scene_tests
+20/32 Test #21: scene_tests ......................   Passed   17.31 sec
+      Start 22: layer_tests
+21/32 Test #22: layer_tests ......................   Passed    1.71 sec
+      Start 23: skin_tests
+22/32 Test #23: skin_tests .......................   Passed    2.06 sec
+      Start 24: code_tests
+23/32 Test #24: code_tests .......................   Passed    0.24 sec
+      Start 25: audio_tests
+24/32 Test #25: audio_tests ......................   Passed    2.94 sec
+      Start 26: input_tests
+25/32 Test #26: input_tests ......................   Passed    3.09 sec
+      Start 27: view_tests
+26/32 Test #27: view_tests .......................   Passed    5.82 sec
+      Start 28: rig_tests
+27/32 Test #17: blocks_tests .....................   Passed  141.15 sec
+      Start 29: first_game_check
+28/32 Test #29: first_game_check .................   Passed    0.01 sec
+      Start 30: village_check
+29/32 Test #30: village_check ....................   Passed    0.01 sec
+      Start 31: window_demo_pictures
+30/32 Test #31: window_demo_pictures .............   Passed    0.31 sec
+      Start 32: soft_tests
+31/32 Test #32: soft_tests .......................   Passed    7.17 sec
+32/32 Test #28: rig_tests ........................   Passed  102.03 sec
+
+100% tests passed, 0 tests failed out of 32
+
+Total Test time (real) = 166.62 sec
