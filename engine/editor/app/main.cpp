@@ -2320,7 +2320,7 @@ private:
             if (const std::string problem = problemWithName(all[0].value); !problem.empty()) return problem;
             if (!fs::is_directory(toPath(all[1].value))) return "There is no folder " + all[1].value;
             const bool forWindows = all[2].value != systems[1], forLinux = all[2].value != systems[0];
-            if (forLinux && !fs::exists(linuxProgram)) return "The program for Linux is missing. Get the file 'accursed' from the branch linux-build of the engine on GitHub, and put it in a folder named linux next to accursed_engine.exe";
+            if (forLinux && !fs::exists(linuxProgram)) return "The file linux\\accursed is missing next to the engine. Get it from the branch linux-build on GitHub";
             const fs::path plain = toPath(all[1].value) / toPath(all[0].value), other = toPath(all[1].value) / toPath(all[0].value + " for Linux");
             PackOptions options{.icon = toPath(all[3].value), .zip = true, .console = all[5].value == "yes"};
             made = forWindows ? plain : other;

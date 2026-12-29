@@ -9,11 +9,13 @@ window="$(xdotool search --name '^Village$' | head -1)"
 xdotool windowfocus "$window"
 sleep 1
 xdotool key Return
-sleep 5
-import -window root made/pictures/window-playing.png
-xdotool keydown d
 sleep 2
-xdotool keyup d
+xdotool key Down Down Down Return # makes a new world
+sleep 6
+import -window root made/pictures/window-playing.png
+xdotool keydown w
+sleep 2
+xdotool keyup w
 sleep 1
 import -window root made/pictures/window-walked.png
 kill -0 $game || { echo "The game ended by itself"; exit 1; }
