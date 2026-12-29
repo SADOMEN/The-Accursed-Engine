@@ -41,7 +41,7 @@ struct Structure {
 [[nodiscard]] std::string structureText(const BuiltBlocks& blocks);
 
 // The "world building" contract. It adds biomes, plants and structures to every landscape, with
-// [biome], [plant], [structure] and the files in the folder structures.
+// [biome], [plant], [structure], [structures] and the files in the folder structures.
 class WorldBuilding {
 public:
     virtual ~WorldBuilding() = default;
@@ -51,6 +51,8 @@ public:
     virtual void build(const std::string& scene, const std::string& structure, const BlockPlace& at) = 0;
     // What is at a place without anything that was built by hand.
     [[nodiscard]] virtual BlockId natural(const std::string& scene, const BlockPlace& at) const = 0;
+    // In degrees Celsius: the climate at the surface, colder up high, and hot near the bottom.
+    [[nodiscard]] virtual double temperature(const std::string& scene, const BlockPlace& at) const = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makeWorldBuilding();

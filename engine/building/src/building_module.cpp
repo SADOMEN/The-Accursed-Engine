@@ -1,5 +1,6 @@
 // Made by AI
 #include "accursed/building/building.hpp"
+#include "climate.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,26 +24,15 @@ namespace {
 
 constexpr int freeStart = 3; // blocks around 0, 0 where nothing grows, because players usually start there
 
-// From 0 to 1, always the same for the same place.
-double chance(std::uint32_t seed, int x, int z, std::uint32_t what) {
-    std::uint32_t h = seed * 0x9E3779B1u + what * 0x7F4A7C15u + 0x51ED270Bu;
-    for (const int value : {x, z}) {
-        h ^= static_cast<std::uint32_t>(value) * 0x85EBCA6Bu;
-        h = (h ^ (h >> 15)) * 0xC2B2AE35u;
-        h ^= h >> 13;
-    }
-    return h / 4294967296.0;
-}
-int cellOf(int value, int size) { return value >= 0 ? value / size : (value + 1) / size - 1; }
-
 // As it is in the files.
 struct BiomeData {
-    std::string name, scene, surface, under;
+    std::string name, scene, surface, under, climate;
     std::string file;
     int line = 0;
 };
 struct GrowthData {
     std::string name, scene, block, structure, on;
+    std::vector<std::string> pool; // names of structures, for [structures]
     std::vector<std::string> biomes;
     int every = 8;
     double chance = 1;
@@ -57,6 +47,7 @@ struct GrowthData {
 struct Biome {
     std::string name;
     BlockId surface = air, under = air; // or air to leave it
+    std::optional<std::size_t> climate; // in climateNames
 };
 struct Growth {
     struct Piece {
@@ -74,22 +65,40 @@ struct Growth {
     bool ground = true;
 };
 
+// Structures in a randomized rotation, each on a crossing of a grid over the whole world.
+struct Pool {
+    std::vector<Growth> choices; // only how they look
+    int reach = 0;               // of the widest one
+    std::vector<std::size_t> biomes;
+    BlockId on = air;
+    int every = 200, sink = 0;
+    double chance = 0.5;
+};
+
 // Another landscape, with more on it.
 class Grown final : public Landscape {
 public:
-    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::vector<Growth> growths, int above)
-        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), growths_(std::move(growths)), above_(above) {}
+    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, int above)
+        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), above_(above) {
+        zones_.resize(climateNames.size());
+        for (std::size_t i = 0; i < biomes_.size(); ++i) {
+            if (biomes_[i].climate) zones_[*biomes_[i].climate].push_back(i);
+        }
+        inZones_ = !biomes_.empty() && biomes_.front().climate.has_value();
+    }
 
     int surface(int x, int z) const override { return base_->surface(x, z); }
     int lowest() const override { return base_->lowest(); }
     int highest() const override { return base_->highest() + above_; }
 
     bool anyTurned() const override {
-        return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), [](const Growth& one) {
+        const auto turned = [](const Growth& one) {
             return std::any_of(one.columns.begin(), one.columns.end(), [](const auto& column) {
                 return std::any_of(column.second.begin(), column.second.end(), [](const Growth::Piece& piece) { return piece.turn != BlockTurn{}; });
             });
-        });
+        };
+        return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), turned) ||
+               std::any_of(pools_.begin(), pools_.end(), [&](const Pool& pool) { return std::any_of(pool.choices.begin(), pool.choices.end(), turned); });
     }
     void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override {
         base_->turns(x, z, lowY, turns);
@@ -117,11 +126,12 @@ public:
     }
 
 private:
-    // The world is split between places spread around it, each with a biome.
+    // The world is split between places spread around it, each with a biome. When biomes have a
+    // climate, the climate of each block decides which of them it can be.
     [[nodiscard]] std::size_t biomeAt(int x, int z) const {
         const int size = static_cast<int>(biomeSize_), cx = cellOf(x, size), cz = cellOf(z, size);
         double nearest = 1e30;
-        std::size_t best = 0;
+        int bestX = cx, bestZ = cz;
         for (int dx = -1; dx <= 1; ++dx) {
             for (int dz = s_.flat ? 0 : -1; dz <= (s_.flat ? 0 : 1); ++dz) {
                 const int ax = cx + dx, az = cz + dz;
@@ -129,15 +139,36 @@ private:
                 const double away = px * px + pz * pz;
                 if (away >= nearest) continue;
                 nearest = away;
-                best = std::min(static_cast<std::size_t>(chance(s_.seed, ax, az, 1003) * static_cast<double>(biomes_.size())), biomes_.size() - 1);
+                bestX = ax;
+                bestZ = az;
             }
         }
-        return best;
+        if (!inZones_) return std::min(static_cast<std::size_t>(chance(s_.seed, bestX, bestZ, 1003) * static_cast<double>(biomes_.size())), biomes_.size() - 1);
+        const std::size_t zone = climate_->zone(x, z);
+        return zones_[zone][Rotation(s_.seed, 3001 + static_cast<std::uint32_t>(zone), zones_[zone].size(), s_.flat).at(bestX, bestZ)];
+    }
+
+    [[nodiscard]] bool fits(const std::vector<std::size_t>& biomes, BlockId on, int x, int z) const {
+        if (biomes.empty() && on == air) return true;
+        const std::size_t biome = biomes_.empty() ? 0 : biomeAt(x, z);
+        if (!biomes.empty() && std::find(biomes.begin(), biomes.end(), biome) == biomes.end()) return false;
+        return on == air || on == (!biomes_.empty() && biomes_[biome].surface != air ? biomes_[biome].surface : s_.surface);
     }
 
     // Calls set for everything that grows in one column.
     template <typename Set> void grow(int x, int z, const Set& set) const {
         for (std::size_t i = 0; i < growths_.size(); ++i) grow(growths_[i], static_cast<std::uint32_t>(i), x, z, set);
+        for (std::size_t i = 0; i < pools_.size(); ++i) fromPool(pools_[i], 900001 + 2 * static_cast<std::uint32_t>(i), x, z, set);
+    }
+    // One crossing at most can reach a column, because the structures are smaller than the grid.
+    template <typename Set> void fromPool(const Pool& pool, std::uint32_t what, int x, int z, const Set& set) const {
+        const int cx = cellOf(x + pool.reach, pool.every), cz = s_.flat ? 0 : cellOf(z + pool.reach, pool.every);
+        const int ox = cx * pool.every, oz = cz * pool.every;
+        if (x - ox > pool.reach || z - oz > pool.reach) return;
+        const auto there = [&](int ax, int az) { return chance(s_.seed, ax, az, what) < pool.chance; };
+        if (!there(cx, cz) || !fits(pool.biomes, pool.on, ox, oz)) return;
+        const Growth& one = pool.choices[Rotation(s_.seed, what + 1, pool.choices.size(), s_.flat).at(cx, cz, there)];
+        put(one, ox, surface(ox, oz) - pool.sink, oz, x, z, set);
     }
     template <typename Set> void grow(const Growth& one, std::uint32_t number, int x, int z, const Set& set) const {
         if (one.at) {
@@ -152,10 +183,7 @@ private:
                 const int oz = s_.flat ? 0 : cz * one.every + static_cast<int>(chance(s_.seed, cx, cz, number * 3 + 3) * one.every);
                 if (std::abs(ox - x) > one.reach || std::abs(oz - z) > one.reach) continue;
                 if (std::abs(ox) <= freeStart + one.reach && std::abs(oz) <= freeStart + one.reach) continue;
-                const std::size_t biome = biomes_.empty() ? 0 : biomeAt(ox, oz);
-                if (!one.biomes.empty() && std::find(one.biomes.begin(), one.biomes.end(), biome) == one.biomes.end()) continue;
-                const BlockId ground = !biomes_.empty() && biomes_[biome].surface != air ? biomes_[biome].surface : s_.surface;
-                if (one.on != air && one.on != ground) continue;
+                if (!fits(one.biomes, one.on, ox, oz)) continue;
                 put(one, ox, surface(ox, oz), oz, x, z, set);
             }
         }
@@ -171,7 +199,11 @@ private:
     LandscapeSettings s_;
     std::vector<Biome> biomes_;
     double biomeSize_;
+    std::shared_ptr<const Climate> climate_;
+    std::vector<std::vector<std::size_t>> zones_; // the biomes of each climate
+    bool inZones_ = false;
     std::vector<Growth> growths_;
+    std::vector<Pool> pools_;
     int above_;
 };
 
@@ -326,10 +358,15 @@ Structure readStructure(const std::vector<Section>& sections, const std::string&
     return made;
 }
 
+struct Sizes {
+    double biome = 96, climate = 768; // in meters
+    double core = 1200;               // degrees Celsius at the bottom of the world
+};
+
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 1}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -354,6 +391,14 @@ public:
             if (!block) throw CommandError("There is no block named '" + name + "' in this scene");
             blocks_->setBlock(scene_, at ? blockAt(*at) : placeOf(doer), *block);
         }, [](const std::string& rest) { (void)nameAndPlace(rest); }});
+        commands.addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
+            if (name != "temperature" || !climates_.contains(scene_) || !blocks_->find(scene_)) return std::nullopt;
+            const Scene* scene = world_->findScene(scene_);
+            for (const ObjectId id : {doer.object, doer.player}) {
+                if (scene && id != 0 && scene->has(id)) return std::to_string(std::lround(temperature(scene_, blockAt(scene->placement(id).position))));
+            }
+            return std::nullopt;
+        });
         kernel.provide<WorldBuilding>(*this);
     }
 
@@ -363,6 +408,7 @@ public:
         biomes_.clear();
         growths_.clear();
         built_.clear();
+        climates_.clear();
         worlds_.clear();
         scene_.clear();
     }
@@ -386,11 +432,18 @@ public:
         return grid.at(at);
     }
 
+    double temperature(const std::string& scene, const BlockPlace& at) const override {
+        (void)gridOf(scene);
+        const auto found = climates_.find(scene);
+        if (found == climates_.end()) throw BlocksError("This scene has no climate");
+        return found->second->temperature(at);
+    }
+
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"biome", "plant", "structure", "built"}; }
+    std::vector<std::string> sections() const override { return {"biome", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
-    std::vector<std::string> sceneSettings() const override { return {"biome size"}; }
+    std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat"}; }
 
     void load(const GameData& game) override {
         std::map<std::string, Structure> structures;
@@ -400,24 +453,31 @@ public:
         }
         std::vector<BiomeData> biomes;
         std::vector<GrowthData> growths;
-        std::map<std::string, double> sizes;
+        std::map<std::string, Sizes> sizes;
         std::map<std::string, BuiltBlocks> built;
         for (const auto& [name, scene] : game.scenes) {
             const Section section = othersOf(scene);
             Fields fields(section);
-            sizes[name] = fields.number("biome size", 96);
-            if (sizes[name] < 8 || sizes[name] > 10000) throw ProjectError(scene.file, 1, "'biome size' should be from 8 to 10000");
+            Sizes& size = sizes[name];
+            size.biome = fields.number("biome size", size.biome);
+            if (size.biome < 8 || size.biome > 10000) throw ProjectError(scene.file, 1, "'biome size' should be from 8 to 10000");
+            size.climate = fields.number("climate size", size.biome * 8);
+            if (size.climate < 32 || size.climate > 100000) throw ProjectError(scene.file, 1, "'climate size' should be from 32 to 100000");
+            size.core = fields.number("core heat", size.core);
+            if (size.core < -273 || size.core > 10000) throw ProjectError(scene.file, 1, "'core heat' should be from -273 to 10000 degrees");
         }
         for (const auto& [scene, section] : game.others) {
             if (section.kind == "biome") {
                 Fields fields(section);
-                biomes.push_back({section.name, scene, fields.text("surface", ""), fields.text("under", ""), section.file, section.line});
+                biomes.push_back({section.name, scene, fields.text("surface", ""), fields.text("under", ""), lowercase(fields.text("climate", "")), section.file, section.line});
                 fields.finish();
                 if (section.name.empty()) throw ProjectError(section.file, section.line, "This needs a name, such as [biome desert]");
+                const std::string& climate = biomes.back().climate;
+                if (!climate.empty() && std::find(climateNames.begin(), climateNames.end(), climate) == climateNames.end()) throw ProjectError(section.file, section.line, "'climate' should be cold, cool, warm or hot");
             } else if (section.kind == "built") {
                 if (scene.empty()) throw ProjectError(section.file, section.line, "[built] belongs in a scene");
                 if (!built.emplace(scene, readBuilt(section)).second) throw ProjectError(section.file, section.line, "A scene can only have one [built]");
-            } else if (section.kind == "plant" || section.kind == "structure") growths.push_back(readGrowth(section, scene, structures));
+            } else if (section.kind == "plant" || section.kind == "structure" || section.kind == "structures") growths.push_back(readGrowth(section, scene, structures));
         }
         structures_ = std::move(structures);
         biomes_ = std::move(biomes);
@@ -493,15 +553,29 @@ private:
         GrowthData made{.name = section.name, .scene = scene, .file = section.file, .line = section.line};
         Fields fields(section);
         if (section.kind == "plant") made.block = fields.text("block", "");
-        if (made.block.empty()) made.structure = fields.text("structure", section.name);
+        const auto names = [](const std::string& text) {
+            std::vector<std::string> all;
+            std::istringstream words(text);
+            for (std::string name; std::getline(words, name, ',');) all.push_back(trimmed(name));
+            return all;
+        };
+        const bool grid = section.kind == "structures";
+        if (grid) {
+            made.pool = names(fields.text("pool", ""));
+            if (made.pool.empty()) wrong("Say which structures there are, such as: pool = house, tower");
+            for (const auto& name : made.pool) {
+                const auto found = structures.find(name);
+                if (found == structures.end()) wrong("There is no structures/" + name + ".txt");
+                if (found->second.reach * 2 + 1 > fields.number("every", 200)) wrong("The structure '" + name + "' is wider than the grid");
+            }
+        } else if (made.block.empty()) made.structure = fields.text("structure", section.name);
         if (!made.structure.empty() && !structures.contains(made.structure)) wrong("There is no structures/" + made.structure + ".txt");
-        const double every = fields.number("every", section.kind == "plant" ? 6 : 48), sink = fields.number("sink", 0);
-        made.chance = fields.number("chance", 1);
+        const double every = fields.number("every", grid ? 200 : section.kind == "plant" ? 6 : 48), sink = fields.number("sink", 0);
+        made.chance = fields.number("chance", grid ? 0.5 : 1);
         made.on = fields.text("on", "");
-        std::istringstream names(fields.text("biomes", ""));
-        for (std::string name; std::getline(names, name, ',');) made.biomes.push_back(trimmed(name));
-        if (fields.find("at")) made.at = fields.vector("at", {});
-        made.ground = fields.yes("on ground", true);
+        made.biomes = names(fields.text("biomes", ""));
+        if (!grid && fields.find("at")) made.at = fields.vector("at", {});
+        if (!grid) made.ground = fields.yes("on ground", true);
         fields.finish();
         if (every < 1 || every > 10000 || every != std::floor(every)) wrong("'every' should be a whole number of meters, from 1");
         if (made.chance < 0 || made.chance > 1) wrong("'chance' should be from 0 to 1");
@@ -521,9 +595,19 @@ private:
         const auto here = [&](const std::string& scene) { return scene.empty() || scene == settings.scene; };
         std::vector<Biome> biomes;
         for (const auto& biome : biomes_) {
-            if (here(biome.scene)) biomes.push_back({biome.name, block(biome.surface, biome.file, biome.line), block(biome.under, biome.file, biome.line)});
+            if (!here(biome.scene)) continue;
+            Biome made{.name = biome.name, .surface = block(biome.surface, biome.file, biome.line), .under = block(biome.under, biome.file, biome.line)};
+            if (!biome.climate.empty()) made.climate = static_cast<std::size_t>(std::find(climateNames.begin(), climateNames.end(), biome.climate) - climateNames.begin());
+            if (!biomes.empty() && biomes.front().climate.has_value() != made.climate.has_value()) throw ProjectError(biome.file, biome.line, "Give every biome of this scene a climate, or none of them");
+            biomes.push_back(std::move(made));
+        }
+        for (std::size_t i = 0; i < climateNames.size() && !biomes.empty() && biomes.front().climate; ++i) {
+            if (std::none_of(biomes.begin(), biomes.end(), [&](const Biome& biome) { return biome.climate == i; })) {
+                throw BlocksError("There is no biome with 'climate = " + climateNames[i] + "'. Hot and cold places need cool and warm ones between them, so each climate needs a biome");
+            }
         }
         std::vector<Growth> growths;
+        std::vector<Pool> pools;
         int above = 0;
         for (const auto& data : growths_) {
             if (!here(data.scene)) continue;
@@ -535,23 +619,37 @@ private:
                 made.biomes.push_back(static_cast<std::size_t>(found - biomes.begin()));
             }
             int tall = 1;
-            if (!data.block.empty()) made.columns[{0, 0}] = {{0, block(data.block, data.file, data.line)}};
-            else {
-                const Structure& structure = structures_.at(data.structure);
-                for (const auto& [place, one] : structure.blocks) {
-                    if (!settings.flat || place.z == 0) made.columns[{place.x, place.z}].push_back({place.y, block(one.block, data.file, data.line), one.turn});
+            const auto shape = [&](Growth& one, const std::string& name) {
+                const Structure& structure = structures_.at(name);
+                for (const auto& [place, piece] : structure.blocks) {
+                    if (!settings.flat || place.z == 0) one.columns[{place.x, place.z}].push_back({place.y, block(piece.block, data.file, data.line), piece.turn});
                 }
-                made.reach = structure.reach;
-                tall = structure.highest + 1;
+                one.reach = structure.reach;
+                tall = std::max(tall, structure.highest + 1);
+            };
+            if (!data.pool.empty()) {
+                Pool pool{.biomes = made.biomes, .on = made.on, .every = made.every, .sink = made.sink, .chance = made.chance};
+                for (const auto& name : data.pool) {
+                    shape(pool.choices.emplace_back(), name);
+                    pool.reach = std::max(pool.reach, pool.choices.back().reach);
+                }
+                above = std::max(above, tall - std::min(data.sink, 0));
+                pools.push_back(std::move(pool));
+                continue;
             }
+            if (!data.block.empty()) made.columns[{0, 0}] = {{0, block(data.block, data.file, data.line)}};
+            else shape(made, data.structure);
             // Something at a fixed place can be higher than the hills.
             if (data.at) tall += std::max(static_cast<int>(std::ceil(data.at->y)) + (data.ground ? 0 : -base->highest()), 0);
             above = std::max(above, tall - std::min(data.sink, 0));
             growths.push_back(std::move(made));
         }
-        if (!biomes.empty() || !growths.empty()) {
-            const auto size = sizes_.find(settings.scene);
-            base = std::make_shared<const Grown>(std::move(base), settings, std::move(biomes), size == sizes_.end() ? 96 : size->second, std::move(growths), above);
+        const auto given = sizes_.find(settings.scene);
+        const Sizes size = given == sizes_.end() ? Sizes{} : given->second;
+        const auto climate = std::make_shared<const Climate>(base, settings, size.climate, size.core);
+        climates_[settings.scene] = climate;
+        if (!biomes.empty() || !growths.empty() || !pools.empty()) {
+            base = std::make_shared<const Grown>(std::move(base), settings, std::move(biomes), size.biome, climate, std::move(growths), std::move(pools), above);
         }
         const auto own = built_.find(settings.scene);
         if (own != built_.end()) {
@@ -568,7 +666,8 @@ private:
     std::map<std::string, Structure> structures_;
     std::vector<BiomeData> biomes_;
     std::vector<GrowthData> growths_;
-    std::map<std::string, double> sizes_; // of biomes, by scene
+    std::map<std::string, Sizes> sizes_; // by scene
+    std::map<std::string, std::shared_ptr<const Climate>> climates_; // by scene
     std::map<std::string, BuiltBlocks> built_; // by scene
     std::vector<std::weak_ptr<Built>> worlds_;
     std::string scene_;

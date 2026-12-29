@@ -181,6 +181,45 @@ at = 9, 0, 12
 
 `biome size` at the top of a scene is about how many meters a biome is wide.
 
+### Climates
+
+Give each biome a `climate`, which is `cold`, `cool`, `warm` or `hot`, and hot places never touch cold ones. A cool and a warm biome always come in between, on flat land and up a mountain. Biomes with the same climate take turns in a shuffled order, so none of them takes over. Every climate needs at least one biome.
+
+```
+[biome desert]
+climate = hot
+surface = sand
+```
+
+It gets half a degree colder with each meter above the usual height of the ground, and hot near the bottom of the world. Most of that heat is close to the bottom, so mines near the surface stay cool.
+
+| At the top of a scene | What it does | If left out |
+| --- | --- | --- |
+| `climate size` | About how many meters it is from one climate to another | 8 times `biome size` |
+| `core heat` | Degrees Celsius at the bottom of the world | `1200` |
+
+Conditions and texts can use `temperature`, in degrees Celsius where the player is. This hurts players who dig too deep:
+
+```
+[rule too hot]
+when = temperature > 60
+every = 1
+do = add -10 health
+```
+
+### Structures on a grid
+
+`[structures]` rolls a chance at every crossing of a grid over the whole world, such as 0, 0 and 0, 200 and 200, 0. When there is one, it is the next from the `pool`, in a shuffled order where each gets its turn before any comes again. Name one twice to see it twice as often. The same seed gives the same structures, whichever way a player walks.
+
+```
+[structures ruins]
+pool = house, tower
+every = 200
+chance = 0.5
+```
+
+`biomes`, `on` and `sink` work here too. The structures have to be smaller than the grid. There can be one at 0, 0, so let players start somewhere else.
+
 A structure is a drawing in letters. `[blocks]` says what each letter is. `[layer]` is a piece seen from above, from the lowest one up. `[wall]` is a piece seen from the front, from the nearest one back. `.` is nothing, and `_` makes a hole. A turned block is written as `s = stairs turned 0, 90, 0`.
 
 ```

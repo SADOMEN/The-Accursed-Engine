@@ -1,6 +1,8 @@
 // Made by AI
 // How NPCs think and find their way, and what grows in landscapes.
 
+#include <array>
+
 #include "accursed/ai/ai.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/building/building.hpp"
@@ -185,6 +187,108 @@ int main() {
         CHECK(refused("[plant oak]\nblock = gold\n", "no block or tile named 'gold'"));
         CHECK(refused("[plant oak]\nblock = wood\nbiomes = sea\n", "no [biome sea]"));
         CHECK(refused("[biome x]\nsurface = moon\n", "named 'moon'"));
+    });
+
+    test("climates change step by step, and every biome gets its turn", [] {
+        TestFolder game;
+        const std::string blocks = "environment = 3D\nbiome size = 16\n[block a]\ncolor = green\n[block b]\ncolor = yellow\n[block c]\ncolor = brown\n[block d]\ncolor = white\n[block e]\ncolor = gray\n[block f]\ncolor = blue\n[block g]\ncolor = red\n[block h]\ncolor = pink\n[landscape]\nhills = 0\ncaves = no\nseed = 12\n[object hero]\ncontrols = player\n";
+        std::string biomes;
+        const char* kinds[] = {"cold", "cool", "warm", "hot"};
+        for (int i = 0; i < 8; ++i) biomes += "[biome b" + std::to_string(i) + "]\nclimate = " + kinds[i / 2] + "\nsurface = " + std::string(1, static_cast<char>('a' + i)) + "\n";
+        game.write("game.txt", "").write("scenes/a.txt", blocks + biomes);
+        Playing playing(game.folder);
+        const Landscape& land = playing.kernel.get<Blocks>().find("a")->landscape();
+        const auto biomeAt = [&](int x, int z) {
+            std::array<BlockId, chunkSize> column{};
+            land.column(x, z, -chunkSize, column);
+            return static_cast<int>(column[chunkSize - 1]) - 1;
+        };
+        std::array<int, 8> count{};
+        constexpr int far_ = 1200, step = 3;
+        for (int x = -far_; x < far_; x += step) {
+            for (int z = -far_; z < far_; z += step) {
+                const int here = biomeAt(x, z);
+                ++count.at(static_cast<std::size_t>(here));
+                CHECK(std::abs(here / 2 - biomeAt(x + 1, z) / 2) <= 1 && std::abs(here / 2 - biomeAt(x, z + 1) / 2) <= 1);
+            }
+        }
+        const int all = (2 * far_ / step) * (2 * far_ / step);
+        for (const int one : count) CHECK(one > all / 16 && one < all / 4);
+        Playing again(game.folder);
+        const Landscape& same = again.kernel.get<Blocks>().find("a")->landscape();
+        std::array<BlockId, chunkSize> one{}, two{};
+        for (int x = 0; x < 300; x += 7) {
+            land.column(x, -x, -chunkSize, one);
+            same.column(x, -x, -chunkSize, two);
+            CHECK(one == two);
+        }
+        const auto refused = [&](const std::string& text, const std::string& words) {
+            game.write("scenes/a.txt", blocks + text);
+            CHECK_FAILS(Playing(game.folder), words);
+        };
+        refused("[biome x]\nclimate = hot\n", "climate = cold");
+        refused("[biome x]\nclimate = boiling\n", "cold, cool, warm or hot");
+        refused("[biome x]\nclimate = hot\n[biome y]\n", "Give every biome");
+    });
+
+    test("it is hot at the core, cold on mountains, and rules can use the temperature", [] {
+        TestFolder game;
+        game.write("game.txt", "[value heat]\nstart = -999\n[rule feel]\nevery = 0.1\nwhen = temperature > -100\ndo = set heat to 1\n").write("scenes/a.txt", "core heat = 1000\n" + ground);
+        Playing playing(game.folder);
+        playing.run(0.5);
+        const auto& nature = playing.kernel.get<WorldBuilding>();
+        const int low = playing.kernel.get<Blocks>().find("a")->landscape().lowest();
+        const double top = nature.temperature("a", {5, 0, 5});
+        CHECK(top >= -20 && top <= 40);
+        CHECK(std::abs(nature.temperature("a", {5, low, 5}) - 1000) < 1);
+        CHECK(std::abs(nature.temperature("a", {5, 100, 5}) - (top - 50)) < 0.01);
+        double before = top;
+        for (int y = -1; y >= low; --y) {
+            CHECK(nature.temperature("a", {5, y, 5}) >= before);
+            before = nature.temperature("a", {5, y, 5});
+        }
+        CHECK(playing.kernel.get<Commands>().read("heat", {}) == "1");
+    });
+
+    test("structures from a pool stand on the crossings of a grid", [] {
+        TestFolder game;
+        game.write("game.txt", "").write("structures/post.txt", "[blocks]\nw = wood\n[layer]\n1 = w\n").write("structures/pad.txt", "[blocks]\ns = sand\n[layer]\n1 = sss\n2 = sss\n3 = sss\n");
+        const auto scene = [&](const std::string& chance) { game.write("scenes/a.txt", ground + "[structures ruins]\npool = post, pad\nevery = 20\nchance = " + chance + "\n"); };
+        // How many there are of each, and whether they are all on the grid.
+        const auto look = [&](int& posts, int& pads) {
+            Playing playing(game.folder);
+            const Landscape& land = playing.kernel.get<Blocks>().find("a")->landscape();
+            const BlockKinds& kinds = playing.kernel.get<Blocks>().find("a")->kinds();
+            for (int x = -165; x < 155; ++x) {
+                for (int z = -165; z < 155; ++z) {
+                    std::array<BlockId, chunkSize> column{};
+                    land.column(x, z, 0, column);
+                    if (column[0] == air) continue;
+                    const bool post = column[0] == *kinds.find("wood");
+                    const int dx = x - 20 * static_cast<int>(std::lround(x / 20.0)), dz = z - 20 * static_cast<int>(std::lround(z / 20.0));
+                    CHECK(std::max(std::abs(dx), std::abs(dz)) <= (post ? 0 : 1));
+                    if (dx == 0 && dz == 0) ++(post ? posts : pads);
+                }
+            }
+        };
+        int posts = 0, pads = 0;
+        scene("1");
+        look(posts, pads);
+        CHECK(posts == 128 && pads == 128); // 16 x 16 crossings, each kind as often as the other
+        posts = pads = 0;
+        scene("0.5");
+        look(posts, pads);
+        CHECK(posts + pads > 100 && posts + pads < 156 && std::abs(posts - pads) <= 16);
+        posts = pads = 0;
+        scene("0");
+        look(posts, pads);
+        CHECK(posts + pads == 0);
+        game.write("scenes/a.txt", ground + "[structures ruins]\npool = post, tower\n");
+        CHECK_FAILS(checkGame(game.folder), "structures/tower.txt");
+        game.write("scenes/a.txt", ground + "[structures ruins]\npool = pad\nevery = 2\n");
+        CHECK_FAILS(checkGame(game.folder), "wider than the grid");
+        game.write("scenes/a.txt", ground + "[structures ruins]\n");
+        CHECK_FAILS(checkGame(game.folder), "pool = house, tower");
     });
 
     test("what was built by hand is written shortly, and is there in the game", [] {
