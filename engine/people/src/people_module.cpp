@@ -180,6 +180,7 @@ public:
     double hearts(const std::string& person) const override { return heartsOf(person, me()); }
     void addHearts(const std::string& person, double by) override { changeHearts(person, me(), by); }
     const std::string& answer() const override { return answer_; }
+    void addHeartsFor(const std::string& person, const std::string& player, double by) override { changeHearts(person, player, by); }
     double heartsFor(const std::string& person, const std::string& player) const override { return heartsOf(person, player); }
 
     std::optional<Village> villageAt(const Vec3& place, double within) override {
@@ -203,34 +204,113 @@ public:
         for (const auto& id : best->people) found.people.push_back(persons_.at(id));
         return found;
     }
-    void settleIn(const std::string& village, int number, const BlockPlace& bed, const std::string& job) override {
+    void settleIn(const std::string& village, int number, const Settler& settler) override {
         const auto to = villages_.find(village);
         const std::string id = village + " " + std::to_string(number);
         if (to == villages_.end() || persons_.contains(id)) return;
         std::set<std::string> called;
         for (const auto& one : to->second.people) called.insert(persons_.at(one).first);
-        Person person = born(to->second.of, number, static_cast<std::size_t>(number), false, to->second.workplaces, to->second.taken, called, job);
-        person.home = bed;
+        Person person = born(to->second.of, number, static_cast<std::size_t>(number), false, to->second.workplaces, to->second.taken, called, settler.job);
+        person.home = settler.bed;
+        if (!settler.first.empty()) {
+            person.first = settler.first;
+            person.family = settler.family;
+            person.woman = settler.woman;
+            person.age = settler.age;
+            person.traits.clear();
+            if (named(files_.personalities, settler.personality)) person.personality = settler.personality;
+            if (person.age < 18 && !person.job.empty()) --to->second.taken[person.job];
+            if (person.age < 18) person.job.clear();
+            person.looks = settler.looks;
+            dressForJob(person);
+            person.mood = usualMood(person);
+        }
         if (const auto kept = kept_.find(id); kept != kept_.end()) read(kept->second, person);
         to->second.people.push_back(id);
         persons_[id] = std::move(person);
+    }
+    Settler somebody(bool woman, int age) override {
+        Luck luck(static_cast<std::uint32_t>(random_()));
+        Person person;
+        person.woman = woman;
+        person.age = age;
+        Settler made{.bed = {}};
+        if (files_.there) made.first = luck.oneOf(woman ? files_.people.women : files_.people.men);
+        made.woman = woman;
+        made.age = age;
+        made.looks = looksOf(person, luck);
+        return made;
     }
     void moveOut(const std::string& village, int number) override {
         const auto from = villages_.find(village);
         const std::string id = village + " " + std::to_string(number);
         if (from == villages_.end() || !persons_.contains(id)) return;
         std::erase(from->second.people, id);
-        for (const auto& [object, who] : std::map(objects_)) {
-            if (who != id) continue;
-            const PlacedObject* placed = project_->find(object);
-            objects_.erase(object);
-            if (placed && !guest()) (void)commands_->run("disappear", {scene_, project_->player(), placed->id});
-        }
+        sendOff(id);
         persons_.erase(id);
         kept_.erase(id);
         fighters_.erase(id);
         asleep_.erase(id);
     }
+    std::vector<std::string> villages() const override {
+        std::vector<std::string> all;
+        for (const auto& [id, village] : villages_) all.push_back(id);
+        return all;
+    }
+    std::optional<Village> village(const std::string& id) const override {
+        const auto found = villages_.find(id);
+        if (found == villages_.end()) return std::nullopt;
+        Village made{.id = id, .of = found->second.of, .people = {}};
+        for (const auto& one : found->second.people) made.people.push_back(persons_.at(one));
+        return made;
+    }
+    std::optional<Person> person(const std::string& id) const override {
+        const auto found = persons_.find(id);
+        return found == persons_.end() ? std::nullopt : std::optional(found->second);
+    }
+    std::string setAge(const std::string& id, int age, const std::string& job) override {
+        const auto found = persons_.find(id);
+        if (found == persons_.end() || found->second.age == age) return "";
+        Person& person = found->second;
+        const std::string before = objectFor(person);
+        person.age = age;
+        if (age >= 18 && person.job.empty()) {
+            const auto village = villages_.find(id.substr(0, id.rfind(' ')));
+            person.job = job;
+            if (job.empty() && village != villages_.end()) {
+                std::set<std::string> called;
+                person.job = born(village->second.of, static_cast<int>(numberIn(id.substr(id.rfind(' ') + 1)).value_or(0)), 0, false, village->second.workplaces, village->second.taken, called).job;
+            }
+            dressForJob(person);
+        }
+        if (objectFor(person) != before) sendOff(id);
+        return person.job;
+    }
+    void rename(const std::string& id, const std::string& first) override {
+        const auto found = persons_.find(id);
+        if (found == persons_.end() || first.empty()) return;
+        found->second.first = first;
+        for (const auto& [object, who] : objects_) {
+            const PlacedObject* placed = who == id ? project_->find(object) : nullptr;
+            if (placed) dressed_.erase(placed->id);
+        }
+    }
+    void setHome(const std::string& id, const BlockPlace& bed) override {
+        const auto found = persons_.find(id);
+        if (found == persons_.end() || guest()) return;
+        found->second.home = bed;
+        found->second.moved = true;
+        tellOf(id);
+    }
+    void setOrder(const std::string& id, const std::string& order, const std::string& player) override {
+        const auto found = persons_.find(id);
+        if (found == persons_.end() || guest()) return;
+        found->second.order = order;
+        found->second.follows = order == "follow" || found->second.hired > 0 ? player : "";
+        tellOf(id);
+    }
+    void addPart(TalkPart& part) override { talkers_.push_back(&part); }
+    void removePart(TalkPart& part) override { std::erase(talkers_, &part); }
     [[nodiscard]] bool isJob(const std::string& name) const override { return named(files_.jobs, name) != nullptr; }
     void cheer(const std::string& village, double by) override {
         const auto to = villages_.find(village);
@@ -274,7 +354,7 @@ public:
                     }
                 }
             };
-            for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.old}) known(*pools, files.people.file, files.people.line);
+            for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.childrenNever, &files.people.old}) known(*pools, files.people.file, files.people.line);
             for (const auto* kinds : {&files.jobs, &files.personalities, &files.traits}) {
                 for (const auto& one : *kinds) known(one.wears, one.file, one.line);
             }
@@ -300,6 +380,9 @@ public:
         };
         checked(files_.people.punishes, files_.people.file, files_.people.line);
         checkHiring(files_.people.hiring, files_.people.file, files_.people.line);
+        for (const auto& way : files_.ways) {
+            if (!way.when.empty()) checked("if " + way.when + ": pause", way.file, way.line);
+        }
         for (const auto& job : files_.jobs) {
             checked(job.trade, job.file, job.line);
             checked(job.fights, job.file, job.line);
@@ -485,6 +568,17 @@ private:
         for (const auto& player : players) {
             for (const auto& one : building_->settlements(scene_, blockAt(player), static_cast<int>(files_.people.reach) + villageEdge, files_.people.livesIn)) settle(one);
         }
+        // Those who moved away from their village are there without it.
+        for (const auto& [id, line] : kept_) {
+            const auto home = homeIn(line);
+            if (home && !villages_.contains(id.substr(0, id.rfind(' '))) && nearest(players, middleOf(*home)) <= files_.people.reach) findVillageOf(id);
+        }
+    }
+    void findVillageOf(const std::string& person) {
+        const auto parts = split(person, ' ');
+        const auto x = numberIn(parts.front()), z = numberIn(partOf(parts, 1));
+        if (!x || !z || std::abs(*x) > 1e6 || std::abs(*z) > 1e6) return;
+        for (const auto& of : building_->settlements(scene_, {static_cast<int>(*x), 0, static_cast<int>(*z)}, 0, files_.people.livesIn)) settle(of);
     }
     static std::string keyOf(const Settlement& of) { return std::to_string(of.middle.x) + " " + std::to_string(of.middle.z); }
 
@@ -572,7 +666,8 @@ private:
         std::map<std::string, std::string> chosen;
         for (auto [look, titles] : looks_->choices()) {
             const std::string usual = titles.front();
-            for (const auto* never : {&kind.never, person.woman ? &kind.womenNever : &kind.menNever}) {
+            static const LookPools nothing;
+            for (const auto* never : {&kind.never, person.woman ? &kind.womenNever : &kind.menNever, person.age < 18 ? &kind.childrenNever : &nothing}) {
                 const auto found = never->find(look);
                 if (found == never->end()) continue;
                 std::erase_if(titles, [&](const std::string& title) { return title != usual && (found->second.empty() || std::find(found->second.begin(), found->second.end(), title) != found->second.end()); });
@@ -597,22 +692,69 @@ private:
         return line;
     }
 
+    // What a job lets them wear.
+    void dressForJob(Person& person) const {
+        const auto* job = named(files_.jobs, person.job);
+        if (!job) return;
+        std::map<std::string, std::string> chosen;
+        for (const auto& one : split(person.looks, ';')) {
+            if (const auto is = one.find('='); is != std::string::npos) chosen[one.substr(0, is)] = one.substr(is + 1);
+        }
+        std::uint32_t seed = 5;
+        for (const char c : person.id) seed = seed * 31 + static_cast<unsigned char>(c);
+        Luck luck(seed);
+        for (const auto& [look, titles] : job->wears) {
+            if (!titles.empty()) chosen[look] = luck.oneOf(titles);
+        }
+        person.looks.clear();
+        for (const auto& [look, title] : chosen) person.looks += (person.looks.empty() ? "" : ";") + look + "=" + title;
+    }
+    [[nodiscard]] const std::string& objectFor(const Person& person) const {
+        const auto& all = files_.people.objects;
+        return all[person.age >= 18 || all.size() < 2 ? 0 : person.age < 3 && all.size() > 2 ? 2 : 1];
+    }
+    // Their object goes away. When they still live there, they come back a moment later.
+    void sendOff(const std::string& id) {
+        for (const auto& [object, who] : std::map(objects_)) {
+            if (who != id || guest()) continue;
+            const PlacedObject* placed = project_->find(object);
+            objects_.erase(object);
+            if (placed) (void)commands_->run("disappear", {scene_, project_->player(), placed->id});
+        }
+    }
+    void tellOf(const std::string& id) {
+        for (const auto& [object, who] : objects_) {
+            if (who == id) tellAbout(object, 0);
+        }
+    }
+
     // ---- What changed about them, as text ----
 
-    [[nodiscard]] static std::string written(const Person& person) { return textOf(std::round(person.mood)) + ";" + person.order + ";" + textOf(std::ceil(person.hired)) + ";" + person.follows; }
+    [[nodiscard]] static std::string written(const Person& person) { return textOf(std::round(person.mood)) + ";" + person.order + ";" + textOf(std::ceil(person.hired)) + ";" + (person.moved ? std::to_string(person.home.x) + " " + std::to_string(person.home.y) + " " + std::to_string(person.home.z) : "") + ";" + person.follows; }
+    static std::optional<BlockPlace> homeIn(const std::string& line) {
+        const auto parts = split(line, ';', 5);
+        const auto at = split(parts.size() > 4 ? parts[3] : "", ' ');
+        const auto x = numberIn(at.front()), y = numberIn(partOf(at, 1)), z = numberIn(partOf(at, 2));
+        if (!x || !y || !z || std::max({std::abs(*x), std::abs(*y), std::abs(*z)}) > 1e6) return std::nullopt;
+        return BlockPlace{static_cast<int>(*x), static_cast<int>(*y), static_cast<int>(*z)};
+    }
     static void read(const std::string& line, Person& person) {
-        const auto parts = split(line, ';', 4);
+        const auto parts = split(line, ';', 5);
         person.mood = std::clamp(numberIn(parts.front()).value_or(0), -mostMood, mostMood);
         person.order = partOf(parts, 1) == "stay" || partOf(parts, 1) == "follow" ? parts[1] : "";
         // Games from before anybody could be hired have the name there.
-        person.hired = parts.size() > 3 ? std::clamp(numberIn(parts[2]).value_or(0), 0.0, 1e6) : 0;
+        person.hired = parts.size() > 4 ? std::clamp(numberIn(parts[2]).value_or(0), 0.0, 1e6) : 0;
         person.follows = person.order == "follow" || person.hired > 0 ? parts.back() : "";
+        if (const auto home = homeIn(line)) {
+            person.home = *home;
+            person.moved = true;
+        }
     }
     [[nodiscard]] std::map<std::string, std::string> changes() const {
         if (guest()) return {};
         std::map<std::string, std::string> all = kept_;
         for (const auto& [id, person] : persons_) {
-            if (!person.order.empty() || std::abs(person.mood - usualMood(person)) >= 1) all[id] = written(person);
+            if (!person.order.empty() || person.moved || std::abs(person.mood - usualMood(person)) >= 1) all[id] = written(person);
             else all.erase(id);
         }
         return all;
@@ -636,7 +778,7 @@ private:
                 const Person& person = persons_.at(id);
                 if (nearest(players, middleOf(person.home)) > files_.people.reach) continue;
                 if (const auto lost = lost_.find(id); lost != lost_.end() && lost->second > time_) continue;
-                const std::string& object = files_.people.objects[person.age < 18 && files_.people.objects.size() > 1 ? 1 : 0];
+                const std::string& object = objectFor(person);
                 const auto feet = outside(grid, person);
                 if (!feet) {
                     lost_[id] = time_ + 10; // tries again later
@@ -694,15 +836,11 @@ private:
             const auto& [object, id] = *one;
             const PlacedObject* placed = project_->find(object);
             if (!placed || dressed_.contains(placed->id)) continue;
-            if (!persons_.contains(id)) {
-                const auto parts = split(id, ' ');
-                const auto x = numberIn(parts.front()), z = numberIn(partOf(parts, 1));
-                if (!x || !z || std::abs(*x) > 1e6 || std::abs(*z) > 1e6) continue;
-                for (const auto& of : building_->settlements(scene_, {static_cast<int>(*x), 0, static_cast<int>(*z)}, 0, files_.people.livesIn)) settle(of);
-            }
-            dressed_.insert(placed->id);
+            if (!persons_.contains(id)) findVillageOf(id);
+            // From an older version of the game, or somebody who comes in a moment, such as a child who was born there.
             const auto found = persons_.find(id);
-            if (found == persons_.end()) continue; // from an older version of the game
+            if (found == persons_.end()) continue;
+            dressed_.insert(placed->id);
             const Person& person = found->second;
             if (const auto told = told_.find(id); told != told_.end()) read(told->second, found->second);
             looks_->dress(placed->id, person.looks);
@@ -920,8 +1058,15 @@ private:
     }
 
     Reply meets(Person& person, const std::string& player) {
-        std::vector<std::string> lines = files_.people.greets;
-        for (const auto* one : kindsOf(person)) lines.insert(lines.end(), one->says.begin(), one->says.end());
+        std::vector<std::string> lines;
+        for (TalkPart* one : talkers_) {
+            const auto more = one->greets(person, player);
+            lines.insert(lines.end(), more.begin(), more.end());
+        }
+        if (lines.empty()) {
+            lines = files_.people.greets;
+            for (const auto* one : kindsOf(person)) lines.insert(lines.end(), one->says.begin(), one->says.end());
+        }
         if (const auto* mood = moodOf(person)) {
             for (int i = 0; i < 2; ++i) lines.insert(lines.end(), mood->says.begin(), mood->says.end());
         }
@@ -936,7 +1081,7 @@ private:
 
     Reply talks(Person& person, const std::string& player, const WayKind& way) {
         const double now = heartsOf(person.id, player);
-        if (now < way.needs) return {.said = pick(way.bad), .takes = ""};
+        if (now < way.needs || (way.grownUps && person.age < 18)) return {.said = pick(way.bad), .takes = ""};
         double chance = way.chance + now / 400 + person.mood / 400 - boredBy * recently(bored_, person.id + "/" + player, forgetsTalks, 1);
         double wins = 1, loses = 1;
         const auto fit = [&](const std::string& name) {
@@ -1039,6 +1184,14 @@ private:
         const auto person = found == objects_.end() ? persons_.end() : persons_.find(found->second);
         if (person == persons_.end()) return {};
         Reply reply;
+        for (TalkPart* one : talkers_) {
+            const auto answer = what == "give" ? one->given(person->second, player, about) : what == "ask" ? one->asked(person->second, player, about) : std::nullopt;
+            if (!answer) continue;
+            reply.said = filled(answer->said, person->second, player);
+            if (answer->takes) reply.takes = about;
+            tellAbout(object, 0);
+            return reply;
+        }
         if (what == "meet") reply = meets(person->second, player);
         else if (const auto* way = named(files_.ways, about); what == "talk" && way) reply = talks(person->second, player, *way);
         else if (what == "give" && gameplay_->items().contains(about)) reply = takes(person->second, player, about);
@@ -1088,12 +1241,12 @@ private:
         network_->send(channel, "said;" + object + ";" + textOf(std::round(heartsOf(objects_.at(object), player))) + ";" + std::to_string(reply.present) + ";" + reply.takes + ";" + reply.said, number);
     }
     void fromHost(const std::string& text) {
-        const auto parts = split(text, ';', text.starts_with("is;") ? 7 : 6);
+        const auto parts = split(text, ';', text.starts_with("is;") ? 8 : 6);
         const std::string object = network_->nameHere(partOf(parts, 1));
         if (parts.front() == "is") {
             const std::string& id = parts.size() > 2 ? parts[2] : "";
             objects_[object] = id;
-            told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5) + ";" + partOf(parts, 6);
+            told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5) + ";" + partOf(parts, 6) + ";" + partOf(parts, 7);
             if (const auto person = persons_.find(id); person != persons_.end()) read(told_[id], person->second);
         } else if (parts.front() == "loud") {
             interface_->say(text.substr(5));
@@ -1132,7 +1285,17 @@ private:
         if (!answer_.empty()) menu.text += "\n\n" + inLines("\"" + answer_ + "\"");
 
         const ObjectId whom = met_;
+        for (TalkPart* one : talkers_) {
+            if (const std::string line = one->about(*person); !line.empty()) menu.text = inLines(line) + "\n" + menu.text;
+            for (const auto& choice : one->choices(*person)) {
+                menu.choices.push_back({choice.title, [this, whom, choice] {
+                    if (choice.can) ask(whom, choice.asks);
+                }, false});
+                menu.choices.back().dim = !choice.can;
+            }
+        }
         for (const auto& way : files_.ways) {
+            if ((way.grownUps && person->age < 18) || (!way.when.empty() && !commands_->isSo(way.when, {scene_, project_->player(), whom}))) continue;
             const bool can = now >= way.needs;
             menu.choices.push_back({translated(way.title) + (can ? "" : " (" + textOf(way.needs) + " " + translated("hearts") + ")"), [this, whom, name = way.name, can] {
                 if (can) talk(whom, name);
@@ -1196,6 +1359,7 @@ private:
     std::map<std::string, Person> persons_;         // everybody of those
     std::map<std::string, std::string> objects_;    // the name of an object, and who it is
     std::set<ObjectId> dressed_;
+    std::vector<TalkPart*> talkers_;
     std::map<std::string, std::string> kept_;       // from the saved game, also about villages that are far away
     std::map<std::string, std::string> told_;       // the same from the host
     std::map<std::pair<std::string, std::string>, double> hearts_; // of a person, for a player

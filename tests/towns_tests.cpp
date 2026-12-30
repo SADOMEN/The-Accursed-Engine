@@ -295,7 +295,7 @@ int main() {
         refused("[towns]\n[housing inn]\n", "needs = 4 bed");
         refused("[towns]\n[housing inn]\nneeds = 1 moon\n", "no [block moon]");
         refused("[towns]\n[rank lord]\nneeds = castle\n", "no [housing castle]");
-        refused("[towns]\n[law taxes]\nchoice 1 = High: gold 3\nchoice 2 = Low\n", "coins, mood or newcomers");
+        refused("[towns]\n[law taxes]\nchoice 1 = High: gold 3\nchoice 2 = Low\n", "coins, mood, newcomers");
         refused("[towns]\ntreasury for = king\n", "no [rank king]");
         refused("[towns]\n[rank lord]\nwhen reached = nonsense\n", "nonsense");
     });

@@ -868,6 +868,45 @@ Write `when hit = offend` for the objects of `[people]`, so that hurting them co
 
 `visitors` of `[towns]` are jobs of travelers, who sleep in a building of the kind `visitors need`. `visitor chance` is how likely a new one is each day, and `visitor stays` for how many days. A job with `share = 0` is only for travelers. `{outlaw}` is `yes` where the village has made the player an outlaw, such as for `when = outlaw = yes` of `[spawns]`.
 
+#### Families
+
+With `[families]` in `game.txt`, players can marry grown-up villagers, and have or adopt children who grow up. Villagers marry each other and have children too, and those who always lived in the same house are a family from the start. `family` shows it all, `call family` lets the partner and the children of the player come, and `adopt` brings a child who lives where the player stands.
+
+```
+[families]
+courts with = flowers
+promises with = ring
+weds with = wedding band
+weds says = I do!
+parts with = divorce papers
+pairs with = ring of a matchmaker
+years each day = 2
+inherits = skin, eyes
+
+[chore farming]
+title = Work on the field
+every = 120
+from = 6
+gives = give 3 wheat | give 1 egg
+```
+
+| `[families]` | What it does | Without it |
+| --- | --- | --- |
+| `courts with`, `promises with`, `weds with` | Items that are given one after the other | That step is not there |
+| `courts needs`, `promises needs`, `weds needs` | Hearts for each step | `10`, `50`, `100` |
+| `courts says`, `promises says`, `weds says`, `too soon`, `taken`, `parted`, `paired`, `expecting`, `partner says`, `child says` | What they say, with <code>&#124;</code> between more than one | Nothing |
+| `parts with`, `pairs with` | Items that end a marriage, and that bring together the two villagers who get it one after the other | None |
+| `when married` | Commands for the player | None |
+| `weddings`, `births`, `twins` | The chance of a wedding in each village and of a child for each couple, every day, and that a birth is of two | `0.1`, `0.05`, `0.05` |
+| `years each day`, `most children`, `child hearts` | How fast children get older, how many a couple can have, and how much they like their parents at first | `2`, `5`, `50` |
+| `inherits` | Each `[look]` that comes from one of the parents | None |
+
+A `[chore]` is work that a child of the player can do. Each `every` seconds it finds one of `gives`, up to 8 until the player asks for them.
+
+Only people of 18 and older can marry, and nobody can marry somebody of their family, or, for players, somebody who was born or adopted in the game. `objects` of `[people]` can have a third object for those under 3.
+
+A `[way]` of talking can have `only grown ups = yes`, and `when` with a condition. `{bond}` is `none`, `courting`, `promised`, `married` or `family`, `{partner}` is `yes` for the one whom the player courts or married, and `{married}` is `yes` for a player who is. The choices of a `[law]` can have `weddings` and `births`, where 2 is twice as many.
+
 ### Fighting
 
 These are settings of an `[object]`:

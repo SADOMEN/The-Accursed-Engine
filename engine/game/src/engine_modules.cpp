@@ -45,6 +45,7 @@
 #include "accursed/tools/tools.hpp"
 #include "accursed/attributes/attributes.hpp"
 #include "accursed/equipment/equipment.hpp"
+#include "accursed/families/families.hpp"
 #include "accursed/sky/sky.hpp"
 #include "accursed/work/work.hpp"
 #include "accursed/world/world_module.hpp"
@@ -125,6 +126,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeNames());
     kernel.add(makePeople());
     kernel.add(makeTowns());
+    kernel.add(makeFamilies());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);

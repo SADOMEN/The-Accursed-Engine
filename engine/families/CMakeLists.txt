@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_families STATIC src/families_module.cpp src/family_files.cpp)
+target_include_directories(accursed_families PUBLIC include)
+target_link_libraries(accursed_families PUBLIC accursed_project accursed_people PRIVATE accursed_gameplay accursed_interface accursed_looks accursed_network accursed_towns)

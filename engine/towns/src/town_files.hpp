@@ -54,7 +54,7 @@ struct LawKind {
     struct Choice {
         std::string title;
         double coins = 0, mood = 0;  // for each of the people, each day
-        double newcomers = 1;        // more or less of them
+        std::map<std::string, double> rates; // how many times as frequent something is: newcomers, weddings and births
     };
     std::string name, title, text, rank;
     std::vector<Choice> choices;

@@ -86,7 +86,7 @@ PeopleKind readEverybody(const Section& section) {
     Reading from(section);
     PeopleKind made{.file = section.file, .line = section.line};
     made.objects = from.list("objects");
-    if (made.objects.empty() || made.objects.size() > 2) from.wrong("Say which object they are, and then perhaps the one for children, such as: objects = villager, child");
+    if (made.objects.empty() || made.objects.size() > 3) from.wrong("Say which object they are, and then perhaps those for children and babies, such as: objects = villager, child, baby");
     for (std::string one : from.list("live in")) {
         // "town 14" has at least 14.
         if (const auto space = one.rfind(' '); space != std::string::npos) {
@@ -111,6 +111,7 @@ PeopleKind readEverybody(const Section& section) {
     made.never = from.looks("never");
     made.womenNever = from.looks("women never");
     made.menNever = from.looks("men never");
+    made.childrenNever = from.looks("children never");
     made.old = from.looks("old");
     made.usually = from.amounts("usually");
     made.children = from.number("children", made.children, 0, 1);
@@ -187,6 +188,8 @@ WayKind readWay(const Section& section) {
     made.good = from.lines("good");
     made.bad = from.lines("bad");
     made.tells = from.yes("tells of places", false);
+    made.grownUps = from.yes("only grown ups", false);
+    made.when = from.text("when");
     if (made.good.empty() || made.bad.empty()) from.wrong("Say what they answer, with 'good' and 'bad'. More than one have a | between them");
     from.finish();
     return made;

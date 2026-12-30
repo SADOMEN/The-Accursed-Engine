@@ -26,9 +26,41 @@ struct Person {
 
     // What can change.
     double mood = 0;    // from -100 to 100
+    bool moved = false; // to another home than their first
     std::string order;  // empty, "stay" or "follow"
     double hired = 0;    // seconds that they still work for that player
     std::string follows; // the name of the player, when that is the order. Empty is the one who owns the world
+};
+
+// Somebody who comes to live in a village. Without a first name, everything but the bed and the job is as chance has it.
+struct Settler {
+    BlockPlace bed;
+    std::string job = {}, first = {}, family = {}, personality = {}, looks = {};
+    bool woman = false;
+    int age = 0;
+};
+
+// Lets other modules take part in talking, such as with marriage. What is decided, the host decides. A player is a
+// name, which is empty for the one who owns the world.
+class TalkPart {
+public:
+    struct Answer {
+        std::string said;   // can have <me>, <player> and so on
+        bool takes = false; // the item
+    };
+    struct Choice {
+        std::string title, asks; // what 'asked' gets when it is chosen
+        bool can = true;
+    };
+    virtual ~TalkPart() = default;
+    // Nothing when it is a gift like any other.
+    virtual std::optional<Answer> given(const Person& person, const std::string& player, const std::string& item) = 0;
+    virtual std::optional<Answer> asked(const Person& person, const std::string& player, const std::string& what) = 0;
+    // What they say when the player comes, instead of what they say to everybody. Empty for the usual.
+    [[nodiscard]] virtual std::vector<std::string> greets(const Person& person, const std::string& player) = 0;
+    // On every computer, for its own player: what can be asked, and a line about them, or empty.
+    [[nodiscard]] virtual std::vector<Choice> choices(const Person& person) = 0;
+    [[nodiscard]] virtual std::string about(const Person& person) = 0;
 };
 
 // A place where people live together.
@@ -56,16 +88,31 @@ public:
 
     // The same for a player of a shared game, by name. The one who owns the world has none. Only the host knows it of everybody.
     [[nodiscard]] virtual double heartsFor(const std::string& person, const std::string& player) const = 0;
+    virtual void addHeartsFor(const std::string& person, const std::string& player, double by) = 0;
 
     // The nearest village with its middle within so many blocks along x or z.
     [[nodiscard]] virtual std::optional<Village> villageAt(const Vec3& place, double within) = 0;
     // One more of the people, who comes from elsewhere and sleeps at this place. The same number is always the same
     // person. Whoever asks for it has to do so again when the game is loaded, and on each computer.
-    // With a [job], they have that one.
-    virtual void settleIn(const std::string& village, int number, const BlockPlace& bed, const std::string& job = "") = 0;
+    virtual void settleIn(const std::string& village, int number, const Settler& settler) = 0;
+    // A name and a face for somebody new.
+    [[nodiscard]] virtual Settler somebody(bool woman, int age) = 0;
     // That person goes away again, on each computer that asks for it.
     virtual void moveOut(const std::string& village, int number) = 0;
     [[nodiscard]] virtual bool isJob(const std::string& name) const = 0;
+    // Of the villages that are known now, which are those where players were, the ids, and each of them.
+    [[nodiscard]] virtual std::vector<std::string> villages() const = 0;
+    [[nodiscard]] virtual std::optional<Village> village(const std::string& id) const = 0;
+    [[nodiscard]] virtual std::optional<Person> person(const std::string& id) const = 0;
+    // Somebody gets older, on each computer that asks for it. A child who is grown up then needs a job, and this gives
+    // the name of one that fits when 'job' is empty.
+    virtual std::string setAge(const std::string& id, int age, const std::string& job = "") = 0;
+    virtual void rename(const std::string& id, const std::string& first) = 0;
+    // For the host: where they sleep, and what they do, whoever they like. See Person::order.
+    virtual void setHome(const std::string& id, const BlockPlace& bed) = 0;
+    virtual void setOrder(const std::string& id, const std::string& order, const std::string& player) = 0;
+    virtual void addPart(TalkPart& part) = 0;
+    virtual void removePart(TalkPart& part) = 0;
     // Changes the mood of everybody there.
     virtual void cheer(const std::string& village, double by) = 0;
 

@@ -23,14 +23,14 @@ struct Hiring {
 };
 
 struct PeopleKind {
-    std::vector<std::string> objects;     // the first is for grown-ups, and the second, if any, for children
+    std::vector<std::string> objects;     // the first is for grown-ups, the second, if any, for children, and the third for those under 3
     std::vector<std::string> livesIn;     // kinds of villages and buildings
     std::map<std::string, int> leastIn;   // of those that have a number of their own
     std::vector<std::string> beds;        // blocks
     double perBed = 0.7;
     int least = 4, most = 16;             // in one place
     std::vector<std::string> women, men, families; // names
-    LookPools never, womenNever, menNever; // looks that they do not have. An empty list is all but the first choice
+    LookPools never, womenNever, menNever, childrenNever; // looks that they do not have. An empty list is all but the first choice
     LookPools old;                        // looks of those over 60
     std::map<std::string, double> usually; // how many have the first choice of a [look], such as no hat
     double children = 0.15, traits = 0.25; // parts of all
@@ -77,6 +77,8 @@ struct PersonalKind {
 // One [way] to talk with somebody.
 struct WayKind {
     std::string name, title;
+    bool grownUps = false;                // not for children
+    std::string when;                     // a condition
     double chance = 0.7, needs = -100;    // that it goes well, and the hearts it needs
     double hearts = 2, fails = 2, mood = 2;
     std::map<std::string, double> fits;   // by the name of a personality, trait or mood: more or less chance

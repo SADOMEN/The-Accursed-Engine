@@ -51,6 +51,8 @@ public:
     [[nodiscard]] virtual std::optional<Town> at(const Vec3& place) = 0;
     // The rank that a player has there, or empty. The one who owns the world has an empty name.
     [[nodiscard]] virtual std::string rank(const std::string& town, const std::string& player) const = 0;
+    // How many times as frequent something is because of the laws: "newcomers", "weddings" or "births".
+    [[nodiscard]] virtual double rate(const std::string& town, const std::string& what) const = 0;
     // Opens the menu about the village where the player is.
     virtual void blueprint() = 0;
 };

@@ -52,6 +52,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Crafting stations and their shapes | `engine/stations/src/stations_module.cpp` |
 | What is in the hands of players and NPCs | `engine/holding/src/holding_module.cpp` |
 | Buildings, ranks and laws of villages | `engine/towns/src/towns_module.cpp`, `room_search.cpp` |
+| Marriage, children and family trees | `engine/families/src/families_module.cpp` |
 | Day and night, and what is in the sky | `engine/day/src/day_module.cpp` |
 | Who lives in villages, what they say, and what they think of players | `engine/people/src/people_module.cpp`, `people_files.cpp` |
 | What players choose for their character, and how a body is dressed | `engine/looks/src/looks_module.cpp`, `dressing.cpp` |

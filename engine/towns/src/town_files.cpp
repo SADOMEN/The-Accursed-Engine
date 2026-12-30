@@ -104,8 +104,9 @@ LawKind readLaw(const Section& section) {
             const auto space = one.rfind(' ');
             const auto value = space == std::string::npos ? std::nullopt : numberIn(trimmed(one.substr(space + 1)));
             const std::string what = trimmed(one.substr(0, space));
-            if (!value || (what != "coins" && what != "mood" && what != "newcomers")) wrong(section, "A choice has a title, and then coins, mood or newcomers, such as: choice 1 = High: coins 3, mood -6");
-            (what == "coins" ? choice.coins : what == "mood" ? choice.mood : choice.newcomers) = *value;
+            const bool rate = what == "newcomers" || what == "weddings" || what == "births";
+            if (!value || (what != "coins" && what != "mood" && !rate)) wrong(section, "A choice has a title, and then coins, mood, newcomers, weddings or births, such as: choice 1 = High: coins 3, mood -6");
+            (what == "coins" ? choice.coins : what == "mood" ? choice.mood : choice.rates[what]) = *value;
         }
         made.choices.push_back(std::move(choice));
     }

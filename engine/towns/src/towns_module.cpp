@@ -134,6 +134,16 @@ public:
         const auto found = towns_.find(town);
         return found == towns_.end() ? "" : rankOf(found->second, player);
     }
+    double rate(const std::string& id, const std::string& what) const override {
+        const auto town = towns_.find(id);
+        double all = 1;
+        for (const auto& law : files_.laws) {
+            if (town == towns_.end()) break;
+            const auto& rates = choiceOf(town->second, law).rates;
+            if (const auto one = rates.find(what); one != rates.end()) all *= one->second;
+        }
+        return all;
+    }
     void blueprint() override {
         const Town* town = here();
         if (!town) return interface_->say(interface_->translate("There is no village here"));
@@ -302,9 +312,9 @@ private:
         return made;
     }
     void settleAll(const Town& town) {
-        for (const auto& [number, bed] : town.newcomers) people_->settleIn(town.id, number, bed);
+        for (const auto& [number, bed] : town.newcomers) people_->settleIn(town.id, number, {.bed = bed});
         for (const auto& [number, one] : town.visitors) {
-            if (people_->isJob(one.job)) people_->settleIn(town.id, number, one.bed, one.job);
+            if (people_->isJob(one.job)) people_->settleIn(town.id, number, {.bed = one.bed, .job = one.job});
         }
     }
     [[nodiscard]] static bool isVisitor(const Person& person) {
@@ -488,13 +498,12 @@ private:
         tellAll(town, 0);
     }
     void countDay(const Village& village, Town& town) {
-        double coins = 0, mood = 0, newcomers = 1;
+        double coins = 0, mood = 0, newcomers = rate(town.id, "newcomers");
         const auto payers = std::count_if(village.people.begin(), village.people.end(), [](const Person& one) { return one.age >= 18 && one.mood > angry && !isVisitor(one); });
         for (const auto& law : files_.laws) {
             const auto& choice = choiceOf(town, law);
             coins += choice.coins * static_cast<double>(payers);
             mood += choice.mood;
-            newcomers *= choice.newcomers;
         }
         for (const auto& kind : files_.housing) {
             const int all = count(town, kind.name), counted = kind.most > 0 ? std::min(all, kind.most) : all;
@@ -524,7 +533,7 @@ private:
                 const int number = std::max(firstVisitor + static_cast<int>(day % 100000000), town.visitors.empty() ? 0 : town.visitors.rbegin()->first + 1);
                 const std::string& job = kind.visitors[std::min(static_cast<std::size_t>(chance_(random_) * static_cast<double>(kind.visitors.size())), kind.visitors.size() - 1)];
                 town.visitors[number] = {bed, job, day + kind.visitorStays};
-                people_->settleIn(town.id, number, bed, job);
+                people_->settleIn(town.id, number, {.bed = bed, .job = job});
                 return;
             }
         }
@@ -537,7 +546,7 @@ private:
                 if (std::any_of(town.newcomers.begin(), town.newcomers.end(), [&](const auto& other) { return other.second == bed; })) continue;
                 const int number = town.newcomers.empty() ? firstNewcomer : town.newcomers.rbegin()->first + 1;
                 town.newcomers[number] = bed;
-                people_->settleIn(town.id, number, bed);
+                people_->settleIn(town.id, number, {.bed = bed});
                 return;
             }
         }
@@ -828,7 +837,7 @@ private:
                 };
                 amount("Coins from each of them, each day", choice.coins);
                 amount("Mood each day", choice.mood);
-                if (choice.newcomers != 1) all.push_back({choice.newcomers > 1 ? MenuDetail::Look::good : MenuDetail::Look::bad, t("Newcomers") + ": " + textOf(std::round(choice.newcomers * 100)) + "%"});
+                for (const auto& [what, times] : choice.rates) all.push_back({times >= 1 ? MenuDetail::Look::good : MenuDetail::Look::bad, t(what == "newcomers" ? "Newcomers" : what == "weddings" ? "Weddings" : "Births") + ": " + textOf(std::round(times * 100)) + "%"});
                 return all;
             };
         }
