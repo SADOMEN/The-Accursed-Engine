@@ -104,7 +104,7 @@ public:
     explicit WindowsPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~WindowsPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"AI_windows-platform", {0, 1}, {{"platform", {1, 5}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_windows-platform", {0, 1}, {{"platform", {1, 6}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -131,6 +131,7 @@ public:
         for (const auto& change : changes) {
             std::visit([this](const auto& message) { kernel_->messages().publish(message); }, change);
         }
+        if (holding_) toMiddle();
         // Nothing can be seen while minimised, so do not keep the processor busy.
         if (IsIconic(window_)) Sleep(10);
     }
@@ -171,6 +172,23 @@ public:
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime_).count();
     }
     void* nativeWindow() const override { return window_; }
+    void holdPointer(bool hold) override {
+        if (!window_ || hold == holding_) return;
+        holding_ = hold;
+        if (!ownsPointer()) {
+            last_.reset();
+            return;
+        }
+        if (hold) {
+            GetCursorPos(&heldFrom_);
+            toMiddle();
+            SetCursor(nullptr);
+        } else {
+            ClipCursor(nullptr);
+            SetCursorPos(heldFrom_.x, heldFrom_.y);
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        }
+    }
     bool fullScreen() const override { return full_; }
     // Without a border and as big as the screen it is on, so that other windows can still come in front.
     void setFullScreen(bool full) override {
@@ -225,6 +243,7 @@ private:
     }
 
     void closeWindow() noexcept {
+        holdPointer(false);
         if (window_) DestroyWindow(std::exchange(window_, nullptr));
         held_.clear();
         changes_.clear();
@@ -298,6 +317,33 @@ private:
         press(name, unknownDevice);
     }
 
+    // Whether this window is really the one in front. A window behind others can have the keyboard's focus too, as
+    // far as its own program knows, and must leave the pointer alone.
+    [[nodiscard]] bool ownsPointer() const {
+        return settings_.visible && window_ && GetFocus() == window_ && GetForegroundWindow() == GetAncestor(window_, GA_ROOT);
+    }
+    // Only while this window is used. The pointer of someone who does something else is theirs.
+    void toMiddle() {
+        RECT area{};
+        if (!ownsPointer() || IsIconic(window_) || !GetClientRect(window_, &area) || area.right <= 0 || area.bottom <= 0) return;
+        POINT middle{area.right / 2, area.bottom / 2}, corner{0, 0}, end{area.right, area.bottom};
+        const POINT inside = middle;
+        ClientToScreen(window_, &corner);
+        ClientToScreen(window_, &end);
+        const RECT all{corner.x, corner.y, end.x, end.y};
+        ClipCursor(&all); // Windows takes this away when another window comes in front
+        if (last_ && last_->x == inside.x && last_->y == inside.y) return;
+        ClientToScreen(window_, &middle);
+        SetCursorPos(middle.x, middle.y);
+        last_ = inside;
+    }
+    void moved(int x, int y) {
+        if (!holding_) return changes_.push_back(MouseMoved{x, y});
+        if (!focused()) return last_.reset();
+        if (last_ && (last_->x != x || last_->y != y)) changes_.push_back(MouseTurned{static_cast<double>(x - last_->x), static_cast<double>(y - last_->y)});
+        last_ = POINT{x, y};
+    }
+
     void keyUp(WPARAM key) { release(keyName(key), unknownDevice); }
 
     void releaseAllKeys() {
@@ -342,7 +388,15 @@ private:
                 break;
             case WM_KEYUP: self->keyUp(first); return 0;
             case WM_CHAR: self->typed(static_cast<wchar_t>(first)); return 0;
-            case WM_KILLFOCUS: self->releaseAllKeys(); return 0; // the key-up would go to another window
+            case WM_KILLFOCUS:
+                self->releaseAllKeys(); // the key-up would go to another window
+                if (self->holding_) ClipCursor(nullptr);
+                self->last_.reset();
+                return 0;
+            case WM_SETCURSOR:
+                if (!self->holding_ || LOWORD(second) != HTCLIENT || !self->focused()) break;
+                SetCursor(nullptr);
+                return TRUE;
             case WM_LBUTTONDOWN: self->mouse(MouseButton::left, true, second); return 0;
             case WM_LBUTTONUP: self->mouse(MouseButton::left, false, second); return 0;
             case WM_MBUTTONDOWN: self->mouse(MouseButton::middle, true, second); return 0;
@@ -350,7 +404,7 @@ private:
             case WM_RBUTTONDOWN: self->mouse(MouseButton::right, true, second); return 0;
             case WM_RBUTTONUP: self->mouse(MouseButton::right, false, second); return 0;
             case WM_MOUSEMOVE:
-                self->changes_.push_back(MouseMoved{GET_X_LPARAM(second), GET_Y_LPARAM(second)});
+                self->moved(GET_X_LPARAM(second), GET_Y_LPARAM(second));
                 return 0;
             case WM_MOUSEWHEEL:
                 self->changes_.push_back(MouseWheelTurned{GET_WHEEL_DELTA_WPARAM(first) / double{WHEEL_DELTA}});
@@ -374,8 +428,11 @@ private:
     std::vector<Device> devices_;
     DeviceId mouse_ = unknownDevice; // the one that was used last
     int buttonsDown_ = 0;
+    bool holding_ = false;
+    POINT heldFrom_{};          // on the screen
+    std::optional<POINT> last_; // where the held pointer was, in the window. Nothing when that is not known
     wchar_t half_ = 0;
-    std::vector<std::variant<KeyChanged, TextTyped, MouseMoved, MouseButtonChanged, MouseWheelTurned>> changes_;
+    std::vector<std::variant<KeyChanged, TextTyped, MouseMoved, MouseTurned, MouseButtonChanged, MouseWheelTurned>> changes_;
 };
 
 } // namespace

@@ -506,6 +506,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     scene.environment.regions = optional("regions");
     scene.environment.lookup = optional("lookup");
     scene.camera = fields.text("camera", "");
+    scene.cameraTurns = fields.yes("camera turns", true);
     scene.background = fields.color("background", scene.background);
     if (fields.find("cave background")) scene.caveBackground = fields.color("cave background", {});
     scene.daylight = readDaylight(fields);

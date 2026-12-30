@@ -108,7 +108,7 @@ public:
     explicit LinuxPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~LinuxPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"AI_linux-platform", {0, 1}, {{"platform", {1, 5}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_linux-platform", {0, 1}, {{"platform", {1, 6}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -130,6 +130,7 @@ public:
         for (const auto& change : changes) {
             std::visit([this](const auto& message) { kernel_->messages().publish(message); }, change);
         }
+        if (holding_ && focused_) toMiddle();
         // Nothing can be seen while minimised, so do not keep the processor busy.
         if (minimised()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -137,6 +138,25 @@ public:
     void stop() noexcept override {
         closeWindow();
         kernel_ = nullptr;
+    }
+
+    void holdPointer(bool hold) override {
+        if (window_.window == 0 || hold == holding_) return;
+        holding_ = hold;
+        last_.reset();
+        if (!settings_.visible || !focused_) return;
+        if (hold) {
+            Window root = 0, child = 0;
+            int x = 0, y = 0;
+            unsigned keys = 0;
+            XQueryPointer(display(), window_.window, &root, &child, &x, &y, &heldFrom_.first, &heldFrom_.second, &keys);
+            grab();
+            toMiddle();
+        } else {
+            letPointerGo();
+            XWarpPointer(display(), 0, window_.window, 0, 0, 0, 0, heldFrom_.first, heldFrom_.second);
+            XFlush(display());
+        }
     }
 
     WindowSize windowSize() const override {
@@ -215,7 +235,45 @@ private:
         XFlush(display());
     }
 
+    // Without a picture for the pointer, and only inside the window.
+    void grab() {
+        if (nothing_ == 0) {
+            char none[1]{};
+            XColor black{};
+            const Pixmap empty = XCreateBitmapFromData(display(), window_.window, none, 1, 1);
+            nothing_ = XCreatePixmapCursor(display(), empty, empty, &black, &black, 0, 0);
+            XFreePixmap(display(), empty);
+        }
+        grabbed_ = XGrabPointer(display(), window_.window, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync,
+                                window_.window, nothing_, CurrentTime) == GrabSuccess;
+    }
+    void letPointerGo() {
+        if (std::exchange(grabbed_, false)) XUngrabPointer(display(), CurrentTime);
+        XFlush(display());
+    }
+    // Only while this window is used. The pointer of someone who does something else is theirs.
+    void toMiddle() {
+        const WindowSize size = windowSize();
+        if (!settings_.visible || size.width <= 0 || size.height <= 0) return;
+        if (!grabbed_) grab();
+        const std::pair middle{size.width / 2, size.height / 2};
+        if (last_ == middle) return;
+        XWarpPointer(display(), 0, window_.window, 0, 0, 0, 0, middle.first, middle.second);
+        XFlush(display());
+        last_ = middle;
+    }
+    void moved(int x, int y) {
+        if (!holding_) return changes_.push_back(MouseMoved{x, y});
+        if (!focused()) return last_.reset();
+        if (last_ && *last_ != std::pair{x, y}) changes_.push_back(MouseTurned{static_cast<double>(x - last_->first), static_cast<double>(y - last_->second)});
+        last_ = {x, y};
+    }
+
     void closeWindow() noexcept {
+        if (window_.window != 0) {
+            holdPointer(false);
+            if (nothing_ != 0) XFreeCursor(display(), std::exchange(nothing_, 0));
+        }
         if (typingHere_) XDestroyIC(std::exchange(typingHere_, nullptr));
         if (typing_) XCloseIM(std::exchange(typing_, nullptr));
         if (window_.window != 0) {
@@ -359,7 +417,7 @@ private:
         case KeyRelease: release(keyName(event.xkey.keycode), unknownDevice); break;
         case ButtonPress: mouse(event.xbutton, true); break;
         case ButtonRelease: mouse(event.xbutton, false); break;
-        case MotionNotify: changes_.push_back(MouseMoved{event.xmotion.x, event.xmotion.y}); break;
+        case MotionNotify: moved(event.xmotion.x, event.xmotion.y); break;
         case MapNotify: shown_ = wasShown_ = true; break;
         case UnmapNotify: shown_ = false; break;
         case MappingNotify: XRefreshKeyboardMapping(&event.xmapping); break;
@@ -371,6 +429,8 @@ private:
         case FocusOut:
             if (event.xfocus.mode == NotifyGrab || event.xfocus.mode == NotifyUngrab || event.xfocus.detail == NotifyPointer) break;
             focused_ = false;
+            if (holding_) letPointerGo();
+            last_.reset();
             if (typingHere_) XUnsetICFocus(typingHere_);
             releaseAllKeys(); // the key-up would go to another window
             break;
@@ -392,7 +452,11 @@ private:
     std::map<int, DeviceId> numbers_; // from the numbers of X11
     std::vector<Device> devices_;
     DeviceId mouse_ = unknownDevice; // the one that was used last
-    std::vector<std::variant<KeyChanged, TextTyped, MouseMoved, MouseButtonChanged, MouseWheelTurned>> changes_;
+    bool holding_ = false, grabbed_ = false;
+    Cursor nothing_ = 0;                      // a pointer that cannot be seen
+    std::pair<int, int> heldFrom_;            // in the window
+    std::optional<std::pair<int, int>> last_; // where the held pointer was, in the window. Nothing when that is not known
+    std::vector<std::variant<KeyChanged, TextTyped, MouseMoved, MouseTurned, MouseButtonChanged, MouseWheelTurned>> changes_;
 };
 
 } // namespace

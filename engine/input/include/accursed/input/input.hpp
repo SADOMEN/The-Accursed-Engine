@@ -104,9 +104,13 @@ public:
 
     // While this is on there are no actions, only InputPress messages. For menus.
     virtual void onlyPresses(bool on) = 0;
+    [[nodiscard]] virtual bool givesActions() const = 0;
 
     [[nodiscard]] virtual std::optional<Pointer> pointer() const = 0;
     virtual void setPointer(Pointer pointer) = 0;
+    // Keeps the pointer in one place, such as the middle, and hides the one of the mouse. The mouse then sends
+    // MouseTurned messages. Nothing lets it go again.
+    virtual void holdPointer(std::optional<Pointer> at) = 0;
 
     // Every keyboard, mouse and controller that was used so far.
     [[nodiscard]] virtual std::vector<Device> devices() const = 0;

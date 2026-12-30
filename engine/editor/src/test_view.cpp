@@ -98,18 +98,19 @@ TestView::TestView(const std::filesystem::path& game, void* inside, std::functio
     quits_ = kernel_.messages().subscribe<ActionChanged>([this](const ActionChanged& change) {
         if (change.down && change.action == "quit") finished_ = true;
     });
+    // In 3D the game itself turns the camera and zooms, as it does for players.
     buttons_ = kernel_.messages().subscribe<MouseButtonChanged>([this](const MouseButtonChanged& change) {
         if (change.button == MouseButton::middle) dragging_ = change.down;
         x_ = change.x;
         y_ = change.y;
     });
     moves_ = kernel_.messages().subscribe<MouseMoved>([this](const MouseMoved& moved) {
-        if (dragging_) turnCamera((moved.x - x_) * degreesPerPixel, (moved.y - y_) * degreesPerPixel);
+        if (dragging_ && !project().cameraTurns()) turnCamera((moved.x - x_) * degreesPerPixel, (moved.y - y_) * degreesPerPixel);
         x_ = moved.x;
         y_ = moved.y;
     });
     wheel_ = kernel_.messages().subscribe<MouseWheelTurned>([this](const MouseWheelTurned& wheel) { 
-        if (!controls().isOpen()) zoomCamera(std::pow(0.88, wheel.steps));
+        if (!controls().isOpen() && !project().cameraTurns()) zoomCamera(std::pow(0.88, wheel.steps));
     });
 
     kernel_.start();
@@ -138,7 +139,10 @@ void TestView::update() {
 }
 
 void TestView::update(double seconds) {
-    if (const double way = (held_["e"] ? 1 : 0) - (held_["q"] ? 1 : 0); way != 0) turnCamera(way * turnSpeed * seconds, 0);
+    if (const double way = (held_["e"] ? 1 : 0) - (held_["q"] ? 1 : 0); way != 0) {
+        if (project().cameraTurns()) kernel_.get<Project>().turnCamera(way * turnSpeed * seconds, 0);
+        else turnCamera(way * turnSpeed * seconds, 0);
+    }
     kernel_.update(seconds);
     useCamera();
     showRings(seconds);

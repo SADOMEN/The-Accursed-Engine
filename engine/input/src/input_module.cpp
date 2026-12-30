@@ -22,7 +22,7 @@ class InputModule final : public Module, public Input {
 public:
     InputModule() { readers_.add("controllers", makeControllerReader); }
 
-    ModuleInfo info() const override { return {"AI_accursed-input", {0, 1}, {{"input", {1, 0}}}, {{"platform", {1, 3}}}}; }
+    ModuleInfo info() const override { return {"AI_accursed-input", {0, 1}, {{"input", {1, 1}}}, {{"platform", {1, 6}}}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -33,9 +33,11 @@ public:
             meet(change.device);
             set({change.key, change.device}, change.down ? 1 : 0);
         }));
-        subscriptions_.push_back(messages.subscribe<MouseMoved>([this](const MouseMoved& moved) { pointer_ = Pointer{moved.x + 0.5, moved.y + 0.5}; }));
+        subscriptions_.push_back(messages.subscribe<MouseMoved>([this](const MouseMoved& moved) {
+            if (!holds_) pointer_ = Pointer{moved.x + 0.5, moved.y + 0.5};
+        }));
         subscriptions_.push_back(messages.subscribe<MouseButtonChanged>([this](const MouseButtonChanged& change) {
-            pointer_ = Pointer{change.x + 0.5, change.y + 0.5};
+            if (!holds_) pointer_ = Pointer{change.x + 0.5, change.y + 0.5};
             set({change.button == MouseButton::left ? "mouse left" : change.button == MouseButton::right ? "mouse right" : "mouse middle", change.device}, change.down ? 1 : 0);
         }));
         subscriptions_.push_back(messages.subscribe<MouseWheelTurned>([this](const MouseWheelTurned& wheel) {
@@ -73,7 +75,7 @@ public:
         pads_.clear();
         numbers_.clear();
         pointer_.reset();
-        onlyPresses_ = false;
+        onlyPresses_ = holds_ = false;
         kernel_ = nullptr;
     }
 
@@ -135,8 +137,16 @@ public:
         onlyPresses_ = on;
     }
 
+    bool givesActions() const override { return !onlyPresses_; }
+
     std::optional<Pointer> pointer() const override { return pointer_; }
     void setPointer(Pointer pointer) override { pointer_ = pointer; }
+    void holdPointer(std::optional<Pointer> at) override {
+        if (at) pointer_ = at;
+        if (at.has_value() == holds_) return;
+        holds_ = at.has_value();
+        platform_->holdPointer(holds_);
+    }
 
     std::vector<Device> devices() const override {
         std::vector<Device> all = platform_->devices();
@@ -269,7 +279,7 @@ private:
     std::map<DeviceId, std::string> numbers_;  // the mark of each keyboard that was used
     std::set<DeviceId> pads_;
     std::optional<Pointer> pointer_;
-    bool onlyPresses_ = false;
+    bool onlyPresses_ = false, holds_ = false;
     std::vector<Subscription> subscriptions_;
 };
 

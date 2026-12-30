@@ -45,6 +45,7 @@ struct Running {
     void resize(int width, int height) { SetWindowPos(window(), nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
     void press(char key, bool down) { PostMessageW(window(), down ? WM_KEYDOWN : WM_KEYUP, key == '<' ? VK_LEFT : static_cast<WPARAM>(key), 0); }
     void leave() { SendMessageW(window(), WM_KILLFOCUS, 0, 0); }
+    void mouse(int x, int y) { PostMessageW(window(), WM_MOUSEMOVE, 0, MAKELPARAM(x, y)); }
     void close() { PostMessageW(window(), WM_CLOSE, 0, 0); }
 #else
     const LinuxWindow& window() { return *static_cast<const LinuxWindow*>(kernel.get<Platform>().nativeWindow()); }
@@ -60,6 +61,13 @@ struct Running {
         event.type = down ? KeyPress : KeyRelease;
         event.xkey.root = DefaultRootWindow(display());
         event.xkey.keycode = XKeysymToKeycode(display(), key == '<' ? XK_Left : static_cast<KeySym>(key - 'A') + XK_a);
+        send(event);
+    }
+    void mouse(int x, int y) {
+        XEvent event{};
+        event.type = MotionNotify;
+        event.xmotion.x = x;
+        event.xmotion.y = y;
         send(event);
     }
     void leave() {
@@ -438,6 +446,34 @@ int main() {
         CHECK(size.width > 600 && image.width == size.width && image.height == size.height);
     });
 
+    test("a held mouse tells how far it went", [] {
+        Running engine({.environment = "2D"});
+        double across = 0, down = 0;
+        int moves = 0;
+        const auto turning = engine.kernel.messages().subscribe<MouseTurned>([&](const MouseTurned& turned) {
+            across += turned.x;
+            down += turned.y;
+        });
+        const auto moving = engine.kernel.messages().subscribe<MouseMoved>([&](const MouseMoved&) { ++moves; });
+        const auto go = [&](int x, int y) {
+            engine.mouse(x, y);
+            engine.kernel.update(0.016);
+        };
+        go(10, 10);
+        CHECK(moves == 1 && across == 0);
+        engine.kernel.get<Platform>().holdPointer(true);
+        go(50, 60); // where it is at first does not count
+        CHECK(moves == 1 && across == 0 && down == 0);
+        go(80, 50);
+        go(85, 45);
+        CHECK(moves == 1 && across == 35 && down == -15);
+        engine.leave();
+        go(300, 200); // coming back from another window does not turn anything
+        CHECK(across == 35);
+        engine.kernel.get<Platform>().holdPointer(false);
+        go(20, 20);
+        CHECK(moves == 2 && across == 35);
+    });
     test("key presses and the close button are reported", [] {
         Running engine({.environment = "2D"});
         std::string heard;

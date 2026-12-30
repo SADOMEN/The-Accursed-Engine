@@ -75,6 +75,10 @@ struct MouseButtonChanged {
     bool shift = false; // whether Shift was held
     DeviceId device = unknownDevice;
 };
+// How far the mouse went, in pixels, while the pointer is held. There is no MouseMoved then.
+struct MouseTurned {
+    double x = 0, y = 0;
+};
 struct MouseWheelTurned {
     double steps = 0; // positive is away from you
 };
@@ -98,6 +102,9 @@ public:
     // Without a border, over the whole screen. F11, and Alt with Enter, do this too. Not for a window inside another.
     virtual void setFullScreen(bool /*full*/) {}
     [[nodiscard]] virtual bool fullScreen() const { return false; }
+    // Hides the pointer and keeps it in the window, so that the mouse can turn something without an end. It
+    // is free while another window is used, and back where it was when this ends.
+    virtual void holdPointer(bool /*hold*/) {}
     [[nodiscard]] virtual double secondsSinceStart() const = 0;
     // The operating system's own handle, for a graphics backend. An HWND on Windows,
     // and a LinuxWindow* on Linux, see linux_window.hpp.

@@ -78,6 +78,12 @@ public:
 
     // How fast players walk, as a part of their own speed, and whether they can sprint.
     virtual void setPace(double part, bool sprints) = 0;
+
+    // Whether the player can turn the camera in this scene and zoom, and whether they look through their own eyes now.
+    [[nodiscard]] virtual bool cameraTurns() const = 0;
+    [[nodiscard]] virtual bool firstPerson() const = 0;
+    virtual void turnCamera(double across, double down) = 0; // degrees, on top of what it is
+    virtual void zoomCamera(double steps) = 0;               // positive is closer, and past the closest is first person
     // The same for one player or NPC, on top of that. 1 is as usual. It lasts until the scene ends.
     virtual void setPaceOf(ObjectId object, double part) = 0;
 

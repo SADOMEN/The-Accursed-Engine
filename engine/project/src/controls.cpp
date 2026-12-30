@@ -25,6 +25,9 @@ std::vector<GameAction> usualActions() {
         {"look right", "Look right", {"pad right stick right"}},
         {"look up", "Look up", {"pad right stick up"}},
         {"look down", "Look down", {"pad right stick down"}},
+        {"turn camera", "Turn the camera", {"mouse middle", "pad right stick press"}},
+        {"zoom in", "Zoom in", {"wheel up"}},
+        {"zoom out", "Zoom out", {"wheel down"}},
         {"captions", "Captions on or off", {"c", "pad back"}},
         // These have no title, so the settings do not list them.
         {"settings", "", {"escape", "pad start"}},

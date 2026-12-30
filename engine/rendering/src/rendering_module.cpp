@@ -90,7 +90,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 11}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 12}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -113,6 +113,8 @@ public:
         sceneRemoved_.reset();
         backend_.reset();
         camera_.reset();
+        orbit_.reset();
+        unseen_ = 0;
         stage_.reset();
         stageCamera_.reset();
         looks_.clear();
@@ -178,6 +180,19 @@ public:
         focus_ = focus;
         furthest_ = furthest;
     }
+    void setOrbit(std::optional<CameraOrbit> orbit, ObjectId unseen) override {
+        orbit_ = orbit;
+        unseen_ = unseen;
+    }
+    std::optional<CameraOrbit> orbit() const override {
+        if (!camera_) return std::nullopt;
+        const CameraView view = camera_->look(focus_);
+        if (view.heightShown > 0) return std::nullopt;
+        if (orbit_) return orbit_;
+        constexpr double degrees = 180 / std::numbers::pi;
+        const Vec3 away = minus(view.eye, focus_);
+        return CameraOrbit{std::atan2(view.forward.x, view.forward.z) * degrees, std::asin(std::clamp(-view.forward.y, -1.0, 1.0)) * degrees, std::sqrt(dot(away, away))};
+    }
     void setBackground(Color color) override { background_ = color; }
     void setStage(std::optional<Stage> stage) override {
         if (stage) {
@@ -217,6 +232,13 @@ private:
 
     [[nodiscard]] CameraView looking() const {
         CameraView view = camera_->look(focus_);
+        if (orbit_ && view.heightShown <= 0) {
+            const double across = orbit_->across * std::numbers::pi / 180, down = orbit_->down * std::numbers::pi / 180;
+            view.forward = {std::sin(across) * std::cos(down), -std::sin(down), std::cos(across) * std::cos(down)};
+            view.right = {std::cos(across), 0, -std::sin(across)};
+            view.up = cross(view.forward, view.right);
+            view.eye = plus(focus_, times(view.forward, -orbit_->away));
+        }
         const Vec3 away = plus(view.eye, times(focus_, -1));
         const double distance = std::sqrt(dot(away, away));
         if (view.heightShown <= 0 && distance > furthest_) view.eye = plus(focus_, times(away, furthest_ / distance));
@@ -235,11 +257,15 @@ private:
         };
         const ScreenLook screen = std::exchange(screen_, ScreenLook{});
         const double furthest = std::exchange(furthest_, std::numeric_limits<double>::infinity());
+        const auto orbit = std::exchange(orbit_, std::nullopt);
+        const ObjectId unseen = std::exchange(unseen_, 0);
         change();
         Image image = drawShown(capture);
         change();
         screen_ = screen;
         furthest_ = furthest;
+        orbit_ = orbit;
+        unseen_ = unseen;
         return image;
     }
 
@@ -273,7 +299,9 @@ private:
         auto& materials = materials_[scene.name()];
         std::erase_if(materials, [&](const auto& entry) { return !scene.has(entry.first); });
         std::vector<std::pair<ObjectId, const Look*>> order;
-        for (const auto& [id, look] : looks) order.emplace_back(id, &look);
+        for (const auto& [id, look] : looks) {
+            if (id != unseen_) order.emplace_back(id, &look);
+        }
         if (view.flat) {
             std::stable_sort(order.begin(), order.end(),
                              [](const auto& a, const auto& b) { return a.second->layer < b.second->layer; });
@@ -391,6 +419,8 @@ private:
     World* world_ = nullptr;
     std::unique_ptr<GraphicsBackend> backend_;
     std::unique_ptr<Camera> camera_;
+    std::optional<CameraOrbit> orbit_;
+    ObjectId unseen_ = 0;
     std::string shown_;
     std::optional<Stage> stage_;
     std::unique_ptr<Camera> stageCamera_;

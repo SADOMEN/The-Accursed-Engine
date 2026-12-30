@@ -39,6 +39,13 @@ constexpr double caveBegins = 2, caveFades = 8; // meters below the ground: wher
 constexpr double outOfTheWay = 100000;       // meters above the world, for a player who is not there
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
 constexpr double hitReach = 3.5;             // meters from the player to the nearest side of what they can hit
+constexpr double turnPerPixel = 0.15;         // degrees that the camera turns for each pixel of the mouse
+constexpr double turnPerSecond = 150;         // and with a stick or a key
+constexpr double zoomStep = 0.85;             // times the distance, for each step of the wheel
+constexpr double zoomSpeed = 14;              // how quickly the camera gets there
+constexpr double closestCamera = 2, furthestCamera = 26; // meters. Closer is first person
+constexpr double eyesDown = 5;                // degrees down at most, when first person begins
+constexpr double lowestCamera = -55, steepestCamera = 85; // degrees down
 constexpr double cameraLine = 40;            // meters behind the player that are searched for walls
 constexpr double cameraGap = 0.35;           // meters between the camera and a wall
 constexpr double cameraBack = 0.15;          // meters that it moves back in each step when the wall is gone
@@ -114,8 +121,8 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 8}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 10}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+                {{"project", {1, 9}}},
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -140,6 +147,10 @@ public:
         doings_ = kernel.messages().subscribe<ActionChanged>([this](const ActionChanged& change) {
             if (change.down && !current_.empty() && !paused_) act(change.action);
         });
+        turns_ = kernel.messages().subscribe<MouseTurned>([this](const MouseTurned& mouse) {
+            mouseTurned_.first += mouse.x * turnPerPixel;
+            mouseTurned_.second += mouse.y * turnPerPixel;
+        });
         touches_ = kernel.messages().subscribe<Touched>([this](const Touched& message) { onTouched(message); });
 
         assets_->openGame(folder_);
@@ -158,6 +169,7 @@ public:
             reloadIfSaved();
         }
         if (!next_.empty()) enter(std::exchange(next_, {}));
+        steer(seconds);
         if (paused_) {
             updateParts(seconds);
             return;
@@ -188,6 +200,10 @@ public:
             for (auto* part : parts()) part->leave();
         }
         doings_.reset();
+        turns_.reset();
+        orbit_.reset();
+        away_ = 0;
+        throughEyes_ = false;
         touches_.reset();
         failures_.reset();
         kept_.clear();
@@ -279,6 +295,36 @@ public:
         if (!current_.empty()) physics_->setPaused(current_, paused);
     }
     bool paused() const override { return paused_; }
+    bool cameraTurns() const override {
+        const auto scene = game_.scenes.find(current_);
+        if (absent_ || scene == game_.scenes.end() || !scene->second.cameraTurns || !walksDeep()) return false;
+        return player() != 0 && rendering_->orbit().has_value();
+    }
+    bool firstPerson() const override { return throughEyes_ && cameraTurns(); }
+    void turnCamera(double across, double down) override {
+        if (!cameraTurns()) return;
+        startOrbit();
+        orbit_->across = std::remainder(orbit_->across + across, 360.0);
+        orbit_->down = std::clamp(orbit_->down + down, throughEyes_ ? -steepestCamera : lowestCamera, steepestCamera);
+    }
+    void zoomCamera(double steps) override {
+        if (!cameraTurns()) return;
+        startOrbit();
+        if (throughEyes_) {
+            if (steps >= 0) return;
+            throughEyes_ = false;
+            away_ = orbit_->away = closestCamera;
+            orbit_->down = downBefore_;
+            return;
+        }
+        // The last step before the eyes always is the closest one, so that nobody gets there by accident.
+        if (steps > 0 && away_ <= closestCamera) {
+            throughEyes_ = true;
+            downBefore_ = orbit_->down;
+            orbit_->down = std::min(orbit_->down, eyesDown); // most of the time from above, which would show only the ground
+        }
+        else away_ = std::clamp(away_ * std::pow(zoomStep, steps), closestCamera, furthestCamera);
+    }
     void setPace(double part, bool sprints) override {
         pace_ = std::max(part, 0.0);
         sprints_ = sprints;
@@ -1035,6 +1081,7 @@ private:
 
     // What happens once, when a key goes down. Walking and jumping are in control().
     void act(const std::string& action) {
+        if (action == "zoom in" || action == "zoom out") return zoomCamera(action == "zoom in" ? 1 : -1);
         if (action == "use") use();
         if (action == "dig" && hit()) return;
         if (action == "dig" || action == "build") dig(action == "dig");
@@ -1387,10 +1434,50 @@ private:
     // How far the player goes one way instead of the other, from -1 to 1.
     [[nodiscard]] double between(const char* less, const char* more) const { return input_->amount(more) - input_->amount(less); }
 
+    [[nodiscard]] bool walksDeep() const {
+        const Scene* scene = world_->findScene(current_);
+        return scene && !scene->environment().style && scene->environment().space->limit(Vec3{0, 0, 1}).z == 1;
+    }
+
+    // From how the camera is by itself.
+    void startOrbit() {
+        if (orbit_) return;
+        orbit_ = rendering_->orbit();
+        away_ = std::clamp(orbit_->away, closestCamera, furthestCamera);
+    }
+
+    // Turns the camera. In first person the mouse does that all the time, and else while the button for it is held.
+    void steer(double seconds) {
+        const auto mouse = std::exchange(mouseTurned_, {});
+        const bool turns = cameraTurns(), eyes = turns && throughEyes_;
+        const bool now = turns && !paused_ && input_->givesActions() && (eyes || input_->held("turn camera"));
+        const WindowSize size = platform_->windowSize();
+        const Pointer middle{size.width / 2.0, size.height / 2.0};
+        if (!now) input_->holdPointer(std::nullopt);
+        else {
+            input_->holdPointer(eyes ? middle : input_->pointer().value_or(middle));
+            const double far_ = turnPerSecond * seconds;
+            turnCamera(mouse.first + between("look left", "look right") * far_, mouse.second + between("look up", "look down") * far_);
+        }
+        steers_ = now;
+        if (eyes && !now) rendering_->setPicture("pointer", nullptr, 0, 0); // a menu has a pointer of its own
+        if (!turns || !orbit_) return rendering_->setOrbit(std::nullopt);
+        if (eyes) orbit_->away = 0;
+        else orbit_->away += (away_ - orbit_->away) * std::min(seconds * zoomSpeed, 1.0);
+        rendering_->setOrbit(orbit_, eyes ? player() : 0);
+    }
+
     // Follows the mouse, or moves the pointer with a controller. That one is drawn as a cross.
     void point(double seconds) {
-        const double x = between("look left", "look right"), y = between("look up", "look down");
         const WindowSize size = platform_->windowSize();
+        if (firstPerson()) {
+            pointer_ = {size.width / 2.0, size.height / 2.0};
+            pointed_ = true;
+            const int half = reticle()->width / 2;
+            if (steers_) rendering_->setPicture("pointer", reticle(), size.width / 2 - half, size.height / 2 - half);
+            return;
+        }
+        const double x = steers_ ? 0 : between("look left", "look right"), y = steers_ ? 0 : between("look up", "look down");
         if ((x != 0 || y != 0) && size.height > 0) {
             const Pointer from = input_->pointer().value_or(Pointer{size.width / 2.0, size.height / 2.0});
             const double far_ = pointerSpeed * size.height * seconds;
@@ -1407,24 +1494,30 @@ private:
         } else rendering_->setPicture("pointer", nullptr, 0, 0);
     }
 
-    // White with a dark edge, so it can be seen on anything.
+    // White with a dark edge, so it can be seen on anything. The reticle is smaller, and open in the middle.
     static const std::shared_ptr<const Image>& cross() {
-        static const std::shared_ptr<const Image> picture = [] {
-            constexpr int size = 23, middle = size / 2;
-            Image image{size, size, std::vector<std::uint8_t>(size * size * 4)};
-            for (int y = 0; y < size; ++y) {
-                for (int x = 0; x < size; ++x) {
-                    const int thin = std::min(std::abs(x - middle), std::abs(y - middle));
-                    if (thin > 2) continue;
-                    const auto at = static_cast<std::size_t>((y * size + x) * 4);
-                    const bool inside = thin <= 1 && x > 0 && y > 0 && x < size - 1 && y < size - 1;
-                    for (std::size_t i = 0; i < 3; ++i) image.pixels[at + i] = inside ? 255 : 0;
-                    image.pixels[at + 3] = 255;
-                }
-            }
-            return std::make_shared<const Image>(std::move(image));
-        }();
+        static const std::shared_ptr<const Image> picture = drawnCross(23, 1, 0);
         return picture;
+    }
+    static const std::shared_ptr<const Image>& reticle() {
+        static const std::shared_ptr<const Image> picture = drawnCross(21, 0, 3);
+        return picture;
+    }
+    static std::shared_ptr<const Image> drawnCross(int size, int thick, int open) {
+        const int middle = size / 2;
+        Image image{size, size, std::vector<std::uint8_t>(size * size * 4)};
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const int thin = std::min(std::abs(x - middle), std::abs(y - middle));
+                const int out = std::max(std::abs(x - middle), std::abs(y - middle)); // from the middle
+                if (thin > thick + 1 || (out < open && out > 0)) continue;
+                const auto at = static_cast<std::size_t>((y * size + x) * 4);
+                const bool inside = thin <= thick && (out == 0 || out > open) && x > 0 && y > 0 && x < size - 1 && y < size - 1;
+                for (std::size_t i = 0; i < 3; ++i) image.pixels[at + i] = inside ? 255 : 0;
+                image.pixels[at + 3] = 255;
+            }
+        }
+        return std::make_shared<const Image>(std::move(image));
     }
 
     void control() {
@@ -1432,7 +1525,7 @@ private:
         const Environment& environment = scene.environment();
         // Which directions are walking and which is up depends on the environment.
         const bool zIsHeight = environment.style && environment.style->thirdDirection == "height";
-        const bool walksDeep = !environment.style && environment.space->limit(Vec3{0, 0, 1}).z == 1;
+        const bool deep = walksDeep();
         zIsHeight_ = zIsHeight;
         const double across = between("walk left", "walk right");
         const double along = between("walk down", "walk up");
@@ -1448,16 +1541,16 @@ private:
             }
             return;
         }
-        const Vec3 away = walksDeep ? awayFromCamera() : Vec3{0, 0, 1};
+        const Vec3 away = deep ? awayFromCamera() : Vec3{0, 0, 1};
         const Vec3 walking{across * away.z + along * away.x, 0, along * away.z - across * away.x};
 
         for (const auto& player : running_.players) {
             if (!scene.has(player.id)) continue;
             Vec3 velocity = physics_->body(current_, player.id).velocity;
             const double speed = player.speed * pace_ * paceOf(player.id) * (sprints_ && input_->held("sprint") ? player.sprint : 1);
-            velocity.x = (walksDeep ? walking.x : across) * speed;
+            velocity.x = (deep ? walking.x : across) * speed;
             if (zIsHeight) velocity.y = along * speed;
-            if (walksDeep) velocity.z = walking.z * speed;
+            if (deep) velocity.z = walking.z * speed;
             if (input_->held("jump") && physics_->onGround(current_, player.id)) {
                 (zIsHeight ? velocity.z : velocity.y) = player.jump;
                 play(player.id, player.jumpSound);
@@ -1473,13 +1566,14 @@ private:
                 velocity = {};
             }
             physics_->setVelocity(current_, player.id, velocity);
-            if (player.rigged) lookAround(player, walksDeep ? walking : Vec3{across, 0, zIsHeight ? along : 0.0});
+            if (player.rigged) lookAround(player, deep ? walking : Vec3{across, 0, zIsHeight ? along : 0.0});
         }
         if (!running_.players.empty() && scene.has(running_.players.front().id)) {
             const Character& first = running_.players.front();
             const Vec3 focus = scene.placement(first.id).position;
             // Nearer at once, so that it is never inside a wall, and back again slowly.
-            if (walksDeep) look(focus, std::min(cameraRoom(focus, first.id), cameraFurthest_ + cameraBack));
+            if (firstPerson()) look(eyesOf(first));
+            else if (deep) look(focus, std::min(cameraRoom(focus, first.id), cameraFurthest_ + cameraBack));
             else look(focus);
         }
     }
@@ -1528,6 +1622,12 @@ private:
     // Players face the way they walk, and look at what the mouse points at.
     void lookAround(const Character& player, const Vec3& walking) {
         Facing wanted = rigging_->facing(current_, player.id);
+        if (orbit_ && player.id == this->player() && firstPerson()) {
+            // Others see where this player looks.
+            wanted.across = goal_[player.id] = orbit_->across;
+            wanted.up = -orbit_->down;
+            return rigging_->turnTo(current_, player.id, wanted);
+        }
         const bool walks = walking != Vec3{};
         if (walks) wanted = towards(walking, wanted);
         wanted.up = player.facing.up;
@@ -1847,10 +1947,15 @@ private:
     SaveData before_; // the game when its player left
     bool zIsHeight_ = false;
     std::optional<std::pair<double, double>> pointer_; // the mouse or the cross, once it has moved
+    std::optional<CameraOrbit> orbit_;                 // once the player has turned the camera or zoomed
+    double downBefore_ = 0;                            // degrees, before first person
+    double away_ = 0;                                  // meters that the camera goes to
+    bool throughEyes_ = false, steers_ = false;        // whether it is first person, and whether the mouse turns the camera now
+    std::pair<double, double> mouseTurned_;            // degrees, since the last time
     bool pointed_ = false;                             // whether it moved since the player last walked
     std::map<ObjectId, double> goal_;                  // the way each player was last turning to
     std::minstd_rand random_{7}; // the same every time, so a game can be tested
-    Subscription doings_, touches_, failures_;
+    Subscription doings_, turns_, touches_, failures_;
 };
 
 } // namespace

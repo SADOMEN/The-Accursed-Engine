@@ -112,6 +112,7 @@ struct SceneData {
     std::string file;
     EnvironmentChoice environment;
     std::string camera; // empty means the environment's own
+    bool cameraTurns = true; // whether players in 3D can turn it and zoom, up to seeing through their own eyes
     Color background{0.09f, 0.10f, 0.14f};
     std::optional<Color> caveBackground; // the same, for who is below the ground of a landscape
     Daylight daylight; // shines everywhere

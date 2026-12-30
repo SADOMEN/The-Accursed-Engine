@@ -55,7 +55,7 @@ public:
 // No window and no keys, so that checking a game disturbs nothing.
 class NoWindow final : public Module, public Platform {
 public:
-    ModuleInfo info() const override { return {"AI_accursed-no-window", {0, 1}, {{"platform", {1, 5}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-no-window", {0, 1}, {{"platform", {1, 6}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Platform>(*this); }
 
     WindowSize windowSize() const override { return {320, 240}; }

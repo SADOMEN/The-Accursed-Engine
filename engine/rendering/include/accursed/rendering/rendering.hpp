@@ -83,6 +83,12 @@ struct Stage {
     Daylight daylight;
 };
 
+// A camera that the player turns. It looks at the focus from a distance, or from the focus itself with 0.
+struct CameraOrbit {
+    double across = 0, down = 0; // degrees. 0 looks towards larger z, and 90 towards larger x
+    double away = 10;            // meters
+};
+
 // A straight line into the scene. direction has length 1.
 struct Sight {
     Vec3 from, direction;
@@ -109,6 +115,11 @@ public:
     // The camera stays at most this many meters from the focus, such as in front of a wall.
     // It only matters to a camera where distance makes things smaller.
     virtual void lookAt(Vec3 focus, double furthest = std::numeric_limits<double>::infinity()) = 0;
+    // Turns the camera that is shown another way, if it is one where distance makes things smaller. Nothing
+    // gives it back its own way. unseen is not drawn, such as the player whose eyes it looks through.
+    virtual void setOrbit(std::optional<CameraOrbit> orbit, ObjectId unseen = 0) = 0;
+    // How the camera looks now, wherever a wall keeps it. Nothing for a camera that cannot be turned.
+    [[nodiscard]] virtual std::optional<CameraOrbit> orbit() const = 0;
     virtual void setBackground(Color color) = 0;
     // Shows a stage, until it is taken away with nothing. What was shown before goes on behind it, and comes back as it is then.
     virtual void setStage(std::optional<Stage> stage) = 0;

@@ -83,6 +83,7 @@ These go at the top of a scene file, before any `[object]`.
 | `shadows` | `no` turns all shadows off | `yes` |
 | `gravity` | Which way things fall, and how fast | `0, -25` (`0, 0, -25` in the angled view) |
 | `camera` | `flat-camera`, `side-camera`, `angled-camera` or `perspective-camera` | The environment's own |
+| `camera turns` | `no` keeps players in 3D from turning the camera and zooming | `yes` |
 | `look at` | Where the camera points when there is no player | `0, 0, 0` |
 | `fall limit` | A player below this height starts again | `-30` |
 
@@ -361,6 +362,8 @@ To see how far each sound reaches, use [View in editor](model-editor.md#testing-
 
 Games work with the keyboard, the mouse and an Xbox controller, or one that works like it. With a controller, the left stick walks, A jumps, the right stick points, and the triggers dig and build.
 
+In 3D, players hold the middle mouse button to turn the camera, and zoom with the wheel. One step past the closest is first person: the player looks through their own eyes, the mouse looks around, and a reticle in the middle shows what they point at. The wheel zooms out again. On a controller, the right stick turns the camera while it is pressed, and always in first person. Up walks away from the camera, whichever way it looks.
+
 ### What players can change
 
 Escape, or Start on a controller, opens the settings over the game. There players can give each action another key, choose their default keyboard, or quit. Press Enter on a line and then the new key. Backspace brings back the usual keys. The choices are kept in `player-settings.txt` next to the program, and count for every game. The game goes on behind the settings.
@@ -386,7 +389,7 @@ dig = mouse left
 captions = none
 ```
 
-What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `sprint`, `dig`, `build`, `next block`, `previous block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `captions`, `settings` and `quit`.
+What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `sprint`, `dig`, `build`, `next block`, `previous block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `turn camera`, `zoom in`, `zoom out`, `captions`, `settings` and `quit`.
 
 | Keys | Names |
 | --- | --- |

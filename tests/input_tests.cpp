@@ -32,7 +32,7 @@ namespace {
 // Pretends to be Windows, with two keyboards.
 class TwoKeyboards final : public Module, public Platform {
 public:
-    ModuleInfo info() const override { return {"two-keyboards", {0, 1}, {{"platform", {1, 5}}}, {}}; }
+    ModuleInfo info() const override { return {"two-keyboards", {0, 1}, {{"platform", {1, 6}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Platform>(*this); }
     WindowSize windowSize() const override { return {800, 600}; }
     bool closeRequested() const override { return false; }
