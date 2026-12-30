@@ -108,7 +108,7 @@ double away(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-people", {0, 1}, {{"people", {1, 1}}},
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 2}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"holding", {1, 0}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -207,7 +207,7 @@ public:
     void settleIn(const std::string& village, int number, const Settler& settler) override {
         const auto to = villages_.find(village);
         const std::string id = village + " " + std::to_string(number);
-        if (to == villages_.end() || persons_.contains(id)) return;
+        if (to == villages_.end() || persons_.contains(id) || gone_.contains(id)) return;
         std::set<std::string> called;
         for (const auto& one : to->second.people) called.insert(persons_.at(one).first);
         Person person = born(to->second.of, number, static_cast<std::size_t>(number), false, to->second.workplaces, to->second.taken, called, settler.job);
@@ -251,6 +251,30 @@ public:
         kept_.erase(id);
         fighters_.erase(id);
         asleep_.erase(id);
+    }
+    void setGone(const std::string& id, bool gone) override {
+        if (!gone) {
+            if (gone_.erase(id) > 0) lost_.erase(id); // back at once
+            return;
+        }
+        gone_.insert(id);
+        if (persons_.contains(id)) moveOut(id.substr(0, id.rfind(' ')), static_cast<int>(numberIn(id.substr(id.rfind(' ') + 1)).value_or(0)));
+    }
+    void appear(const std::string& id, const Vec3& ground) override {
+        if (guest() || !project_ || !persons_.contains(id)) return;
+        for (const auto& [object, who] : objects_) {
+            if (who == id && project_->find(object)) return;
+        }
+        putThere(id, ground);
+    }
+    bool fights(const std::string& id) const override {
+        const auto found = persons_.find(id);
+        const auto* job = found == persons_.end() ? nullptr : named(files_.jobs, found->second.job);
+        return job && !job->fights.empty();
+    }
+    void cheerOne(const std::string& id, double by) override {
+        const auto found = persons_.find(id);
+        if (found != persons_.end() && !guest()) changeMood(found->second, by);
     }
     std::vector<std::string> villages() const override {
         std::vector<std::string> all;
@@ -493,6 +517,7 @@ private:
     void forget() {
         villages_.clear();
         persons_.clear();
+        gone_.clear();
         objects_.clear();
         dressed_.clear();
         kept_.clear();
@@ -614,6 +639,7 @@ private:
             Person person = born(of, i, home, grownUps.contains(home), workplaces, taken, called);
             person.home = beds.empty() ? of.middle : beds[bed].second;
             if (person.age >= 18) grownUps.insert(home);
+            if (gone_.contains(person.id)) continue;
             if (const auto kept = kept_.find(person.id); kept != kept_.end()) read(kept->second, person);
             village.people.push_back(person.id);
             persons_[person.id] = std::move(person);
@@ -778,23 +804,26 @@ private:
                 const Person& person = persons_.at(id);
                 if (nearest(players, middleOf(person.home)) > files_.people.reach) continue;
                 if (const auto lost = lost_.find(id); lost != lost_.end() && lost->second > time_) continue;
-                const std::string& object = objectFor(person);
                 const auto feet = outside(grid, person);
                 if (!feet) {
                     lost_[id] = time_ + 10; // tries again later
                     continue;
                 }
-                const auto& all = project_->game().scenes.at(scene_).objects;
-                const auto data = std::find_if(all.begin(), all.end(), [&](const ObjectData& one) { return one.name == object; });
-                if (data == all.end()) return;
-                const double tall = data->body ? data->body->size.y : 1;
-                const Vec3 at{static_cast<double>(feet->x), feet->y + tall / 2 + 0.01, static_cast<double>(feet->z)};
-                const ObjectId made = project_->make(object, &at);
-                for (const auto& one : project_->objects()) {
-                    if (one.id == made) objects_[one.name] = id;
-                }
-                return;
+                return putThere(id, {static_cast<double>(feet->x), static_cast<double>(feet->y), static_cast<double>(feet->z)});
             }
+        }
+    }
+
+    void putThere(const std::string& id, const Vec3& ground) {
+        const std::string& object = objectFor(persons_.at(id));
+        const auto& all = project_->game().scenes.at(scene_).objects;
+        const auto data = std::find_if(all.begin(), all.end(), [&](const ObjectData& one) { return one.name == object; });
+        if (data == all.end()) return;
+        const double tall = data->body ? data->body->size.y : 1;
+        const Vec3 at{ground.x, ground.y + tall / 2 + 0.01, ground.z};
+        const ObjectId made = project_->make(object, &at);
+        for (const auto& one : project_->objects()) {
+            if (one.id == made) objects_[one.name] = id;
         }
     }
 
@@ -1066,9 +1095,8 @@ private:
         if (lines.empty()) {
             lines = files_.people.greets;
             for (const auto* one : kindsOf(person)) lines.insert(lines.end(), one->says.begin(), one->says.end());
-        }
-        if (const auto* mood = moodOf(person)) {
-            for (int i = 0; i < 2; ++i) lines.insert(lines.end(), mood->says.begin(), mood->says.end());
+            const auto* mood = moodOf(person);
+            for (int i = 0; mood && i < 2; ++i) lines.insert(lines.end(), mood->says.begin(), mood->says.end());
         }
         Reply reply{.said = pick(lines), .takes = ""};
         // Friends have something for the player now and then.
@@ -1094,7 +1122,9 @@ private:
             loses *= one->loses;
         }
         if (const auto* mood = moodOf(person)) fit(mood->name);
-        if (roll() >= std::clamp(chance, 0.02, 0.98)) {
+        // Nothing is certain, unless the game says so with 0 or 1.
+        chance = way.chance >= 1 ? 1 : way.chance <= 0 ? 0 : std::clamp(chance, 0.02, 0.98);
+        if (roll() >= chance) {
             changeHearts(person.id, player, -way.fails * loses);
             changeMood(person, -way.mood);
             return {.said = pick(way.bad), .takes = ""};
@@ -1357,6 +1387,7 @@ private:
     std::string scene_;
     std::map<std::string, Home> villages_;       // by the place of their middle
     std::map<std::string, Person> persons_;         // everybody of those
+    std::set<std::string> gone_;                    // see setGone
     std::map<std::string, std::string> objects_;    // the name of an object, and who it is
     std::set<ObjectId> dressed_;
     std::vector<TalkPart*> talkers_;

@@ -907,6 +907,105 @@ Only people of 18 and older can marry, and nobody can marry somebody of their fa
 
 A `[way]` of talking can have `only grown ups = yes`, and `when` with a condition. `{bond}` is `none`, `courting`, `promised`, `married` or `family`, `{partner}` is `yes` for the one whom the player courts or married, and `{married}` is `yes` for a player who is. The choices of a `[law]` can have `weddings` and `births`, where 2 is twice as many.
 
+#### Graves and sickness
+
+With `[graves]` in `game.txt`, grown-up villagers can die for good. Give their object `values = 40 life`, and put `perish` first in `when least` of that value, before `disappear`. The village and the family of the dead are sad, and a stone stands where it happened. Children cannot be hurt or get sick.
+
+```
+[value life]
+start = 10
+least = 0
+when least = perish; disappear
+
+[block gravestone]
+when used = read grave
+
+[graves]
+block = gravestone
+monsters do = add -5 life to this
+mourns says = I miss <dead>.
+revives with = staff of life
+revives sick with = scythe
+
+[sickness]
+from = ghoul
+chance = 0.3
+lasts = 1800
+turns into = turned villager
+cured by = golden apple
+turned needs = potion of weakness, golden apple
+looks = skin: Green
+```
+
+| `[graves]` | What it does | Without it |
+| --- | --- | --- |
+| `block` | The stone. With `when used = read grave` it shows who rests there | No stone |
+| `life` | The value that they lose | `life` |
+| `monsters do` | Commands for a villager whom a monster hurts, who is `this` | Monsters leave them alone |
+| `monsters` | Which objects do that | Every NPC with `chases` |
+| `monsters every`, `monsters reach` | Seconds between two hits, and how close | `1.5`, `2` |
+| `flees` | How close a monster is when those who do not fight run away | `9` |
+| `heals` | Life that comes back each second | `0` |
+| `grief`, `village grief`, `mourns for`, `mourns says` | How much the mood of the family and of the others gets worse, for how many seconds the family talks about it, and what they say | `45`, `8`, `1800`, nothing |
+| `revives with`, `revives sick with` | Items that bring somebody back at their grave. One is used up | None |
+
+| `[sickness]` | What it does | Without it |
+| --- | --- | --- |
+| `from`, `chance` | Which monsters can make a villager sick, and how likely that is with each hit | None, `0.15` |
+| `lasts` | Seconds until the sick turn | `1800` |
+| `turns into` | The object that they are then. With `when used = heal turned` they can be saved | They die |
+| `cured by` | Gifts that heal the sick | None |
+| `turned needs` | Items that `heal turned` takes, one of each | They cannot be saved |
+| `looks`, `says`, `cured says` | How they look, and what they say | As usual |
+
+`infect` makes the villager who is used sick, and `{sick}` is `yes` or `no`.
+
+#### Rites and bosses
+
+A `[rite]` is something that players do at a block, when certain other blocks are around it. A `[boss]` is a creature with moves of its own, on top of its usual attack. The moves come in a shuffled order, and none comes again before all the others did.
+
+```
+[block dark altar]
+when used = rite reaper
+
+[rite reaper]
+needs = 9 obsidian, 3 brazier
+when = night = yes
+when not = He only comes at night
+does = make reaper here
+
+[boss reaper]
+object = reaper
+title = Grim Reaper
+moves = blink | make shade here | take off main hand
+every = 5
+rages below = 0.45
+rage moves = add 18 life to this
+rage every = 3
+
+[bar boss]
+value = boss life
+most = 100
+place = top
+shown when = boss != none
+```
+
+| `[rite]` | What it does | Without it |
+| --- | --- | --- |
+| `needs`, `reach` | Blocks, and how far away they can be. Players are told what is missing | None, `5` |
+| `when`, `when not` | A condition, and what is said when it is not so | Always |
+| `does` | Commands. `here` is above the block | It has to be there |
+| `takes` | Whether the block of the rite is gone after that | `yes` |
+
+| `[boss]` | What it does | Without it |
+| --- | --- | --- |
+| `object`, `title` | Which creature it is, and its name on the screen | The name of the section |
+| `moves`, `every` | Commands with <code>&#124;</code> between them, and the seconds between two | It has to be there, `6` |
+| `rages below` | The part of its life at which it gets angry | `0`, never |
+| `when raging`, `rage moves`, `rage every` | Commands when that begins, more moves, and the seconds between two then | None, none, half of `every` |
+
+`blink` puts the creature somewhere else close to the player. `{boss}` is the title of the nearest one, or `none`, and `{boss life}` is its life in percent.
+
 ### Fighting
 
 These are settings of an `[object]`:

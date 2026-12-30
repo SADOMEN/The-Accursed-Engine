@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_bosses STATIC src/bosses_module.cpp)
+target_include_directories(accursed_bosses PUBLIC include)
+target_link_libraries(accursed_bosses PUBLIC accursed_project PRIVATE accursed_blocks accursed_gameplay accursed_interface accursed_network)

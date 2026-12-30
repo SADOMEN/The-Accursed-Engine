@@ -99,6 +99,11 @@ public:
     [[nodiscard]] virtual Settler somebody(bool woman, int age) = 0;
     // That person goes away again, on each computer that asks for it.
     virtual void moveOut(const std::string& village, int number) = 0;
+    // Somebody who is dead or otherwise not there, whatever made them live there, until this is called again. Lasts
+    // until the scene ends, on each computer that asks for it.
+    virtual void setGone(const std::string& id, bool gone) = 0;
+    // For the host: somebody who is not there now stands on the ground at this place, and goes home from there.
+    virtual void appear(const std::string& id, const Vec3& ground) = 0;
     [[nodiscard]] virtual bool isJob(const std::string& name) const = 0;
     // Of the villages that are known now, which are those where players were, the ids, and each of them.
     [[nodiscard]] virtual std::vector<std::string> villages() const = 0;
@@ -113,6 +118,9 @@ public:
     virtual void setOrder(const std::string& id, const std::string& order, const std::string& player) = 0;
     virtual void addPart(TalkPart& part) = 0;
     virtual void removePart(TalkPart& part) = 0;
+    // Whether their job is one that goes after monsters.
+    [[nodiscard]] virtual bool fights(const std::string& id) const = 0;
+    virtual void cheerOne(const std::string& id, double by) = 0; // the mood
     // Changes the mood of everybody there.
     virtual void cheer(const std::string& village, double by) = 0;
 

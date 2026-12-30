@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_graves STATIC src/graves_module.cpp src/grave_files.cpp)
+target_include_directories(accursed_graves PUBLIC include)
+target_link_libraries(accursed_graves PUBLIC accursed_project accursed_people PRIVATE accursed_blocks accursed_families accursed_gameplay accursed_interface accursed_looks accursed_network)

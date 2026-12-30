@@ -78,7 +78,7 @@ struct Child {
 class FamiliesModule final : public Module, public Families, public GamePart, public TalkPart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-families", {0, 1}, {{"families", {1, 0}}},
+        return {"AI_accursed-families", {0, 1}, {{"families", {1, 1}}},
                 {{"world", {1, 0}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"network", {1, 3}}, {"people", {1, 1}}, {"towns", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -420,6 +420,7 @@ private:
         expecting_.clear();
         chores_.clear();
         known_.clear();
+        gone_.clear();
         seen_.clear();
         pairing_.clear();
         day_ = -1;
@@ -578,11 +579,27 @@ private:
         bringUp();
         return id;
     }
+    void setGone(const std::string& person, bool gone) override {
+        if (!gone) return (void)gone_.erase(person);
+        if (!gone_.insert(person).second) return;
+        if (const std::string name = nameOf(person, ""); people_->person(person)) known_[person] = name;
+        tell("name/" + person);
+        const Bond bond = bondOf(person);
+        bonds_.erase(person);
+        expecting_.erase(person);
+        chores_.erase(person);
+        for (const auto* key : {"bond/", "expects/", "chore/"}) tell(key + person);
+        if (bond.with.empty() || isPlayer(bond.with)) return;
+        bonds_.erase(bond.with);
+        expecting_.erase(bond.with);
+        for (const auto* key : {"bond/", "expects/"}) tell(key + bond.with);
+    }
     [[nodiscard]] int ageOf(const Child& child) const { return child.from + static_cast<int>(std::floor(std::max(static_cast<double>(today()) - child.born, 0.0) * files_.families.yearsEachDay)); }
 
     // Children live in their villages, and get older.
     void bringUp() {
         for (auto& [id, child] : children_) {
+            if (gone_.contains(id)) continue;
             const int age = std::min(ageOf(child), 110);
             if (guest() && age >= grownUp && child.job.empty()) continue; // the host tells which job
             if (!people_->person(id)) people_->settleIn(villageOf(id), numberOf(id), {.bed = child.bed, .job = child.job, .first = child.first, .family = child.family, .looks = child.looks, .woman = child.woman, .age = std::min(age, grownUp - 1)});
@@ -883,6 +900,7 @@ private:
     std::map<std::string, Child> children_;                             // who were born or adopted, also when they are grown up
     std::map<std::string, std::pair<std::string, long long>> expecting_; // the other parent, and the day
     std::map<std::string, std::pair<std::string, double>> chores_;      // of a child, and for how many seconds
+    std::set<std::string> gone_;                                        // see setGone
     std::map<std::string, std::string> known_;                          // names of partners of players, for when they are far away
     std::map<std::string, std::string> pairing_;                        // by the player, who has the first ring of a matchmaker
     std::set<std::string> seen_;                                        // villages whose families are found

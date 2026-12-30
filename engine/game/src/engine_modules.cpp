@@ -6,6 +6,7 @@
 #include "accursed/ai/ai.hpp"
 #include "accursed/animation/animation.hpp"
 #include "accursed/audio/audio.hpp"
+#include "accursed/bosses/bosses.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/building/building.hpp"
 #include "accursed/captions/captions.hpp"
@@ -46,6 +47,7 @@
 #include "accursed/attributes/attributes.hpp"
 #include "accursed/equipment/equipment.hpp"
 #include "accursed/families/families.hpp"
+#include "accursed/graves/graves.hpp"
 #include "accursed/sky/sky.hpp"
 #include "accursed/work/work.hpp"
 #include "accursed/world/world_module.hpp"
@@ -127,6 +129,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makePeople());
     kernel.add(makeTowns());
     kernel.add(makeFamilies());
+    kernel.add(makeGraves());
+    kernel.add(makeBosses());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);

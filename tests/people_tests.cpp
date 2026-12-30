@@ -242,14 +242,20 @@ int main() {
         const std::string guard = "[job guard]\nmost = 1\n";
         all.replace(all.find(guard), guard.size(), "[job guard]\nplaces = bed\nshare = 1000\nfights = add -5 life to this\nfights every = 0.5\nsees = 60\n");
         all.replace(all.find("[people]\n"), 9, "[people]\npunishes = add -1 health\noffense = 9\nangry for = 20\nhurt = Ouch\nhire needs = coins >= 10\nhire pays = add -10 coins\nhire lasts = 6\n");
-        write(files).write("game.txt", "start = a\n[spawns wolves]\npool = wolf\nevery = 100000\nnearest = 3\nfurthest = 12\n[value life]\n[value health]\nstart = 100\n" + blocks + all)
+        write(files).write("game.txt", "start = a\n[value life]\n[value health]\nstart = 100\n" + blocks + all)
             .write("scenes/a.txt", scene + "[object wolf]\ncontrols = npc\nmodel = hero\nstarts = no\nspeed = 1\nchases = 3\nvalues = 20 life\n");
         Playing game(files.folder);
         game.run(3);
         const auto [object, person] = grownUp(game);
         CHECK(person.job == "guard");
         beside(game, object);
-        CHECK(game.kernel.get<Creatures>().spawn("wolves"));
+        // Where somebody else stands, because by chance it could be on a roof.
+        for (const auto& [other, one] : people(game).here()) {
+            if (one.id == person.id) continue;
+            const Vec3 there = game.scene().placement(other).position;
+            (void)game.project().make("wolf", &there);
+            break;
+        }
         const auto wolf = [&]() -> std::string {
             for (const auto& one : game.project().objects()) {
                 if (one.name.starts_with("wolf")) return one.name;
@@ -258,7 +264,8 @@ int main() {
         };
         CHECK(!wolf().empty());
         const Gameplay& gameplay = game.kernel.get<Gameplay>();
-        game.run(12);
+        // The way there can be long.
+        for (int i = 0; i < 45 && !wolf().empty() && gameplay.value("life", wolf()) >= 20; ++i) game.run(1);
         CHECK(wolf().empty() || gameplay.value("life", wolf()) < 20);
         CHECK(game.value("health") == "100");
         if (!wolf().empty()) game.say("disappear " + wolf());

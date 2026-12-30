@@ -27,6 +27,8 @@ public:
     // A child of these two, or of one when the second is empty, who is born now where the first one lives. Gives the
     // id, or nothing when that place is not known. Only for the host.
     virtual std::string born(const std::string& parent, const std::string& other) = 0;
+    // Somebody died, so that who was married to them is free again, or came back. On each computer that asks for it.
+    virtual void setGone(const std::string& person, bool gone) = 0;
     // The menu with the family of the player, and those of the village.
     virtual void open() = 0;
 };
