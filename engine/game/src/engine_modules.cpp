@@ -31,6 +31,7 @@
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/saves/saves.hpp"
+#include "accursed/log/log.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/skills/skills.hpp"
 #include "accursed/food/food.hpp"
@@ -54,7 +55,7 @@ public:
 // No window and no keys, so that checking a game disturbs nothing.
 class NoWindow final : public Module, public Platform {
 public:
-    ModuleInfo info() const override { return {"AI_accursed-no-window", {0, 1}, {{"platform", {1, 4}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-no-window", {0, 1}, {{"platform", {1, 5}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Platform>(*this); }
 
     WindowSize windowSize() const override { return {320, 240}; }
@@ -110,6 +111,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeProcessing());
     kernel.add(makeLooks());
     kernel.add(makeNetwork());
+    kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);
     // The game comes last, so that everything it can use has started before its files are read.

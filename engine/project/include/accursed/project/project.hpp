@@ -64,6 +64,11 @@ public:
     virtual ObjectId makeFigure(const Vec3& at) = 0;
     // Objects that NPCs notice as if they were players too.
     virtual void setOthers(std::vector<ObjectId> objects) = 0;
+    // The players that are in the scene now, here and on other computers.
+    [[nodiscard]] virtual std::vector<ObjectId> everyone() const = 0;
+    // While this is on nobody plays here, and the world only runs for others: its own player is out
+    // of the way, no menu can pause it, and what the player had is saved as it was before.
+    virtual void setAbsent(bool absent) = 0;
     // While this is on NPCs do nothing by themselves, because another computer moves them.
     virtual void setGuided(bool guided) = 0;
 

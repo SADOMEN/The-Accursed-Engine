@@ -6,6 +6,7 @@
 //   people                  who plays: number|name|what they look like
 //   look                    a guest looks different now
 //   scene, go, enter        everybody is always in the same scene. The host leads, and guests can ask to go
+//   attack                  an object of the host attacks a guest
 //   at                      where players are, about twenty times a second
 //   things                  where NPCs and other moving objects are
 //   make, named, gone       objects that came and went
@@ -26,6 +27,7 @@
 #include "accursed/animation/animation.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/commands/commands.hpp"
+#include "accursed/creatures/creatures.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
@@ -44,6 +46,9 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr double secondsBetween = 0.05;  // between two times that places are sent
 constexpr double catchesUp = 12;         // how quickly things move to where they should be. Higher is less smooth
+constexpr std::size_t mostSaid = 8;      // lines of the chat to look back at
+constexpr std::size_t longestSaid = 120; // letters
+constexpr double apart = 1.5;            // meters between two players at the start
 constexpr double jumpsAfter = 3;         // meters it may be wrong before it is put right at once
 constexpr double guessesFor = 0.25;      // seconds that things keep moving without news
 constexpr double patience = 10;          // seconds for connecting, and for saying hello
@@ -51,7 +56,7 @@ constexpr double searchesFor = 1;        // seconds to wait for answers of games
 constexpr std::size_t linesAtOnce = 1000; // in one message
 constexpr std::size_t mostMade = 2000;   // objects that guests can add to one scene
 constexpr std::size_t longestText = 200, longestLooks = 2000;
-constexpr const char* protocol = "2";    // change this when messages change, so old and new do not mix
+constexpr const char* protocol = "3";    // change this when messages change, so old and new do not mix
 
 using Lines = std::vector<std::string>;
 
@@ -118,7 +123,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-network", {0, 1}, {{"network", {1, 0}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
+        return {"AI_accursed-network", {0, 1}, {{"network", {1, 1}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -140,6 +145,15 @@ public:
         });
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
+        attacks_ = messages_->subscribe<OtherAttacked>([this](const OtherAttacked& attack) {
+            if (role_ != NetworkRole::host) return;
+            for (const auto& [number, other] : others_) {
+                if (other.figure != attack.figure) continue;
+                for (const auto& [connection, peer] : peers_) {
+                    if (peer.number == number && peer.here) transport_->send(connection, joined({"attack", scene_, attack.object}));
+                }
+            }
+        });
         blockChanges_ = messages_->subscribe<BlockChanged>([this](const BlockChanged& change) {
             if (applying_ || !connected() || change.scene != scene_) return;
             const BlockGrid* grid = blocks_->find(scene_);
@@ -151,6 +165,10 @@ public:
     }
 
     void stop() noexcept override {
+        attacks_.reset();
+        openWindow_ = {};
+        said_.clear();
+        serves_ = false;
         blockChanges_.reset();
         valueChanges_.reset();
         lookChanges_.reset();
@@ -169,9 +187,20 @@ public:
 
     // ---- The contract ----
 
-    void host() override {
+    void serve(bool onlyHere) override {
         leaveGame();
-        connection().host(port_, onlyHere_, title_);
+        connection().host(port_, onlyHere || onlyHere_, title_);
+        serves_ = true;
+        setRole(NetworkRole::host);
+        if (project_) project_->setAbsent(true);
+    }
+
+    void setOpenWindow(OpenWindow open) override { openWindow_ = std::move(open); }
+
+    void host() override { hostFor(onlyHere_); }
+    void hostFor(bool onlyHere) {
+        leaveGame();
+        connection().host(port_, onlyHere, title_);
         number_ = 1;
         setRole(NetworkRole::host);
         interface_->say(interface_->translate("Others can join now"));
@@ -180,6 +209,7 @@ public:
     void join(const std::string& address) override {
         leaveGame();
         connection().join(address, port_);
+        address_ = address;
         waited_ = 0;
         setRole(NetworkRole::joining);
     }
@@ -190,7 +220,8 @@ public:
     int number() const override { return number_; }
     std::vector<NetworkPlayer> players() const override {
         if (!connected()) return {};
-        std::vector<NetworkPlayer> all{{number_, ownName()}};
+        std::vector<NetworkPlayer> all;
+        if (!serves_) all.push_back({number_, ownName()});
         for (const auto& [number, other] : others_) all.push_back({number, other.name});
         std::sort(all.begin(), all.end(), [](const NetworkPlayer& a, const NetworkPlayer& b) { return a.number < b.number; });
         return all;
@@ -253,10 +284,13 @@ public:
         for (const auto& object : scene.objects) alive_.insert(object.id);
         if (role_ == NetworkRole::host) {
             for (auto& [connection, peer] : peers_) peer.here = false;
-            tell({"scene", scene_});
+            tellsScene_ = true; // at the next tick, when all of a saved world is there
         } else if (role_ == NetworkRole::guest) {
             // Going somewhere by itself is a question to the host, who takes everybody along.
-            if (std::exchange(led_, false)) tell({"enter", scene_});
+            if (std::exchange(led_, false)) {
+                stepAside();
+                tell({"enter", scene_});
+            }
             else tell({"go", scene_});
         }
     }
@@ -274,6 +308,8 @@ public:
             take(arrival);
             if (role_ == NetworkRole::alone) return;
         }
+        // Not while things that came in are done, because others have to hear what this changes.
+        for (const auto& object : std::exchange(attackedBy_, {})) messages_->publish(AttackArrived{object});
         if (role_ == NetworkRole::joining) {
             waited_ += seconds;
             if (waited_ > patience) end("Nobody answers there");
@@ -283,6 +319,7 @@ public:
             peer.silent += seconds;
             if (peer.number == 0 && peer.silent > patience) transport_->drop(connection);
         }
+        if (std::exchange(tellsScene_, false) && role_ == NetworkRole::host) tell(sceneLine("scene"));
         follow(seconds);
         sinceSent_ += seconds;
         if (sinceSent_ < secondsBetween || scene_.empty()) return;
@@ -338,6 +375,7 @@ private:
         sent_.clear();
         toHere_.clear();
         toHost_.clear();
+        attackedBy_.clear();
         ownValues_.clear();
         madeCount_ = 0;
         for (auto& [number, other] : others_) {
@@ -357,6 +395,7 @@ private:
         number_ = 0;
         led_ = false;
         if (project_) project_->setOthers({});
+        if (std::exchange(serves_, false) && project_) project_->setAbsent(false);
         setRole(NetworkRole::alone);
         if (!why.empty()) interface_->say(interface_->translate(why));
     }
@@ -443,7 +482,8 @@ private:
         } else if (kind == "chat") {
             const std::string text = plain(part(message, 1));
             const std::string& name = others_.at(peer.number).name;
-            interface_->say(name + ": " + text);
+            if (text.empty()) return;
+            heard(name, text);
             tell({"chat", name, text}, connection);
         } else if (kind == "change") {
             const std::string &name = part(message, 1), &object = part(message, 2);
@@ -473,24 +513,22 @@ private:
         if (kind == "no") return end(plain(part(message, 1)));
         if (kind == "welcome") {
             if (role_ != NetworkRole::joining) nonsense();
-            const std::string& name = part(message, 2);
-            if (!project_->game().scenes.contains(name)) nonsense();
             number_ = whole(numberOf(part(message, 1)));
             setRole(NetworkRole::guest);
-            led_ = true;
-            // Everything starts as new, and then gets the values of the host.
-            project_->restore({{"game", {{"scene", name}}}});
+            begin(message, 2);
             interface_->say(interface_->translate("You are in the game"));
             return;
         }
         if (role_ != NetworkRole::guest) nonsense();
         if (kind == "scene") {
+            // Another world of the host has another seed.
+            if (part(message, 2) != seedNow()) return begin(message, 1);
             const std::string& name = part(message, 1);
             if (!project_->game().scenes.contains(name)) nonsense();
             led_ = true;
             project_->goTo(name);
         } else if (kind == "people") people(message);
-        else if (kind == "chat") interface_->say(plain(part(message, 1)) + ": " + plain(part(message, 2)));
+        else if (kind == "chat") heard(plain(part(message, 1)), plain(part(message, 2)));
         else if (kind == "value") {
             const std::string &name = part(message, 1), object = here(part(message, 2));
             if (canShare(name, object)) gameplay_->putValue(name, numberOf(part(message, 3)), object);
@@ -510,6 +548,8 @@ private:
             for (std::size_t i = 2; i < message.size(); ++i) setBlock(message[i]);
         } else if (kind == "gone") {
             for (std::size_t i = 2; i < message.size(); ++i) takeAway(here(message[i]));
+        } else if (kind == "attack") {
+            attackedBy_.push_back(here(part(message, 2)));
         } else if (kind == "make") {
             const auto line = split(part(message, 2), '|');
             link(makeObject(line), part(line, 2));
@@ -519,20 +559,70 @@ private:
         } else nonsense();
     }
 
+    [[nodiscard]] std::string seedNow() const {
+        const SaveData now = project_->save();
+        const auto game = now.find("game");
+        return game == now.end() || !game->second.contains("seed") ? "" : game->second.at("seed");
+    }
+    // The scene, its seed, and what was chosen for this world.
+    [[nodiscard]] Lines sceneLine(const std::string& kind) const {
+        Lines line{kind, scene_, project_ ? seedNow() : ""};
+        if (!project_) return line;
+        const SaveData now = project_->save();
+        if (const auto world = now.find("world"); world != now.end()) {
+            for (const auto& [name, text] : world->second) line.push_back(name + "|" + text);
+        }
+        return line;
+    }
+    // Everything starts as new, and then gets the values of the host.
+    void begin(const Lines& message, std::size_t at) {
+        const std::string &name = part(message, at), &seed = part(message, at + 1);
+        if (!project_->game().scenes.contains(name)) nonsense();
+        SaveData anew{{"game", {{"scene", name}, {"joined", "yes"}}}};
+        if (!seed.empty()) {
+            (void)numberOf(seed.substr(0, 8)); // only digits get further
+            if (seed.size() > 10 || seed.find_first_not_of("0123456789") != std::string::npos) nonsense();
+            anew["game"]["seed"] = seed;
+        }
+        for (std::size_t i = at + 2; i < message.size(); ++i) {
+            const auto line = split(message[i], '|');
+            anew["world"][part(line, 0)] = part(line, 1);
+        }
+        led_ = true;
+        project_->restore(std::move(anew));
+    }
+
+    // Everybody starts at the same place, so they stand next to each other instead of in each other.
+    void stepAside() {
+        Scene* now = scene();
+        const BlockGrid* grid = blocks_->find(scene_);
+        const ObjectId own = project_->player();
+        if (!now || !grid || !now->has(own)) return;
+        Placement at = now->placement(own);
+        const int place = number_ % 8;
+        at.position.x += apart * ((place + 1) / 2) * (place % 2 == 0 ? 1 : -1);
+        const BlockPlace on = blockAt(at.position);
+        const double tall = physics_->body(scene_, own).size.y;
+        at.position.y = std::max(at.position.y, grid->landscape().surface(on.x, on.z) + tall / 2 + 0.05);
+        now->place(own, at);
+    }
+
     void welcome(const Lines& message, int connection, Peer& peer) {
         std::string why;
         if (part(message, 1) != protocol) why = "The host has another version of the engine";
         else if (part(message, 2) != gameSum()) why = "The host has another version of this game";
-        else if (static_cast<int>(others_.size()) + 1 >= most_) why = "This game is full";
+        else if (static_cast<int>(others_.size()) + (serves_ ? 0 : 1) >= most_) why = "This game is full";
         if (!why.empty()) {
             transport_->send(connection, joined({"no", why}));
             transport_->drop(connection);
             return;
         }
-        peer.number = 2;
+        peer.number = serves_ ? 1 : 2;
         while (others_.contains(peer.number)) ++peer.number;
         others_[peer.number].name = nameFor(plain(part(message, 3)), peer.number);
-        transport_->send(connection, joined({"welcome", std::to_string(peer.number), scene_}));
+        Lines line = sceneLine("welcome");
+        line.insert(line.begin() + 1, std::to_string(peer.number));
+        transport_->send(connection, joined(line));
         tellPeople();
         interface_->say(others_.at(peer.number).name + " " + interface_->translate("joined"));
     }
@@ -725,7 +815,7 @@ private:
         const ObjectId own = project_->player();
         Lines at{"at", scene_};
         for (const auto& object : project_->objects()) {
-            if (object.id == own && now.has(own)) at.push_back(whereLine(std::to_string(number_), own, object.data->rig != nullptr));
+            if (!serves_ && object.id == own && now.has(own)) at.push_back(whereLine(std::to_string(number_), own, object.data->rig != nullptr));
         }
         if (role_ == NetworkRole::guest) {
             if (at.size() > 2) tell(at);
@@ -825,23 +915,64 @@ private:
         }});
         commands.add({"leave game", "leave game: plays alone again", [this](const std::string&, const Doer&) { leaveGame(); }, nothing});
         commands.add({"play together", "play together: a menu to host a game, or to find one nearby", [this](const std::string&, const Doer&) { showMenu(); }, nothing});
+        commands.add({"open window", "open window: one more player on this computer, in a window of their own", [this](const std::string&, const Doer&) { openAnother(); }, nothing});
         commands.add({"nickname", "nickname <name>: what others see", [this](const std::string& rest, const Doer&) {
             name_ = plain(rest).substr(0, 24);
             if (role_ == NetworkRole::host) tellPeople();
             else if (role_ == NetworkRole::guest) tell({"name", name_});
         }, {}});
-        commands.add({"chat", "chat <text>: says something to everybody who plays", [this](const std::string& rest, const Doer&) {
+        commands.add({"chat", "chat <text>: says something to everybody who plays. Without a text it opens a box to type in", [this](const std::string& rest, const Doer&) {
             const std::string text = plain(rest);
-            if (text.empty()) return;
-            interface_->say(ownName() + ": " + text);
-            if (role_ == NetworkRole::host) tell({"chat", ownName(), text});
-            else if (role_ == NetworkRole::guest) tell({"chat", text});
+            if (text.empty()) openChat();
+            else sayInChat(text);
         }, {}});
         commands.addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
-            if (name == "players") return std::to_string(others_.size() + 1);
+            if (name == "players") return std::to_string(others_.size() + (serves_ ? 0 : 1));
             if (name != "network") return std::nullopt;
             return role_ == NetworkRole::host ? "host" : role_ == NetworkRole::guest ? "guest" : role_ == NetworkRole::joining ? "joining" : "alone";
         });
+    }
+
+    void sayInChat(const std::string& text) {
+        heard(ownName(), text);
+        if (role_ == NetworkRole::host) tell({"chat", ownName(), text});
+        else if (role_ == NetworkRole::guest) tell({"chat", text});
+    }
+    void heard(const std::string& name, const std::string& text) {
+        said_.push_back(name + ": " + text);
+        if (said_.size() > mostSaid) said_.erase(said_.begin());
+        interface_->say(said_.back());
+        messages_->publish(ChatSaid{name, text});
+    }
+    // The last things that were said, and a box for what comes next. The game goes on behind it.
+    void openChat() {
+        typing_.clear();
+        MenuData menu{.title = "", .text = "", .choices = {}, .pauses = false, .atBottom = true};
+        menu.refill = [this](MenuData& now) {
+            now.text.clear();
+            for (const auto& line : said_) now.text += (now.text.empty() ? "" : "\n") + line;
+            if (now.text.empty()) now.text = interface_->translate("Enter sends it, and Escape closes this");
+            MenuChoice box{interface_->translate("Say")};
+            box.value = [this] { return typing_; };
+            box.typed = [this](const std::string& text) { typing_ = text; };
+            box.longest = longestSaid;
+            box.chosen = [this] {
+                if (const std::string text = plain(typing_); !text.empty()) sayInChat(text);
+                typing_.clear();
+            };
+            now.choices = {std::move(box)};
+        };
+        menu.again = 0.5;
+        interface_->open(std::move(menu));
+    }
+
+    // Without anybody else, this window lets the new one in.
+    void openAnother() {
+        if (!openWindow_) throw CommandError("There can be no other window here");
+        if (role_ == NetworkRole::joining) throw CommandError("This window is still joining");
+        if (role_ == NetworkRole::alone) hostFor(true);
+        openWindow_(role_ == NetworkRole::guest ? address_ : "127.0.0.1");
+        interface_->say(interface_->translate("Another window opens"));
     }
 
     // Mistakes are shown, because nobody sees the title of the window behind a menu.
@@ -857,6 +988,7 @@ private:
         MenuData menu{.title = interface_->translate("Play together"), .text = "", .choices = {}};
         if (connected()) {
             for (const auto& player : players()) menu.text += (menu.text.empty() ? "" : "\n") + player.name;
+            if (openWindow_) menu.choices.push_back({interface_->translate("Open another window"), [this] { attempt([this] { openAnother(); }); }});
             menu.choices.push_back({interface_->translate("Leave the game"), [this] { leaveGame(); }});
         } else {
             menu.choices.push_back({interface_->translate("Let others join"), [this] { attempt([this] { host(); }); }});
@@ -867,6 +999,7 @@ private:
                     interface_->say(interface_->translate("Searching"));
                 });
             }});
+            if (openWindow_) menu.choices.push_back({interface_->translate("Open another window"), [this] { attempt([this] { openAnother(); }); }});
         }
         interface_->open(std::move(menu));
     }
@@ -910,13 +1043,20 @@ private:
     std::set<std::string> shared_;
     std::pair<std::string, int> sharedAt_;
     int port_ = 0, most_ = 8;
-    bool onlyHere_ = false;
+    bool onlyHere_ = false, serves_ = false;
+    std::string address_; // that was joined last
+    OpenWindow openWindow_;
+    std::vector<std::string> said_; // the last lines of the chat
+    std::string typing_;
+    std::vector<std::string> attackedBy_; // objects, for a guest
+    Subscription attacks_;
 
     NetworkRole role_ = NetworkRole::alone;
     int number_ = 0, host_ = 0;
     std::map<int, Peer> peers_;   // by connection, for the host
     std::map<int, Other> others_; // by number
     bool applying_ = false;       // something that came in, so it is not sent back
+    bool tellsScene_ = false;     // the host went to another scene
     bool led_ = false;            // the next scene is the one the host is in
     double waited_ = 0, sinceSent_ = 0, searchLeft_ = 0;
 

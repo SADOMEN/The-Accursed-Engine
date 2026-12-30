@@ -13,6 +13,7 @@
 #include "accursed/input/input.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/network/network.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/saves/saves.hpp"
 
@@ -57,6 +58,7 @@ struct MenuKind {
     bool there = false;
     std::string title, text, picture, scene;
     bool worlds = true; // or only one saved game
+    bool together = false; // whether there is a [network]
     bool seeds = true;  // whether each world is another one
     std::vector<WorldType> types;
     std::vector<WorldChoice> choices;
@@ -88,6 +90,9 @@ public:
         opened_ = messages_->subscribe<GameOpened>([this](const GameOpened& game) {
             if (kind_.there) use(game.name);
         });
+        joins_ = messages_->subscribe<NetworkChanged>([this](const NetworkChanged& change) {
+            if (change.role == NetworkRole::joining) saveWorld(); // the world of the host takes its place
+        });
         ends_ = messages_->subscribe<GameEnds>([this](const GameEnds&) { saveWorld(); });
         kernel.provide<MainMenu>(*this);
     }
@@ -96,6 +101,7 @@ public:
         parts_->remove(*this);
         opened_.reset();
         ends_.reset();
+        joins_.reset();
         kind_ = {};
         world_.clear();
         chosen_.clear();
@@ -156,6 +162,7 @@ public:
             if (!game.scenes.contains(scene)) throw ProjectError(section.file, section.line, "There is no scene named '" + scene + "'. The choices are: " + sceneNames(game));
         };
         for (const auto& [scene, section] : game.others) {
+            if (section.kind == "network") kind.together = true;
             if (section.kind != "main" && section.kind != "world") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
             if (!scene.empty()) wrong("This belongs in game.txt, because it is for the whole game");
@@ -234,9 +241,25 @@ public:
             leaveMenu();
             controls_->setMore("Save and go to the main menu", [this] { open(); });
         }
+        const auto game = from.find("game");
+        const bool joined = game != from.end() && game->second.contains("joined");
+        if (joined) {
+            begins_.reset();
+            use(""); // it is the host's, so it is not saved here
+        }
         if (begins_ || atMenu_) return; // chosen just now
         const auto found = from.find("world");
         chosen_ = found == from.end() ? std::map<std::string, std::string>{} : found->second;
+        if (!joined) return;
+        // What the host chose counts for everybody. Texts that are not known here do nothing.
+        begins_.emplace();
+        for (const auto& choice : kind_.choices) {
+            const auto given = chosen_.find(choice.name);
+            if (given == chosen_.end()) continue;
+            for (const auto& [text, line] : choice.choices) {
+                if (text == given->second && !line.empty()) begins_->push_back(line);
+            }
+        }
     }
 
     void tick(double) override {
@@ -336,6 +359,7 @@ private:
                 else startStory();
             }, false});
         }
+        if (kind_.together) menu.choices.push_back({"Play together", [this] { (void)commands_->run("play together", {project_->currentScene(), project_->player(), 0}); }, false});
         menu.choices.push_back({"Settings", [this] { controls_->open(true); }, false});
         MenuChoice quit{"Quit", [this] {
             messages_->publish(ActionChanged{"quit", true, "", unknownDevice});
@@ -471,7 +495,7 @@ private:
     Assets* assets_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;
-    Subscription opened_, ends_;
+    Subscription opened_, ends_, joins_;
 };
 
 } // namespace

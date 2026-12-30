@@ -20,7 +20,7 @@ constexpr const char* pictureName = "controls menu";
 class ControlsMenuModule final : public Module, public ControlsMenu {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-controls", {0, 1}, {{"controls", {1, 1}}}, {{"input", {1, 0}}, {"platform", {1, 0}}, {"rendering", {1, 8}}}};
+        return {"AI_accursed-controls", {0, 1}, {{"controls", {1, 1}}}, {{"input", {1, 0}}, {"platform", {1, 5}}, {"rendering", {1, 8}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -83,13 +83,14 @@ public:
         moreRow = more_.empty() ? 1000000 : 1;
         quitRow = 1 + before;
         keyboardRow = 2 + before;
-        firstAction = 3 + before;
+        fullRow = 3 + before;
+        firstAction = 4 + before;
     }
 
 private:
     // The first rows. Then come the actions, and one row to reset everything.
     static constexpr std::size_t backRow = 0;
-    std::size_t moreRow = 1000000, quitRow = 1, keyboardRow = 2, firstAction = 3;
+    std::size_t moreRow = 1000000, quitRow = 1, keyboardRow = 2, fullRow = 3, firstAction = 4;
 
     [[nodiscard]] std::vector<GameAction> listed() const {
         std::vector<GameAction> all = input_->actions();
@@ -148,6 +149,9 @@ private:
             open(false);
             kernel_->messages().publish(ActionChanged{"quit", true, "", unknownDevice});
             kernel_->messages().publish(ActionChanged{"quit", false, "", unknownDevice});
+        } else if (chosen_ == fullRow) {
+            platform_->setFullScreen(!platform_->fullScreen());
+            message_.clear();
         } else if (chosen_ == keyboardRow) {
             waiting_ = true;
             message_ = "Press any key on the keyboard that should be KB_1";
@@ -236,6 +240,7 @@ private:
                 else if (i == moreRow) look.rows.push_back({more_, "", ""});
                 else if (i == quitRow) look.rows.push_back({"Quit", "", ""});
                 else if (i == keyboardRow) look.rows.push_back({"Default keyboard", input_->keyboards().size() > 1 ? "KB_1 of " + std::to_string(input_->keyboards().size()) : "KB_1", "", waits});
+                else if (i == fullRow) look.rows.push_back({"Full screen", platform_->fullScreen() ? "On (F11)" : "Off (F11)", ""});
                 else if (action < all.size()) look.rows.push_back({all[action].title, titlesOf(all[action].keys, false), titlesOf(all[action].keys, true), waits});
                 else look.rows.push_back({"Reset all keys", "", ""});
             }

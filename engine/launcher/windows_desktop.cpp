@@ -32,6 +32,41 @@ bool askRetry(const std::string& title, const std::string& problem) {
     return MessageBoxW(nullptr, wide(problem + "\n\nFix it and press Retry, or press Cancel to quit.").c_str(), wide(title).c_str(), MB_RETRYCANCEL | MB_ICONWARNING) == IDRETRY;
 }
 
+bool startAnother(const std::vector<std::string>& words) {
+    // As CommandLineToArgvW reads it: quotes around each, and a \ before quotes and before the \ in front of them.
+    const auto quoted = [](const std::wstring& word) {
+        std::wstring text = L"\"";
+        std::size_t slashes = 0;
+        for (const wchar_t c : word) {
+            if (c == L'"') text.append(slashes + 1, L'\\');
+            slashes = c == L'\\' ? slashes + 1 : 0;
+            text += c;
+        }
+        return text.append(slashes, L'\\') + L"\"";
+    };
+    const std::wstring program = thisProgram().wstring();
+    std::wstring line = quoted(program);
+    for (const auto& word : words) {
+        std::wstring one = wide(word);
+        one.pop_back(); // wide() keeps the zero at the end
+        line += L" " + quoted(one);
+    }
+    STARTUPINFOW how{};
+    how.cb = sizeof(how);
+    PROCESS_INFORMATION made{};
+    if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &how, &made)) return false;
+    CloseHandle(made.hThread);
+    CloseHandle(made.hProcess);
+    return true;
+}
+
+accursed::WindowPlace screenPlace() {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); // for real pixels
+    RECT area{};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) return {0, 0, 1280, 720};
+    return {area.left, area.top, area.right - area.left, area.bottom - area.top};
+}
+
 std::filesystem::path askForGame() {
     std::vector<wchar_t> file(32768);
     OPENFILENAMEW question{};

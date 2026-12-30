@@ -16,6 +16,10 @@
 [[nodiscard]] bool askYesNo(const std::string& title, const std::string& question);
 // Shows a problem, and asks whether to try again.
 [[nodiscard]] bool askRetry(const std::string& title, const std::string& problem);
+// Starts this program once more, with these words behind its name. False when that does not work.
+[[nodiscard]] bool startAnother(const std::vector<std::string>& words);
+// The part of the screen that is free for windows, in pixels.
+[[nodiscard]] accursed::WindowPlace screenPlace();
 // Lets someone choose a game.txt. Empty when they do not.
 [[nodiscard]] std::filesystem::path askForGame();
 // Starts the program to make games with. False when it is not next to this one.

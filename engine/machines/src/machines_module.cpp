@@ -28,6 +28,7 @@ constexpr double stepLength = 0.05;     // seconds
 constexpr double usualBudget = 0.003;   // seconds of work in each frame
 constexpr int looksPerFrame = 200;      // blocks that change how they look
 constexpr int turnsBetweenLooks = 64;   // at the time
+constexpr int wakeAll = 5 * 5 * 5;       // that many chunks, for the number below
 constexpr int wakeReach = 2;            // chunks around the player where machines that were always there wake up
 
 // In the order of the sides of a block: low x, high x, low y, high y, low z and high z.
@@ -368,15 +369,18 @@ private:
     // Machines that were there from the start wake up when a player comes near, one chunk at a time.
     void wakeNear() {
         const Scene* scene = world_->findScene(scene_);
-        const ObjectId player = project_->player();
-        if (!scene || player == 0 || !scene->has(player)) return;
+        const std::vector<ObjectId> all = project_->everyone();
+        if (!scene || all.empty()) return;
+        // One player after the other, each until everything around them is awake.
+        if (wakeNext_ >= wakeAll) ++wakeTurn_;
+        const ObjectId player = all[wakeTurn_ % all.size()];
         const BlockPlace middle = BlockGrid::chunkOf(blockAt(scene->placement(player).position));
         if (middle != wakeMiddle_) {
             wakeMiddle_ = middle;
             wakeNext_ = 0;
         }
         constexpr int wide = 2 * wakeReach + 1;
-        while (wakeNext_ < wide * wide * wide) {
+        while (wakeNext_ < wakeAll) {
             const int i = wakeNext_++;
             const BlockPlace chunk{middle.x + i % wide - wakeReach, middle.y + i / wide % wide - wakeReach, middle.z + i / wide / wide - wakeReach};
             if (cells_.contains(chunk)) continue;
@@ -647,6 +651,7 @@ private:
     Cells nothing_{}; // stands for every chunk without parts, and stays empty
     BlockPlace wakeMiddle_;
     int wakeNext_ = 0;
+    std::size_t wakeTurn_ = 0; // whose surroundings are looked at
 
     std::deque<BlockPlace> lost_, again_, spreading_, asked_, looks_;
     std::set<std::tuple<long long, long long, BlockPlace, bool, std::uint8_t>> timed_; // when, in which order, where, on or off, and the age

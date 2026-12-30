@@ -5,9 +5,11 @@
 #include <thread>
 
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/creatures/creatures.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/looks/looks.hpp"
+#include "accursed/mainmenu/main_menu.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "playing.hpp"
@@ -203,6 +205,151 @@ int main() {
         interface_.choose();
         run(0.5, {&host, &guest});
         CHECK(guest.value("network") == "guest");
+    });
+
+    // A world of hills, where a wolf looks for players.
+    const std::string wild = "[block stone]\n[block grass]\n[value health]\nstart = 100\nleast = 0\n";
+    const std::string hills = "environment = 3D\n[landscape]\nsurface = grass\nunder = stone\nhills = 20\ncaves = no\ndepth = 20\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n";
+    const auto land = [](Playing& one) {
+        std::string all;
+        const auto& landscape = one.kernel.get<Blocks>().find(one.project().currentScene())->landscape();
+        for (int x = -200; x <= 200; x += 25) all += std::to_string(static_cast<int>(landscape.surface(x, x / 2))) + " ";
+        return all;
+    };
+
+    test("a server has no player, and everybody who joins gets its land", [&] {
+        TestFolder game;
+        game.write("game.txt", settings() + wild).write("scenes/a.txt", hills);
+        Playing server(game.folder), one(game.folder), two(game.folder);
+        server.project().restore({{"game", {{"scene", "a"}, {"seed", "77"}}}});
+        server.run(0.1);
+        one.project().restore({{"game", {{"scene", "a"}, {"seed", "5"}}}});
+        one.run(0.1);
+        CHECK(land(one) != land(server));
+        network(server).serve(true);
+        CHECK(server.value("network") == "host" && server.value("players") == "0" && server.project().everyone().empty());
+        for (auto* guest : {&one, &two}) CHECK(guest->say("join 127.0.0.1"));
+        run(1, {&server, &one, &two});
+        CHECK(network(one).role() == NetworkRole::guest && network(two).role() == NetworkRole::guest);
+        CHECK(land(one) == land(server) && land(two) == land(server));
+        CHECK(server.value("players") == "2" && one.value("players") == "2" && two.value("players") == "2");
+        CHECK(server.project().everyone().size() == 2 && one.project().everyone().size() == 2);
+        // Next to each other, and not in each other.
+        const Vec3 a = one.at("hero"), b = two.at("hero");
+        CHECK(std::abs(a.x - b.x) > 0.9);
+        // What one does, the other sees, through the server.
+        one.kernel.get<Blocks>().setBlock("a", {4, 60, 4}, *one.kernel.get<Blocks>().find("a")->kinds().find("stone"));
+        run(0.4, {&server, &one, &two});
+        CHECK(two.kernel.get<Blocks>().find("a")->at({4, 60, 4}) != air && server.kernel.get<Blocks>().find("a")->at({4, 60, 4}) != air);
+        // Everybody leaves, and the server says that it is empty.
+        for (auto* guest : {&one, &two}) CHECK(guest->say("leave game"));
+        run(0.4, {&server, &one, &two});
+        CHECK(network(server).players().empty());
+    });
+
+    test("what the player of a server had is saved as it was", [&] {
+        TestFolder game;
+        game.write("game.txt", settings() + wild).write("scenes/a.txt", hills);
+        Playing server(game.folder);
+        server.run(1);
+        CHECK(server.say("set health to 42"));
+        const SaveData before = server.project().save();
+        network(server).serve(true);
+        server.run(0.5);
+        CHECK(server.say("set health to 7"));
+        server.kernel.get<Blocks>().setBlock("a", {4, 60, 4}, *server.kernel.get<Blocks>().find("a")->kinds().find("stone"));
+        const SaveData after = server.project().save();
+        CHECK(after.at("values") == before.at("values"));
+        CHECK(after.at("places").at("hero") == before.at("places").at("hero"));
+        CHECK(after.at("blocks").size() == 1);
+        CHECK(server.say("leave game"));
+        server.run(0.1);
+        CHECK(server.project().everyone().size() == 1);
+    });
+
+    test("creatures appear around guests and attack them", [&] {
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n");
+        game.write("game.txt", settings() + wild).write("scenes/a.txt", hills + "[object wolf]\ncontrols = npc\nmodel = npc/a\nstarts = no\nattack = add -10 health\nattack every = 0.5\nattack reach = 40\n[spawns wild]\npool = wolf\nevery = 0.2\nmost = 1\nnearest = 10\nfurthest = 20\nleaves = 60\n");
+        Playing server(game.folder), one(game.folder), two(game.folder);
+        network(server).serve(true);
+        run(0.6, {&server});
+        CHECK(server.kernel.get<Creatures>().count("wild") == 0); // for nobody
+        CHECK(one.say("join 127.0.0.1"));
+        run(4, {&server, &one});
+        CHECK(server.kernel.get<Creatures>().count("wild") == 1);
+        const double hurt = std::stod(one.value("health"));
+        CHECK(hurt < 100);
+        CHECK(server.value("health") == "100"); // it is the guest who is hurt
+        CHECK(two.say("join 127.0.0.1"));
+        run(3, {&server, &one, &two});
+        CHECK(server.kernel.get<Creatures>().count("wild") == 2); // as many for each
+    });
+
+    test("a world that is joined gets its choices, and the own world stays as it is", [&] {
+        TestFolder game;
+        game.write("game.txt", "title = Caves\nstart = a\n[main menu]\ntext = Dig.\n[world choice mode]\ntitle = Mode\nchoice 1 = Survival: set health to 50\nchoice 2 = Creative: set health to 900\n" + settings().substr(10) + wild + "").write("scenes/a.txt", hills);
+        Playing server(game.folder), guest(game.folder);
+        run(0.1, {&server, &guest});
+        server.kernel.get<MainMenu>().make({.name = "Theirs", .type = "", .seed = "123", .choices = {{"mode", "Creative"}}});
+        guest.kernel.get<MainMenu>().make({.name = "Mine", .type = "", .seed = "9", .choices = {{"mode", "Survival"}}});
+        run(0.3, {&server, &guest});
+        CHECK(guest.value("health") == "50");
+        network(server).serve(true);
+        CHECK(guest.say("join 127.0.0.1"));
+        run(1, {&server, &guest});
+        CHECK(network(guest).role() == NetworkRole::guest && land(guest) == land(server));
+        CHECK(guest.value("health") == "900");
+        guest.kernel.messages().publish(GameEnds{});
+        CHECK(guest.say("leave game"));
+        run(0.2, {&guest});
+        guest.kernel.get<MainMenu>().play("Mine");
+        run(0.3, {&guest});
+        CHECK(guest.value("health") == "50" && land(guest) != land(server));
+    });
+
+    test("the chat has a box to type in, and everybody hears it", [&] {
+        TestFolder game;
+        game.write("game.txt", settings() + "[ability chat]\ntitle = Chat\nkey = y\ndo = chat\n").write("scenes/a.txt", flatScene);
+        Playing host(game.folder), guest(game.folder);
+        std::string heard, own;
+        const auto hears = host.kernel.messages().subscribe<ChatSaid>([&](const ChatSaid& now) { heard = now.name + "|" + now.text; });
+        const auto ownHears = guest.kernel.messages().subscribe<ChatSaid>([&](const ChatSaid& now) { own += now.text; });
+        CHECK(host.say("chat a note"));
+        CHECK(heard.ends_with("|a note")); // alone as well, for the log
+        together(host, guest);
+        CHECK(guest.say("nickname Ann"));
+        auto& interface_ = guest.kernel.get<Interface>();
+        const double before = guest.at("hero").x;
+        // Windows sends the letter of the key that opens it too.
+        guest.key("y", true);
+        guest.kernel.messages().publish(TextTyped{"y"});
+        run(0.1, {&host, &guest});
+        guest.key("y", false);
+        CHECK(interface_.menu() && interface_.menu()->choices.size() == 1);
+        guest.key("d", true);
+        for (const char* letter : {"d", "i", "g", " ", "y"}) guest.kernel.messages().publish(TextTyped{letter});
+        run(0.7, {&host, &guest});
+        guest.key("d", false);
+        CHECK(std::abs(guest.at("hero").x - before) < 0.01); // writing does not walk
+        guest.press("enter");
+        run(0.3, {&host, &guest});
+        CHECK(!interface_.menu() && heard == "Ann|dig y" && own == "dig y");
+        CHECK(guest.say("chat"));
+        CHECK(interface_.menu() && interface_.menu()->text.find("Ann: dig y") != std::string::npos);
+    });
+
+    test("another window joins this one, or the same host", [&] {
+        TestFolder game;
+        game.write("game.txt", settings()).write("scenes/a.txt", flatScene);
+        Playing host(game.folder), guest(game.folder);
+        CHECK(!host.say("open window") && host.failed.find("no other window") != std::string::npos);
+        std::string opened;
+        network(host).setOpenWindow([&](const std::string& address) { opened = address; });
+        CHECK(host.say("open window") && opened == "127.0.0.1" && network(host).role() == NetworkRole::host);
+        CHECK(guest.say("join " + opened));
+        run(0.7, {&host, &guest});
+        CHECK(network(guest).role() == NetworkRole::guest);
     });
 
     test("mistakes in [network] say where they are", [] {

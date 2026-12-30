@@ -15,6 +15,7 @@ PlayerSettings loadPlayerSettings(const std::filesystem::path& file) {
         if (equals == std::string::npos) continue;
         const std::string name = line.substr(0, equals), value = line.substr(equals + 3);
         if (name == "captions") settings.captions = value != "no";
+        else if (name == "full screen") settings.fullScreen = value == "yes";
         else if (name == "keyboard") settings.keyboards.push_back(value);
         else if (name.starts_with(keysFor)) {
             try {
@@ -30,6 +31,7 @@ PlayerSettings loadPlayerSettings(const std::filesystem::path& file) {
 void savePlayerSettings(const PlayerSettings& settings, const std::filesystem::path& file) {
     std::ofstream to(file);
     to << "captions = " << (settings.captions ? "yes" : "no") << "\n";
+    if (settings.fullScreen) to << "full screen = yes\n";
     for (const auto& [action, keys] : settings.keys) to << "keys for " << action << " = " << textOfKeys(keys) << "\n";
     for (const auto& keyboard : settings.keyboards) to << "keyboard = " << keyboard << "\n"; // the first one is KB_1
 }

@@ -414,7 +414,7 @@ private:
                 }
                 Choice made{written(choice.text), [self, choice] {
                     if (choice.turned) return choice.turned(1);
-                    if (choice.typed) return self->move(1);
+                    if (choice.typed && !choice.chosen) return self->move(1);
                     if (choice.dim) return;
                     if (choice.closes) self->close();
                     if (choice.chosen) choice.chosen();
@@ -448,6 +448,15 @@ private:
         const bool pauses = std::any_of(open_.begin(), open_.end(), [](const Open& one) { return one.data.pauses; });
         if (project_ && !pauses) project_->pause(false);
         if (open_.empty() && !lent_ && !(controls_ && controls_->isOpen())) input_->onlyPresses(false);
+    }
+
+    // As much of the end of a text as fits, because that is where it is typed.
+    [[nodiscard]] std::string endOf(std::string text, int width) {
+        while (text.size() > 1 && painter().measure(text, theme_.font, letters_, 100000).first > width) {
+            do text.erase(0, 1);
+            while (!text.empty() && (static_cast<unsigned char>(text.front()) & 0xC0) == 0x80);
+        }
+        return text;
     }
 
     // Typing in the box that is chosen.
@@ -956,7 +965,7 @@ private:
                 const int from = pad + std::min(names, inside / 2), wide = inside - (from - pad), edge = std::max(letters_ / 8, 1);
                 if (all[i].typed) {
                     paints.push_back({Paint::Kind::box, from, top + edge, wide - edge, high - 2 * edge, theme_.back, 1});
-                    paints.push_back({Paint::Kind::text, from + pad / 2, top, wide - pad, high, theme_.text, 1, nullptr, values[i] + (now ? "|" : ""), letters_, false});
+                    paints.push_back({Paint::Kind::text, from + pad / 2, top, wide - pad, high, theme_.text, 1, nullptr, now ? endOf(values[i] + "|", wide - pad) : values[i], letters_, false});
                 } else {
                     paints.push_back({Paint::Kind::text, from + pad, top, wide - 2 * pad, high, theme_.title, 1, nullptr, values[i], letters_, true});
                     if (all[i].turned) {

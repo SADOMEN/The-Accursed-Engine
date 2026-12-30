@@ -281,12 +281,15 @@ private:
         }
         if (!kind.whenGrown.empty()) (void)commands_->run(kind.whenGrown, {scene_, project_->player(), 0, Vec3{static_cast<double>(at.x), at.y + 0.5, static_cast<double>(at.z)}});
     }
-    // Whether the player stands so close that a tree would come up around them.
+    // Whether a player stands so close that a tree would come up around them.
     [[nodiscard]] bool near(const BlockPlace& at) const {
         const Scene* scene = world_->findScene(scene_);
-        if (!scene || !scene->has(project_->player())) return false;
-        const BlockPlace player = blockAt(scene->placement(project_->player()).position);
-        return std::abs(player.x - at.x) < away && std::abs(player.z - at.z) < away && std::abs(player.y - at.y) < 3 * away;
+        if (!scene) return false;
+        const std::vector<ObjectId> all = project_->everyone();
+        return std::any_of(all.begin(), all.end(), [&](ObjectId one) {
+            const BlockPlace player = blockAt(scene->placement(one).position);
+            return std::abs(player.x - at.x) < away && std::abs(player.z - at.z) < away && std::abs(player.y - at.y) < 3 * away;
+        });
     }
     [[nodiscard]] std::optional<BlockPlace> placeOf(const Doer& who) const {
         if (who.at) return blockAt(*who.at);

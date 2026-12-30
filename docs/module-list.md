@@ -2,7 +2,7 @@
 
 Every module has a first version, kept simple so that it is easy to change. What is not built yet is named at the end of its line.
 
-1. **Platform** (`engine/platform`, `engine/work`): window, files, clock, background work
+1. **Platform** (`engine/platform`, `engine/work`, `engine/log`): window, full screen, files, clock, background work, and a log of what happens, with crashes and freezes
 2. **Input** (`engine/input`, `engine/controls`): devices, action mapping, rebinding. *Not built: touch gestures*
 3. **World** (`engine/world`, `engine/project`): environments ([2D, 2.5D, 3D](world-environments.md)), objects and their parts, scenes, templates, level streaming. *Level streaming only works for worlds of blocks*
 4. **Assets** (`engine/project`): importers, cache, live reload, content packs. It reads OBJ models from other 3D programs. *Importers for glTF and FBX can be added, but there are none yet*
@@ -15,7 +15,7 @@ Every module has a first version, kept simple so that it is easy to change. What
 11. **AI** (`engine/ai`): pathfinding, senses (sight only), decision making, group behaviour
 12. **World Building** (`engine/blocks`, `engine/building`, `engine/fluids`, `engine/sky`, `engine/creatures`): terrain, blocks, generators, biomes with climates and land of their own, caves and cave biomes, temperature, layers of rock, soils, ore in its own rocks, plants, structures on a grid, fluids, meteorites and comets, creatures that appear by themselves
 13. **Gameplay** (`engine/gameplay`, `engine/skills`, `engine/food`, `engine/growing`, `engine/tools`, `engine/magic`, `engine/looks`, `engine/stations`, `engine/processing`, `engine/machines`): machines with signals, stats, items, carry weight, abilities, quests, dialogue, crafting in categories, with stations of one block or many, that can work by themselves with power, pipes and melted things, skills with trees of perks, food with quality and bonuses, plants that grow, better and worse soils, tools that dig and wear out, prospecting, spells, spells that players make, statuses, pools such as mana, choosing what a character looks like. *Not built: factions, apart from groups of NPCs that call each other*
-14. **Networking** (`engine/network`): connections, object syncing, lag handling, finding games nearby. *Not built: voice, and lobbies over the internet*
+14. **Networking** (`engine/network`): connections, object syncing, lag handling, finding games nearby, a server without a player, several windows on one computer, chat. *Not built: voice, and lobbies over the internet*
 15. **Modding** (`engine/modding`): mod loader, script runner, permissions, load order, conflict checks
 16. **Tools** (`engine/editor`, `engine/console`, `engine/launcher`): editor, inspector, console, profiler, packaging. The editor builds scenes, models, skins, rigs and animations, and exports a game
 

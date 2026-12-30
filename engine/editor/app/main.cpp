@@ -38,6 +38,7 @@
 #include "accursed/editor/game_maker.hpp"
 #include "accursed/editor/test_view.hpp"
 #include "accursed/editor/viewport.hpp"
+#include "accursed/log/log.hpp"
 #include "accursed/game/packing.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/project/importers.hpp"
@@ -301,6 +302,7 @@ public:
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            logBeat();
             if (IsIconic(window_)) Sleep(20);
             else if (test_) runTest();
             else if (place_ == Place::code) MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT); // nothing moves there
@@ -3866,6 +3868,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
     fs::path folder = count > 1 ? fs::path(arguments[1]) : fs::path();
     LocalFree(arguments);
+    startLog({.folder = programFolder() / "logs", .name = "The Accursed Engine"});
     try {
         const Settings settings = Settings::read();
         if (folder.empty()) folder = settings.game;
@@ -3875,9 +3878,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!folder.empty()) folder = fs::absolute(folder);
         if (folder.filename() == L"game.txt") folder = folder.parent_path();
         if (!folder.empty() && !isGame(folder)) throw std::runtime_error("There is no game.txt in " + toText(folder));
+        logLine("folder", toText(folder));
         EditorWindow(folder, settings).run();
+        endLog();
         return 0;
     } catch (const std::exception& error) {
+        logLine("problem", error.what());
+        endLog();
         MessageBoxW(nullptr, wide(error.what()).c_str(), L"The Accursed Engine has to close", MB_OK | MB_ICONERROR);
         return 1;
     }

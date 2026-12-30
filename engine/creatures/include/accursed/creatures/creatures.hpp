@@ -6,8 +6,19 @@
 #include <string>
 
 #include "accursed/kernel/module.hpp"
+#include "accursed/world/scene.hpp"
 
 namespace accursed {
+
+// Sent when an object attacks the figure of someone who plays on another computer.
+struct OtherAttacked {
+    ObjectId figure = 0;
+    std::string object;
+};
+// Sent on that computer, so that the attack happens there.
+struct AttackArrived {
+    std::string object;
+};
 
 // The "creatures" contract: objects that appear by themselves around the player, with [spawns],
 // and attacks of objects, with 'attack'. The objects of a pool take turns in a shuffled order.

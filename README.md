@@ -31,6 +31,7 @@ This engine is made with AI. The models, blocks, items, animations and structure
 - `engine/building`: trees, structures and biomes
 - `engine/saves`: saved games
 - `engine/network`: playing together
+- `engine/log`: a file that tells what happened, also about crashes and freezes
 - `engine/modding`: mods, scripts and rules
 - `engine/console`: commands, values and times while a game runs
 - `engine/work`: jobs on other processor cores

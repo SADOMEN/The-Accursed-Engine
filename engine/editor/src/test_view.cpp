@@ -145,7 +145,7 @@ void TestView::update(double seconds) {
     if (settingsFile_.empty()) return;
     const Input& input = kernel_.get<Input>();
     // The captions of the editor are a setting of its own.
-    if (const PlayerSettings chosen{settings_.captions, input.changes(), input.keyboards()}; chosen != settings_) {
+    if (const PlayerSettings chosen{settings_.captions, settings_.fullScreen, input.changes(), input.keyboards()}; chosen != settings_) {
         settings_ = chosen;
         savePlayerSettings(settings_, settingsFile_);
     }

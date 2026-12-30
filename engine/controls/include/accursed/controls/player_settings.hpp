@@ -14,6 +14,7 @@ namespace accursed {
 // What a player chose, for every game, kept in a small text file.
 struct PlayerSettings {
     bool captions = true;
+    bool fullScreen = false;
     std::map<std::string, std::vector<std::string>> keys; // by action, only the ones they changed
     std::vector<std::string> keyboards;                   // in the order of their numbers
 

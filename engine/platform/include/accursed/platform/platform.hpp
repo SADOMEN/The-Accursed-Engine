@@ -2,6 +2,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,6 +16,11 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// On the screen, in pixels, with the border of the window.
+struct WindowPlace {
+    int x = 0, y = 0, width = 0, height = 0;
+};
+
 struct WindowSettings {
     std::string title = "The Accursed Engine";
     int width = 1280;
@@ -22,6 +28,8 @@ struct WindowSettings {
     bool visible = true;
     // Another window to live inside, such as an editor's. An HWND on Windows, and the number of a window on Linux.
     void* inside = nullptr;
+    // Where to open, in place of where the desktop would. Linux only uses the size.
+    std::optional<WindowPlace> place = {};
 };
 
 struct WindowSize {
@@ -87,6 +95,9 @@ public:
     // The keyboards and mice that were used so far.
     [[nodiscard]] virtual std::vector<Device> devices() const = 0;
     virtual void setTitle(const std::string& title) = 0;
+    // Without a border, over the whole screen. F11, and Alt with Enter, do this too. Not for a window inside another.
+    virtual void setFullScreen(bool /*full*/) {}
+    [[nodiscard]] virtual bool fullScreen() const { return false; }
     [[nodiscard]] virtual double secondsSinceStart() const = 0;
     // The operating system's own handle, for a graphics backend. An HWND on Windows,
     // and a LinuxWindow* on Linux, see linux_window.hpp.

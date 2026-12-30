@@ -104,7 +104,7 @@ public:
     explicit WindowsPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~WindowsPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"AI_windows-platform", {0, 1}, {{"platform", {1, 4}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_windows-platform", {0, 1}, {{"platform", {1, 5}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -118,8 +118,11 @@ public:
     void update(double) override {
         MSG message;
         // First the messages that know the device, and then the usual ones about the same keys.
-        while (PeekMessageW(&message, nullptr, WM_INPUT, WM_INPUT, PM_REMOVE)) DispatchMessageW(&message);
-        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        // But first of all it asks for any message: when a program only asks for some kinds and none come for
+        // 5 seconds, Windows thinks that it hangs, and offers to close it.
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE)) {
+            while (PeekMessageW(&message, nullptr, WM_INPUT, WM_INPUT, PM_REMOVE)) DispatchMessageW(&message);
+            if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) break;
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
@@ -168,6 +171,29 @@ public:
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime_).count();
     }
     void* nativeWindow() const override { return window_; }
+    bool fullScreen() const override { return full_; }
+    // Without a border and as big as the screen it is on, so that other windows can still come in front.
+    void setFullScreen(bool full) override {
+        if (!window_ || settings_.inside || full == full_) return;
+        const LONG_PTR style = GetWindowLongPtrW(window_, GWL_STYLE);
+        constexpr LONG_PTR border = WS_OVERLAPPEDWINDOW & ~(WS_MINIMIZEBOX | WS_SYSMENU); // it can still be minimised
+        constexpr UINT how = SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED;
+        if (full) {
+            MONITORINFO screen{};
+            screen.cbSize = sizeof(screen);
+            before_.length = sizeof(before_);
+            if (!GetWindowPlacement(window_, &before_) || !GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &screen)) return;
+            full_ = true;
+            SetWindowLongPtrW(window_, GWL_STYLE, style & ~border);
+            const RECT& all = screen.rcMonitor;
+            SetWindowPos(window_, nullptr, all.left, all.top, all.right - all.left, all.bottom - all.top, how);
+        } else {
+            full_ = false;
+            SetWindowLongPtrW(window_, GWL_STYLE, style | border);
+            SetWindowPlacement(window_, &before_);
+            SetWindowPos(window_, nullptr, 0, 0, 0, 0, how | SWP_NOMOVE | SWP_NOSIZE);
+        }
+    }
 
 private:
     void openWindow() {
@@ -191,8 +217,9 @@ private:
         const int corner = outer ? 0 : CW_USEDEFAULT;
         RECT area{0, 0, settings_.width, settings_.height};
         AdjustWindowRect(&area, style, FALSE);
-        window_ = CreateWindowExW(0, windowClass, wide(settings_.title).c_str(), style, corner, corner,
-                                  area.right - area.left, area.bottom - area.top, outer, nullptr, program, this);
+        WindowPlace place{corner, corner, area.right - area.left, area.bottom - area.top};
+        if (settings_.place && !outer) place = *settings_.place;
+        window_ = CreateWindowExW(0, windowClass, wide(settings_.title).c_str(), style, place.x, place.y, place.width, place.height, outer, nullptr, program, this);
         if (!window_) throw PlatformError("Windows could not open the window");
         if (settings_.visible) ShowWindow(window_, SW_SHOW);
     }
@@ -201,6 +228,7 @@ private:
         if (window_) DestroyWindow(std::exchange(window_, nullptr));
         held_.clear();
         changes_.clear();
+        full_ = false;
     }
 
     // The number of a keyboard or mouse. Windows gives no device for keys that a program presses.
@@ -227,7 +255,7 @@ private:
             mouse_ = idOf(input.header.hDevice, false);
         } else if (input.header.dwType == RIM_TYPEKEYBOARD) {
             const std::string name = keyName(input.data.keyboard.VKey);
-            if (name.empty()) return;
+            if (name.empty() || (input.data.keyboard.VKey == VK_RETURN && GetKeyState(VK_MENU) < 0)) return; // Alt and Enter is for full screen
             const DeviceId device = idOf(input.header.hDevice, true);
             if (input.data.keyboard.Flags & RI_KEY_BREAK) {
                 if (!release(name, device)) release(name, unknownDevice);
@@ -298,7 +326,20 @@ private:
             switch (message) {
             case WM_CLOSE: self->closeRequested_ = true; return 0; // the game decides when to end
             case WM_INPUT: self->deviceInput(second); break; // Windows still has to clean up
-            case WM_KEYDOWN: self->keyDown(first); return 0;
+            case WM_KEYDOWN:
+                if (first == VK_F11 && !(second & (1 << 30))) self->setFullScreen(!self->full_); // not again while it is held
+                self->keyDown(first);
+                return 0;
+            case WM_SYSKEYDOWN:
+                if (first != VK_RETURN) break;
+                if (!(second & (1 << 30))) self->setFullScreen(!self->full_);
+                return 0;
+            case WM_SYSCHAR:
+                if (first == VK_RETURN) return 0; // no beep
+                break;
+            case WM_SYSCOMMAND:
+                if ((first & 0xFFF0) == SC_KEYMENU) return 0; // Alt alone would stop the game to wait for a menu it does not have
+                break;
             case WM_KEYUP: self->keyUp(first); return 0;
             case WM_CHAR: self->typed(static_cast<wchar_t>(first)); return 0;
             case WM_KILLFOCUS: self->releaseAllKeys(); return 0; // the key-up would go to another window
@@ -324,7 +365,8 @@ private:
     WindowSettings settings_;
     Kernel* kernel_ = nullptr;
     HWND window_ = nullptr;
-    bool closeRequested_ = false;
+    bool closeRequested_ = false, full_ = false;
+    WINDOWPLACEMENT before_{}; // before full screen
     std::chrono::steady_clock::time_point startTime_;
     std::set<std::pair<std::string, DeviceId>> held_;
     std::map<std::string, LONG> pressedAt_; // when a device last told about a key, in the time of messages

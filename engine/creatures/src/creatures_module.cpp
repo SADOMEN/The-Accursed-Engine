@@ -65,6 +65,13 @@ public:
         commands_ = &kernel.get<Commands>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
+        messages_ = &kernel.messages();
+        arrivals_ = messages_->subscribe<AttackArrived>([this](const AttackArrived& attack) {
+            const PlacedObject* object = project_ ? project_->find(attack.object) : nullptr;
+            if (!object) return;
+            const auto found = attacks_.find({scene_, object->data->name});
+            if (found != attacks_.end()) (void)commands_->run(found->second.commands, {scene_, project_->player(), object->id});
+        });
         commands_->add({"spawn", "spawn <spawns>: lets the next one of a [spawns] appear near the player", [this](const std::string& rest, const Doer&) {
             if (!spawn(rest)) throw CommandError("There is no fitting place near the player for it");
         }, [this](const std::string& rest) {
@@ -74,6 +81,7 @@ public:
     }
 
     void stop() noexcept override {
+        arrivals_.reset();
         parts_->remove(*this);
         spawns_.clear();
         attacks_.clear();
@@ -84,7 +92,8 @@ public:
     bool spawn(const std::string& name) override {
         const auto found = std::find_if(spawns_.begin(), spawns_.end(), [&](const Spawns& one) { return one.name == name && here(one); });
         if (found == spawns_.end() || !project_) throw ProjectError("There is no [spawns " + name + "] in this scene");
-        return appear(*found);
+        const std::vector<ObjectId> all = project_->everyone();
+        return !all.empty() && appear(*found, all.front());
     }
     std::size_t count(const std::string& name) const override {
         return static_cast<std::size_t>(std::count_if(from_.begin(), from_.end(), [&](const auto& one) { return one.second == name && project_ && project_->find(one.first); }));
@@ -206,18 +215,23 @@ public:
         for (auto& one : spawns_) {
             if (!here(one) || (one.left -= seconds) > 0) continue;
             one.left = one.every * between(0.7, 1.3);
-            if (count(one.name) < static_cast<std::size_t>(one.most) && wanted(one)) (void)appear(one);
+            // Around each player in turn, and as many for each.
+            const std::vector<ObjectId> all = project_->everyone();
+            if (all.empty()) continue;
+            const ObjectId whose = all[++turn_ % all.size()];
+            one.left /= static_cast<double>(all.size());
+            if (count(one.name) < static_cast<std::size_t>(one.most) * all.size() && wanted(one, whose)) (void)appear(one, whose);
         }
         if ((sinceLook_ += seconds) < lookEvery) return;
         sinceLook_ = 0;
-        const auto around = player();
-        if (!around) return;
+        const std::vector<Vec3> people = places();
+        if (people.empty()) return;
         for (const auto& [object, name] : std::map(from_)) {
             const PlacedObject* there = project_->find(object);
             const auto spawns = std::find_if(spawns_.begin(), spawns_.end(), [&, &wantedName = name](const Spawns& one) { return one.name == wantedName; });
             if (!there || spawns == spawns_.end()) continue;
             const Vec3 at = world_->findScene(scene_)->placement(there->id).position;
-            if (std::hypot(at.x - around->x, at.y - around->y, at.z - around->z) > spawns->leaves) (void)commands_->run("disappear", {scene_, project_->player(), there->id});
+            if (std::none_of(people.begin(), people.end(), [&](const Vec3& one) { return std::hypot(at.x - one.x, at.y - one.y, at.z - one.z) <= spawns->leaves; })) (void)commands_->run("disappear", {scene_, project_->player(), there->id});
         }
     }
 
@@ -235,25 +249,25 @@ private:
     [[nodiscard]] bool here(const Spawns& one) const { return one.scene.empty() || one.scene == scene_; }
     double between(double low, double high) { return std::uniform_real_distribution<double>(low, high)(random_); }
 
-    [[nodiscard]] std::optional<Vec3> player() const {
-        const Scene* scene = world_->findScene(scene_);
-        const ObjectId id = project_->player();
-        if (!scene || id == 0 || !scene->has(id)) return std::nullopt;
-        return scene->placement(id).position;
+    [[nodiscard]] std::vector<Vec3> places() const {
+        std::vector<Vec3> all;
+        for (const ObjectId id : project_->everyone()) all.push_back(world_->findScene(scene_)->placement(id).position);
+        return all;
     }
 
-    [[nodiscard]] bool wanted(const Spawns& one) const {
+    [[nodiscard]] bool wanted(const Spawns& one, ObjectId player) const {
         try {
-            return one.when.empty() || commands_->isSo(one.when, {scene_, project_->player(), 0});
+            return one.when.empty() || commands_->isSo(one.when, {scene_, player, 0});
         } catch (const std::exception&) {
             return false; // something it is about is not there now
         }
     }
 
-    bool appear(Spawns& one) {
-        const auto around = player();
+    bool appear(Spawns& one, ObjectId whose) {
+        const Scene* here = world_->findScene(scene_);
         const BlockGrid* grid = blocks_->find(scene_);
-        if (!around || !grid) return false;
+        if (!here || !here->has(whose) || !grid) return false;
+        const std::optional<Vec3> around = here->placement(whose).position;
         if (one.bag.empty()) {
             one.bag = one.pool;
             std::shuffle(one.bag.begin(), one.bag.end(), random_);
@@ -313,22 +327,39 @@ private:
     void attack(double seconds) {
         for (auto& [id, left] : rests_) left -= seconds;
         std::erase_if(rests_, [](const auto& one) { return one.second <= 0; });
-        const auto around = player();
-        if (attacks_.empty() || !around) return;
+        const std::vector<ObjectId> people = project_->everyone();
+        if (attacks_.empty() || people.empty()) return;
         const Scene& scene = *world_->findScene(scene_);
-        std::vector<std::pair<ObjectId, const Attack*>> now;
+        struct Now {
+            const PlacedObject* object;
+            const Attack* how;
+            ObjectId whom;
+        };
+        std::vector<Now> now;
         for (const auto& object : project_->objects()) {
             const auto found = attacks_.find({scene_, object.data->name});
             if (found == attacks_.end() || !scene.has(object.id) || rests_.contains(object.id)) continue;
-            // From side to side, so that a big one does not have to be in the same place.
-            const Vec3 way = geometry::minus(scene.placement(object.id).position, *around);
+            // The nearest one, from side to side, so that a big one does not have to be in the same place.
+            const Vec3 at = scene.placement(object.id).position;
+            const auto away = [&](ObjectId one) {
+                const Vec3 between = geometry::minus(at, scene.placement(one).position);
+                return geometry::dot(between, between);
+            };
+            const ObjectId whom = *std::min_element(people.begin(), people.end(), [&](ObjectId a, ObjectId b) { return away(a) < away(b); });
+            const Vec3 way = geometry::minus(at, scene.placement(whom).position);
             const Vec3 half = object.data->body ? geometry::times(object.data->body->size, 0.5) : Vec3{};
             const Vec3 gap{std::max(std::abs(way.x) - half.x, 0.0), std::max(std::abs(way.y) - half.y, 0.0), std::max(std::abs(way.z) - half.z, 0.0)};
-            if (std::sqrt(geometry::dot(gap, gap)) <= found->second.reach) now.push_back({object.id, &found->second});
+            if (std::sqrt(geometry::dot(gap, gap)) <= found->second.reach) now.push_back({&object, &found->second, whom});
         }
-        for (const auto& [id, how] : now) {
-            rests_[id] = how->every;
-            (void)commands_->run(how->commands, {scene_, project_->player(), id});
+        // Commands can make and take away objects, so nothing points at one while they run.
+        std::vector<std::pair<OtherAttacked, ObjectId>> attacks;
+        for (const auto& one : now) {
+            rests_[one.object->id] = one.how->every;
+            attacks.push_back({{one.whom, one.object->name}, one.object->id});
+        }
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            if (now[i].whom == project_->player()) (void)commands_->run(now[i].how->commands, {scene_, project_->player(), attacks[i].second});
+            else messages_->publish(attacks[i].first);
         }
     }
 
@@ -344,6 +375,9 @@ private:
     std::map<std::string, std::string> from_;                       // objects, and the [spawns] they are from
     std::map<ObjectId, double> rests_;                              // seconds until each can attack again
     double sinceLook_ = 0;
+    std::size_t turn_ = 0; // whose turn it is to have something appear
+    MessageBus* messages_ = nullptr;
+    Subscription arrivals_;
     std::mt19937 random_{std::random_device{}()};
 };
 

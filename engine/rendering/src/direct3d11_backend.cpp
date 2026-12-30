@@ -364,6 +364,9 @@ public:
             if (SUCCEEDED(result)) break;
         }
         check(result, "starting");
+        // Alt and Enter would take the whole screen for itself. The window does full screen without that.
+        ComPtr<IDXGIFactory> factory;
+        if (SUCCEEDED(swapChain_->GetParent(IID_PPV_ARGS(&factory)))) factory->MakeWindowAssociation(chain.OutputWindow, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
 
         const auto vertexCode = compile("vertexMain", "vs_5_0");
         const auto pixelCode = compile("pixelMain", "ps_5_0");

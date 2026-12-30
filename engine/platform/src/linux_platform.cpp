@@ -108,7 +108,7 @@ public:
     explicit LinuxPlatform(WindowSettings settings) : settings_(std::move(settings)) {}
     ~LinuxPlatform() override { closeWindow(); }
 
-    ModuleInfo info() const override { return {"AI_linux-platform", {0, 1}, {{"platform", {1, 4}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_linux-platform", {0, 1}, {{"platform", {1, 5}}}, {}}; }
 
     void start(Kernel& kernel) override {
         kernel_ = &kernel;
@@ -170,6 +170,22 @@ public:
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime_).count();
     }
     void* nativeWindow() const override { return const_cast<LinuxWindow*>(&window_); }
+    bool fullScreen() const override { return full_; }
+    void setFullScreen(bool full) override {
+        if (window_.window == 0 || settings_.inside || full == full_) return;
+        full_ = full;
+        // The desktop does it.
+        XEvent wish{};
+        wish.xclient.type = ClientMessage;
+        wish.xclient.window = window_.window;
+        wish.xclient.message_type = atom("_NET_WM_STATE");
+        wish.xclient.format = 32;
+        wish.xclient.data.l[0] = full ? 1 : 0;
+        wish.xclient.data.l[1] = static_cast<long>(atom("_NET_WM_STATE_FULLSCREEN"));
+        wish.xclient.data.l[3] = 1; // from a program
+        XSendEvent(display(), DefaultRootWindow(display()), False, SubstructureRedirectMask | SubstructureNotifyMask, &wish);
+        XFlush(display());
+    }
 
 private:
     [[nodiscard]] Display* display() const { return window_.display.get(); }
@@ -182,6 +198,10 @@ private:
         const int screen = DefaultScreen(display());
         XSetWindowAttributes how{};
         how.event_mask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | FocusChangeMask | StructureNotifyMask;
+        if (settings_.place) {
+            settings_.width = settings_.place->width;
+            settings_.height = settings_.place->height;
+        }
         window_.window = XCreateWindow(display(), outer ? outer : RootWindow(display(), screen), 0, 0, static_cast<unsigned>(std::max(settings_.width, 1)), static_cast<unsigned>(std::max(settings_.height, 1)),
                                        0, CopyFromParent, InputOutput, nullptr, CWEventMask, &how);
         if (window_.window == 0) throw PlatformError("Linux could not open the window");
@@ -203,7 +223,7 @@ private:
             XFlush(display());
         }
         window_.display.reset();
-        focused_ = shown_ = wasShown_ = false;
+        focused_ = shown_ = wasShown_ = full_ = false;
         held_.clear();
         changes_.clear();
         numbers_.clear();
@@ -287,6 +307,14 @@ private:
     // The usual message only counts when no device told about the same key.
     void keyDown(XKeyEvent& event) {
         const std::string name = keyName(event.keycode);
+        const KeySym key = XkbKeycodeToKeysym(display(), static_cast<KeyCode>(event.keycode), 0, 0);
+        const bool now = fullKey_ != event.keycode;
+        fullKey_ = 0;
+        if (key == XK_F11 || (key == XK_Return && (event.state & Mod1Mask))) {
+            fullKey_ = event.keycode; // holding it repeats it
+            if (now) setFullScreen(!full_);
+            if (key == XK_Return) return;
+        }
         const auto same = held_.lower_bound({name, 0});
         if (!name.empty() && (same == held_.end() || same->first != name)) press(name, unknownDevice);
         typed(event);
@@ -357,7 +385,8 @@ private:
     XIM typing_ = nullptr;
     XIC typingHere_ = nullptr;
     int opcode_ = -1; // the number of the part of X11 that knows the devices
-    bool knowsDevices_ = false, closeRequested_ = false, focused_ = false, shown_ = false, wasShown_ = false;
+    unsigned fullKey_ = 0; // of the keyboard, while it is held
+    bool knowsDevices_ = false, closeRequested_ = false, full_ = false, focused_ = false, shown_ = false, wasShown_ = false;
     std::chrono::steady_clock::time_point startTime_;
     std::set<std::pair<std::string, DeviceId>> held_;
     std::map<int, DeviceId> numbers_; // from the numbers of X11

@@ -243,7 +243,8 @@ private:
 
     bool dropAround(const MeteorKind& kind, const Shower& shower) {
         const Scene* scene = world_->findScene(scene_);
-        const ObjectId player = project_ ? project_->player() : 0;
+        const std::vector<ObjectId> all = project_ ? project_->everyone() : std::vector<ObjectId>{};
+        const ObjectId player = all.empty() ? 0 : all[std::min(static_cast<std::size_t>(between(0, 1) * static_cast<double>(all.size())), all.size() - 1)];
         const BlockGrid* grid = blocks_->find(scene_);
         if (!scene || !grid || player == 0 || !scene->has(player)) return false;
         const Vec3 around = scene->placement(player).position;

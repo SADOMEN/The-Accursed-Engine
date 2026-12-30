@@ -36,6 +36,7 @@ namespace {
 constexpr double swimSpeed = 4, swimDrag = 0.65, sinkSpeed = 2; // meters per second up in a fluid, the part of walking that is left, and how fast one sinks at most
 constexpr double kneesBelow = 0.25;           // of how tall someone is, below their middle
 constexpr double caveBegins = 2, caveFades = 8; // meters below the ground: where the background of caves begins, and until it is all there is
+constexpr double outOfTheWay = 100000;       // meters above the world, for a player who is not there
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
 constexpr double hitReach = 3.5;             // meters from the player to the nearest side of what they can hit
 constexpr double cameraLine = 40;            // meters behind the player that are searched for walls
@@ -113,7 +114,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 7}}},
+                {{"project", {1, 8}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 10}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -191,7 +192,8 @@ public:
         failures_.reset();
         kept_.clear();
         restoring_.reset();
-        paused_ = guided_ = reload_ = false;
+        paused_ = guided_ = reload_ = absent_ = false;
+        before_.clear();
         seed_.reset();
         building_.reset();
         carried_.clear();
@@ -252,8 +254,27 @@ public:
     }
     void setOthers(std::vector<ObjectId> objects) override { others_ = std::move(objects); }
     void setGuided(bool guided) override { guided_ = guided; }
+    std::vector<ObjectId> everyone() const override {
+        std::vector<ObjectId> all;
+        const Scene* scene = world_->findScene(current_);
+        if (!scene) return all;
+        if (const ObjectId own = player(); !absent_ && own != 0 && scene->has(own)) all.push_back(own);
+        for (const ObjectId other : others_) {
+            if (scene->has(other)) all.push_back(other);
+        }
+        return all;
+    }
+    void setAbsent(bool absent) override {
+        if (absent == absent_) return;
+        if (absent) {
+            pause(false);
+            before_ = save();
+        }
+        absent_ = absent;
+    }
 
     void pause(bool paused) override {
+        if (absent_) paused = false;
         paused_ = paused;
         if (!current_.empty()) physics_->setPaused(current_, paused);
     }
@@ -314,7 +335,7 @@ public:
             for (const auto& [group, values] : state) data["kept " + name + "/" + group] = values;
         }
         for (const auto* part : parts_->all()) part->save(data);
-        return data;
+        return absent_ ? withoutPlayer(std::move(data)) : data;
     }
 
     void restore(SaveData data) override {
@@ -331,6 +352,24 @@ private:
         if (still_) std::erase_if(all, [](const GamePart* part) { return !part->shows(); });
         return all;
     }
+
+    // The world as it is now, with the player as they were when they left.
+    [[nodiscard]] SaveData withoutPlayer(SaveData now) const {
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "world"};
+        SaveData data = before_;
+        std::erase_if(data, [](const auto& group) { return ofWorld(group.first, worlds); });
+        for (auto& [name, group] : now) {
+            if (ofWorld(name, worlds)) data[name] = std::move(group);
+        }
+        const auto places = before_.find("places");
+        for (const auto& object : running_.objects) {
+            if (!object.data->player) continue;
+            data["places"].erase(object.name);
+            if (places != before_.end() && places->second.contains(object.name)) data["places"][object.name] = places->second.at(object.name);
+        }
+        return data;
+    }
+    static bool ofWorld(const std::string& group, const std::set<std::string>& worlds) { return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing "); }
 
     // Reads the files, and finds mistakes before anything of the running game changes.
     GameData read() {
@@ -1399,6 +1438,16 @@ private:
         const double along = between("walk down", "walk up");
         const double fallLimit = game_.scenes.at(current_).fallLimit;
         // In 3D, up walks away from the camera, whichever way it looks.
+        if (absent_) {
+            for (const auto& player : running_.players) {
+                if (!scene.has(player.id)) continue;
+                Placement at = player.start;
+                (zIsHeight ? at.position.z : at.position.y) += outOfTheWay;
+                scene.place(player.id, at);
+                physics_->setVelocity(current_, player.id, {});
+            }
+            return;
+        }
         const Vec3 away = walksDeep ? awayFromCamera() : Vec3{0, 0, 1};
         const Vec3 walking{across * away.z + along * away.x, 0, along * away.z - across * away.x};
 
@@ -1794,7 +1843,8 @@ private:
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0
     std::pair<BlockId, BlockTurn> shownSample_;
     std::vector<ObjectId> others_; // that NPCs notice as well
-    bool guided_ = false;
+    bool guided_ = false, absent_ = false;
+    SaveData before_; // the game when its player left
     bool zIsHeight_ = false;
     std::optional<std::pair<double, double>> pointer_; // the mouse or the cross, once it has moved
     bool pointed_ = false;                             // whether it moved since the player last walked

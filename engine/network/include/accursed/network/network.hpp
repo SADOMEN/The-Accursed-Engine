@@ -7,6 +7,7 @@
 // Nothing is encrypted, so do not send anything secret. What comes in is only ever data: it can
 // never do commands here.
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -57,11 +58,16 @@ public:
 enum class NetworkRole { alone, joining, guest, host };
 
 struct NetworkPlayer {
-    int number = 0; // the host is 1
+    int number = 0; // the host is 1. A server is nobody, so then the first guest is
     std::string name;
 };
 
 // Sent when any of this changes.
+// Sent for everything that is said in the chat, here and on other computers, also when nobody else plays.
+struct ChatSaid {
+    std::string name, text;
+};
+
 struct NetworkChanged {
     NetworkRole role = NetworkRole::alone;
 };
@@ -71,6 +77,8 @@ class Network {
 public:
     virtual ~Network() = default;
     virtual void host() = 0;
+    // Hosts the world without playing in it. onlyHere means that only windows on this computer can join.
+    virtual void serve(bool onlyHere) = 0;
     virtual void join(const std::string& address) = 0;
     virtual void leaveGame() = 0;
 
@@ -80,6 +88,11 @@ public:
     [[nodiscard]] virtual int number() const = 0; // of this computer, or 0
     // The object that stands for another player in this scene, or 0.
     [[nodiscard]] virtual ObjectId figure(int number) const = 0;
+
+    // Opens one more window that joins at an address, on this computer. Without it, the menu
+    // for playing together cannot offer that.
+    using OpenWindow = std::function<void(const std::string& address)>;
+    virtual void setOpenWindow(OpenWindow open) = 0;
 
     // Mods add their own ways to connect here, and a game chooses one with 'transport'.
     [[nodiscard]] virtual PartShelf<Transport>& transports() = 0;

@@ -65,6 +65,26 @@ std::filesystem::path thisProgram() { return std::filesystem::read_symlink("/pro
 bool askYesNo(const std::string& title, const std::string& question) { return ask(title, question, "Yes", "No"); }
 bool askRetry(const std::string& title, const std::string& problem) { return ask(title, problem + "\n\nFix it and press Retry, or press Cancel to quit.", "Retry", "Cancel"); }
 
+bool startAnother(const std::vector<std::string>& words) {
+    std::vector<std::string> own{thisProgram().string()};
+    own.insert(own.end(), words.begin(), words.end());
+    std::vector<char*> all;
+    for (auto& word : own) all.push_back(word.data());
+    all.push_back(nullptr);
+    pid_t id = 0;
+    return posix_spawn(&id, all[0], nullptr, nullptr, all.data(), environ) == 0;
+}
+
+accursed::WindowPlace screenPlace() {
+    accursed::WindowPlace place{0, 0, 1280, 720};
+    if (Display* display = XOpenDisplay(nullptr)) {
+        place.width = DisplayWidth(display, DefaultScreen(display));
+        place.height = DisplayHeight(display, DefaultScreen(display));
+        XCloseDisplay(display);
+    }
+    return place;
+}
+
 std::filesystem::path askForGame() {
     if (const auto answer = run({"zenity", "--file-selection", "--title=Choose a game.txt to play", "--file-filter=game.txt"})) return answer->yes ? answer->text : "";
     if (const auto answer = run({"kdialog", "--title", "Choose a game.txt to play", "--getopenfilename", ".", "game.txt"})) return answer->yes ? answer->text : "";

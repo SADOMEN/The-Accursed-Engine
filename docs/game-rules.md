@@ -1087,7 +1087,7 @@ save new scenes = yes
 
 ## Playing together
 
-`play together` is a command that opens a menu, to let others join or to find a game on the same network. `host`, `join 192.168.1.20`, `leave game`, `nickname Ann` and `chat hello` are commands too. The first time you host, Windows asks whether the game may use the network.
+`play together` is a command that opens a menu, to let others join, to find a game on the same network, or to open another window on this computer. `host`, `join 192.168.1.20`, `open window`, `leave game`, `nickname Ann` and `chat hello` are commands too. `chat` alone opens a box to type in, which is nice for an `[ability]` with a key. A game with `[network]` also has "Play together" in its main menu. The first time you host, Windows asks whether the game may use the network.
 
 ```
 [network]
@@ -1095,7 +1095,20 @@ players = 4
 shared = coins
 ```
 
-One computer is the host, and moves the NPCs. Everybody is always in the same scene. Blocks and objects are the same for everybody, and so are the values under `shared`. Each player has their own of everything else, such as items and quests. Both computers need the same files.
+One computer is the host, and moves the NPCs. Everybody is always in the same scene. Blocks and objects are the same for everybody, and so are the values under `shared`. Each player has their own of everything else, such as items and quests. Both computers need the same files. A guest gets the seed and the choices of the host's world, and their own world stays as it is.
+
+`[spawns]` makes creatures appear around every player, `most` for each of them, and creatures attack whoever is nearest.
+
+### Several windows, and a server
+
+```
+accursed.exe --windows 3 my-game
+accursed.exe --server my-game
+```
+
+The first line opens three players next to each other on this computer. They are connected to a server without a window, which keeps the world, saves it, and ends after the last one leaves. The second line starts only the server, for others to join. `--world Cave` is the world to make or go on with, and `--seed 12` is for a new one.
+
+What a guest carries is not saved yet: it is gone when they leave. The one who hosts from a window of their own keeps everything.
 
 Rules run on every computer. Start one with `when = network != guest` when only one of them should do it.
 
@@ -1122,6 +1135,16 @@ mods/
 The command `mods` opens a menu that turns them on and off, and says when two of them change the same thing. The last one wins. The choice is in `mods/mods.txt`, where `order = a, b` changes the order. `accursed.exe my-game --no-mods` starts without them.
 
 Mods made of text files can only do what the engine lets them. A mod can also bring a C++ module, with `module = my-mod.dll`. That is a real program, so the engine asks the player before it runs one, and asks again when the file changes. See [changing the engine](changing-the-engine.md#a-mod-with-c-modules).
+
+## When something goes wrong
+
+Every run of a game or of the engine writes a file in the folder `logs`, next to the program. It has the scenes, saves, menus, chat, mistakes and slow moments with their times, and the computer it ran on. After a crash, or when nothing happens for 5 seconds, it also says where in the code the program was. The last 30 are kept. The next start tells when the last one did not end well.
+
+`log <text>` is a command that writes a line of your own, for example in `when touched`. Look through a log before you share it, because the chat is in it.
+
+## Full screen
+
+F11, Alt with Enter, or the settings make the window as large as the screen, without a border. The game remembers it.
 
 ## The console
 

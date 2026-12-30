@@ -32,7 +32,7 @@ namespace {
 // Pretends to be Windows, with two keyboards.
 class TwoKeyboards final : public Module, public Platform {
 public:
-    ModuleInfo info() const override { return {"two-keyboards", {0, 1}, {{"platform", {1, 3}}}, {}}; }
+    ModuleInfo info() const override { return {"two-keyboards", {0, 1}, {{"platform", {1, 5}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Platform>(*this); }
     WindowSize windowSize() const override { return {800, 600}; }
     bool closeRequested() const override { return false; }
@@ -307,7 +307,7 @@ int main() {
         CHECK(differences(before, game.kernel.get<Rendering>().capture()) > 20000);
         *game.pads = {{0, {}}};
         run(1);
-        for (int i = 0; i < 7; ++i) game.tap("down"); // to Jump
+        for (int i = 0; i < 8; ++i) game.tap("down"); // to Jump
         game.tap("enter");
         game.tap("j");
         const auto keysOf = [&](const std::string& name) {
@@ -400,7 +400,7 @@ int main() {
         two.tap("x", 1);
         CHECK((two.input().keyboards() == Marks{"first", "second"}));
         // With two keyboards, a new key is only for the one it was pressed on.
-        for (int i = 0; i < 5; ++i) two.tap("down", 1);
+        for (int i = 0; i < 6; ++i) two.tap("down", 1);
         two.tap("enter", 1);
         two.tap("s", 2);
         for (const auto& action : two.input().actions()) {
@@ -409,7 +409,7 @@ int main() {
         }
 
         const fs::path file = ownFolder("accursed-input-settings");
-        const PlayerSettings chosen{false, two.input().changes(), two.input().keyboards()};
+        const PlayerSettings chosen{false, true, two.input().changes(), two.input().keyboards()};
         savePlayerSettings(chosen, file);
         CHECK(loadPlayerSettings(file) == chosen);
         Start again({"second", "first"}, loadPlayerSettings(file));

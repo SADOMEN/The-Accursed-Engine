@@ -50,7 +50,7 @@ struct MenuChoice {
     // ---- For lines that set something ----
     std::function<std::string()> value = {};                 // shown at the right
     std::function<void(int)> turned = {};                    // goes on to the next one with 1, or back with -1
-    std::function<void(const std::string&)> typed = {};      // makes it a text box, and gets the whole new text
+    std::function<void(const std::string&)> typed = {};      // makes it a text box, and gets the whole new text. Enter goes on to the next line, or chooses it when it has chosen
     std::size_t longest = 40;                                // letters in the box
     bool last = false;                                       // comes after the [button]s of the menu
 

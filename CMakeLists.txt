@@ -8,6 +8,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(MSVC)
     add_compile_options(/W4 /WX /permissive- /utf-8 /EHsc)
+    # With these, the log can name the function and line of a crash or freeze. The .pdb files are for that.
+    add_compile_options($<$<CONFIG:Release>:/Z7>)
+    add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF> $<$<CONFIG:Release>:/INCREMENTAL:NO>)
 else()
     add_compile_options(-Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-dangling-reference) # the last one is often wrong
     set(CMAKE_POSITION_INDEPENDENT_CODE ON) # so that mods can be linked with the engine's libraries
@@ -58,6 +61,7 @@ add_subdirectory(engine/gameplay)
 add_subdirectory(engine/looks)
 add_subdirectory(engine/magic)
 add_subdirectory(engine/network)
+add_subdirectory(engine/log)
 add_subdirectory(engine/modding)
 add_subdirectory(engine/console)
 add_subdirectory(engine/game)
