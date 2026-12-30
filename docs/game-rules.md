@@ -1083,14 +1083,91 @@ chance = 0.6
 | `floor` | A block | The first of `walls` |
 | `roof`, `window` | Blocks, for a building | The `floor`, and an opening |
 | `lamp` | A block in the ceiling | None |
+| `stairs` | A block of stairs, for the ways up and down and the steps at the door. Its front is the low side | Whole blocks |
+| `themes` | What the rooms are, see below | Empty rooms, or `furniture` |
+| `torch` | A block on the walls of corridors, and next to the door of a house | None |
+| `called`, `after` | Names for it. `called = Tomb of, Crypt of` and `after = Ash, Bones` make four. An `after` that starts with `-` is joined to the first part | None |
 | `treasure` | Blocks in the rooms at the end of a way of a dungeon, or one of them on the highest floor of a building, such as an [old chest](#stations-that-work-by-themselves) | None |
 | `furniture` | Blocks along the walls inside a building, with their front to the room. The front of a model is the side of `-z` | None |
 | `pieces` | How many of them on each floor | What suits the size |
 | `smallest`, `biggest` | Of the inside of a room, or the outside of a building | `5` and `9`, or `7` and `13` |
 | `height` | Of a room | `4`, or `3` |
 | `floors` | A dungeon has up to this many, and a building picks from 1 to this | `1` |
+| `roof stairs`, `ridge` | For a building: a steep roof made of these stairs, with this block along the top | A roof of `roof` |
+| `corners`, `foundation` | For a building: the blocks at its corners, and those below its floor | Its wall |
+| `door`, `secret door` | For a building: two of this block above each other. The secret one closes a hidden room, with one of its `treasure` | An opening, and no hidden rooms |
+| `hidden rooms` | The chance that a wide enough building has one | `0.3` with a `secret door` |
+| `entrance` | `yes` puts a gate of stone where the stairs of a dungeon come out, with `pillar`, `lamp`, `roof stairs`, and a `sign` next to it | `no` |
 | `rooms` | At most, for a dungeon | `10` |
 | `depth` | From the surface to the floor of the highest rooms, for a dungeon | `16` |
+
+**What is in the rooms.** A `[room]` is a theme. The rooms of a building or dungeon with `themes` take turns with them, in a shuffled order, and each is filled in another way:
+
+```
+[room study]
+level = ground
+furniture = bookshelf, bookshelf, desk < chair, bed head > bed foot
+middle = table ^ candle
+around = chair
+on walls = torch, painting
+ceiling = web
+scattered = paper, bone
+
+[building house]
+walls = planks
+themes = study, kitchen, bedroom
+```
+
+| `[room]` | What it does | If left out |
+|---|---|---|
+| `level` | `ground`, `upstairs` or `hidden`, for buildings. `any` is all but hidden | `any` |
+| `furniture`, `pieces` | Along the walls, with its front to the room. How many there are | None, what suits the size |
+| `middle`, `around` | One of these in the middle, with one of those on each side of it | None |
+| `on walls`, `on walls chance` | Hangs on the walls | None, `0.14` |
+| `ceiling`, `ceiling chance` | Hangs from the ceiling | None, `0.04` |
+| `scattered`, `scattered chance` | Lies on the floor | None, `0.05` |
+| `treasure` | In rooms of a dungeon at the end of a way, on top of its own | None |
+| `floor` | Another floor | That of the building |
+| `pillars` | Four of them in large rooms | None |
+| `cells` | A block for bars, which makes cells along one side of a large room | None |
+
+`a < b` puts b in front of a, looking at it. With `a > b` it looks the same way, and with `a ^ b` it stands on top.
+
+**Doors** are two blocks that change into each other. `swap` does it for all of the same kind that touch:
+
+```
+[block door]
+model = block/door
+when used = swap open_door
+
+[block open_door]
+model = block/open_door
+solid = no
+when used = swap door
+```
+
+**Villages** have houses on both sides of a road, with their doors to it:
+
+```
+[village hamlet]
+houses = inn, cottage, cottage, smithy
+road = gravel
+many = 8
+streets = 1
+middle = well
+beside = lamp_post, bench
+called = Oak, Ash
+after = -ford, -ton
+```
+
+The first houses come in the order of `houses`, and any of them after that. `streets = 2` makes two that cross. `middle` and `beside` are structures. `reach` is how far it goes from its middle, `60` meters when left out, and the grid of its `[structures]` has to be more than twice as wide.
+
+**Finding places.** `{place name}` is the name of the building, dungeon or village where the player is, from `called` and `after`, or `none`. With `[places]`, something happens the first time that a player gets there:
+
+```
+[places]
+when found = say You found {place name}; gain experience 25
+```
 
 A dungeon has stairs up to the surface when it is not too deep for its grid. `{inside}` is the name of the dungeon or building where the player is, or `none`, and `{biome}` is the biome. `when = inside = crypt` works in a rule.
 

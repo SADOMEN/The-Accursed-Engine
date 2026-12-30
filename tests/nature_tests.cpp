@@ -826,5 +826,67 @@ int main() {
         CHECK(wrong == 0 && found["shelf"] > 50 && found["table"] > 50 && found["chest"] >= 25 && found["chest"] <= 49);
     });
 
+    test("a door opens with both of its halves, and closes again", [] {
+        TestFolder game;
+        game.write("game.txt", "[block stone]\n[block shut]\nwhen used = swap open\n[block open]\nsolid = no\nwhen used = swap shut\n")
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = stone\nhills = 0\ndepth = 8\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n[built]\n1 = shut turned 0, 90, 0 at 1 0..1 0\n2 = shut at 1 2 0\n");
+        Playing playing(game.folder);
+        playing.run(1);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const auto is = [&](int y, const char* name) { return grid.at({1, y, 0}) == *grid.kinds().find(name); };
+        playing.press("x");
+        CHECK(is(0, "open") && is(1, "open") && is(2, "shut") && degreesOf(grid.turnAt({1, 1, 0})).y == 90);
+        playing.press("x");
+        CHECK(is(0, "shut") && is(1, "shut"));
+    });
+
+    test("rooms have what their theme says, houses real stairs, and a dungeon a gate with its name", [] {
+        TestFolder game;
+        std::string all;
+        for (const char* name : {"stone", "wall", "planks", "shelf", "desk", "chair", "table", "candle", "torch", "web", "rubble", "chest", "step", "tilt", "ridge", "door", "secret", "bars", "pillar", "sign", "lamp", "gravel", "altar"}) all += std::string("[block ") + name + "]\n";
+        all += "[room study]\nfurniture = shelf, desk < chair\nmiddle = table ^ candle\naround = chair\non walls = torch\non walls chance = 0.3\nceiling = web\nscattered = rubble\n"
+               "[room hoard]\nlevel = hidden\nmiddle = altar\nscattered = rubble\n[room prison]\ncells = bars\npillars = pillar\n"
+               "[building house]\nwalls = wall\nfloor = planks\nfloors = 2\nstairs = step\nroof stairs = tilt\nridge = ridge\ndoor = door\nsecret door = secret\nhidden rooms = 1\ntreasure = chest\nthemes = study, hoard\n"
+               "[dungeon crypt]\nwalls = wall\nfloor = planks\nrooms = 8\nfloors = 2\nbiggest = 11\nstairs = step\nroof stairs = tilt\ntorch = torch\nsign = sign\nlamp = lamp\nentrance = yes\ntreasure = chest\nthemes = study, prison\ncalled = Tomb of\nafter = Ash, Bone\n"
+               "[village oaks]\nhouses = house\nroad = gravel\nmany = 6\nstreets = 2\nmiddle = well\nbeside = post\ncalled = Oak\nafter = -ford\n[value places]\n[places]\nwhen found = add 1 places\n";
+        game.write("game.txt", all).write("structures/well.txt", "[blocks]\np = pillar\n[layer]\n1 = p\n").write("structures/post.txt", "[blocks]\nl = lamp\n[layer]\n1 = l\n");
+        const auto look = [&](const std::string& what, int every, int reach, int low, int high) {
+            game.write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = stone\nhills = 0\ncaves = no\ndepth = 40\n[structures all]\npool = " + what + "\nevery = " + std::to_string(every) + "\nchance = 1\n[object hero]\ncontrols = player\nposition = 1, 0, 0\n");
+            Playing playing(game.folder);
+            playing.run(0.1);
+            const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+            std::map<std::string, int> found;
+            for (int x = -reach; x <= reach; ++x) {
+                for (int z = -reach; z <= reach; ++z) {
+                    for (int y = low; y < high; ++y) {
+                        const BlockId block = grid.at({x, y, z});
+                        if (block != air) ++found[grid.kinds().kind(block).name];
+                    }
+                }
+            }
+            playing.run(1.5);
+            found["places found"] = static_cast<int>(std::stod(playing.value("places")));
+            const std::string name = playing.value("place name");
+            CHECK(what == "house" || name == (what == "oaks" ? "Oakford" : name.ends_with("Ash") ? "Tomb of Ash" : "Tomb of Bone"));
+            return found;
+        };
+        auto houses = look("house", 40, 100, 0, 20);
+        CHECK(houses["door"] == 2 * 25 && houses["step"] >= 25 && houses["tilt"] > 1000 && houses["ridge"] > 100 && houses["torch"] > 50 && houses["candle"] > 5 && houses["places found"] == 0);
+        // Only wide ones have a hidden room, with a door of two blocks. Its chest comes on top of the one upstairs.
+        std::cout << "    " << houses["secret"] / 2 << " hidden rooms, " << houses["chest"] << " chests\n";
+        CHECK(houses["secret"] >= 10 && houses["secret"] % 2 == 0 && houses["chest"] >= houses["secret"] / 2 + 20);
+        auto crypts = look("crypt", 200, 99, -38, 12);
+        CHECK(crypts["sign"] == 1 && crypts["bars"] > 10 && crypts["pillar"] > 10 && crypts["step"] > 20 && crypts["torch"] > 10 && crypts["tilt"] > 10 && crypts["places found"] == 1);
+        auto village = look("oaks", 200, 99, -1, 20);
+        CHECK(village["door"] == 12 && village["gravel"] > 200 && village["pillar"] == 1 && village["lamp"] > 5 && village["places found"] == 1);
+        const auto refused = [&](const std::string& text, const std::string& problem) {
+            game.write("game.txt", all + text);
+            CHECK_FAILS(Playing(game.folder), problem);
+        };
+        refused("[building b]\nwalls = wall\nthemes = kitchen\n", "no [room kitchen]");
+        refused("[village b]\nhouses = crypt\nroad = gravel\n", "no [building crypt]");
+        refused("[village b]\nhouses = house\n", "what the road is made of");
+    });
+
     return failures == 0 ? 0 : 1;
 }

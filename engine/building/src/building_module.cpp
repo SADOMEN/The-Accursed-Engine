@@ -99,8 +99,19 @@ struct CaveData {
 struct MakerData {
     std::string scene;
     Maker maker; // without its blocks
-    std::vector<std::string> walls, treasure, furniture;
-    std::string floor, roof, lamp, window;
+    std::vector<std::string> walls, treasure, furniture, themes, houses, middle, beside;
+    std::string floor, roof, lamp, window, stairs, roofStairs, ridge, corner, foundation, door, secretDoor, torch, sign, pillar, road;
+    std::vector<std::string> called, after; // together the name of each one
+    std::string file;
+    int line = 0;
+};
+
+// A [room], see rooms.hpp. Each piece is text such as 'desk < chair'.
+struct RoomData {
+    std::string scene;
+    RoomTheme theme; // without its blocks
+    std::vector<std::string> furniture, middle, around, onWalls, ceiling, scattered, treasure;
+    std::string floor, pillar, bars;
     std::string file;
     int line = 0;
 };
@@ -123,6 +134,7 @@ struct Growth {
     bool ground = true;
     std::vector<std::map<std::pair<int, int>, std::vector<Piece>>> choices; // a plant from a pool has these instead
     std::optional<Maker> maker;      // then it is another one everywhere, instead of the columns
+    std::vector<std::string> called, after;
     std::string name;
 };
 
@@ -161,7 +173,7 @@ public:
                 return std::any_of(column.second.begin(), column.second.end(), [](const Growth::Piece& piece) { return piece.turn != BlockTurn{}; });
             });
         };
-        const auto turned = [&](const Growth& one) { return (one.maker && !one.maker->dungeon && !(one.maker->furniture.empty() && one.maker->treasure.empty())) || anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), anyIn); };
+        const auto turned = [&](const Growth& one) { return one.maker || anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), anyIn); };
         return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), turned) ||
                std::any_of(pools_.begin(), pools_.end(), [&](const Pool& pool) { return std::any_of(pool.choices.begin(), pool.choices.end(), turned); });
     }
@@ -201,6 +213,20 @@ public:
             if (column != made->end() && column->second.contains(at.y)) name = found.one->name;
         }
         return name;
+    }
+    // The name of the building, dungeon or village around this place, which can be in the ground below or above, or empty.
+    [[nodiscard]] std::string placeName(int x, int z) const {
+        for (std::size_t i = 0; i < pools_.size(); ++i) {
+            const std::uint32_t what = 900001 + 2 * static_cast<std::uint32_t>(i);
+            const auto found = crossing(pools_[i], what, x, z);
+            if (!found.one || found.one->called.empty() || !madeAt(*found.one, what, found.x, found.z)->contains({x, z})) continue;
+            Dice dice(s_.seed, what + 600000, found.x, found.z);
+            std::string name = dice.oneOf(found.one->called);
+            if (found.one->after.empty()) return name;
+            const std::string after = dice.oneOf(found.one->after);
+            return after.starts_with('-') ? name + after.substr(1) : name + " " + after;
+        }
+        return "";
     }
     // Whether a structure has anything in this column.
     [[nodiscard]] bool built(int x, int z) const {
@@ -427,7 +453,8 @@ private:
         const auto height = [this](int ax, int az) { return surface(ax, az); };
         const Dice dice(s_.seed, what + 500000, x, z);
         const int low = lowest() + s_.coreDepth + 1;
-        auto now = std::make_shared<const Made>(one.maker->dungeon ? makeDungeon(*one.maker, dice, x, z, low, height) : makeBuilding(*one.maker, dice, x, z, low, height));
+        const Maker& maker = *one.maker;
+        auto now = std::make_shared<const Made>(maker.kind == Maker::Kind::dungeon ? makeDungeon(maker, dice, x, z, low, height) : maker.kind == Maker::Kind::village ? makeVillage(maker, dice, x, z, low, height) : makeBuilding(maker, dice, x, z, low, height));
         if (made_.size() > mostMade) made_.clear(); // those in use stay until nobody needs them
         made_[{what, x, z}] = now;
         return now;
@@ -665,6 +692,8 @@ struct Sizes {
     double snowBelow = -2;            // degrees
 };
 
+constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, such as a gate
+
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
@@ -679,6 +708,7 @@ public:
         parts_->add(*this);
         blocks_->addLayer("AI_accursed-world-building", [this](std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, const BlockKinds& kinds) { return grown(std::move(base), settings, kinds); });
         auto& commands = kernel.get<Commands>();
+        commands_ = &commands;
         commands.add({"build", "build <structure>: puts a structure where the command is done. Add 'at <x>, <y>, <z>' for another place", [this](const std::string& rest, const Doer& doer) {
             const auto [name, at] = nameAndPlace(rest);
             build(scene_, name, at ? blockAt(*at) : placeOf(doer));
@@ -693,8 +723,25 @@ public:
             if (!block) throw CommandError("There is no block named '" + name + "' in this scene");
             blocks_->setBlock(scene_, at ? blockAt(*at) : placeOf(doer), *block);
         }, [](const std::string& rest) { (void)nameAndPlace(rest); }});
+        commands.add({"swap", "swap <block>: the block that is used becomes this one, turned the same way, with all of its kind that touch it. For doors", [this](const std::string& rest, const Doer& doer) {
+            const BlockGrid& grid = gridOf(scene_);
+            const auto block = grid.kinds().find(trimmed(rest));
+            if (!block) throw CommandError("There is no block named '" + trimmed(rest) + "' in this scene");
+            const BlockPlace first = placeOf(doer);
+            const BlockId old = grid.at(first);
+            if (old == air || old == *block) return;
+            const BlockTurn turn = grid.turnAt(first);
+            std::vector<BlockPlace> all{first};
+            for (std::size_t i = 0; i < all.size() && all.size() < mostSwapped; ++i) {
+                for (const auto& [dx, dy, dz] : {std::array{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}) {
+                    const BlockPlace next{all[i].x + dx, all[i].y + dy, all[i].z + dz};
+                    if (grid.at(next) == old && grid.turnAt(next) == turn && std::find(all.begin(), all.end(), next) == all.end()) all.push_back(next);
+                }
+            }
+            for (const auto& place : all) blocks_->setBlock(scene_, place, *block, turn);
+        }, {}});
         commands.addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
-            if ((name != "temperature" && name != "inside" && name != "biome" && name != "cave") || !climates_.contains(scene_) || !blocks_->find(scene_)) return std::nullopt;
+            if ((name != "temperature" && name != "inside" && name != "place name" && name != "biome" && name != "cave") || !climates_.contains(scene_) || !blocks_->find(scene_)) return std::nullopt;
             const Scene* scene = world_->findScene(scene_);
             for (const ObjectId id : {ObjectId{0}, doer.object, doer.player}) {
                 if (id == 0 ? !doer.at : !scene || !scene->has(id)) continue;
@@ -704,6 +751,9 @@ public:
                 if (name == "inside") {
                     const auto* built = dynamic_cast<const Built*>(&gridOf(scene_).landscape());
                     there = built ? built->insideOf(at) : "";
+                } else if (name == "place name") {
+                    const auto* built = dynamic_cast<const Built*>(&gridOf(scene_).landscape());
+                    there = built && built->grown() ? built->grown()->placeName(at.x, at.z) : "";
                 } else if (name == "cave") there = cave(scene_, at);
                 return there.empty() ? "none" : there;
             }
@@ -814,7 +864,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"variant", "building", "dungeon", "rocks", "deposit", "ore", "hollow", "cave", "biome", "plant", "structure", "structures", "built"}; }
+    std::vector<std::string> sections() const override { return {"variant", "building", "dungeon", "village", "room", "places", "rocks", "deposit", "ore", "hollow", "cave", "biome", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
     std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat", "start climate", "cave size", "cave height", "cave share", "snow", "snow below"}; }
 
@@ -851,6 +901,9 @@ public:
         std::map<std::string, Sizes> sizes;
         std::map<std::string, BuiltBlocks> built;
         std::map<std::string, MakerData> makers;
+        std::map<std::string, RoomData> rooms;
+        std::string whenFound;
+        Section foundIn;
         std::vector<OreData> ores;
         std::vector<RocksData> rocks;
         std::vector<DepositData> deposits;
@@ -862,9 +915,33 @@ public:
             if (section.kind == "deposit") deposits.push_back(readDeposit(section, scene));
             if (section.kind == "hollow") hollows.push_back(readHollow(section, scene));
             if (section.kind == "cave") caves.push_back(readCave(section, scene));
-            if (section.kind != "building" && section.kind != "dungeon") continue;
+            if (section.kind == "places") {
+                Fields fields(section);
+                whenFound = fields.text("when found", "");
+                fields.finish();
+                foundIn = section;
+            }
+            if (section.kind == "room") {
+                if (section.name.empty() || !rooms.emplace(section.name, readRoom(section, scene)).second) throw ProjectError(section.file, section.line, "Every [room] needs a name of its own, such as [room library]");
+            }
+            if (section.kind != "building" && section.kind != "dungeon" && section.kind != "village") continue;
             if (structures.contains(section.name) || makers.contains(section.name)) throw ProjectError(section.file, section.line, "There is already a structure named '" + section.name + "'");
             makers[section.name] = readMaker(section, scene);
+        }
+        for (const auto& [name, maker] : makers) {
+            const auto wrong = [&maker = maker](const std::string& what) { throw ProjectError(maker.file, maker.line, what); };
+            for (const auto& theme : maker.themes) {
+                if (!rooms.contains(theme)) wrong("There is no [room " + theme + "]");
+            }
+            for (const auto& house : maker.houses) {
+                const auto found = makers.find(house);
+                if (found == makers.end() || found->second.maker.kind != Maker::Kind::building) wrong("There is no [building " + house + "]");
+            }
+            for (const auto* drawings : {&maker.middle, &maker.beside}) {
+                for (const auto& drawing : *drawings) {
+                    if (!structures.contains(drawing)) wrong("There is no structures/" + drawing + ".txt");
+                }
+            }
         }
         for (const auto& [name, scene] : game.scenes) {
             const Section section = othersOf(scene);
@@ -903,6 +980,9 @@ public:
         }
         structures_ = std::move(structures);
         makers_ = std::move(makers);
+        rooms_ = std::move(rooms);
+        whenFound_ = std::move(whenFound);
+        foundIn_ = std::move(foundIn);
         ores_ = std::move(ores);
         rocks_ = std::move(rocks);
         deposits_ = std::move(deposits);
@@ -916,8 +996,40 @@ public:
     }
 
     [[nodiscard]] bool shows() const override { return true; }
-    void enter(Project&, const RunningScene& scene) override { scene_ = scene.name; }
-    void leave() override { scene_.clear(); }
+    void check(const GameData&) override {
+        try {
+            if (!whenFound_.empty()) commands_->check(whenFound_);
+        } catch (const std::exception& problem) {
+            throw ProjectError(foundIn_.file, foundIn_.line, problem.what());
+        }
+    }
+    void enter(Project& project, const RunningScene& scene) override {
+        scene_ = scene.name;
+        project_ = &project;
+        found_.clear();
+        until_ = 1;
+    }
+    void save(SaveData& data) const override {
+        for (const auto& place : found_) data["places found"][place] = "yes";
+    }
+    void restore(const SaveData& data) override {
+        found_.clear();
+        if (const auto places = data.find("places found"); places != data.end()) {
+            for (const auto& [place, yes] : places->second) found_.insert(place);
+        }
+    }
+    // Places with a name are found once. Every player finds them alone.
+    void tick(double seconds) override {
+        if (whenFound_.empty() || !project_ || project_->paused() || (until_ -= seconds) > 0) return;
+        until_ = 1;
+        const Doer doer{scene_, project_->player(), 0};
+        const std::string name = commands_->read("place name", doer).value_or("none");
+        if (name != "none" && found_.insert(name).second) (void)commands_->run(whenFound_, doer);
+    }
+    void leave() override {
+        scene_.clear();
+        project_ = nullptr;
+    }
 
 private:
     static std::pair<std::string, std::optional<Vec3>> nameAndPlace(const std::string& rest) {
@@ -1057,30 +1169,97 @@ private:
         Fields fields(section);
         MakerData made{.scene = scene, .file = section.file, .line = section.line};
         Maker& maker = made.maker;
-        maker.dungeon = section.kind == "dungeon";
+        const bool dungeon = section.kind == "dungeon", village = section.kind == "village";
+        maker.kind = dungeon ? Maker::Kind::dungeon : village ? Maker::Kind::village : Maker::Kind::building;
+        made.called = namesIn(fields.text("called", ""));
+        made.after = namesIn(fields.text("after", ""));
+        if (made.called.empty() && !made.after.empty()) wrong("'after' needs 'called', which is the first part of the name");
         const auto whole = [&](const std::string& key, int usual, int low, int high) {
             const double number = fields.number(key, usual);
             if (number < low || number > high || number != std::floor(number)) wrong("'" + key + "' should be a whole number from " + std::to_string(low) + " to " + std::to_string(high));
             return static_cast<int>(number);
         };
+        if (village) {
+            made.houses = namesIn(fields.text("houses", ""));
+            if (made.houses.empty()) wrong("Say which houses there are, such as: houses = cottage, inn");
+            made.road = fields.text("road", "");
+            if (made.road.empty()) wrong("Say what the road is made of, such as: road = gravel");
+            made.middle = namesIn(fields.text("middle", ""));
+            made.beside = namesIn(fields.text("beside", ""));
+            maker.many = whole("many", 8, 1, 40);
+            maker.streets = whole("streets", 1, 1, 2);
+            maker.reach = whole("reach", 60, 20, 120);
+            fields.finish();
+            return made;
+        }
         made.walls = namesIn(fields.text("walls", ""));
         if (made.walls.empty()) wrong("Say what it is made of, such as: walls = stone, brick");
         made.floor = fields.text("floor", made.walls.front());
         made.lamp = fields.text("lamp", "");
-        maker.fewest = whole("smallest", maker.dungeon ? 5 : 7, maker.dungeon ? 3 : 7, 31);
-        maker.most = whole("biggest", maker.dungeon ? 9 : 13, maker.fewest, 31);
-        maker.tall = whole("height", maker.dungeon ? 4 : 3, 3, maker.dungeon ? 12 : 4);
+        made.stairs = fields.text("stairs", "");
+        made.roofStairs = fields.text("roof stairs", "");
+        made.ridge = fields.text("ridge", "");
+        made.torch = fields.text("torch", "");
+        made.themes = namesIn(fields.text("themes", ""));
+        maker.fewest = whole("smallest", dungeon ? 5 : 7, dungeon ? 3 : 7, 31);
+        maker.most = whole("biggest", dungeon ? 9 : 13, maker.fewest, 31);
+        maker.tall = whole("height", dungeon ? 4 : 3, 3, dungeon ? 12 : 4);
         maker.floors = whole("floors", 1, 1, 8);
         made.treasure = namesIn(fields.text("treasure", ""));
-        if (maker.dungeon) {
+        if (dungeon) {
+            made.roof = fields.text("roof", "");
+            made.pillar = fields.text("pillar", "");
+            made.sign = fields.text("sign", "");
+            maker.entrance = fields.yes("entrance", false);
             maker.rooms = whole("rooms", 10, 1, 60);
             maker.depth = whole("depth", 16, maker.tall + 3, 200);
         } else {
             made.roof = fields.text("roof", made.floor);
             made.window = fields.text("window", "");
             made.furniture = namesIn(fields.text("furniture", ""));
+            if (!made.furniture.empty() && !made.themes.empty()) wrong("With 'themes', the furniture belongs in each [room]");
+            made.corner = fields.text("corners", "");
+            made.foundation = fields.text("foundation", "");
+            made.door = fields.text("door", "");
+            made.secretDoor = fields.text("secret door", "");
+            maker.hidden = fields.number("hidden rooms", made.secretDoor.empty() ? 0 : 0.3);
+            if (maker.hidden < 0 || maker.hidden > 1) wrong("'hidden rooms' is a chance from 0 to 1");
             maker.pieces = whole("pieces", 0, 0, 100);
             maker.reach = maker.most / 2 + 8;
+        }
+        fields.finish();
+        return made;
+    }
+
+    static RoomData readRoom(const Section& section, const std::string& scene) {
+        const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+        Fields fields(section);
+        RoomData made{.scene = scene, .file = section.file, .line = section.line};
+        RoomTheme& theme = made.theme;
+        theme.name = section.name;
+        const std::string level = lowercase(fields.text("level", "any"));
+        if (level == "ground") theme.level = RoomTheme::Level::ground;
+        else if (level == "upstairs") theme.level = RoomTheme::Level::upstairs;
+        else if (level == "hidden") theme.level = RoomTheme::Level::hidden;
+        else if (level != "any") wrong("'level' should be any, ground, upstairs or hidden");
+        made.furniture = namesIn(fields.text("furniture", ""));
+        made.middle = namesIn(fields.text("middle", ""));
+        made.around = namesIn(fields.text("around", ""));
+        made.onWalls = namesIn(fields.text("on walls", ""));
+        made.ceiling = namesIn(fields.text("ceiling", ""));
+        made.scattered = namesIn(fields.text("scattered", ""));
+        made.treasure = namesIn(fields.text("treasure", ""));
+        made.floor = fields.text("floor", "");
+        made.pillar = fields.text("pillars", "");
+        made.bars = fields.text("cells", "");
+        const double pieces = fields.number("pieces", 0);
+        if (pieces < 0 || pieces > 100 || pieces != std::floor(pieces)) wrong("'pieces' should be a whole number from 0 to 100");
+        theme.pieces = static_cast<int>(pieces);
+        theme.onWallsChance = fields.number("on walls chance", theme.onWallsChance);
+        theme.ceilingChance = fields.number("ceiling chance", theme.ceilingChance);
+        theme.scatteredChance = fields.number("scattered chance", theme.scatteredChance);
+        for (const double one : {theme.onWallsChance, theme.ceilingChance, theme.scatteredChance}) {
+            if (one < 0 || one > 1) wrong("A chance should be from 0 to 1");
         }
         fields.finish();
         return made;
@@ -1181,7 +1360,7 @@ private:
             for (const auto& name : made.pool) {
                 if (const auto maker = makers.find(name); maker != makers.end()) {
                     if (!maker->second.scene.empty() && maker->second.scene != scene) wrong("'" + name + "' belongs to another scene");
-                    const int least = maker->second.maker.dungeon ? 4 * maker->second.maker.pitch() : 2 * maker->second.maker.reach + 1;
+                    const int least = maker->second.maker.dungeon() ? 4 * maker->second.maker.pitch() : 2 * maker->second.maker.reach + 1;
                     if (fields.number("every", 200) < least) wrong("'every' should be at least " + std::to_string(least) + " for '" + name + "'");
                     continue;
                 }
@@ -1206,6 +1385,62 @@ private:
         if (std::abs(sink) > 64 || sink != std::floor(sink)) wrong("'sink' should be a whole number of meters");
         made.every = static_cast<int>(every);
         made.sink = static_cast<int>(sink);
+        return made;
+    }
+
+    // A piece for a room, such as 'desk < chair' or 'table ^ candle'. See RoomPiece.
+    template <typename Block> static RoomPiece pieceOf(const std::string& text, const RoomData& from, const Block& block) {
+        RoomPiece made;
+        char how = 0;
+        for (std::size_t at = 0; at <= text.size();) {
+            const auto next = std::min(text.find_first_of("<>^", at), text.size());
+            const std::string name = trimmed(text.substr(at, next - at));
+            if (name.empty()) throw ProjectError(from.file, from.line, "'" + text + "' should be a block, or something such as: desk < chair");
+            const BlockId one = block(name, from.file, from.line);
+            if (how == 0) made.block = one;
+            else made.with.emplace_back(how, one);
+            if (next == text.size()) break;
+            how = text[next];
+            at = next + 1;
+        }
+        return made;
+    }
+    // With the numbers of its blocks.
+    template <typename Block> Maker makerOf(const MakerData& from, const Block& block) const {
+        Maker made = from.maker;
+        const auto one = [&](const std::string& name) { return block(name, from.file, from.line); };
+        const auto all = [](const std::vector<std::string>& names, const auto& each) {
+            std::vector<BlockId> found;
+            for (const auto& name : names) found.push_back(each(name));
+            return found;
+        };
+        made.walls = all(from.walls, one);
+        made.treasure = all(from.treasure, one);
+        for (const auto& [to, name] : {std::pair{&made.floor, &from.floor}, {&made.roof, &from.roof}, {&made.lamp, &from.lamp}, {&made.window, &from.window}, {&made.stairs, &from.stairs}, {&made.roofStairs, &from.roofStairs},
+                                       {&made.ridge, &from.ridge}, {&made.corner, &from.corner}, {&made.foundation, &from.foundation}, {&made.door, &from.door}, {&made.secretDoor, &from.secretDoor}, {&made.torch, &from.torch},
+                                       {&made.sign, &from.sign}, {&made.pillar, &from.pillar}, {&made.road, &from.road}}) {
+            *to = one(*name);
+        }
+        for (const auto& name : from.themes) {
+            const RoomData& room = rooms_.at(name);
+            const auto its = [&](const std::string& piece) { return block(piece, room.file, room.line); };
+            RoomTheme& theme = made.themes.emplace_back(room.theme);
+            for (const auto& piece : room.furniture) theme.furniture.push_back(pieceOf(piece, room, block));
+            for (const auto& piece : room.middle) theme.middle.push_back(pieceOf(piece, room, block));
+            theme.around = all(room.around, its);
+            theme.onWalls = all(room.onWalls, its);
+            theme.ceiling = all(room.ceiling, its);
+            theme.scattered = all(room.scattered, its);
+            theme.treasure = all(room.treasure, its);
+            theme.floor = its(room.floor);
+            theme.pillar = its(room.pillar);
+            theme.bars = its(room.bars);
+        }
+        if (!from.furniture.empty()) {
+            RoomTheme& theme = made.themes.emplace_back();
+            theme.pieces = from.maker.pieces;
+            for (const auto& piece : from.furniture) theme.furniture.push_back({one(piece), {}});
+        }
         return made;
     }
 
@@ -1292,17 +1527,32 @@ private:
                         const MakerData& from = maker->second;
                         Growth& one = pool.choices.emplace_back();
                         one.name = name;
-                        one.maker = from.maker;
+                        one.called = from.called;
+                        one.after = from.after;
                         if (settings.flat) throw ProjectError(from.file, from.line, "Buildings and dungeons from rooms need a 3D world");
-                        for (const auto& wall : from.walls) one.maker->walls.push_back(block(wall, from.file, from.line));
-                        for (const auto& treasure : from.treasure) one.maker->treasure.push_back(block(treasure, from.file, from.line));
-                        for (const auto& piece : from.furniture) one.maker->furniture.push_back(block(piece, from.file, from.line));
-                        one.maker->floor = block(from.floor, from.file, from.line);
-                        one.maker->roof = block(from.roof, from.file, from.line);
-                        one.maker->lamp = block(from.lamp, from.file, from.line);
-                        one.maker->window = block(from.window, from.file, from.line);
-                        if (one.maker->dungeon) one.maker->reach = std::min((data.every - 1) / 2, 120);
-                        else tall = std::max(tall, one.maker->floors * (one.maker->tall + 1) + one.maker->most / 4 + 2);
+                        one.maker = makerOf(from, block);
+                        const auto height = [](const Maker& house) { return house.floors * (house.tall + 1) + house.most / 2 + 4; };
+                        if (one.maker->dungeon()) {
+                            one.maker->reach = std::min((data.every - 1) / 2, 120);
+                            if (one.maker->entrance) tall = std::max(tall, 7);
+                        } else if (from.houses.empty()) tall = std::max(tall, height(*one.maker));
+                        else {
+                            for (const auto& house : from.houses) {
+                                one.maker->houses.push_back(makerOf(makers_.at(house), block));
+                                tall = std::max(tall, height(one.maker->houses.back()) + 8);
+                            }
+                            const auto draw = [&](const std::string& drawing) {
+                                Growth drawn;
+                                shape(drawn, drawing);
+                                Drawn made;
+                                for (const auto& [place, pieces] : drawn.columns) {
+                                    for (const auto& piece : pieces) made.columns[place].push_back({piece.y, {piece.block, piece.turn}});
+                                }
+                                return made;
+                            };
+                            for (const auto& drawing : from.middle) one.maker->middle.push_back(draw(drawing));
+                            for (const auto& drawing : from.beside) one.maker->beside.push_back(draw(drawing));
+                        }
                         one.reach = one.maker->reach;
                         pool.reach = std::max(pool.reach, one.reach);
                         continue;
@@ -1403,6 +1653,13 @@ private:
 
     std::map<std::string, Structure> structures_;
     std::map<std::string, MakerData> makers_;
+    std::map<std::string, RoomData> rooms_;
+    Commands* commands_ = nullptr;
+    Project* project_ = nullptr;
+    std::string whenFound_;       // commands for a place with a name
+    Section foundIn_;             // where they are written
+    std::set<std::string> found_; // their names
+    double until_ = 1;            // seconds until the next look
     std::vector<OreData> ores_;
     std::vector<RocksData> rocks_;
     std::vector<DepositData> deposits_;

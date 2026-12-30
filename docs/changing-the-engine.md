@@ -43,6 +43,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | Music | `engine/music/src/music_module.cpp` |
 | Saved games, and where they are kept | `engine/saves/src/saves_module.cpp` |
 | Plants, structures and biomes | `engine/building/src/building_module.cpp` |
+| The shapes of houses, dungeons, their gates and villages | `engine/building/src/makers.hpp` |
+| How rooms are filled with furniture, torches and cells | `engine/building/src/rooms.hpp` |
 | How fluids flow, freeze and mix, and how many places get a turn | `engine/fluids/src/fluids_module.cpp` |
 | Creatures that appear by themselves, and their attacks | `engine/creatures/src/creatures_module.cpp` |
 | Machines, the order of their parts, and the time they get in each frame | `engine/machines/src/machines_module.cpp` |
