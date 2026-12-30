@@ -54,7 +54,7 @@ namespace {
 constexpr double secondsBetween = 0.05;  // between two times that places are sent
 constexpr double catchesUp = 12;         // how quickly things move to where they should be. Higher is less smooth
 constexpr std::size_t mostSaid = 8;      // lines of the chat to look back at
-constexpr std::size_t longestSaid = 120; // letters
+constexpr std::size_t longestSaid = 500; // bytes of one chat message
 constexpr double apart = 1.5;            // meters between two players at the start
 constexpr double jumpsAfter = 3;         // meters it may be wrong before it is put right at once
 constexpr double guessesFor = 0.25;      // seconds that things keep moving without news
@@ -106,14 +106,14 @@ std::vector<double> numbers(const std::string& text, std::size_t count) {
 }
 int whole(double value) { return static_cast<int>(std::lround(value)); }
 // Words of a person, without anything that could do more than be read.
-std::string plain(const std::string& text) {
+std::string plain(const std::string& text, std::size_t longest = longestText) {
     std::string safe;
     for (const char c : text) {
-        if (safe.size() >= longestText) break;
+        if (safe.size() >= longest) break;
         if (static_cast<unsigned char>(c) >= 32 && c != 127) safe += c == '{' ? '(' : c == '}' ? ')' : c == '|' ? '/' : c;
     }
     // Not half a letter at the end.
-    if (safe.size() >= longestText) {
+    if (safe.size() >= longest) {
         while (!safe.empty() && (static_cast<unsigned char>(safe.back()) & 0xC0) == 0x80) safe.pop_back();
         if (!safe.empty() && static_cast<unsigned char>(safe.back()) >= 0xC0) safe.pop_back();
     }
@@ -553,7 +553,7 @@ private:
             setLooks(others_.at(peer.number), part(message, 1));
             tellPeople();
         } else if (kind == "chat") {
-            const std::string text = plain(part(message, 1));
+            const std::string text = plain(part(message, 1), longestSaid);
             const std::string& name = others_.at(peer.number).name;
             if (text.empty()) return;
             heard(name, text);
@@ -636,7 +636,7 @@ private:
             led_ = true;
             project_->goTo(name);
         } else if (kind == "people") people(message);
-        else if (kind == "chat") heard(plain(part(message, 1)), plain(part(message, 2)));
+        else if (kind == "chat") heard(plain(part(message, 1)), plain(part(message, 2), longestSaid));
         else if (kind == "value") {
             const std::string &name = part(message, 1), object = here(part(message, 2));
             if (canShare(name, object)) gameplay_->putValue(name, numberOf(part(message, 3)), object);
@@ -1148,7 +1148,7 @@ private:
             takeName(rest);
         }, {}});
         commands.add({"chat", "chat <text>: says something to everybody who plays. Without a text it opens a box to type in", [this](const std::string& rest, const Doer&) {
-            const std::string text = plain(rest);
+            const std::string text = plain(rest, longestSaid);
             if (text.empty()) openChat();
             else sayInChat(text);
         }, {}});
@@ -1183,7 +1183,7 @@ private:
             box.typed = [this](const std::string& text) { typing_ = text; };
             box.longest = longestSaid;
             box.chosen = [this] {
-                if (const std::string text = plain(typing_); !text.empty()) sayInChat(text);
+                if (const std::string text = plain(typing_, longestSaid); !text.empty()) sayInChat(text);
                 typing_.clear();
             };
             now.choices = {std::move(box)};

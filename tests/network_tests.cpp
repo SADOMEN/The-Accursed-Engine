@@ -270,9 +270,13 @@ int main() {
     });
 
     test("creatures appear around guests and attack them", [&] {
+        std::string level = hills; // because attacks from afar do not go through a hill
+        const auto line = level.find("hills = ");
+        CHECK(line != std::string::npos);
+        level.replace(line, level.find('\n', line) - line, "hills = 0");
         TestFolder game;
         game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n");
-        game.write("game.txt", settings() + wild).write("scenes/a.txt", hills + "[object wolf]\ncontrols = npc\nmodel = npc/a\nstarts = no\nattack = add -10 health\nattack every = 0.5\nattack reach = 40\n[spawns wild]\npool = wolf\nevery = 0.2\nmost = 1\nnearest = 10\nfurthest = 20\nleaves = 60\n");
+        game.write("game.txt", settings() + wild).write("scenes/a.txt", level + "[object wolf]\ncontrols = npc\nmodel = npc/a\nstarts = no\nattack = add -10 health\nattack every = 0.5\nattack reach = 40\n[spawns wild]\npool = wolf\nevery = 0.2\nmost = 1\nnearest = 10\nfurthest = 20\nleaves = 60\n");
         Playing server(game.folder), one(game.folder), two(game.folder);
         network(server).serve(true);
         run(0.6, {&server});
@@ -321,6 +325,10 @@ int main() {
         CHECK(host.say("chat a note"));
         CHECK(heard.ends_with("|a note")); // alone as well, for the log
         together(host, guest);
+        CHECK(host.say("chat " + std::string(480, 'a')));
+        run(0.3, {&host, &guest});
+        CHECK(own == std::string(480, 'a')); // a long one arrives whole
+        own.clear();
         CHECK(guest.say("nickname Ann"));
         auto& interface_ = guest.kernel.get<Interface>();
         const double before = guest.at("hero").x;
