@@ -25,6 +25,7 @@
 #include "accursed/modding/modding.hpp"
 #include "accursed/modding/scripts.hpp"
 #include "accursed/music/music.hpp"
+#include "accursed/names/names.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/processing/processing.hpp"
@@ -113,6 +114,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeProcessing());
     kernel.add(makeLooks());
     kernel.add(makeNetwork());
+    kernel.add(makeNames());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);

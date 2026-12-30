@@ -151,6 +151,27 @@ void landOfBiomes() {
     });
 }
 
+void rareCaves() {
+    test("a cave with a share is rarer, and others take its place", [] {
+        const auto count = [](const std::string& share) {
+            TestFolder game;
+            game.write("game.txt", "[block stone]\n").write("scenes/a.txt", "environment = 3D\ncave size = 20\ncave height = 30\ncave share = 1\n[landscape]\nseed = 3\ndepth = 80\nsurface = stone\nunder = stone\ndeep = stone\nview = 16\n[hollow tunnels]\n[cave usual]\n[cave other]\n[cave odd]\n" + share + "[object hero]\ncontrols = player\nposition = 0, 0, 0\n");
+            Playing playing(game.folder);
+            const auto& building = playing.kernel.get<WorldBuilding>();
+            std::map<std::string, int> found;
+            for (int x = 0; x < 1200; x += 20) {
+                for (int z = 0; z < 1200; z += 20) ++found[building.cave("a", {x, -40, z})];
+            }
+            return found;
+        };
+        auto same = count(""), rare = count("share = 0.25\n"), never = count("share = 0\n");
+        std::cout << "    " << same["odd"] << " places, and " << rare["odd"] << " when it is rare\n";
+        CHECK(same["odd"] > 1000 && same["odd"] < 1400);
+        CHECK(rare["odd"] > 200 && rare["odd"] < 400);
+        CHECK(never["odd"] == 0 && never[""] == 0 && never["usual"] + never["other"] == 3600);
+    });
+}
+
 void waysIn() {
     test("slopes go down from the surface, and can be walked", [] {
         TestFolder game;
@@ -232,6 +253,7 @@ void darkCaves() {
 
 int main() {
     startsWell();
+    rareCaves();
     waysIn();
     swimming();
     darkCaves();

@@ -84,6 +84,27 @@ int main() {
         CHECK(playing.value("wood") == "3" && playing.value("health") == "6");
     });
 
+    test("walking with a heavy load can train something", [] {
+        TestFolder game;
+        game.write("game.txt", "[value miles]\n[item stone]\nweight = 10\n[carrying]\nmost = 100\nwhen carried = add 1 miles\nevery = 2\nfrom = 0.5\n").write("scenes/a.txt", flatScene + "speed = 4\n");
+        Playing playing(game.folder);
+        playing.run(0.5);
+        const auto walk = [&](double seconds) {
+            playing.key("d", true);
+            playing.run(seconds);
+            playing.key("d", false);
+            playing.run(0.1);
+        };
+        playing.say("give 4 stone");
+        walk(1.2);
+        CHECK(playing.value("miles") == "0");
+        playing.say("give 1 stone");
+        playing.run(1);
+        CHECK(playing.value("miles") == "0"); // standing still is no work
+        walk(1.2);
+        CHECK(playing.value("miles") == "2");
+    });
+
     test("carrying too much ends sprinting, and twice as much is a crawl", [] {
         TestFolder game;
         game.write("game.txt", "[value strength]\nstart = 100\n[item stone]\nweight = 10\n[item feather]\n[carrying]\nmost = strength\ncrawl = 0.25\n")

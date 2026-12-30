@@ -67,6 +67,9 @@ struct CarryingKind {
     double most = 100;
     std::string mostValue;   // or the name of the value that says how much, such as one that skills change
     double crawl = 0.2;      // how much of the usual speed is left
+    // Commands for every so many meters walked with at least this share of the most, such as those that train a skill.
+    std::string whenCarried;
+    double every = 10, from = 0.5;
 };
 
 // Sent when a value or the number of an item changed. object is empty for the game's own.

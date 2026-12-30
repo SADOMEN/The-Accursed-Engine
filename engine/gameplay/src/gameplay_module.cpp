@@ -219,7 +219,13 @@ public:
                 if (const auto number = numberIn(most)) made.most = *number;
                 else made.mostValue = most;
                 made.crawl = fields.number("crawl", made.crawl);
+                made.whenCarried = fields.text("when carried", "");
+                made.every = fields.number("every", made.every);
+                made.from = fields.number("from", made.from);
                 fields.finish();
+                if (made.every < 1) wrong("'every' should be at least 1 meter");
+                if (made.from < 0 || made.from > 2) wrong("'from' should be from 0 to 2: half of what can be carried is 0.5");
+                all.lines.push_back({made.whenCarried, section});
                 if (made.most <= 0) wrong("'most' should be more than 0");
                 if (made.crawl < 0 || made.crawl > 1) wrong("'crawl' should be from 0 to 1");
                 all.carrying = made;
@@ -456,11 +462,27 @@ public:
         return kinds_.carrying->mostValue.empty() ? kinds_.carrying->most : value(kinds_.carrying->mostValue, "");
     }
 
+    // Counts the meters that the player walks with a heavy load. A jump to another place is not walking.
+    void walk(bool heavy) {
+        const ObjectId player = project_->player();
+        const Scene* scene = world_ ? world_->findScene(scene_) : nullptr;
+        if (player == 0 || !scene || !scene->has(player)) return;
+        const Vec3 now = scene->placement(player).position;
+        const double meters = walked_ ? std::hypot(now.x - walked_->x, now.z - walked_->z) : 0;
+        walked_ = now;
+        if (!heavy || meters > 2) return;
+        loaded_ += meters;
+        if (loaded_ < kinds_.carrying->every) return;
+        loaded_ -= kinds_.carrying->every;
+        (void)commands_->run(std::string(kinds_.carrying->whenCarried), doer());
+    }
+
     void tick(double seconds) override {
         if (!project_ || project_->paused()) return;
         const double carried = weight(), most = mostWeight();
         const bool crawls = kinds_.carrying && carried > most && carried >= 2 * most;
         project_->setPace(crawls ? kinds_.carrying->crawl : 1, !kinds_.carrying || carried <= most);
+        if (kinds_.carrying && !kinds_.carrying->whenCarried.empty()) walk(carried >= most * kinds_.carrying->from);
         for (auto& one : gained_) one.left -= seconds;
         std::erase_if(gained_, [](const Gained& one) { return one.left <= 0; });
         for (auto& [name, left] : ready_) left -= seconds;
@@ -948,6 +970,8 @@ private:
     std::function<std::string(const std::string& item)> maker_;
     std::map<std::string, QuestState> quests_;
     std::vector<Gained> gained_;
+    std::optional<Vec3> walked_; // where the player was
+    double loaded_ = 0;          // meters with a heavy load since the last time
     std::map<std::string, double> ready_; // seconds until an ability can be used again
     std::string scene_;
     World* world_ = nullptr;

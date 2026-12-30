@@ -1146,13 +1146,14 @@ private:
         one.groups = namesIn(fields.text("groups", ""));
         one.from = fields.number("from", one.from);
         one.to = fields.number("to", one.to);
+        one.share = fields.number("share", one.share);
         one.growsChance = fields.number("grows chance", one.growsChance);
         one.hangsChance = fields.number("hangs chance", one.hangsChance);
         one.pondShare = fields.number("pond share", one.pondShare);
         one.bigChance = fields.number("big chance", one.bigChance);
         const double length = fields.number("hangs length", one.hangsLength), every = fields.number("big every", one.bigEvery);
         fields.finish();
-        for (const double share : {one.growsChance, one.hangsChance, one.pondShare, one.bigChance}) {
+        for (const double share : {one.share, one.growsChance, one.hangsChance, one.pondShare, one.bigChance}) {
             if (share < 0 || share > 1) wrong("A chance or share should be from 0 to 1");
         }
         if (one.to < one.from) wrong("'from' and 'to' are meters below the ground, and 'to' is the deeper one");

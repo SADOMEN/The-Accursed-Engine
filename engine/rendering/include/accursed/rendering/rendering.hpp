@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,8 @@ public:
     virtual void setPicture(const std::string& name, std::shared_ptr<const Image> picture, int left, int top) = 0;
     // What is behind a pixel of the picture, counted from the top left.
     [[nodiscard]] virtual Sight sightAt(double x, double y) const = 0;
+    // The other way around: which pixel shows a place in the world, also past the edges. Nothing when it is behind the camera.
+    [[nodiscard]] virtual std::optional<std::pair<double, double>> pixelOf(const Vec3& place) const = 0;
     // Draws the current picture and returns it.
     [[nodiscard]] virtual Image capture() = 0;
 

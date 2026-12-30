@@ -45,6 +45,7 @@ struct Cave {
     std::vector<std::string> groups;
     BlockId floor = air, walls = air, ceiling = air; // or air to leave the rock
     double from = 0, to = 10000;                     // meters below the usual ground
+    double share = 1;                                // of its turns that it takes. The others go to caves that are not rare
     std::vector<std::size_t> biomes;                 // that are above it, or empty for any
     std::vector<BlockId> grows, hangs;               // on the floor, and down from the ceiling
     double growsChance = 0.1, hangsChance = 0.08;
@@ -201,6 +202,11 @@ private:
 
     // In each part of the underground, the caves that can be there take turns.
     [[nodiscard]] std::size_t choose(std::uint32_t seed, int band, int cx, int cz) const {
+        const std::size_t first = choose(seed, band, cx, cz, true);
+        if (first == none || caves_[first].share >= 1 || chance(seed, cx, cz, 5211) < caves_[first].share) return first;
+        return choose(seed, band, cx, cz, false);
+    }
+    [[nodiscard]] std::size_t choose(std::uint32_t seed, int band, int cx, int cz, bool rare) const {
         if (chance(seed, cx, cz, 5207) >= sizes_.share) return none;
         const int x = static_cast<int>((cx + chance(seed, cx, cz, 5205)) * sizes_.size), z = s_.flat ? 0 : static_cast<int>((cz + chance(seed, cx, cz, 5206)) * sizes_.size);
         const double depth = (band + 0.5) * sizes_.tall;
@@ -209,6 +215,7 @@ private:
         std::uint32_t which = 0;
         for (std::size_t i = 0; i < caves_.size(); ++i) {
             const Cave& one = caves_[i];
+            if (!rare && one.share < 1) continue;
             if (depth < one.from || depth > one.to || (!one.biomes.empty() && !std::binary_search(one.biomes.begin(), one.biomes.end(), biome))) continue;
             can.push_back(i);
             which = which * 31 + static_cast<std::uint32_t>(i) + 1;

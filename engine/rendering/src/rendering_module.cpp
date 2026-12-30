@@ -90,7 +90,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 12}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 13}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -220,6 +220,17 @@ public:
         const Vec3 away = plus(times(view.right, (x - size.width / 2.0) * scale), times(view.up, (size.height / 2.0 - y) * scale));
         if (view.heightShown > 0) return {plus(view.eye, away), view.forward};
         return {view.eye, unit(plus(view.forward, away))};
+    }
+    std::optional<std::pair<double, double>> pixelOf(const Vec3& place) const override {
+        if (!camera_) return std::nullopt;
+        const CameraView view = looking();
+        const WindowSize size = platform_->windowSize();
+        const Vec3 way = plus(place, times(view.eye, -1));
+        const double ahead = dot(way, view.forward);
+        if (view.heightShown <= 0 && ahead <= view.nearest) return std::nullopt;
+        const double tall = view.heightShown > 0 ? view.heightShown : 2 * std::tan(view.angleShown * std::numbers::pi / 360) * ahead;
+        const double scale = std::max(size.height, 1) / tall;
+        return std::pair{size.width / 2.0 + dot(way, view.right) * scale, size.height / 2.0 - dot(way, view.up) * scale};
     }
     Image capture() override { return draw(true); }
     PartShelf<Camera>& cameras() override { return cameras_; }

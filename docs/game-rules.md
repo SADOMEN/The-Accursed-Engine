@@ -82,6 +82,17 @@ crawl = 0.2
 
 `most` is a number, or the name of a value that can grow while someone plays. `crawl` is how much of the usual speed is left. Players sprint with Shift when they have a `sprint`, such as `sprint = 1.6`. Conditions and texts can use `weight` and `most weight`.
 
+Carrying can also be work that makes stronger. `when carried` has commands for every `10` meters (`every`) that the player walks with at least half (`from = 0.5`) of what they can carry:
+
+```
+[carrying]
+most = strength
+when carried = train 1 carrying
+
+[skill carrying]
+when level = add 4 strength
+```
+
 ### Skills and perks
 
 A skill grows by being used. Any commands can train it, such as those of a block, a recipe or an attack.
@@ -907,6 +918,7 @@ big = small tree
 | --- | --- | --- |
 | `from`, `to` | How many meters below the usual ground it can be | Everywhere |
 | `biomes` | Only below these biomes, groups or climates | Any |
+| `share` | How many of its turns it takes. With `0.25` it is four times as rare, and other caves take its place | `1` |
 | `floor`, `walls`, `ceiling` | Blocks that take the place of bare rock. Ore stays | The rock |
 | `grows`, `grows chance` | Blocks that stand on the floor | None, `0.1` |
 | `hangs`, `hangs chance`, `hangs length` | Blocks that hang down, up to 7 long | None, `0.08`, `3` |
