@@ -435,6 +435,8 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     made.hardness = fields.number("hardness", 0);
     made.tool = fields.text("tool", "");
     made.toolLevel = static_cast<int>(fields.number("tool level", 0));
+    made.tree = fields.text("tree", "");
+    if (!made.tree.empty() && made.tree != "trunk" && made.tree != "leaves") throw ProjectError(section.file, section.line, "'tree' should be trunk or leaves");
     if (made.hardness < 0 || made.hardness > 10000) throw ProjectError(section.file, section.line, "'hardness' should be from 0 to 10000 seconds");
     if (made.toolLevel < 0) throw ProjectError(section.file, section.line, "'tool level' should be 0 or more");
     if (made.toolLevel > 0 && made.tool.empty()) throw ProjectError(section.file, section.line, "'tool level' needs a 'tool', such as: tool = pick");
@@ -482,6 +484,7 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
     data.view = whole("view", static_cast<int>(data.view), 16, 256);
     data.buildCarried = lowercase(fields.text("build", "")) == "carried";
     if (!data.buildCarried) data.build = fields.yes("build", data.build);
+    data.outline = fields.yes("outline", data.outline);
     s.daylightReach = numberWithin(fields, "daylight reach", 8, 0, 64);
     fields.finish();
     return data;

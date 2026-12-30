@@ -48,6 +48,7 @@ bool wouldWait() {
 }
 // Windows also reports that nobody listens at a place that was asked.
 bool nobodyThere() { return WSAGetLastError() == WSAECONNRESET; }
+constexpr int noMoreSending = SD_SEND;
 void startNetwork() {
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) throw NetworkError("Windows could not start its network");
@@ -61,6 +62,7 @@ constexpr int INVALID_SOCKET = -1, SOCKET_ERROR = -1;
 constexpr int calmly = MSG_NOSIGNAL; // or the program ends when the other one is gone
 constexpr int noTakingOver = SO_REUSEADDR; // that is so already, and with this the port can be used again at once
 int closesocket(int socket) { return ::close(socket); }
+constexpr int noMoreSending = SHUT_WR;
 bool wouldWait() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINPROGRESS; }
 bool nobodyThere() { return errno == ECONNREFUSED; }
 void startNetwork() {}
@@ -182,7 +184,7 @@ public:
                 one.told = true;
                 all.push_back({Arrival::Kind::opened, number, ""});
             }
-            if (good && one.ready) good = write(one) && (one.leaves ? !one.out.empty() : read(one, number, all));
+            if (good && one.ready) good = (one.leaves || read(one, number, all)) && write(one) && !(one.leaves && one.out.empty()); // reading first, because writing to someone who left can lose their last words
             if (good) {
                 ++entry;
                 continue;
@@ -195,7 +197,12 @@ public:
 
     void close() override {
         for (auto& [number, one] : connections_) {
-            if (one.ready) (void)write(one); // such as a last goodbye
+            if (!one.ready) continue;
+            (void)write(one); // such as a last goodbye
+            // With something unread left, the other side would get an error instead of that goodbye.
+            shutdown(one.socket.get(), noMoreSending);
+            char piece[16384];
+            while (recv(one.socket.get(), piece, sizeof(piece), 0) > 0) {}
         }
         connections_.clear();
         listening_.close();

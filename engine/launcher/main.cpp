@@ -201,9 +201,8 @@ void run(const Choice& choice) {
     auto& input = kernel.get<Input>();
     useSettings(settings, input, kernel.get<ControlsMenu>(), kernel.get<Platform>());
     auto& network = kernel.get<Network>();
-    int opened = 1;
     network.setOpenWindow([&](const std::string& address) {
-        if (!startAnother(again(choice, {"--join", address, "--name", "Player " + std::to_string(++opened)}))) throw std::runtime_error("Another window could not be opened");
+        if (!startAnother(again(choice, {"--join", address}))) throw std::runtime_error("Another window could not be opened");
     });
     if (!choice.name.empty()) (void)kernel.get<Commands>().run("nickname " + choice.name, {});
     if (choice.hosts) network.host();

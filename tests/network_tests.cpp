@@ -36,6 +36,7 @@ Network& network(Playing& playing) { return playing.kernel.get<Network>(); }
 
 void together(Playing& host, Playing& guest) {
     CHECK(host.say("host"));
+    if (guest.kernel.get<Network>().players().empty()) CHECK(guest.say("nickname Guest"));
     CHECK(guest.say("join 127.0.0.1"));
     run(0.7, {&host, &guest});
     CHECK(network(host).role() == NetworkRole::host && network(guest).role() == NetworkRole::guest);
@@ -64,7 +65,8 @@ int main() {
         guest.say("leave game");
         run(0.3, {&host, &guest});
         CHECK(host.value("players") == "1" && guest.value("network") == "alone" && !guest.scene().has(figure));
-        CHECK(guest.say("join 127.0.0.1"));
+        if (guest.kernel.get<Network>().players().empty()) CHECK(guest.say("nickname Guest"));
+    CHECK(guest.say("join 127.0.0.1"));
         run(0.5, {&host, &guest});
         CHECK(host.value("players") == "2");
         host.say("leave game");
@@ -296,7 +298,8 @@ int main() {
         run(0.3, {&server, &guest});
         CHECK(guest.value("health") == "50");
         network(server).serve(true);
-        CHECK(guest.say("join 127.0.0.1"));
+        if (guest.kernel.get<Network>().players().empty()) CHECK(guest.say("nickname Guest"));
+    CHECK(guest.say("join 127.0.0.1"));
         run(1, {&server, &guest});
         CHECK(network(guest).role() == NetworkRole::guest && land(guest) == land(server));
         CHECK(guest.value("health") == "900");

@@ -389,7 +389,7 @@ dig = mouse left
 captions = none
 ```
 
-What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `sprint`, `dig`, `build`, `next block`, `previous block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `turn camera`, `zoom in`, `zoom out`, `captions`, `settings` and `quit`.
+What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `sprint`, `dig`, `build`, `next block`, `previous block`, `no block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `turn camera`, `zoom in`, `zoom out`, `captions`, `settings` and `quit`.
 
 | Keys | Names |
 | --- | --- |
@@ -454,6 +454,7 @@ deep = stone
 | `core`, `core depth` | The block or [fluid](game-rules.md#fluids) near the bottom of the world, and how many blocks of it | None |
 | `caves` | `yes` or `no` | `yes` |
 | `view` | How far away you can see, in meters | `64` |
+| `outline` | Whether a thin frame shows the block that the player points at, `yes` or `no` | `yes` |
 | `daylight reach` | 2D: how many meters the daylight gets into the ground, up to 64. `0` is everywhere | `8` |
 | `build` | Whether the player can dig and build. With `carried`, only blocks can be chosen that the player has the `item` of. The command `building free` lets them build everything without items, `building carried` is the opposite, and `building usual` goes back to what the scene says | `yes` |
 

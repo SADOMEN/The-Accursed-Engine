@@ -11,8 +11,13 @@
 //   things                  where NPCs and other moving objects are
 //   make, named, gone       objects that came and went
 //   block                   blocks that changed
+//   all                     a guest who just came in has heard of everything now
 //   value, change           numbers that are shared
 //   chat, name              words of a player
+//   store, stored           a guest looks into a chest of the host, or moves things
+//   given                   what was in a chest that a guest dug up
+//   mine                    what a guest carries, knows and wears. The host keeps it, and gives it back
+//   who                     the names of everybody who played in this world before, and is not here now
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +39,9 @@
 #include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
+#include "accursed/processing/processing.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/project/save_data.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
@@ -56,7 +63,11 @@ constexpr double searchesFor = 1;        // seconds to wait for answers of games
 constexpr std::size_t linesAtOnce = 1000; // in one message
 constexpr std::size_t mostMade = 2000;   // objects that guests can add to one scene
 constexpr std::size_t longestText = 200, longestLooks = 2000;
-constexpr const char* protocol = "3";    // change this when messages change, so old and new do not mix
+constexpr double keepsEvery = 5;         // seconds between two times that a guest tells what they have
+constexpr std::size_t mostKept = 200;    // guests that one world remembers
+constexpr std::size_t longestMine = 200 * 1024; // bytes
+constexpr std::size_t longestName = 24;  // bytes
+constexpr const char* protocol = "4";    // change this when messages change, so old and new do not mix
 
 using Lines = std::vector<std::string>;
 
@@ -108,6 +119,19 @@ std::string plain(const std::string& text) {
     }
     return trimmed(safe);
 }
+// It also stands in saved games, so some signs are left out.
+std::string nameIn(const std::string& text) {
+    std::string name;
+    for (const char c : plain(text)) {
+        if (c != '/' && c != '[' && c != ']' && c != '=' && c != '#') name += c;
+    }
+    if (name.size() > longestName) {
+        std::size_t end = longestName;
+        while (end > 0 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) --end; // not half a letter
+        name.resize(end);
+    }
+    return trimmed(name);
+}
 // Short, because places are sent all the time.
 std::string shortly(double value) { return textOf(std::round(value * 1000) / 1000); }
 std::string words(const std::vector<double>& all) {
@@ -123,7 +147,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-network", {0, 1}, {{"network", {1, 1}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
+        return {"AI_accursed-network", {0, 1}, {{"network", {1, 2}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -137,6 +161,10 @@ public:
         gameplay_ = &kernel.get<Gameplay>();
         looks_ = kernel.find<Looks>();
         messages_ = &kernel.messages();
+        processing_ = kernel.find<Processing>();
+        stores_ = messages_->subscribe<StoreAsked>([this](const StoreAsked& asked) {
+            if (role_ == NetworkRole::guest) tell({"store", scene_, placeLine(asked.at), asked.item, std::to_string(asked.count)});
+        });
         lookChanges_ = messages_->subscribe<LooksChanged>([this](const LooksChanged&) {
             if (!connected() || !looks_ || looks_->chosen() == toldLooks_) return;
             toldLooks_ = looks_->chosen();
@@ -159,6 +187,9 @@ public:
             const BlockGrid* grid = blocks_->find(scene_);
             if (grid) tell({"block", scene_, blockLine(change.place, change.block, change.turn, grid->kinds())});
         });
+        ends_ = messages_->subscribe<GameEnds>([this](const GameEnds&) {
+            if (role_ == NetworkRole::guest) end(""); // so that the host has the last of it
+        });
         valueChanges_ = messages_->subscribe<ValueChanged>([this](const ValueChanged& change) { onValue(change); });
         addCommands(kernel.get<Commands>());
         kernel.provide<Network>(*this);
@@ -166,6 +197,13 @@ public:
 
     void stop() noexcept override {
         attacks_.reset();
+        stores_.reset();
+        processing_ = nullptr;
+        ends_.reset();
+        characters_.clear();
+        mine_.clear();
+        before_.clear();
+        asks_ = fresh_ = isNew_ = false;
         openWindow_ = {};
         said_.clear();
         serves_ = false;
@@ -296,6 +334,25 @@ public:
     }
     void leave() override { forget(); }
 
+    // The guests of this world, and what they had.
+    void save(SaveData& to) const override {
+        if (role_ == NetworkRole::guest) return;
+        for (const auto& [name, data] : characters_) {
+            for (const auto& [group, values] : data) to["character " + name + "/" + group] = values;
+        }
+    }
+    void restore(const SaveData& from) override {
+        characters_.clear();
+        for (const auto& [group, values] : from) {
+            const auto slash = group.find('/');
+            if (group.starts_with("character ") && slash != std::string::npos) characters_[group.substr(10, slash - 10)][group.substr(slash + 1)] = values;
+        }
+        fresh_ = true;       // the host tells the guests what they have here
+        ticket_ = given_;    // and for a guest, this is that
+        if (Scene* now = scene(); std::exchange(placed_, false) && now && project_ && now->has(project_->player())) stands_ = now->placement(project_->player());
+        sinceKept_ = 0;
+    }
+
     void added(const PlacedObject& object) override {
         alive_.insert(object.id);
         if (!applying_) new_.push_back(object.id);
@@ -319,7 +376,18 @@ public:
             peer.silent += seconds;
             if (peer.number == 0 && peer.silent > patience) transport_->drop(connection);
         }
-        if (std::exchange(tellsScene_, false) && role_ == NetworkRole::host) tell(sceneLine("scene"));
+        if (std::exchange(tellsScene_, false) && role_ == NetworkRole::host) {
+            if (std::exchange(fresh_, false)) {
+                for (auto& [connection, peer] : peers_) {
+                    if (peer.number != 0) giveBack(connection, peer);
+                }
+            }
+            tell(sceneLine("scene"));
+        }
+        if (role_ == NetworkRole::guest && !led_ && !scene_.empty()) {
+            if (std::exchange(asks_, false)) askName();
+            if ((sinceKept_ += seconds) > keepsEvery) tellMine();
+        }
         follow(seconds);
         sinceSent_ += seconds;
         if (sinceSent_ < secondsBetween || scene_.empty()) return;
@@ -345,6 +413,8 @@ private:
     struct Peer {
         int number = 0;
         bool here = false; // in the scene that the host is in
+        bool named = false; // so what they have is kept
+        int ticket = 0;     // for what they were given last. What they send about something older does not count
         double silent = 0;
     };
 
@@ -387,6 +457,8 @@ private:
     // Back to playing alone.
     void end(const std::string& why) {
         if (role_ == NetworkRole::alone) return;
+        if (role_ == NetworkRole::guest) tellMine();
+        asks_ = isNew_ = false;
         for (auto& [number, other] : others_) removeFigure(other);
         others_.clear();
         peers_.clear();
@@ -423,7 +495,7 @@ private:
             if (hosts) peers_[arrival.from] = {};
             else {
                 host_ = arrival.from;
-                transport_->send(host_, joined({"hello", protocol, gameSum(), plain(name_)}));
+                transport_->send(host_, joined({"hello", protocol, gameSum(), name_}));
             }
             return;
         }
@@ -474,8 +546,9 @@ private:
             if (!project_->game().scenes.contains(name)) nonsense();
             project_->goTo(name);
         } else if (kind == "name") {
-            others_.at(peer.number).name = nameFor(plain(part(message, 1)), peer.number);
-            tellPeople();
+            rename(nameIn(part(message, 1)), connection, peer);
+        } else if (kind == "mine") {
+            if (peer.named && whole(numberOf(part(message, 1))) == peer.ticket) keep(others_.at(peer.number).name, {message.begin() + 2, message.end()});
         } else if (kind == "look") {
             setLooks(others_.at(peer.number), part(message, 1));
             tellPeople();
@@ -494,8 +567,26 @@ private:
         else if (kind == "at") {
             const auto line = split(part(message, 2), '|');
             others_.at(peer.number).where = whereIn(line);
+        } else if (kind == "store") {
+            const BlockPlace at = placeIn(part(message, 2));
+            const std::string& item = part(message, 3);
+            const int asked = static_cast<int>(std::clamp(numberOf(part(message, 4)), -1e6, 1e6));
+            if (!processing_) return;
+            const int moved = item.empty() ? 0 : processing_->put(at, item, asked);
+            transport_->send(connection, joined({"stored", scene_, placeLine(at), item, std::to_string(asked), std::to_string(moved), thingsLine(processing_->state(at).inside)}));
         } else if (kind == "block") {
-            for (std::size_t i = 2; i < message.size(); ++i) setBlock(message[i]);
+            for (std::size_t i = 2; i < message.size(); ++i) {
+                // What was in a chest is for the one who digs it up.
+                if (processing_) {
+                    const auto line = split(message[i], '|');
+                    const BlockPlace at = placeIn(part(line, 0));
+                    const BlockGrid* grid = blocks_->find(scene_);
+                    if (const BlockId before = grid ? grid->at(at) : air; before != air && grid->kinds().kind(before).name != part(line, 2)) {
+                        if (const auto things = processing_->emptied(at); !things.empty()) transport_->send(connection, joined({"given", scene_, thingsLine(things)}));
+                    }
+                }
+                setBlock(message[i]);
+            }
             tell(message, connection);
         } else if (kind == "gone") {
             for (std::size_t i = 2; i < message.size(); ++i) takeAway(message[i]);
@@ -511,6 +602,19 @@ private:
     void fromHost(const Lines& message) {
         const std::string& kind = message.front();
         if (kind == "no") return end(plain(part(message, 1)));
+        if (kind == "mine") {
+            given_ = whole(numberOf(part(message, 1)));
+            mine_ = project_->onlyPlayer(readSave(joined({message.begin() + 2, message.end()}), "mine"));
+            isNew_ = true;
+            return;
+        }
+        if (kind == "who") {
+            before_.clear();
+            for (std::size_t i = 2; i < message.size(); ++i) before_.push_back(nameIn(message[i]));
+            asks_ = part(message, 1) == "ask";
+            if (asks_) name_.clear();
+            return;
+        }
         if (kind == "welcome") {
             if (role_ != NetworkRole::joining) nonsense();
             number_ = whole(numberOf(part(message, 1)));
@@ -521,8 +625,12 @@ private:
         }
         if (role_ != NetworkRole::guest) nonsense();
         if (kind == "scene") {
-            // Another world of the host has another seed.
-            if (part(message, 2) != seedNow()) return begin(message, 1);
+            // Another world of the host, where this player can have other things.
+            if (isNew_) return begin(message, 1);
+            if (part(message, 2) != seedNow()) {
+                mine_ = project_->savePlayer();
+                return begin(message, 1);
+            }
             const std::string& name = part(message, 1);
             if (!project_->game().scenes.contains(name)) nonsense();
             led_ = true;
@@ -548,6 +656,18 @@ private:
             for (std::size_t i = 2; i < message.size(); ++i) setBlock(message[i]);
         } else if (kind == "gone") {
             for (std::size_t i = 2; i < message.size(); ++i) takeAway(here(message[i]));
+        } else if (kind == "all") {
+            // What the others built and dug is there now, so this is no longer in the ground or in the air.
+            Scene* now = scene();
+            if (const ObjectId own = project_->player(); stands_ && now && now->has(own)) {
+                now->place(own, *stands_);
+                physics_->setVelocity(scene_, own, {});
+            }
+            stands_.reset();
+        } else if (kind == "stored") {
+            if (processing_) processing_->told(placeIn(part(message, 2)), thingsIn(part(message, 6)), part(message, 3), whole(numberOf(part(message, 4))), whole(numberOf(part(message, 5))));
+        } else if (kind == "given") {
+            for (const auto& [item, count] : thingsIn(part(message, 2))) (void)gameplay_->give(item, count);
         } else if (kind == "attack") {
             attackedBy_.push_back(here(part(message, 2)));
         } else if (kind == "make") {
@@ -578,7 +698,18 @@ private:
     void begin(const Lines& message, std::size_t at) {
         const std::string &name = part(message, at), &seed = part(message, at + 1);
         if (!project_->game().scenes.contains(name)) nonsense();
-        SaveData anew{{"game", {{"scene", name}, {"joined", "yes"}}}};
+        isNew_ = false;
+        SaveData anew = std::exchange(mine_, {});
+        const bool again = !anew.empty();
+        // They stand where they were, if that is in this scene.
+        const auto about = anew.find("character");
+        placed_ = about != anew.end() && about->second.contains("scene") && about->second.at("scene") == name && anew.contains("places");
+        if (!placed_) anew.erase("places");
+        stands_.reset();
+        const std::string building = about != anew.end() && about->second.contains("building") ? about->second.at("building") : "";
+        anew.erase("character");
+        anew["game"] = {{"scene", name}, {"joined", again ? "again" : "yes"}};
+        if (!building.empty()) anew["game"]["building"] = building;
         if (!seed.empty()) {
             (void)numberOf(seed.substr(0, 8)); // only digits get further
             if (seed.size() > 10 || seed.find_first_not_of("0123456789") != std::string::npos) nonsense();
@@ -594,6 +725,7 @@ private:
 
     // Everybody starts at the same place, so they stand next to each other instead of in each other.
     void stepAside() {
+        if (placed_) return;
         Scene* now = scene();
         const BlockGrid* grid = blocks_->find(scene_);
         const ObjectId own = project_->player();
@@ -619,12 +751,87 @@ private:
         }
         peer.number = serves_ ? 1 : 2;
         while (others_.contains(peer.number)) ++peer.number;
-        others_[peer.number].name = nameFor(plain(part(message, 3)), peer.number);
+        const std::string wanted = nameIn(part(message, 3)), name = nameFor(wanted, peer.number);
+        others_[peer.number].name = name;
+        peer.named = !wanted.empty() && name == wanted;
+        giveBack(connection, peer);
         Lines line = sceneLine("welcome");
         line.insert(line.begin() + 1, std::to_string(peer.number));
         transport_->send(connection, joined(line));
+        tellNames(connection, !peer.named);
         tellPeople();
         interface_->say(others_.at(peer.number).name + " " + interface_->translate("joined"));
+    }
+
+    // ---- What guests have. The host keeps it by their names ----
+
+    void giveBack(int connection, Peer& peer) {
+        peer.ticket = ++tickets_;
+        const auto found = peer.named ? characters_.find(others_.at(peer.number).name) : characters_.end();
+        transport_->send(connection, joined({"mine", std::to_string(peer.ticket), found == characters_.end() ? "" : writeSave(found->second)}));
+    }
+    void keep(const std::string& name, const Lines& text) {
+        const std::string all = joined(text);
+        if (all.size() > longestMine) nonsense();
+        if (!characters_.contains(name) && characters_.size() >= mostKept) return;
+        SaveData data = project_->onlyPlayer(readSave(all, name));
+        // What everybody has together is not theirs.
+        if (const auto values = data.find("values"); values != data.end()) {
+            for (const auto& shared : shared_) values->second.erase(shared);
+        }
+        characters_[name] = std::move(data);
+    }
+    void tellMine() {
+        sinceKept_ = 0;
+        if (name_.empty() || ticket_ != given_ || isNew_ || !project_ || scene_.empty()) return;
+        const std::string text = writeSave(project_->savePlayer());
+        if (text.size() <= longestMine) tell({"mine", std::to_string(ticket_), text});
+    }
+    void tellNames(int connection, bool asks) {
+        Lines message{"who", asks ? "ask" : ""};
+        const auto now = players();
+        for (const auto& [name, data] : characters_) {
+            if (std::none_of(now.begin(), now.end(), [&, &name = name](const NetworkPlayer& one) { return one.name == name; })) message.push_back(name);
+        }
+        transport_->send(connection, joined(message));
+    }
+    // Someone who was here before gets their things. Anybody else keeps what they have.
+    void rename(const std::string& wanted, int connection, Peer& peer) {
+        Other& other = others_.at(peer.number);
+        if (wanted.empty() || wanted == other.name) return;
+        if (nameFor(wanted, peer.number) != wanted) return tellNames(connection, true);
+        const std::string old = std::exchange(other.name, wanted);
+        const bool had = std::exchange(peer.named, true);
+        if (characters_.contains(wanted)) {
+            peer.here = false;
+            giveBack(connection, peer);
+            transport_->send(connection, joined(sceneLine("scene")));
+        } else if (auto found = had ? characters_.extract(old) : decltype(characters_)::node_type{}) {
+            found.key() = wanted;
+            characters_.insert(std::move(found));
+        }
+        tellPeople();
+    }
+
+    void askName() {
+        typedName_ = name_;
+        MenuData menu{.title = interface_->translate("Who are you?"), .text = interface_->translate("This world keeps your things under your name, for when you come back"), .choices = {}, .pauses = false};
+        for (const auto& name : before_) menu.choices.push_back({name, [this, name] { takeName(name); }});
+        MenuChoice box{interface_->translate(before_.empty() ? "Your name" : "Somebody new")};
+        box.value = [this] { return typedName_; };
+        box.typed = [this](const std::string& text) { typedName_ = text; };
+        box.longest = longestName;
+        box.chosen = [this] {
+            if (nameIn(typedName_).empty()) askName();
+            else takeName(typedName_);
+        };
+        menu.choices.push_back(std::move(box));
+        interface_->open(std::move(menu));
+    }
+    void takeName(const std::string& given) {
+        name_ = nameIn(given);
+        if (role_ == NetworkRole::host) tellPeople();
+        else if (role_ == NetworkRole::guest) tell({"name", name_});
     }
 
     void people(const Lines& message) {
@@ -673,6 +880,26 @@ private:
     static Where whereIn(const Lines& line) {
         const auto at = numbers(part(line, 1), 3), speed = numbers(part(line, 2), 3), facing = numbers(part(line, 3), 2);
         return {{at[0], at[1], at[2]}, {speed[0], speed[1], speed[2]}, facing[0], facing[1], line.size() > 4 ? line[4] : "", 0};
+    }
+
+    static std::string placeLine(const BlockPlace& at) { return words({static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)}); }
+    static BlockPlace placeIn(const std::string& text) {
+        const auto at = numbers(text, 3);
+        return {whole(at[0]), whole(at[1]), whole(at[2])};
+    }
+    // Such as "3 iron;1 gold".
+    static std::string thingsLine(const std::map<std::string, int>& things) {
+        std::string text;
+        for (const auto& [item, count] : things) text += (text.empty() ? "" : ";") + std::to_string(count) + " " + item;
+        return text;
+    }
+    [[nodiscard]] std::map<std::string, int> thingsIn(const std::string& text) const {
+        std::map<std::string, int> all;
+        for (const auto& one : split(text, ';')) {
+            const auto [count, item] = firstWord(one);
+            if (gameplay_->items().contains(item)) all[item] = static_cast<int>(std::clamp(numberOf(count), 0.0, 1e6));
+        }
+        return all;
     }
 
     void setBlock(const std::string& text) {
@@ -778,6 +1005,7 @@ private:
         for (const auto& [name, object] : ownValues_) {
             if (canShare(name, object)) transport_->send(connection, joined({"value", name, object, textOf(gameplay_->value(name, object))}));
         }
+        transport_->send(connection, joined({"all", scene_}));
         sent_.clear(); // so that all places are sent again
     }
 
@@ -917,9 +1145,7 @@ private:
         commands.add({"play together", "play together: a menu to host a game, or to find one nearby", [this](const std::string&, const Doer&) { showMenu(); }, nothing});
         commands.add({"open window", "open window: one more player on this computer, in a window of their own", [this](const std::string&, const Doer&) { openAnother(); }, nothing});
         commands.add({"nickname", "nickname <name>: what others see", [this](const std::string& rest, const Doer&) {
-            name_ = plain(rest).substr(0, 24);
-            if (role_ == NetworkRole::host) tellPeople();
-            else if (role_ == NetworkRole::guest) tell({"name", name_});
+            takeName(rest);
         }, {}});
         commands.add({"chat", "chat <text>: says something to everybody who plays. Without a text it opens a box to type in", [this](const std::string& rest, const Doer&) {
             const std::string text = plain(rest);
@@ -989,6 +1215,7 @@ private:
         if (connected()) {
             for (const auto& player : players()) menu.text += (menu.text.empty() ? "" : "\n") + player.name;
             if (openWindow_) menu.choices.push_back({interface_->translate("Open another window"), [this] { attempt([this] { openAnother(); }); }});
+            menu.choices.push_back({interface_->translate("Your name") + ": " + ownName(), [this] { askName(); }});
             menu.choices.push_back({interface_->translate("Leave the game"), [this] { leaveGame(); }});
         } else {
             menu.choices.push_back({interface_->translate("Let others join"), [this] { attempt([this] { host(); }); }});
@@ -1049,7 +1276,20 @@ private:
     std::vector<std::string> said_; // the last lines of the chat
     std::string typing_;
     std::vector<std::string> attackedBy_; // objects, for a guest
-    Subscription attacks_;
+    Subscription attacks_, ends_, stores_;
+    Processing* processing_ = nullptr;
+
+    std::map<std::string, SaveData> characters_; // for the host: what each guest had, by name
+    int tickets_ = 0;
+    bool fresh_ = false;                         // a saved game was just opened
+    // For a guest.
+    SaveData mine_;                   // from the host, for the next world
+    std::vector<std::string> before_; // names that are free
+    std::string typedName_;
+    std::optional<Placement> stands_; // where they were, until the world around it is there
+    int given_ = 0, ticket_ = 0;      // of what came last, and of what this player has now
+    bool isNew_ = false, asks_ = false, placed_ = false;
+    double sinceKept_ = 0;
 
     NetworkRole role_ = NetworkRole::alone;
     int number_ = 0, host_ = 0;

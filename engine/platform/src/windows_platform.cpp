@@ -175,10 +175,8 @@ public:
     void holdPointer(bool hold) override {
         if (!window_ || hold == holding_) return;
         holding_ = hold;
-        if (!ownsPointer()) {
-            last_.reset();
-            return;
-        }
+        last_.reset(); // where it was the last time it was held says nothing about now
+        if (!ownsPointer()) return;
         if (hold) {
             GetCursorPos(&heldFrom_);
             toMiddle();

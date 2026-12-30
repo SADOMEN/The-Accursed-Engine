@@ -215,7 +215,7 @@ private:
             for (const auto& [before, after] : names) {
                 // "item gem" only means the item, and "block stone" the blocks that were built.
                 if (before.starts_with("item ")) {
-                    if (group != "items") continue;
+                    if (group != "items" && !group.ends_with("/items")) continue; // also those of guests
                     if (auto found = values.extract(before.substr(5))) {
                         found.key() = after;
                         values.insert(std::move(found));

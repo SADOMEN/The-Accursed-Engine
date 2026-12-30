@@ -92,6 +92,7 @@ struct BlockSounds {
     double hardness = 0;   // seconds to dig it with bare hands, or 0 for at once
     std::string tool;      // the kind of tool that is made for it, or empty
     int toolLevel = 0;     // how good that has to be to get anything out of it
+    std::string tree;      // trunk or leaves, for a tree that comes down when nothing holds it up any more
 };
 
 // The [landscape] of a scene, made of blocks or tiles.
@@ -102,6 +103,7 @@ struct LandscapeData {
     double view = 64;  // meters
     bool build = true; // whether the player can dig and place blocks
     bool buildCarried = false; // and only those they have the item of
+    bool outline = true;       // lines around the block that is pointed at
     std::string file;
     int line = 0;
 };

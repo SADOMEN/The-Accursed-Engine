@@ -61,14 +61,27 @@ int main() {
         CHECK(interface_.menu() && interface_.menu()->choices.size() == 3 && interface_.menu()->choices[0].text == "Great axe   x1");
         interface_.move(1);
         interface_.choose();
-        CHECK(!interface_.menu() && playing.value("health") == "3" && playing.value("potion") == "0");
+        CHECK(interface_.menu() && interface_.menu()->choices.size() == 2 && playing.value("health") == "3" && playing.value("potion") == "0"); // it stays open
+        interface_.closeAll();
+        // With more than one of something that is used up, it asks how many.
+        playing.say("give 4 potion; inventory");
+        interface_.move(1);
+        interface_.choose();
+        CHECK(playing.value("potion") == "4" && interface_.menu()->choices.size() == 3 && interface_.menu()->choices[0].value() == "1 / 4");
+        interface_.menu()->choices[0].turned(1);
+        interface_.menu()->choices[0].turned(1);
+        interface_.move(1);
+        interface_.choose();
+        CHECK(playing.value("potion") == "1" && playing.value("health") == "6" && interface_.menu() && interface_.menu()->choices.size() == 3);
+        interface_.closeAll();
+        playing.say("take 1 potion; take 3 health");
         CHECK(!playing.say("use item potion"));
         const SaveData saved = playing.project().save();
         playing.say("take 99 wood");
         CHECK(playing.value("wood") == "0");
         playing.project().restore(saved);
         playing.run(0.1);
-        CHECK(playing.value("wood") == "3" && playing.value("health") == "3");
+        CHECK(playing.value("wood") == "3" && playing.value("health") == "6");
     });
 
     test("carrying too much ends sprinting, and twice as much is a crawl", [] {

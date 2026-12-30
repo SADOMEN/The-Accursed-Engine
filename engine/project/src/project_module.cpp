@@ -66,6 +66,10 @@ constexpr double useReach = 2.5;             // meters from the player to someth
 constexpr double betweenBlocks = 0.2;         // seconds between blocks that take no time, while the button is down
 constexpr double knockEvery = 0.35;          // seconds between two sounds of digging
 constexpr Color crackColor{0.07f, 0.06f, 0.07f};
+constexpr Color outlineColor{0.93f, 0.92f, 0.85f}; // around the block that is pointed at
+constexpr double outlineThick = 0.018, outlineOut = 0.012; // meters
+constexpr std::size_t mostTrunk = 3000; // blocks of one trunk. Bigger ones do not come down
+constexpr int leavesReach = 6;          // blocks from a trunk to the leaves it holds
 // The cracks in a block that is being dug, in sixteenths of a side: left, bottom, width and height. They grow from the middle.
 constexpr std::array<std::array<int, 4>, 14> crackLines{{{7, 7, 3, 1}, {9, 8, 1, 3}, {5, 6, 2, 1}, {10, 10, 2, 1}, {5, 3, 1, 3}, {7, 4, 1, 3}, {11, 11, 1, 3}, {3, 3, 2, 1}, {8, 3, 3, 1}, {12, 13, 3, 1}, {5, 8, 1, 4}, {1, 2, 2, 1}, {11, 2, 1, 1}, {2, 11, 3, 1}}};
 constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
@@ -191,6 +195,8 @@ public:
         hear();
         keepDigging(seconds);
         showSample();
+        showOutline();
+        comeDown();
         updateParts(seconds);
         forgetGone(seconds);
     }
@@ -216,7 +222,7 @@ public:
         carried_.clear();
         others_.clear();
         pointer_.reset();
-        sample_ = cracks_ = 0;
+        sample_ = cracks_ = outline_ = 0;
         holds_ = false;
         dug_.reset();
         running_ = {};
@@ -343,7 +349,7 @@ public:
     }
 
     // Takes a block out of the ground. It can also give nothing.
-    bool digOut(const BlockPlace& place, bool giving) {
+    bool digOut(const BlockPlace& place, bool giving, bool quiet = false) {
         const BlockGrid* grid = blocks_->find(current_);
         if (!grid || running_.players.empty() || !builds() || place.y <= grid->landscape().lowest()) return false;
         const BlockId block = grid->at(place);
@@ -365,8 +371,9 @@ public:
             gives += std::max(std::uniform_int_distribution<int>(0, bonus + 1)(random_) - 1, 0);
         }
         if (gives > 0) (void)commands_->run("give " + std::to_string(gives) + " " + made.item, doer);
-        if (!made.dig.empty()) audio_->playAt(made.dig, current_, middleOf(place));
+        if (!made.dig.empty() && !quiet) audio_->playAt(made.dig, current_, middleOf(place));
         blocks_->setBlock(current_, place, air);
+        if (natural && made.tree == "trunk") fell(place);
         if (!made.dug.empty()) (void)commands_->run(made.dug, doer);
         for (int i = 0; natural && i < std::max(gives, 1) && !made.found.empty(); ++i) (void)commands_->run(made.found, doer);
         return true;
@@ -387,6 +394,31 @@ public:
         return absent_ ? withoutPlayer(std::move(data)) : data;
     }
 
+    SaveData savePlayer() const override {
+        SaveData data;
+        for (const auto* part : parts_->all()) part->save(data);
+        const Scene* scene = world_->findScene(current_);
+        for (const auto& object : running_.objects) {
+            if (!object.data->player || !scene || !scene->has(object.id)) continue;
+            const Placement& at = scene->placement(object.id);
+            data["places"][object.name] = words({at.position, {at.turn.x, at.turn.y, at.turn.z}, {}});
+        }
+        data["character"]["scene"] = current_;
+        if (building_) data["character"]["building"] = *building_;
+        return onlyPlayer(std::move(data));
+    }
+    SaveData onlyPlayer(SaveData data) const override {
+        // The language and the music are of the computer, and helpers are objects of the world.
+        static const std::set<std::string> others{"saved game", "interface", "music", "helpers"};
+        std::erase_if(data, [](const auto& group) { return group.first != "places" && (ofWorld(group.first) || others.contains(group.first)); });
+        if (const auto places = data.find("places"); places != data.end()) {
+            std::erase_if(places->second, [&](const auto& place) {
+                return std::none_of(running_.objects.begin(), running_.objects.end(), [&](const PlacedObject& object) { return object.data->player && object.name == place.first; });
+            });
+        }
+        return data;
+    }
+
     void restore(SaveData data) override {
         const auto game = data.find("game");
         if (game == data.end() || !game_.scenes.contains(game->second["scene"])) throw ProjectError("This saved game is about a scene that is no longer there");
@@ -404,11 +436,10 @@ private:
 
     // The world as it is now, with the player as they were when they left.
     [[nodiscard]] SaveData withoutPlayer(SaveData now) const {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "world"};
         SaveData data = before_;
-        std::erase_if(data, [](const auto& group) { return ofWorld(group.first, worlds); });
+        std::erase_if(data, [](const auto& group) { return ofWorld(group.first); });
         for (auto& [name, group] : now) {
-            if (ofWorld(name, worlds)) data[name] = std::move(group);
+            if (ofWorld(name)) data[name] = std::move(group);
         }
         const auto places = before_.find("places");
         for (const auto& object : running_.objects) {
@@ -418,7 +449,11 @@ private:
         }
         return data;
     }
-    static bool ofWorld(const std::string& group, const std::set<std::string>& worlds) { return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing "); }
+    // Everything else in a saved game belongs to its player.
+    static bool ofWorld(const std::string& group) {
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world"};
+        return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
+    }
 
     // Reads the files, and finds mistakes before anything of the running game changes.
     GameData read() {
@@ -554,6 +589,7 @@ private:
             const auto block = grid ? grid->kinds().find(rest) : std::nullopt;
             if (!block) throw CommandError("There is no block named '" + rest + "' in this scene");
             chosen_ = *block;
+            emptyHand_ = false;
             lookAtCarried();
             if (builds()) showBlock();
         }, [](const std::string& rest) {
@@ -948,7 +984,7 @@ private:
             else world_->removeScene(current_);
         }
         current_.clear();
-        sample_ = cracks_ = 0;
+        sample_ = cracks_ = outline_ = 0;
         holds_ = false;
         dug_.reset();
         const SceneData& data = game_.scenes.at(name);
@@ -960,6 +996,7 @@ private:
         }
         goal_.clear();
         others_.clear();
+        falling_.clear();
         wasGone_.clear();
         paces_.clear();
         placedHere_.clear();
@@ -1093,16 +1130,27 @@ private:
         const int count = static_cast<int>(blocks_->find(current_)->kinds().count());
         if (onlyCarried() && (action.ends_with("block") || action.starts_with("block ")) && action != "turn block") {
             lookAtCarried();
-            const auto now = std::find(carried_.begin(), carried_.end(), nextBlock());
+            const auto now = std::find(carried_.begin(), carried_.end(), lastBlock());
             const std::size_t size = carried_.size(), at = static_cast<std::size_t>(now - carried_.begin());
             if (size == 0) return;
-            if (action == "next block") chosen_ = carried_[(at + 1) % size];
-            else if (action == "previous block") chosen_ = carried_[(at + size - 1) % size];
-            else if (action.size() == 7 && action[6] >= '1' && static_cast<std::size_t>(action[6] - '1') < size) chosen_ = carried_[static_cast<std::size_t>(action[6] - '1')];
+            // One place in the round is for nothing at all.
+            const bool empty = std::exchange(emptyHand_, false);
+            if (action == "no block") emptyHand_ = !empty;
+            else if (action == "next block") {
+                emptyHand_ = !empty && at + 1 >= size;
+                chosen_ = carried_[empty ? 0 : std::min(at + 1, size - 1)];
+            } else if (action == "previous block") {
+                emptyHand_ = !empty && at == 0;
+                chosen_ = carried_[empty ? size - 1 : at == 0 ? 0 : at - 1];
+            } else if (action.size() == 7 && action[6] >= '1' && static_cast<std::size_t>(action[6] - '1') < size) chosen_ = carried_[static_cast<std::size_t>(action[6] - '1')];
             showBlock();
             return;
         }
-        int chosen = nextBlock();
+        if (action == "no block") {
+            emptyHand_ = !emptyHand_;
+            return showBlock();
+        }
+        int chosen = lastBlock();
         if (action == "next block") chosen = chosen % count + 1;
         else if (action == "previous block") chosen = (chosen + count - 2) % count + 1;
         else if (action.starts_with("block ") && action.size() == 7) chosen = action[6] - '0';
@@ -1115,13 +1163,16 @@ private:
         for (int i = 0; i < count && action.ends_with("block") && chosen >= 1 && chosen <= count && isFluid(chosen); ++i) chosen = action == "next block" ? chosen % count + 1 : (chosen + count - 2) % count + 1;
         if (chosen < 1 || chosen > count || isFluid(chosen)) return;
         chosen_ = static_cast<BlockId>(chosen);
+        emptyHand_ = false;
         showBlock();
     }
     [[nodiscard]] bool builds() const {
         return !current_.empty() && game_.scenes.at(current_).landscape && game_.scenes.at(current_).landscape->build;
     }
 
-    [[nodiscard]] BlockId nextBlock() const {
+    [[nodiscard]] BlockId nextBlock() const { return emptyHand_ ? air : lastBlock(); }
+    // The one that was chosen, also while the hand is empty.
+    [[nodiscard]] BlockId lastBlock() const {
         const BlockKinds& kinds = blocks_->find(current_)->kinds();
         if (onlyCarried()) return std::find(carried_.begin(), carried_.end(), chosen_) != carried_.end() ? chosen_ : carried_.empty() ? air : carried_.front();
         if (chosen_ <= kinds.count() && kinds.kind(chosen_).fluid.empty()) return chosen_;
@@ -1258,10 +1309,104 @@ private:
             }
             if (!made->second.build.empty()) audio_->playAt(made->second.build, current_, middleOf(*place));
             // Digging it up again finds nothing new.
-            if (!made->second.found.empty() || !made->second.bonus.empty()) placedHere_.insert(*place);
+            if (!made->second.found.empty() || !made->second.bonus.empty() || !made->second.tree.empty()) placedHere_.insert(*place);
         }
         blocks_->setBlock(current_, *place, building, blockTurn_);
         lookAtCarried();
+    }
+
+    // ---- Trees ----
+
+    // Whether the block there is the trunk or the leaves of a tree that grew by itself.
+    [[nodiscard]] std::string treeAt(const BlockGrid& grid, const BlockPlace& place) const {
+        const BlockId block = grid.at(place);
+        if (block == air || placedHere_.contains(place)) return "";
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const auto found = sounds.find(grid.kinds().kind(block).name);
+        return found == sounds.end() ? "" : found->second.tree;
+    }
+    // After a piece of a trunk is gone: everything above it that does not reach the ground any more comes down, with
+    // the leaves that no other tree holds.
+    void fell(const BlockPlace& from) {
+        const BlockGrid& grid = *blocks_->find(current_);
+        const std::set<BlockPlace> already(falling_.begin(), falling_.end());
+        if (already.contains(from)) return; // it is a part of one that comes down
+        const auto around = [](const BlockPlace& place, bool corners, const auto& each) {
+            for (int x = -1; x <= 1; ++x) {
+                for (int y = -1; y <= 1; ++y) {
+                    for (int z = -1; z <= 1; ++z) {
+                        if (corners ? x != 0 || y != 0 || z != 0 : std::abs(x) + std::abs(y) + std::abs(z) == 1) each(BlockPlace{place.x + x, place.y + y, place.z + z});
+                    }
+                }
+            }
+        };
+        std::set<BlockPlace> trunk, looked;
+        around(from, true, [&](const BlockPlace& begin) {
+            if (looked.contains(begin) || treeAt(grid, begin) != "trunk") return;
+            std::vector<BlockPlace> part{begin};
+            looked.insert(begin);
+            bool stands = false;
+            for (std::size_t i = 0; i < part.size() && !stands; ++i) {
+                const BlockPlace at = part[i], under{at.x, at.y - 1, at.z};
+                const BlockId holds = grid.at(under);
+                stands = part.size() > mostTrunk || (holds != air && grid.kinds().kind(holds).solid && grid.kinds().kind(holds).fluid.empty() && treeAt(grid, under).empty());
+                around(at, true, [&](const BlockPlace& next) {
+                    if (treeAt(grid, next) == "trunk" && looked.insert(next).second) part.push_back(next);
+                });
+            }
+            if (!stands) trunk.insert(part.begin(), part.end());
+        });
+        trunk.insert(from); // its own leaves too, when it was the last piece
+        // How far each leaf is from this tree, and from others.
+        std::set<BlockPlace> others;
+        const auto spread = [&](const std::set<BlockPlace>& start, const auto& allowed) {
+            std::map<BlockPlace, int> far;
+            std::vector<BlockPlace> edge(start.begin(), start.end());
+            for (int steps = 1; steps <= leavesReach; ++steps) {
+                std::vector<BlockPlace> next;
+                for (const auto& at : edge) {
+                    around(at, false, [&](const BlockPlace& place) {
+                        if (!far.contains(place) && allowed(place)) {
+                            far[place] = steps;
+                            next.push_back(place);
+                        }
+                    });
+                }
+                edge = std::move(next);
+            }
+            return far;
+        };
+        const auto leaves = spread(trunk, [&](const BlockPlace& place) {
+            const std::string what = treeAt(grid, place);
+            if (what == "trunk" && !trunk.contains(place)) others.insert(place);
+            return what == "leaves";
+        });
+        const auto held = spread(others, [&](const BlockPlace& place) { return leaves.contains(place); });
+        trunk.erase(from);
+        std::vector<BlockPlace> all;
+        for (const auto& place : trunk) {
+            if (!already.contains(place)) all.push_back(place);
+        }
+        for (const auto& [place, steps] : leaves) {
+            const auto other = held.find(place);
+            if ((other == held.end() || other->second > steps) && !already.contains(place)) all.push_back(place);
+        }
+        // The lowest one is last, and goes first.
+        std::sort(all.begin(), all.end(), [](const BlockPlace& a, const BlockPlace& b) { return a.y > b.y; });
+        falling_.insert(falling_.begin(), all.begin(), all.end());
+        fallsAtOnce_ = std::max<std::size_t>(falling_.size() / 40, 3);
+    }
+    // A few pieces at a time, from the bottom up, so that a big tree takes most of a second.
+    void comeDown() {
+        for (std::size_t i = 0; i < fallsAtOnce_ && !falling_.empty() && !running_.players.empty(); ++i) {
+            const BlockPlace place = falling_.back();
+            const BlockGrid* grid = blocks_->find(current_);
+            const std::string what = grid ? treeAt(*grid, place) : "";
+            const BlockSounds about = aboutBlock(place);
+            const std::string name = what.empty() ? "" : grid->kinds().kind(grid->at(place)).name;
+            if (!what.empty() && digOut(place, true, i > 0) && what == "trunk" && about.hardness > 0 && digger_) digger_->dug(name, about);
+            if (!falling_.empty()) falling_.pop_back(); // a command can have ended it all
+        }
     }
 
     // What the files say about the block there.
@@ -1351,6 +1496,52 @@ private:
             }
         }
         rendering_->setLook(current_, cracks_, look);
+    }
+
+    // Thin lines around the block that a click would dig up.
+    void showOutline() {
+        Scene& scene = *world_->findScene(current_);
+        const BlockGrid* grid = blocks_->find(current_);
+        const auto place = pointer_ && grid && !grid->flat() && !paused_ && game_.scenes.at(current_).landscape->outline && !(fighter_ && fighter_->fighting()) ? placeAt(pointer_->first, pointer_->second, true) : std::nullopt;
+        const BlockId block = place ? grid->at(*place) : air;
+        if (block == air) {
+            if (outline_ != 0 && scene.has(outline_)) scene.remove(outline_);
+            outline_ = 0;
+            return;
+        }
+        // Around what there is to see of it, because a flower is not a whole block.
+        Vec3 low{-0.5, 0, -0.5}, high{0.5, 1, 0.5};
+        const BlockKind& kind = grid->kinds().kind(block);
+        if (!grid->changes().contains(*place) && !kind.parts.empty()) {
+            low = {0.5, 1, 0.5};
+            high = {-0.5, 0, -0.5};
+            for (const auto& part : kind.parts) {
+                if (part.turn != Turn{}) { // the whole block is close enough
+                    low = {-0.5, 0, -0.5};
+                    high = {0.5, 1, 0.5};
+                    break;
+                }
+                low = {std::min(low.x, part.position.x - part.size.x / 2), std::min(low.y, part.position.y - part.size.y / 2), std::min(low.z, part.position.z - part.size.z / 2)};
+                high = {std::max(high.x, part.position.x + part.size.x / 2), std::max(high.y, part.position.y + part.size.y / 2), std::max(high.z, part.position.z + part.size.z / 2)};
+            }
+        }
+        const Vec3 middle = geometry::times(geometry::plus(low, high), 0.5), size = geometry::plus(geometry::minus(high, low), {outlineOut, outlineOut, outlineOut});
+        const Placement at{geometry::plus(geometry::minus(middleOf(*place), {0, 0.5, 0}), middle), {}};
+        if (outline_ == 0 || !scene.has(outline_)) outline_ = scene.add(at);
+        else {
+            if (scene.placement(outline_).position != at.position) scene.place(outline_, at);
+            if (outlined_ == size) return;
+        }
+        outlined_ = size;
+        Look look{.size = {}, .layer = 1};
+        for (const double a : {-0.5, 0.5}) {
+            for (const double b : {-0.5, 0.5}) {
+                look.parts.push_back({.position = {0, size.y * a, size.z * b}, .size = {size.x + outlineThick, outlineThick, outlineThick}, .color = outlineColor, .light = false});
+                look.parts.push_back({.position = {size.x * a, 0, size.z * b}, .size = {outlineThick, size.y + outlineThick, outlineThick}, .color = outlineColor, .light = false});
+                look.parts.push_back({.position = {size.x * a, size.y * b, 0}, .size = {outlineThick, outlineThick, size.z + outlineThick}, .color = outlineColor, .light = false});
+            }
+        }
+        rendering_->setLook(current_, outline_, look);
     }
 
     // A small block where the mouse is, turned like the one that would be built there.
@@ -1943,6 +2134,11 @@ private:
     Fighter* fighter_ = nullptr;
     ObjectId cracks_ = 0;                     // shows how far that is, or 0
     int crackCount_ = 0;
+    ObjectId outline_ = 0;                    // around the block that is pointed at, or 0
+    Vec3 outlined_;                           // how big that is
+    std::vector<BlockPlace> falling_;         // of trees that come down, the next one last
+    std::size_t fallsAtOnce_ = 0;
+    bool emptyHand_ = false;
     BlockId chosen_ = 1;
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0

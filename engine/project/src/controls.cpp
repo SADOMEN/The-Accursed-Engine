@@ -18,6 +18,7 @@ std::vector<GameAction> usualActions() {
         {"build", "Build", {"mouse right", "pad left trigger"}},
         {"next block", "Next block", {"pad right bumper"}},
         {"previous block", "Previous block", {"pad left bumper"}},
+        {"no block", "Empty hand", {"0"}},
         {"turn block", "Turn block around", {"r", "pad up"}},
         {"turn block forwards", "Turn block forwards", {"t", "pad right"}},
         {"turn block sideways", "Turn block sideways", {"f", "pad down"}},

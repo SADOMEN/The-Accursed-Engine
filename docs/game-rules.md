@@ -391,7 +391,7 @@ times = 1.5
 
 ### Categories
 
-The inventory has a tab for crafting. `inventory` opens it at what the player carries, and `crafting` at what can be made. Tab, Q and the shoulder buttons change tabs.
+The inventory stays open until the player closes it. For something that is used up, it asks how many when there are several. It has a tab for crafting. `inventory` opens it at what the player carries, and `crafting` at what can be made. Tab, Q and the shoulder buttons change tabs.
 
 ```
 [crafting]
@@ -486,7 +486,31 @@ carries = things
 - `makes = nothing` is for a recipe that only has a `when made`, or that a station burns for power.
 - Digging up a station gives back what is inside, except what cannot be carried.
 
-Only stations where something changes get a turn, one after the other. When there is too much to do in a few milliseconds, the stations become slower, and the game stays smooth. In a shared game, the host's computer runs the stations, and only the host can use them for now. `stations working` is how many work now.
+**Chests with something in them.** A `[loot]` fills stations that the land has from the start, such as an old chest in a ruin of your `structures`:
+
+```
+[block old_chest]
+model = block/chest
+item = wood
+when used = crafting old_chest
+
+[station old_chest]
+holds = 100
+
+[loot common]
+station = old_chest
+picks = 2 to 4
+one of = 5 iron | 2 bread, 1 apple | 20 coins |
+
+[loot rare]
+station = old_chest
+chance = 0.1
+one of = 1 gold_ring | 1 magic_sword
+```
+
+`picks` is how many of the choices are in there, and `chance` is how often there is any of it, from 0 to 1. The choices are like cards: none comes twice before all of them came once. One without anything is bad luck. Several `[loot]` for one station are added together. The same world has the same things in the same places, and what players took does not come back. Chests that players build start out empty.
+
+Only stations where something changes get a turn, one after the other. When there is too much to do in a few milliseconds, the stations become slower, and the game stays smooth. In a shared game, the host's computer runs the stations, and only the host can give them work for now. Everyone can put things into chests and take them out. `stations working` is how many work now.
 
 A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next, and `next block title` is the title of its item. `pointed title` is what the player points at: the `title` of the `[block]`, or of its item. `gained` lists what the player got in the last seconds. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
 
@@ -600,6 +624,19 @@ These are settings of an `[object]`:
 start = 10
 least = 0
 when least = loot; disappear
+```
+
+### Trees that come down
+
+A `[block]` with `tree = trunk` or `tree = leaves` is a part of a tree. When a player cuts a trunk so that nothing holds up the part above it any more, that part comes down in about a second, with its leaves, and the player gets everything as if they had dug it. Leaves that another trunk holds stay. A trunk stands for as long as one piece of it is on the ground, so a thick one needs all of its lowest blocks cut. What players build themselves never comes down.
+
+```
+[block log]
+item = log
+tree = trunk
+
+[block leaves]
+tree = leaves
 ```
 
 ### Hands, clothes and jewelry
@@ -1020,7 +1057,9 @@ chance = 0.6
 | `floor` | A block | The first of `walls` |
 | `roof`, `window` | Blocks, for a building | The `floor`, and an opening |
 | `lamp` | A block in the ceiling | None |
-| `treasure` | Blocks in the rooms at the end of a way, for a dungeon | None |
+| `treasure` | Blocks in the rooms at the end of a way of a dungeon, or one of them on the highest floor of a building, such as an [old chest](#stations-that-work-by-themselves) | None |
+| `furniture` | Blocks along the walls inside a building, with their front to the room. The front of a model is the side of `-z` | None |
+| `pieces` | How many of them on each floor | What suits the size |
 | `smallest`, `biggest` | Of the inside of a room, or the outside of a building | `5` and `9`, or `7` and `13` |
 | `height` | Of a room | `4`, or `3` |
 | `floors` | A dungeon has up to this many, and a building picks from 1 to this | `1` |
@@ -1172,7 +1211,7 @@ accursed.exe --server my-game
 
 The first line opens three players next to each other on this computer. They are connected to a server without a window, which keeps the world, saves it, and ends after the last one leaves. The second line starts only the server, for others to join. `--world Cave` is the world to make or go on with, and `--seed 12` is for a new one.
 
-What a guest carries is not saved yet: it is gone when they leave. The one who hosts from a window of their own keeps everything.
+Everybody who joins has a name, from `nickname`, `--name` or the question "Who are you?". The host keeps what each of them carries, knows and wears in the saved game, under that name. Whoever comes back with the same name goes on where they were. There are no passwords, so anybody who joins can choose any name that is not in use.
 
 Rules run on every computer. Start one with `when = network != guest` when only one of them should do it.
 

@@ -21,6 +21,14 @@ struct WorkState {
     std::map<std::string, int> inside; // items by their name
 };
 
+// Sent on the computer of a guest, for the host: they look into a chest, put something in, or take it out when count
+// is less than 0. What the host says about it goes to told().
+struct StoreAsked {
+    BlockPlace at;
+    std::string item; // empty for only a look
+    int count = 0;
+};
+
 // The "processing" contract: stations that work by themselves on recipes with 'seconds'.
 //
 // A station that works has one moment in a list, which is when it will be done. One that waits is
@@ -38,6 +46,10 @@ public:
     // The recipe it goes on with, or empty for none.
     virtual bool keep(const BlockPlace& at, const std::string& recipe) = 0;
     [[nodiscard]] virtual std::size_t working() const = 0; // stations that work now
+    // For a guest: what is in there now, and how many of what they asked for went in or came out.
+    virtual void told(const BlockPlace& at, const std::map<std::string, int>& inside, const std::string& item, int asked, int moved) = 0;
+    // Takes out everything that can be carried, such as when a guest digs it up. Works for chests of the land too.
+    virtual std::map<std::string, int> emptied(const BlockPlace& at) = 0;
     // The seconds that all stations together may use in each frame.
     virtual void setBudget(double seconds) = 0;
 };

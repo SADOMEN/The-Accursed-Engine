@@ -184,6 +184,44 @@ int main() {
         CHECK(yard.inside(2, "dust") == 0);
     });
 
+    test("chests of the land have something in them, once", [] {
+        TestFolder game;
+        // The whole surface is made of old chests, because that is the easiest land to have them.
+        game.write("game.txt", rules + "[block old]\nitem = gear\nwhen used = crafting old\n[station old]\nholds = 40\n[loot common]\nstation = old\npicks = 2 to 3\none of = 2 ore | 3 coal, 1 dust | 5 rock\n[loot rare]\nstation = old\nchance = 0.5\none of = 1 iron\n")
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = old\nunder = stone\ndeep = stone\nhills = 0\ncaves = no\ndepth = 8\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n").write("structures/drill.txt", "[blocks]\nb = brick\nd = drill\n[layer]\n1 = bdb\n");
+        const auto inside = [](Playing& one, int x) { return one.kernel.get<Processing>().state({x, one.kernel.get<Blocks>().find("a")->landscape().surface(x, 0) - 1, 0}).inside; };
+        const auto open = [](Playing& one, int x) { (void)one.kernel.get<Processing>().put({x, one.kernel.get<Blocks>().find("a")->landscape().surface(x, 0) - 1, 0}, "ore", 0); };
+        Playing playing(game.folder), again(game.folder);
+        playing.run(0.3);
+        again.run(0.3);
+        int iron = 0;
+        bool different = false;
+        for (int x = 3; x < 43; ++x) {
+            open(playing, x);
+            open(again, x);
+            const auto all = inside(playing, x);
+            CHECK(all.size() >= 2 && all == inside(again, x)); // two picks are never the same one
+            iron += all.contains("iron");
+            different = different || all != inside(playing, 3);
+        }
+        CHECK(iron > 8 && iron < 32 && different);
+        // Taking it out empties it for good, also after saving.
+        const int y = playing.kernel.get<Blocks>().find("a")->landscape().surface(3, 0) - 1;
+        CHECK(!playing.kernel.get<Processing>().emptied({3, y, 0}).empty());
+        const SaveData saved = playing.project().save();
+        again.project().restore(saved);
+        again.run(0.3);
+        open(again, 3);
+        CHECK(inside(again, 3).empty() && !inside(again, 4).empty());
+        // Digging up one that nobody opened gives what was in it. A new one in its place is empty.
+        CHECK(playing.value("ore") == "0" && playing.value("coal") == "0" && playing.value("rock") == "0");
+        CHECK(playing.project().digUp({60, y, 0}));
+        CHECK(playing.value("ore") != "0" || playing.value("coal") != "0" || playing.value("rock") != "0");
+        CHECK(playing.say("set block old at 60, " + std::to_string(y) + ", 0"));
+        open(playing, 60);
+        CHECK(inside(playing, 60).empty());
+    });
+
     test("a saved game goes on in the middle of the work", [] {
         Yard yard;
         yard.put("melter", 2, 0, 0);

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <deque>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -46,6 +47,14 @@ struct Hash {
 
 enum class Carries { power, things };
 
+// What can be in a station that nobody built. One [loot].
+struct Loot {
+    std::string station;
+    double chance = 1;
+    int least = 1, most = 1;                // how many of the choices
+    std::vector<std::vector<Amount>> choices;
+};
+
 struct Work {
     std::string station;
     std::vector<BlockPlace> parts;         // of the finished shape. Empty while it is not finished
@@ -75,7 +84,7 @@ struct Net {
 class ProcessingModule final : public Module, public Processing, public WorkingStations, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 0}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
+        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 1}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -87,6 +96,7 @@ public:
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         gameplay_->useWork(this);
+        messages_ = &kernel.messages();
         changes_ = kernel.messages().subscribe<BlockChanged>([this](const BlockChanged& change) {
             if (change.scene == scene_ && grid_) changed(change.place, change.block);
         });
@@ -104,6 +114,7 @@ public:
         forget();
         lines_.clear();
         slow_.clear();
+        loot_.clear();
     }
 
     // ---- The contract ----
@@ -134,6 +145,33 @@ public:
         if (!recipe.empty()) work->last = recipe;
         ask(at, *work);
         return true;
+    }
+    void told(const BlockPlace& at, const std::map<std::string, int>& inside, const std::string& item, int asked, int moved) override {
+        if (gameplay_->items().contains(item)) {
+            // What did not fit comes back to the player, and what they cannot hold goes back in.
+            if (asked > 0 && moved < asked) (void)gameplay_->give(item, asked - moved);
+            if (moved < 0) {
+                const int held = gameplay_->give(item, -moved);
+                if (held < -moved) messages_->publish(StoreAsked{at, item, -moved - held});
+            }
+        }
+        if (Work* work = workAt(at)) {
+            work->inside.clear();
+            for (const auto& [name, count] : inside) {
+                if (gameplay_->items().contains(name) && count > 0) work->inside[name] = count;
+            }
+        }
+    }
+    std::map<std::string, int> emptied(const BlockPlace& at) override {
+        std::map<std::string, int> all;
+        Work* work = workAt(at);
+        if (!work) return all;
+        for (const auto& [item, count] : std::map(work->inside)) {
+            if (!carried(item)) continue;
+            all[item] = count;
+            change(at, *work, item, -count);
+        }
+        return all;
     }
     std::size_t working() const override { return working_; }
     void setBudget(double seconds) override { budget_ = std::max(seconds, 0.0); }
@@ -205,7 +243,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"line"}; }
+    std::vector<std::string> sections() const override { return {"line", "loot"}; }
 
     void load(const GameData& game) override {
         std::map<std::string, Carries> lines;
@@ -222,7 +260,42 @@ public:
             if (!there) wrong("There is no [block " + section.name + "]");
             lines[section.name] = carries == "power" ? Carries::power : Carries::things;
         }
+        std::vector<Loot> loot;
+        for (const auto& [scene, section] : game.others) {
+            if (section.kind != "loot") continue;
+            const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            Fields fields(section);
+            Loot made{.station = fields.text("station", section.name), .chance = fields.number("chance", 1)};
+            if (made.station.empty()) wrong("Say which station has it, such as: station = old chest");
+            if (made.chance < 0 || made.chance > 1) wrong("'chance' should be from 0 to 1");
+            const std::string picks = fields.text("picks", "1");
+            const auto to = picks.find(" to ");
+            const auto least = numberIn(trimmed(picks.substr(0, to))), most = to == std::string::npos ? least : numberIn(trimmed(picks.substr(to + 4)));
+            if (!least || !most || *least < 0 || *most < *least || *most > 1000 || *least != std::floor(*least) || *most != std::floor(*most)) wrong("'picks' should be a whole number, or two such as: 2 to 4");
+            made.least = static_cast<int>(*least);
+            made.most = static_cast<int>(*most);
+            std::istringstream choices(fields.text("one of", ""));
+            for (std::string choice; std::getline(choices, choice, '|');) {
+                std::vector<Amount> things;
+                std::istringstream pieces(choice);
+                for (std::string piece; std::getline(pieces, piece, ',');) {
+                    const auto [first, item] = firstWord(trimmed(piece));
+                    if (trimmed(piece).empty()) continue;
+                    const auto count = numberIn(first);
+                    if (!count || *count < 1 || *count > 1e6 || *count != std::floor(*count) || item.empty()) wrong("'" + trimmed(piece) + "' should be a number and an item, such as 2 iron");
+                    if (!gameplay_->items().contains(item)) wrong("There is no [item " + item + "]");
+                    things.push_back({item, static_cast<int>(*count)});
+                }
+                made.choices.push_back(std::move(things)); // one without anything is bad luck
+            }
+            if (made.choices.empty()) wrong("Say what can be in there, such as: one of = 2 iron | 1 gold, 3 bread");
+            fields.finish();
+            loot.push_back(std::move(made));
+            lootAt_.emplace_back(section.file, section.line);
+        }
         lines_ = std::move(lines);
+        loot_ = std::move(loot);
+        lootAt_.erase(lootAt_.begin(), lootAt_.end() - static_cast<std::ptrdiff_t>(loot_.size())); // only those of these files
     }
     void check(const GameData&) override {
         slow_.clear();
@@ -232,6 +305,10 @@ public:
                 if (kind.seconds > 0 && std::any_of(kind.stations.begin(), kind.stations.end(), [&, name = name](const std::string& wanted) { return stations_->makes(name, wanted); })) mine.insert(recipe);
             }
             if (!mine.empty() || station.givesPower > 0 || station.holds + station.holdsMelted > 0) slow_[name] = std::move(mine);
+        }
+        for (std::size_t i = 0; i < loot_.size(); ++i) {
+            const auto station = stations_->kinds().find(loot_[i].station);
+            if (station == stations_->kinds().end() || station->second.holds == 0) throw ProjectError(lootAt_[i].first, lootAt_[i].second, "There is no [station " + loot_[i].station + "] with 'holds' for this");
         }
         for (const auto& [name, recipe] : gameplay_->recipes()) {
             if (recipe.seconds > 0) {
@@ -265,6 +342,7 @@ public:
     }
 
     void save(SaveData& to) const override {
+        for (const auto& at : looted_) to["looted"][std::to_string(at.x) + " " + std::to_string(at.y) + " " + std::to_string(at.z)] = "yes";
         for (const auto& [at, work] : works_) {
             if (work.inside.empty() && work.orders.empty() && work.running.empty() && work.kept.empty() && work.last.empty()) continue;
             std::string text = work.running + "|" + textOf(work.busy ? std::max(work.due - now_, 0.0) : work.left) + "|" + work.kept + "|" + work.last + "|";
@@ -275,6 +353,14 @@ public:
         }
     }
     void restore(const SaveData& from) override {
+        settled_ = true;
+        if (const auto known = from.find("looted"); known != from.end()) {
+            for (const auto& [name, yes] : known->second) {
+                std::istringstream place(name);
+                BlockPlace at;
+                if (place >> at.x >> at.y >> at.z) looted_.insert(at);
+            }
+        }
         const auto group = from.find("stations");
         if (!grid_ || group == from.end()) return;
         const auto pieces = [](const std::string& text, char between) {
@@ -310,6 +396,7 @@ public:
 
     void tick(double seconds) override {
         nearKnown_ = false;
+        settled_ = true;
         if (!project_ || project_->paused() || !grid_ || guest()) return;
         const auto began = std::chrono::steady_clock::now();
         const auto late = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() >= budget_; };
@@ -337,6 +424,8 @@ public:
 private:
     void forget() {
         works_.clear();
+        looted_.clear();
+        settled_ = false;
         partOf_.clear();
         nets_.clear();
         netOf_.clear();
@@ -393,9 +482,53 @@ private:
         Work& work = works_[at];
         work.station = kind->second;
         measure(at, work);
+        // Before anything around it is told, or a row of old chests would open each other one inside the other.
+        if (!grid_->changes().contains(at)) work.inside = findLoot(at, work.station);
         dropNear(at, work);
         ask(at, work);
         return &work;
+    }
+    // What the land put in there, once. The same world always has the same in the same place.
+    std::map<std::string, int> findLoot(const BlockPlace& at, const std::string& station) {
+        std::map<std::string, int> all;
+        if (guest() || std::none_of(loot_.begin(), loot_.end(), [&](const Loot& one) { return one.station == station; }) || !looted_.insert(at).second) return all;
+        const auto part = [](int number) { return static_cast<std::uint32_t>(number); };
+        std::seed_seq mix{worldSeed(), part(at.x), part(at.y), part(at.z)};
+        std::mt19937 random(mix);
+        const int room = stations_->kinds().at(station).holds;
+        int filled = 0;
+        for (const auto& loot : loot_) {
+            if (loot.station != station) continue;
+            const double luck = static_cast<double>(random()) / 4294967296.0;
+            const int picks = loot.least + static_cast<int>(random() % static_cast<unsigned>(loot.most - loot.least + 1));
+            if (luck >= loot.chance) continue;
+            // Like cards: none comes twice before all of them came once.
+            std::vector<std::size_t> cards;
+            for (int i = 0; i < picks; ++i) {
+                if (cards.empty()) {
+                    for (std::size_t card = 0; card < loot.choices.size(); ++card) cards.push_back(card);
+                }
+                const std::size_t chosen = random() % cards.size();
+                for (const auto& thing : loot.choices[cards[chosen]]) {
+                    const int some = std::min(thing.count, room - filled);
+                    if (some <= 0) continue;
+                    all[thing.item] += some;
+                    filled += some;
+                }
+                cards.erase(cards.begin() + static_cast<std::ptrdiff_t>(chosen));
+            }
+        }
+        return all;
+    }
+    [[nodiscard]] std::uint32_t worldSeed() const {
+        return project_ ? static_cast<std::uint32_t>(std::clamp(numberIn(commands_->read("seed", {}).value_or("")).value_or(1), 0.0, 4294967295.0)) : 1;
+    }
+    // The block that was there before anybody changed anything.
+    [[nodiscard]] BlockId landAt(const BlockPlace& at) const {
+        std::array<BlockId, chunkSize> column{};
+        const BlockPlace chunk = BlockGrid::chunkOf(at);
+        grid_->landscape().column(at.x, at.z, chunk.y * chunkSize, column);
+        return column[static_cast<std::size_t>(at.y - chunk.y * chunkSize)];
     }
     // Finds out whether it is finished, and where its blocks are.
     void measure(const BlockPlace& at, Work& work) {
@@ -438,6 +571,12 @@ private:
 
     void changed(const BlockPlace& at, BlockId block) {
         nearKnown_ = false;
+        // Nobody had looked into this one yet.
+        if (settled_ && !loot_.empty() && !works_.contains(at) && !looted_.contains(at) && !guest()) {
+            if (const auto was = stationOf_.find(landAt(at)); was != stationOf_.end()) {
+                for (const auto& [item, count] : findLoot(at, was->second)) (void)gameplay_->give(item, count);
+            }
+        }
         const auto known = works_.find(at);
         if (known != works_.end()) {
             const auto kind = stationOf_.find(block);
@@ -489,6 +628,7 @@ private:
                 if (const auto fitting = gameplay_->fitting(need.item); !fitting.empty()) gone.inside[fitting.front()] += need.count;
             }
         }
+        if (guest()) return; // the host sends it
         for (const auto& [item, count] : gone.inside) (void)gameplay_->give(item, count);
     }
 
@@ -966,7 +1106,8 @@ private:
     // As much as the player has room for.
     void takeOut(const BlockPlace& at, const std::string& item, int count) {
         const auto found = works_.find(at);
-        if (found == works_.end() || guest()) return;
+        if (found == works_.end()) return;
+        if (guest()) return messages_->publish(StoreAsked{at, item, -std::min(count, insideOf(found->second, item))});
         const int given = gameplay_->give(item, std::min(count, insideOf(found->second, item)));
         change(at, found->second, item, -given);
     }
@@ -988,6 +1129,7 @@ private:
         menu.refill = [this, at](MenuData& data) {
             data.choices.clear();
             const auto found = works_.find(at);
+            if (guest() && found != works_.end()) messages_->publish(StoreAsked{at, "", 0});
             if (found == works_.end()) {
                 data.text = say("It is gone");
                 return;
@@ -1006,7 +1148,8 @@ private:
                 if (count < 1 || (!out && kind.holds == 0)) continue;
                 MenuChoice line{say(about.title) + "   x" + std::to_string(count), [this, at, item = item, out] {
                     if (out) return takeOut(at, item, atOnce);
-                    if (guest() || !works_.contains(at)) return;
+                    if (!works_.contains(at)) return;
+                    if (guest()) return messages_->publish(StoreAsked{at, item, gameplay_->take(item, std::min(atOnce, gameplay_->count(item)))});
                     const int some = put(at, item, std::min(atOnce, gameplay_->count(item)));
                     (void)gameplay_->give(item, -some);
                 }, false};
@@ -1020,6 +1163,11 @@ private:
         interface_->open(std::move(menu));
     }
 
+    std::vector<Loot> loot_;
+    std::vector<std::pair<std::string, int>> lootAt_;     // the file and the line of each, for mistakes
+    std::set<BlockPlace> looted_;                         // where the land already gave what it had
+    bool settled_ = false;                                // whether all changes of a saved game are there
+    MessageBus* messages_ = nullptr;
     std::map<std::string, Carries> lines_;                // by block
     std::map<std::string, std::set<std::string>> slow_;   // the recipes of each station that works by itself
     std::unordered_map<BlockId, std::string> stationOf_;

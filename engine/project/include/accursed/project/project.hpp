@@ -112,6 +112,11 @@ public:
     // Only {"game", {{"scene", name}}} starts anew there. With a "seed" too, every landscape is another one.
     [[nodiscard]] virtual SaveData save() const = 0;
     virtual void restore(SaveData data) = 0;
+    // What belongs to the player and not to the world: what they carry, know and wear, and where they are. A group
+    // 'character' says in which scene that is, and how they can build.
+    [[nodiscard]] virtual SaveData savePlayer() const = 0;
+    // The same out of data that came from somewhere else.
+    [[nodiscard]] virtual SaveData onlyPlayer(SaveData data) const = 0;
 };
 
 // The Project module that comes with the engine. It reloads the game whenever

@@ -250,7 +250,7 @@ public:
         if (begins_ || atMenu_) return; // chosen just now
         const auto found = from.find("world");
         chosen_ = found == from.end() ? std::map<std::string, std::string>{} : found->second;
-        if (!joined) return;
+        if (!joined || game->second.at("joined") == "again") return; // whoever was here before has it all already
         // What the host chose counts for everybody. Texts that are not known here do nothing.
         begins_.emplace();
         for (const auto& choice : kind_.choices) {

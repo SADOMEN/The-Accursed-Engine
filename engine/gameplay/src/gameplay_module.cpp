@@ -817,12 +817,33 @@ private:
         interface_->open(std::move(menu));
     }
 
+    // One line that is turned left and right, and one that does it.
+    void askHowMany(const std::string& name, const Doer& who) const {
+        const ItemKind& kind = kinds_.items.at(name);
+        const auto many = std::make_shared<int>(1);
+        MenuData menu{.title = interface_->translate(kind.title), .text = interface_->translate(kind.text)};
+        MenuChoice line{interface_->translate("How many"), {}, false};
+        line.value = [this, many, name] { return std::to_string(*many) + " / " + std::to_string(count(name)); };
+        line.turned = [this, many, name](int by) {
+            const int most = std::max(count(name), 1);
+            *many = (*many - 1 + by + most) % most + 1; // from the first one back to all of them
+        };
+        menu.choices.push_back(std::move(line));
+        menu.choices.push_back({interface_->translate("Use them"), [this, many, name, who] {
+            for (int i = 0; i < *many && count(name) > 0; ++i) (void)commands_->run("use item " + name, who);
+        }});
+        menu.choices.push_back({interface_->translate("Back"), [] {}});
+        interface_->open(std::move(menu));
+    }
+
     void addItems(MenuData& menu, const Doer& who) const {
         for (const auto& [name, kind] : kinds_.items) {
             if (count(name) < 1) continue;
             MenuChoice line{interface_->translate(kind.title) + "   x" + std::to_string(count(name)), [this, name, who, usable = !kind.whenUsed.empty()] {
-                if (usable) (void)commands_->run("use item " + name, who);
-            }, !kind.whenUsed.empty(), kind.category};
+                if (!usable) return;
+                if (kinds_.items.at(name).usedUp && count(name) > 1) return askHowMany(name, who);
+                (void)commands_->run("use item " + name, who);
+            }, false, kind.category}; // the inventory stays open, for more than one thing
             line.details = [this, name] { return about(name); };
             menu.choices.push_back(std::move(line));
         }
