@@ -29,6 +29,9 @@ public:
     [[nodiscard]] virtual const ToolKind* toolFor(const std::string& block) const = 0;
     // How many more blocks the one in use of these can dig, or 0 for ever.
     [[nodiscard]] virtual int left(const std::string& item) const = 0;
+    // The best one of a kind that the player carries, or null. And using it once, which wears it out.
+    [[nodiscard]] virtual const ToolKind* carried(const std::string& digs) const = 0;
+    virtual void wear(const std::string& item) = 0;
     virtual void mend() = 0; // all of them are like new
 };
 

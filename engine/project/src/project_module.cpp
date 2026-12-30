@@ -132,7 +132,7 @@ public:
         return {"AI_accursed-project",
                 {0, 1},
                 {{"project", {1, 15}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 4}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -1489,6 +1489,9 @@ private:
         }
         const BlockGrid& grid = *blocks_->find(current_);
         const BlockId building = nextBlock();
+        for (auto* part : parts_->all()) {
+            if (building != air && !part->canBuild(*place, grid.kinds().kind(building).name)) return;
+        }
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
         bool facesBuilder = false, paid = false;
         if (const auto made = sounds.find(grid.kinds().kind(building).name); made != sounds.end()) {

@@ -1,9 +1,11 @@
 // Made by AI
 // Digging that takes time, and the tools for it.
 
+#include <algorithm>
 #include <string>
 
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/growing/growing.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/tools/tools.hpp"
 #include "playing.hpp"
@@ -158,6 +160,43 @@ int main() {
         playing.say("set arm to 10");
         build();
         CHECK(playing.gone() == before + 1 && playing.value("built") == "1"); // and what costs nothing does not count
+    });
+
+    test("seedlings go into farmland, which a hoe makes", [] {
+        const std::string farm = "[block farmland]\nitem = turf\n[block sprout]\nitem = grain\nsolid = no\n[block ripe]\nsolid = no\n[item grain]\n[item hoe]\n[tool hoe]\ndigs = hoe\nlasts = 20\n[value tilled]\n"
+                                 "[growing sprout]\nbecomes = ripe\nseconds = 5\non = farmland\n[soil grass]\ntilled = farmland\n[soil farmland]\ntimes = 2\n[tilling]\ntool = hoe\nwhen tilled = add 1 tilled\n";
+        TestFolder game;
+        game.write("game.txt", blocks + farm).write("scenes/a.txt", land("grass"));
+        Digger3D playing(game);
+        const auto count = [&](const std::string& name) {
+            const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+            return std::count_if(grid.changes().begin(), grid.changes().end(), [&](const auto& one) { return one.second.block != air && grid.kinds().kind(one.second.block).name == name; });
+        };
+        const auto click = [&] {
+            playing.press("mouse right");
+            playing.run(0.1);
+        };
+        playing.say("give 9 grain");
+        playing.say("build with sprout");
+        click();
+        CHECK(playing.gone() == 0 && playing.value("grain") == "9"); // no hoe
+        playing.say("give 1 hoe");
+        click();
+        CHECK(count("farmland") == 1 && count("sprout") == 0 && playing.value("grain") == "9" && playing.value("tilled") == "1" && playing.kernel.get<Tools>().left("hoe") == 19);
+        click();
+        CHECK(count("sprout") == 1 && playing.value("grain") == "8");
+        playing.run(2.7);
+        CHECK(count("ripe") == 1 && count("farmland") == 1);
+        // More at once, and what was planted stays.
+        CHECK(playing.say("till 3") && count("farmland") == 9 && count("ripe") == 1 && playing.value("tilled") == "9");
+        // What was planted before a game had farmland still grows there.
+        playing.say("set block sprout at 5, 0, 5");
+        CHECK(!playing.kernel.get<Growing>().left({5, 0, 5}));
+        SaveData saved = playing.project().save();
+        saved["growing a"]["5 0 5"] = "sprout|1";
+        playing.project().restore(saved);
+        playing.run(1.5);
+        CHECK(count("ripe") == 2);
     });
 
     test("mistakes in tools are found", [] {

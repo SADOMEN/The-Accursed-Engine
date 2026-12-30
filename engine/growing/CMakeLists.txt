@@ -1,4 +1,4 @@
 # Made by AI
 add_library(accursed_growing STATIC src/growing_module.cpp)
 target_include_directories(accursed_growing PUBLIC include)
-target_link_libraries(accursed_growing PUBLIC accursed_building accursed_gameplay accursed_interface accursed_project)
+target_link_libraries(accursed_growing PUBLIC accursed_building accursed_gameplay accursed_interface accursed_project accursed_tools)

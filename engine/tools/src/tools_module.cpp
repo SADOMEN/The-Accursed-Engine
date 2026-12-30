@@ -33,7 +33,7 @@ constexpr std::array<std::pair<double, const char*>, 4> amounts{{{0.008, "a lot"
 class ToolsModule final : public Module, public Tools, public GamePart, public Digger {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-tools", {0, 1}, {{"tools", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}, {"world", {1, 0}}, {"world building", {2, 5}}}};
+        return {"AI_accursed-tools", {0, 1}, {{"tools", {1, 1}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}, {"world", {1, 0}}, {"world building", {2, 5}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -83,10 +83,18 @@ public:
         return {seconds, enough};
     }
     void dug(const std::string&, const BlockSounds& about) override {
-        const ToolKind* tool = best(about);
-        if (!tool || tool->lasts <= 0) return;
-        const std::string item = tool->item; // copies, because commands can change everything
-        if (++used_[item] < lasting(*tool)) return;
+        if (const ToolKind* tool = best(about)) wear(std::string(tool->item));
+    }
+    const ToolKind* carried(const std::string& digs) const override {
+        BlockSounds any;
+        any.tool = digs;
+        return best(any);
+    }
+    void wear(const std::string& name) override {
+        const auto tool = kinds_.find(name);
+        if (tool == kinds_.end() || tool->second.lasts <= 0) return;
+        const std::string item = name; // a copy, because commands can change everything
+        if (++used_[item] < lasting(tool->second)) return;
         used_.erase(item);
         gameplay_->give(item, -1);
         interface_->say(interface_->translate(titleOf(item)) + " " + interface_->translate("broke"));

@@ -90,6 +90,27 @@ int main() {
         CHECK(has(game, "wheat") >= before && game.failed.empty());
     });
 
+    test("farmers till the ground before they plant", [] {
+        TestFolder files;
+        write(files, "[task field]\nwork = grow\njobs = worker\ncrops = seedling: 3 wheat\nfield = 2\nseconds = 0.3\n[block farmland]\n[soil grass]\ntilled = farmland\n");
+        std::string all;
+        {
+            std::ifstream in(files.folder / "game.txt");
+            all.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const auto on = all.find("on = grass");
+        CHECK(on != std::string::npos);
+        files.write("game.txt", all.replace(on, 10, "on = farmland"));
+        Playing game(files.folder);
+        CHECK(until(game, 90, [&] { return has(game, "wheat") >= 3; }));
+        const BlockGrid& grid = *game.kernel.get<Blocks>().find("a");
+        for (const auto& [at, change] : grid.changes()) {
+            if (change.block == air || grid.kinds().kind(change.block).name == "farmland") continue;
+            CHECK(grid.kinds().kind(grid.at({at.x, at.y - 1, at.z})).name == "farmland");
+        }
+        CHECK(count(game, "farmland") >= 4 && game.failed.empty());
+    });
+
     test("hunters go after animals, and only after those that they hunt", [] {
         TestFolder files;
         write(files, "[value hits]\n[task hunt]\nwork = hunt\njobs = worker\nhunts = hare: 2 meat & 1 hide\nseconds = 2\nhits = 2\nsees = 40\nwhen works = add 1 hits\n");

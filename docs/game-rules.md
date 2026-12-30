@@ -550,6 +550,30 @@ Some ground can be better than other ground. This makes everything that is plant
 times = 1.5
 ```
 
+**Farmland.** `tilled` says what ground becomes when somebody tills it. A plant that is only `on` farmland then has to go into tilled ground:
+
+```
+[soil dirt]
+tilled = farmland
+
+[soil farmland]
+times = 1.2
+
+[growing seedling]
+becomes = ripe carrot
+on = farmland
+
+[tilling]
+tool = hoe
+when tilled = effect dust
+
+[tool iron_hoe]
+digs = hoe
+lasts = 300
+```
+
+When the player carries a tool that `digs` what `tool` says, a click with the seedling tills the ground first, and the next click plants it. Without such a tool they read what they need. Without `tool`, bare hands will do. The command `till` tills the block that the player points at, and `till 3` or `till 5` a square that wide, which suits `when swung` of a hoe. Grass and wild flowers make room. What was planted before a game had farmland goes on growing. People of villages till their fields as well.
+
 ### Categories
 
 The inventory stays open until the player closes it. For something that is used up, it asks how many when there are several. It has a tab for crafting. `inventory` opens it at what the player carries, and `crafting` at what can be made. Tab, Q and the shoulder buttons change tabs.

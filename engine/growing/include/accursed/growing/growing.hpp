@@ -31,6 +31,10 @@ public:
     [[nodiscard]] virtual const std::map<std::string, GrowingKind>& kinds() const = 0;
     // The seconds until the block there has grown, or nothing when it does not grow.
     [[nodiscard]] virtual std::optional<double> left(const BlockPlace& at) const = 0;
+    // What a block becomes when somebody tills it, or empty. And whether something grows on a block, right away or when it is tilled.
+    [[nodiscard]] virtual std::string tilled(const std::string& block) const = 0;
+    enum class Ground { bad, needsTilling, good };
+    [[nodiscard]] virtual Ground groundFor(const std::string& plant, const std::string& block) const = 0;
     // Lets everything within so many blocks grow this much sooner, and tells how many there were.
     virtual int hurry(const BlockPlace& at, int reach, double seconds) = 0;
 };

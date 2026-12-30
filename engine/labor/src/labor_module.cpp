@@ -81,7 +81,7 @@ class LaborModule final : public Module, public Labor, public GamePart, public T
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-labor", {0, 1}, {{"labor", {1, 0}}},
-                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"growing", {1, 0}}, {"fishing", {1, 1}}, {"holding", {1, 1}}, {"people", {1, 5}}, {"towns", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"growing", {1, 1}}, {"fishing", {1, 1}}, {"holding", {1, 1}}, {"people", {1, 5}}, {"towns", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -705,8 +705,7 @@ private:
     // Whether this crop could grow there.
     [[nodiscard]] bool canPlant(const BlockGrid& grid, const std::string& crop, int x, int z, int& height) const {
         if (!untouched(grid, x, z, height)) return false;
-        const auto& on = growing_->kinds().at(crop).on;
-        return on.empty() || std::find(on.begin(), on.end(), grid.kinds().kind(grid.at({x, height - 1, z})).name) != on.end();
+        return growing_->groundFor(crop, grid.kinds().kind(grid.at({x, height - 1, z})).name) != Growing::Ground::bad;
     }
     // Ground that is as the world made it, under the open sky.
     [[nodiscard]] static bool untouched(const BlockGrid& grid, int x, int z, int& top) {
@@ -774,8 +773,7 @@ private:
         const std::string name = there == air ? "" : grid.kinds().kind(there).name;
         if (name == kind->second.becomes) return Plant::ripe;
         if (name == field.crop) return Plant::growing;
-        const auto& on = kind->second.on;
-        if (below == air || (!on.empty() && std::find(on.begin(), on.end(), grid.kinds().kind(below).name) == on.end())) return Plant::none;
+        if (below == air || growing_->groundFor(field.crop, grid.kinds().kind(below).name) == Growing::Ground::bad) return Plant::none;
         // Something else is only cleared away when the world put it there.
         return there == air || (!grid.changes().contains(at) && !grid.kinds().kind(there).solid && grid.kinds().kind(there).fluid.empty()) ? Plant::empty : Plant::none;
     }
@@ -824,18 +822,27 @@ private:
         }
         return !best.empty();
     }
-    void farm(const Store& store, Worker& worker, const BlockPlace& at) {
+    // The ground comes first, and what grows there after that. True when they are not done at this place.
+    bool farm(const Store& store, Worker& worker, const BlockPlace& at) {
         const Field* field = fieldAt(store, at);
         const BlockGrid& grid = *blocks_->find(scene_);
         const auto seedling = field ? grid.kinds().find(field->crop) : std::nullopt;
-        if (!seedling) return;
+        if (!seedling) return false;
         const Plant plant = plantAt(*field, at);
+        const BlockPlace ground{at.x, at.y - 1, at.z};
+        const std::string below = grid.at(ground) == air ? "" : grid.kinds().kind(grid.at(ground)).name;
+        if (plant == Plant::empty && growing_->groundFor(field->crop, below) == Growing::Ground::needsTilling) {
+            if (grid.at(at) != air) blocks_->setBlock(scene_, at, air);
+            blocks_->setBlock(scene_, ground, *grid.kinds().find(growing_->tilled(below)));
+            return true;
+        }
         if (plant == Plant::growing) (void)growing_->hurry(at, 0, hurries);
         if (plant == Plant::ripe) {
             const auto crop = std::find_if(worker.task->crops.begin(), worker.task->crops.end(), [&](const auto& one) { return one.first == field->crop; });
             if (crop != worker.task->crops.end()) more(worker.carries, crop->second);
         }
         if (plant == Plant::ripe || plant == Plant::empty) blocks_->setBlock(scene_, at, *seedling);
+        return false;
     }
 
     // ---- Choosing what to do ----
@@ -1032,7 +1039,10 @@ private:
                 run(worker.task->whenWorks, object, worker.blocks.empty() ? at : middleOf(worker.blocks[worker.stop]));
             }
             if (worker.left > 0) return;
-            done(store, worker, object, at);
+            if (!done(store, worker, object, at)) {
+                worker.left = worker.task->seconds;
+                return;
+            }
             if (worker.inside && worker.stop + 1 >= worker.stops.size() && roll() >= carriesMade) return finish(id, worker);
             if (++worker.stop >= worker.stops.size()) return worker.carries.empty() ? rest(id, worker, files_.labor.rests * (0.5 + roll())) : bring(store, worker, id, at);
             if (across(worker.stops[worker.stop], worker.stops[worker.stop - 1]) < 0.5) return work(worker, person, at);
@@ -1078,10 +1088,13 @@ private:
         }
         see(person.id, seen);
     }
-    void done(Store& store, Worker& worker, ObjectId object, const Vec3& at) {
+    // False when there is more to do at the same place.
+    bool done(Store& store, Worker& worker, ObjectId object, const Vec3& at) {
         const TaskKind& task = *worker.task;
         switch (task.work) {
-        case Work::grow: farm(store, worker, worker.blocks[worker.stop]); break;
+        case Work::grow:
+            if (farm(store, worker, worker.blocks[worker.stop])) return false;
+            break;
         case Work::fish:
             if (const auto caught = fishing_->bites(worker.blocks[worker.stop], task.level)) worker.carries[caught->first] += caught->second;
             break;
@@ -1090,6 +1103,7 @@ private:
             if (!task.gives.empty()) more(worker.carries, task.gives[below(task.gives.size())]);
         }
         run(task.whenDone, object, worker.blocks.empty() ? at : middleOf(worker.blocks[worker.stop]));
+        return true;
     }
     void bring(const Store& store, Worker& worker, const std::string& id, const Vec3& at) {
         worker.stage = Stage::bring;

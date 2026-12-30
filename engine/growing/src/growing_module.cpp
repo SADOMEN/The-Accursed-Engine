@@ -13,6 +13,7 @@
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/tools/tools.hpp"
 #include "accursed/world/world_module.hpp"
 
 namespace accursed {
@@ -22,12 +23,13 @@ namespace {
 constexpr int eachTime = 4;          // how many grow in one update at most
 constexpr double tryAgain = 5;       // seconds, for something that has no room yet
 constexpr int away = 3;              // blocks that a player has to be from where a tree comes up
+constexpr int widest = 5;            // blocks that are tilled at once
 constexpr double least = 0.1;        // of the usual time, however fast it is
 
 class GrowingModule final : public Module, public Growing, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-growing", {0, 1}, {{"growing", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}, {"world building", {2, 0}}}};
+        return {"AI_accursed-growing", {0, 1}, {{"growing", {1, 1}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}, {"world building", {2, 0}}, {"tools", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -37,6 +39,7 @@ public:
         commands_ = &kernel.get<Commands>();
         gameplay_ = &kernel.get<Gameplay>();
         building_ = &kernel.get<WorldBuilding>();
+        tools_ = &kernel.get<Tools>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         changes_ = kernel.messages().subscribe<BlockChanged>([this](const BlockChanged& change) { changed(change); });
@@ -45,6 +48,13 @@ public:
             if (at && hurry(*at, 3, numberIn(rest).value_or(0)) == 0) interface_->say(interface_->translate("Nothing grows here"));
         }, [](const std::string& rest) {
             if (numberIn(rest).value_or(0) <= 0) throw CommandError("This needs a number of seconds, such as 'hurry growing 60'");
+        }});
+        commands_->add({"till", "till <width>: makes farmland out of the ground that the player points at, with the best [tool] for it that they carry. The width is 1 when it is left out", [this](const std::string& rest, const Doer&) {
+            const auto hit = project_ ? project_->pointed(false) : std::nullopt;
+            if (hit) (void)till(hit->block, static_cast<int>(std::clamp(numberIn(rest).value_or(1), 1.0, static_cast<double>(widest))));
+        }, [](const std::string& rest) {
+            const double wide = rest.empty() ? 1 : numberIn(rest).value_or(0);
+            if (wide != 1 && wide != 3 && wide != widest) throw CommandError("This needs a width of 1, 3 or 5, such as 'till 3'");
         }});
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
             if (name != "growing") return std::nullopt;
@@ -59,6 +69,7 @@ public:
         project_ = nullptr;
         kinds_.clear();
         soils_.clear();
+        tilled_.clear();
         plants_.clear();
         due_.clear();
         scene_.clear();
@@ -74,6 +85,18 @@ public:
         if (here == plants_.end()) return std::nullopt;
         const auto found = here->second.find(at);
         return found == here->second.end() ? std::nullopt : std::optional(std::max(found->second.when - now_, 0.0));
+    }
+
+    std::string tilled(const std::string& block) const override {
+        const auto found = tilled_.find(block);
+        return found == tilled_.end() ? "" : found->second;
+    }
+    Ground groundFor(const std::string& plant, const std::string& block) const override {
+        const auto kind = kinds_.find(plant);
+        if (kind == kinds_.end() || block.empty()) return Ground::bad;
+        const auto& on = kind->second.on;
+        const auto has = [&](const std::string& name) { return !name.empty() && std::find(on.begin(), on.end(), name) != on.end(); };
+        return on.empty() || has(block) ? Ground::good : has(tilled(block)) ? Ground::needsTilling : Ground::bad;
     }
 
     int hurry(const BlockPlace& at, int reach, double seconds) override {
@@ -92,16 +115,30 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"growing", "soil"}; }
+    std::vector<std::string> sections() const override { return {"growing", "soil", "tilling"}; }
 
     void load(const GameData& game) override {
         std::map<std::string, GrowingKind> kinds;
         std::map<std::string, double> soils;
+        std::map<std::string, std::string> tilled;
+        std::string tool, whenTilled;
+        bool any = false;
         lines_.clear();
         for (const auto& [scene, section] : game.others) {
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            if (section.kind == "tilling") {
+                if (std::exchange(any, true)) wrong("There can only be one [tilling]");
+                Fields fields(section);
+                tool = fields.text("tool", "");
+                whenTilled = fields.text("when tilled", "");
+                fields.finish();
+                const auto& all = tools_->kinds();
+                if (!tool.empty() && std::none_of(all.begin(), all.end(), [&](const auto& one) { return std::find(one.second.digs.begin(), one.second.digs.end(), tool) != one.second.digs.end(); })) wrong("There is no [tool] with 'digs = " + tool + "'");
+                tillingLine_ = {section.file, section.line};
+            }
             if (section.kind == "soil") {
                 Fields fields(section);
+                if (const std::string to = fields.text("tilled", ""); !to.empty()) tilled[section.name] = to;
                 const double times = fields.number("times", 1);
                 fields.finish();
                 if (section.name.empty()) wrong("This needs the name of a block, such as [soil dark earth]");
@@ -127,12 +164,24 @@ public:
         }
         kinds_ = std::move(kinds);
         soils_ = std::move(soils);
+        tilled_ = std::move(tilled);
+        tool_ = std::move(tool);
+        whenTilled_ = std::move(whenTilled);
     }
     // Structures and blocks are read by now.
     void check(const GameData& game) override {
-        for (const auto& [name, times] : soils_) {
-            if (std::none_of(game.scenes.begin(), game.scenes.end(), [&, name = name](const auto& scene) { return scene.second.landscape && scene.second.landscape->kinds->find(name); })) {
-                throw ProjectError(soilLines_.at(name).first, soilLines_.at(name).second, "There is no [block " + name + "]");
+        const auto onSoil = [&](const std::string& soil, const std::string& name) {
+            if (std::none_of(game.scenes.begin(), game.scenes.end(), [&](const auto& scene) { return scene.second.landscape && scene.second.landscape->kinds->find(name); })) {
+                throw ProjectError(soilLines_.at(soil).first, soilLines_.at(soil).second, "There is no [block " + name + "]");
+            }
+        };
+        for (const auto& [name, times] : soils_) onSoil(name, name);
+        for (const auto& [name, to] : tilled_) onSoil(name, to);
+        if (!whenTilled_.empty()) {
+            try {
+                commands_->check(whenTilled_);
+            } catch (const std::exception& error) {
+                throw ProjectError(tillingLine_.first, tillingLine_.second, error.what());
             }
         }
         for (auto& [name, kind] : kinds_) {
@@ -170,6 +219,16 @@ public:
         if (!project_ || project_->paused() || scene_.empty()) return;
         now_ += seconds;
         for (int i = 0; i < eachTime && !due_.empty() && due_.begin()->first <= now_; ++i) grow(due_.begin()->second);
+    }
+
+    // With a tool for it, the first try tills the ground and the next one plants.
+    bool canBuild(const BlockPlace& at, const std::string& block) override {
+        if (!kinds_.contains(block)) return true;
+        const Ground ground = groundFor(block, nameAt({at.x, at.y - 1, at.z}));
+        if (ground == Ground::good) return true;
+        if (ground == Ground::needsTilling) (void)till({at.x, at.y - 1, at.z}, 1);
+        else interface_->say(interface_->translate("This does not grow on that ground"));
+        return false;
     }
 
     void save(SaveData& to) const override {
@@ -231,10 +290,7 @@ private:
             if (known != here->second.end() && known->second.block == name) return;
         }
         forget(change.place);
-        if (!grows(*grid, kind->second, change.place)) {
-            interface_->say(interface_->translate("This does not grow on that ground"));
-            return;
-        }
+        if (!grows(*grid, kind->second, change.place)) return;
         put(change.place, name, kind->second.seconds * part(kind->second) / soilBelow(*grid, change.place));
     }
     [[nodiscard]] double soilBelow(const BlockGrid& grid, const BlockPlace& at) const {
@@ -250,6 +306,59 @@ private:
         const BlockId below = grid.at({at.x, at.y - 1, at.z});
         return below != air && std::find(kind.on.begin(), kind.on.end(), grid.kinds().kind(below).name) != kind.on.end();
     }
+    // What was planted before a game asked for other ground can still grow.
+    [[nodiscard]] bool stillGrows(const BlockGrid& grid, const GrowingKind& kind, const BlockPlace& at) const {
+        const BlockId below = grid.at({at.x, at.y - 1, at.z});
+        return grows(grid, kind, at) || (below != air && soils_.contains(grid.kinds().kind(below).name));
+    }
+    [[nodiscard]] std::string nameAt(const BlockPlace& at) const {
+        const BlockGrid* grid = blocks_->find(scene_);
+        const BlockId id = grid ? grid->at(at) : air;
+        return id == air ? "" : grid->kinds().kind(id).name;
+    }
+    // Makes farmland there and around it, where nothing solid is on top. Grass and wild flowers make room, and what somebody planted stays.
+    bool till(const BlockPlace& middle, int wide) {
+        const BlockGrid* grid = blocks_->find(scene_);
+        if (!grid) return false;
+        // Pointing at a flower means the ground below it.
+        BlockPlace start = middle;
+        if (const BlockId id = grid->at(start); id != air && !grid->kinds().kind(id).solid) --start.y;
+        std::vector<BlockPlace> places;
+        for (int dx = -wide / 2; dx <= wide / 2; ++dx) {
+            for (int dz = grid->flat() ? 0 : -wide / 2; dz <= (grid->flat() ? 0 : wide / 2); ++dz) {
+                const BlockPlace at{start.x + dx, start.y, start.z + dz};
+                const BlockId on = grid->at({at.x, at.y + 1, at.z});
+                if (tilled(nameAt(at)).empty() || (on != air && (grid->kinds().kind(on).solid || !grid->kinds().kind(on).fluid.empty()))) continue;
+                places.push_back(at);
+            }
+        }
+        if (places.empty()) return false;
+        for (const auto& at : places) {
+            const ToolKind* tool = tool_.empty() ? nullptr : tools_->carried(tool_);
+            if (!tool && !tool_.empty()) {
+                if (at == places.front()) interface_->say(interface_->translate("This ground has to be tilled first. Needs") + " " + interface_->translate(simplest()));
+                return false;
+            }
+            const std::string item = tool ? tool->item : "", to = tilled(nameAt(at));
+            const BlockPlace above{at.x, at.y + 1, at.z};
+            if (grid->at(above) != air && !kinds_.contains(nameAt(above))) blocks_->setBlock(scene_, above, air);
+            blocks_->setBlock(scene_, at, *grid->kinds().find(to));
+            if (!item.empty()) tools_->wear(item);
+            const std::string line = whenTilled_; // a copy, because commands can change everything
+            if (!line.empty()) (void)commands_->run(line, {scene_, project_->player(), 0, Vec3{static_cast<double>(at.x), at.y + 1.0, static_cast<double>(at.z)}});
+        }
+        return true;
+    }
+    // The title of the first tool that can till, for players who have none.
+    [[nodiscard]] std::string simplest() const {
+        const ToolKind* best = nullptr;
+        for (const auto& [name, kind] : tools_->kinds()) {
+            if (std::find(kind.digs.begin(), kind.digs.end(), tool_) != kind.digs.end() && (!best || std::pair{kind.level, kind.times} < std::pair{best->level, best->times})) best = &kind;
+        }
+        if (!best) return tool_;
+        const auto item = gameplay_->items().find(best->item);
+        return item == gameplay_->items().end() || item->second.title.empty() ? best->item : item->second.title;
+    }
     void put(const BlockPlace& at, const std::string& block, double seconds) {
         plants_[scene_][at] = {block, now_ + seconds};
         due_.insert({now_ + seconds, at});
@@ -264,7 +373,7 @@ private:
         // The host does it for everyone.
         if (commands_->read("network", {}).value_or("") == "guest") return;
         const BlockId now = grid->at(at);
-        if (now == air || grid->kinds().kind(now).name != name || !grows(*grid, kind, at)) return;
+        if (now == air || grid->kinds().kind(now).name != name || !stillGrows(*grid, kind, at)) return;
         if (!kind.structure) {
             blocks_->setBlock(scene_, at, *grid->kinds().find(kind.becomes), grid->turnAt(at));
         } else {
@@ -297,6 +406,10 @@ private:
         return scene && scene->has(who.player) ? std::optional(blockAt(scene->placement(who.player).position)) : std::nullopt;
     }
 
+    std::map<std::string, std::string> tilled_; // what a block becomes
+    std::string tool_, whenTilled_;
+    std::pair<std::string, int> tillingLine_;
+    Tools* tools_ = nullptr;
     std::map<std::string, double> soils_; // how many times as fast plants grow on a block
     std::map<std::string, GrowingKind> kinds_;
     std::map<std::string, std::pair<std::string, int>> lines_, soilLines_;

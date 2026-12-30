@@ -121,8 +121,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeGameplay());
     kernel.add(makeSkills());
     kernel.add(makeFood());
-    kernel.add(makeGrowing());
     kernel.add(makeTools());
+    kernel.add(makeGrowing());
     kernel.add(makeFishing());
     kernel.add(makeEquipment());
     kernel.add(makeAttributes());

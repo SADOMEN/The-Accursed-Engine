@@ -57,6 +57,9 @@ public:
     // a part as well already has one of those.
     virtual void tick(double /*seconds*/) {}
 
+    // Whether the player can build this block here. It has to go on the block below. Say why, when it is false.
+    [[nodiscard]] virtual bool canBuild(const BlockPlace& /*at*/, const std::string& /*block*/) { return true; }
+
     // Sections that this part can change in load while the world stays, so that a change in the scene
     // editor is quick.
     [[nodiscard]] virtual std::vector<std::string> quickSections() const { return {}; }
