@@ -20,6 +20,7 @@
 #include "accursed/effects/effects.hpp"
 #include "accursed/errands/errands.hpp"
 #include "accursed/effects/sprites.hpp"
+#include "accursed/fishing/fishing.hpp"
 #include "accursed/fluids/fluids.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/input/input.hpp"
@@ -121,6 +122,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeFood());
     kernel.add(makeGrowing());
     kernel.add(makeTools());
+    kernel.add(makeFishing());
     kernel.add(makeEquipment());
     kernel.add(makeAttributes());
     kernel.add(makeMagic());

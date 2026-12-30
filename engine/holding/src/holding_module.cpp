@@ -94,7 +94,7 @@ class HoldingModule final : public Module, public Holding, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-holding", {0, 1}, {{"holding", {1, 0}}},
-                {{"platform", {1, 0}}, {"world", {1, 0}}, {"rendering", {1, 7}}, {"rigging", {1, 3}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"game parts", {1, 2}}, {"magic", {1, 1}}, {"equipment", {1, 0}}, {"tools", {1, 0}}}};
+                {{"platform", {1, 0}}, {"world", {1, 0}}, {"rendering", {1, 7}}, {"rigging", {1, 3}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"game parts", {1, 2}}, {"magic", {1, 1}}, {"equipment", {1, 0}}, {"tools", {1, 0}}, {"commands", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -107,6 +107,7 @@ public:
         magic_ = &kernel.get<Magic>();
         equipment_ = &kernel.get<Equipment>();
         tools_ = &kernel.get<Tools>();
+        commands_ = &kernel.get<Commands>();
         messages_ = &kernel.messages();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
@@ -326,7 +327,10 @@ private:
             const std::string worn = equipment_->worn(slot.name), name = worn.empty() ? "" : nameFor(worn);
             if (!name.empty()) all[kinds_.at(name).floats ? book : slot.attack == "left" ? mainHand : offHand] = name;
         }
-        if (const std::string digs = project_->diggingUp(); !digs.empty()) {
+        // The rod stays in the hand for as long as its line is in the water.
+        const std::string rod = commands_->read("fishing rod", {}).value_or("");
+        if (const std::string line = rod.empty() ? "" : nameFor(rod); !line.empty()) all[mainHand] = line;
+        else if (const std::string digs = project_->diggingUp(); !digs.empty()) {
             if (const ToolKind* tool = tools_->toolFor(digs)) {
                 if (const std::string name = nameFor(tool->item); !name.empty()) all[mainHand] = name;
             }
@@ -465,6 +469,7 @@ private:
     Magic* magic_ = nullptr;
     Equipment* equipment_ = nullptr;
     Tools* tools_ = nullptr;
+    Commands* commands_ = nullptr;
     MessageBus* messages_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;

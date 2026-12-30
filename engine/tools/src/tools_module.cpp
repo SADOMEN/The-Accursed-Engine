@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -24,6 +25,8 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr int mostNamed = 6;    // kinds of ore that one look at the ground names
 constexpr int mostProspected = 16;
+constexpr double mostReach = 10;           // blocks further than usual
+constexpr std::size_t mostBuilt = 20000;   // places to remember, so that building there again does not count
 // How much of the ground is ore, and what players read then.
 constexpr std::array<std::pair<double, const char*>, 4> amounts{{{0.008, "a lot"}, {0.003, "a good amount"}, {0.0008, "some"}, {0, "a trace"}}};
 
@@ -90,13 +93,26 @@ public:
         if (!whenBroken_.empty() && project_) (void)commands_->run(whenBroken_, {project_->currentScene(), project_->player(), 0});
     }
 
+    void built(const BlockPlace& place, const BlockSounds& about) override {
+        // Seeds and other things that take no time to dig are planted, not built.
+        if (about.hardness <= 0 || whenBuilt_.empty() || !project_ || !builtAt_.insert(place).second) return;
+        builtInOrder_.push_back(place);
+        if (builtInOrder_.size() > mostBuilt) {
+            builtAt_.erase(builtInOrder_.front());
+            builtInOrder_.pop_front();
+        }
+        const std::string line = whenBuilt_; // a copy, because commands can change everything
+        (void)commands_->run(line, {project_->currentScene(), project_->player(), 0, Vec3{static_cast<double>(place.x), place.y + 0.5, static_cast<double>(place.z)}});
+    }
+    double reach() const override { return further_.empty() ? 0 : std::clamp(gameplay_->value(further_), 0.0, mostReach); }
+
     // ---- As a part of the game ----
 
     std::vector<std::string> sections() const override { return {"tool", "digging"}; }
 
     void load(const GameData& game) override {
         std::map<std::string, ToolKind> kinds;
-        std::string faster, longer, whenBroken;
+        std::string faster, longer, further, whenBroken, whenBuilt;
         double without = 3;
         bool any = false;
         for (const auto& [scene, section] : game.others) {
@@ -107,9 +123,11 @@ public:
                 faster = fields.text("faster", "");
                 longer = fields.text("lasts longer", "");
                 without = fields.number("without the tool", without);
+                further = fields.text("reaches further", "");
                 whenBroken = fields.text("when broken", "");
+                whenBuilt = fields.text("when built", "");
                 fields.finish();
-                for (const auto& value : {faster, longer}) {
+                for (const auto& value : {faster, longer, further}) {
                     if (!value.empty() && !gameplay_->values().contains(value)) wrong("There is no [value " + value + "]");
                 }
                 if (without < 1) wrong("'without the tool' is how many times as long it takes, such as 3");
@@ -134,11 +152,14 @@ public:
         kinds_ = std::move(kinds);
         faster_ = std::move(faster);
         longer_ = std::move(longer);
+        further_ = std::move(further);
         whenBroken_ = std::move(whenBroken);
+        whenBuilt_ = std::move(whenBuilt);
         without_ = without;
     }
     void check(const GameData& game) override {
         if (!whenBroken_.empty()) commands_->check(whenBroken_);
+        if (!whenBuilt_.empty()) commands_->check(whenBuilt_);
         // A block that no tool can dig is a slip of the pen, unless a game has no tools at all.
         for (const auto& [name, scene] : game.scenes) {
             if (!scene.landscape || kinds_.empty()) continue;
@@ -151,6 +172,8 @@ public:
     void enter(Project& project, const RunningScene&) override {
         project_ = &project;
         project.useDigger(this);
+        builtAt_.clear();
+        builtInOrder_.clear();
     }
 
     void save(SaveData& to) const override {
@@ -245,7 +268,9 @@ private:
 
     std::map<std::string, ToolKind> kinds_;
     std::map<std::string, double> used_; // blocks that the one in use of each kind has dug
-    std::string faster_, longer_, whenBroken_;
+    std::string faster_, longer_, further_, whenBroken_, whenBuilt_;
+    std::set<BlockPlace> builtAt_; // where a block that the player built has counted
+    std::deque<BlockPlace> builtInOrder_;
     double without_ = 3;
     Interface* interface_ = nullptr;
     Commands* commands_ = nullptr;

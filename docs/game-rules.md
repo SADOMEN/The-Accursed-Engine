@@ -486,6 +486,47 @@ With `tool` and no `tool level`, a block also gives its item to bare hands. With
 
 In `[digging]`, `faster` and `lasts longer` are values in percent, which perks can add to, and `when broken` has commands. The command `mend tools` makes all tools like new. `{digging}` is how far the block is, from 0 to 100, for a `[bar]`. `{pointed tool}` is what the player digs with there, or what they need for it. Spells and `building free` do not need tools.
 
+`when built` in `[digging]` has commands for each block that the player builds with an item, such as `train 2 construction`. It counts once for each place, so building and digging up the same block again does nothing, and neither does planting a seed. `reaches further` is a value with how many more blocks away the player can dig and build.
+
+### Fishing
+
+```
+[fishing]
+bait = worm
+luck = fish luck
+when bites = say Something bites!
+when caught = train 5 angling
+
+[rod fishing_rod]
+level = 1
+lasts = 60
+
+[catch carp]
+fluids = water
+share = 10
+
+[catch pearl]
+share = 0.2
+rare = yes
+rod level = 2
+
+[ability fish]
+key = c
+do = fish
+```
+
+The command `fish` throws a line to the water that the mouse points at. After a while something bites, and the float goes down. `fish` at that moment catches it, and at any other time pulls the line in with nothing on it. A `[rod]` has the name of an `[item]`, and the best one that the player carries is used by itself.
+
+| Section | Settings |
+| --- | --- |
+| `[fishing]` | `reach` in meters (`12`), `shortest wait` and `longest wait` in seconds (`5` and `15`), `bite`: how long a bite lasts (`1.2`), `smallest water`: how many blocks of water there have to be within 2 blocks (`6`), `bait`: items, of which each bite eats one, and `bait helps` in percent (`100`) |
+| | `luck`, `faster` and `longer bites` are values in percent, which perks can add to. `luck` is for what is `rare` |
+| | `when thrown`, `when bites`, `when caught`, `when missed`, `when broken`: commands, which happen at the float |
+| `[rod]` | `level` (`1`), `faster` in percent, `lasts`: how many catches until it breaks (for ever) |
+| `[catch]` | `item` (its own name), `amount` (`1`), `share`: how often, compared with the others (`1`), `rare`, `rod level`, `fluids` (all of them), `when`: a condition such as `temperature < 5`, `when caught` |
+
+`{fishing}` is `no`, `waiting` or `bite`, and `{fishing rod}` is the rod with its line in the water.
+
 ### Things that grow
 
 ```

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/rendering/rendering.hpp"
 #include "accursed/tools/tools.hpp"
 #include "playing.hpp"
 
@@ -116,6 +117,47 @@ int main() {
         Digger3D free(third);
         free.say("building free");
         CHECK(free.dig() < 0.1 && free.value("rock") == "1");
+    });
+
+    test("building counts once for each place, and the player can reach further", [] {
+        TestFolder game;
+        game.write("scenes/a.txt", land("stone"));
+        std::string all = blocks + "[value built]\n[value arm]\n";
+        all.replace(all.find("[digging]\n"), 10, "[digging]\nwhen built = add 1 built\nreaches further = arm\n");
+        game.write("game.txt", all);
+        Digger3D playing(game);
+        playing.say("give 3 iron pick");
+        playing.say("give 5 rock");
+        playing.say("build with stone");
+        const auto build = [&] {
+            playing.press("mouse right");
+            playing.run(0.1);
+        };
+        build();
+        CHECK(playing.value("rock") == "4" && playing.value("built") == "1");
+        playing.key("mouse left", true);
+        playing.run(0.6); // long enough for one
+        playing.key("mouse left", false);
+        playing.run(0.1);
+        CHECK(playing.value("rock") == "5");
+        build();
+        CHECK(playing.value("rock") == "4" && playing.value("built") == "1"); // the same place again
+        playing.say("building free");
+        // Further than the usual 6 blocks, and less than 14.
+        const Vec3 feet = playing.at("hero");
+        for (double y = 170; y > 0; y -= 2) {
+            const Sight sight = playing.kernel.get<Rendering>().sightAt(160, y);
+            const auto hit = firstBlock(*playing.kernel.get<Blocks>().find("a"), sight.from, sight.direction, 100);
+            if (!hit || std::hypot(hit->block.x - feet.x, hit->block.z - feet.z) < 9) continue;
+            playing.kernel.get<Input>().setPointer({160, y});
+            break;
+        }
+        playing.run(0.1);
+        build();
+        const auto before = playing.gone();
+        playing.say("set arm to 10");
+        build();
+        CHECK(playing.gone() == before + 1 && playing.value("built") == "1"); // and what costs nothing does not count
     });
 
     test("mistakes in tools are found", [] {

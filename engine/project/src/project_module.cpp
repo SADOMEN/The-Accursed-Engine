@@ -1434,7 +1434,7 @@ private:
             place = digging ? hit->block : hit->before;
         }
         const Vec3 middle = middleOf(place), player = scene.placement(running_.players.front().id).position;
-        if (std::hypot(middle.x - player.x, middle.y - player.y, middle.z - player.z) > buildReach) return std::nullopt;
+        if (std::hypot(middle.x - player.x, middle.y - player.y, middle.z - player.z) > buildReach + (digger_ ? digger_->reach() : 0)) return std::nullopt;
         if (digging) {
             // The very bottom stays, so nobody can fall out of the world.
             return place.y > grid->landscape().lowest() ? std::optional(place) : std::nullopt;
@@ -1490,12 +1490,13 @@ private:
         const BlockGrid& grid = *blocks_->find(current_);
         const BlockId building = nextBlock();
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-        bool facesBuilder = false;
+        bool facesBuilder = false, paid = false;
         if (const auto made = sounds.find(grid.kinds().kind(building).name); made != sounds.end()) {
             if (const std::string& item = made->second.item; !item.empty() && building_ != "free") {
                 const Doer doer{current_, running_.players.front().id, 0};
                 if (numberIn(commands_->read(item, doer).value_or("0")).value_or(0) < 1) return;
                 (void)commands_->run("take 1 " + item, doer);
+                paid = true;
             }
             facesBuilder = made->second.facesBuilder;
             if (!made->second.build.empty()) audio_->playAt(made->second.build, current_, middleOf(*place));
@@ -1504,6 +1505,7 @@ private:
         }
         blocks_->setBlock(current_, *place, building, turnToBuild(facesBuilder, *place));
         lookAtCarried();
+        if (paid && digger_) digger_->built(*place, sounds.at(grid.kinds().kind(building).name));
     }
 
     // Its front goes to whoever builds it when it 'faces builder', and what the player turned it comes on top.

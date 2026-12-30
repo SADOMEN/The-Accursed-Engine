@@ -54,6 +54,10 @@ public:
     [[nodiscard]] virtual Digging digging(const std::string& block, const BlockSounds& about) const = 0;
     // The player has dug one up by hand, after that long.
     virtual void dug(const std::string& block, const BlockSounds& about) = 0;
+    // The player has built one by hand, and paid for it with an item.
+    virtual void built(const BlockPlace& /*place*/, const BlockSounds& /*about*/) {}
+    // How many blocks further than usual the player can dig and build.
+    [[nodiscard]] virtual double reach() const { return 0; }
 };
 
 // Where an NPC should go, instead of what it wants itself.

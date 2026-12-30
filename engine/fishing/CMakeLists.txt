@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_fishing STATIC src/fishing_module.cpp)
+target_include_directories(accursed_fishing PUBLIC include)
+target_link_libraries(accursed_fishing PUBLIC accursed_kernel PRIVATE accursed_blocks accursed_gameplay accursed_interface accursed_project)
