@@ -1,6 +1,7 @@
 // Made by AI
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -56,6 +57,15 @@ public:
     // For the host: there is a new room at this free place, such as in a building that was just finished. If it counts
     // as something, the village has one more building a moment later.
     virtual void notice(const BlockPlace& inside) = 0;
+    // For the host: coins for the treasury, such as from trade.
+    virtual void earn(const std::string& town, double coins) = 0;
+    // One more line in that menu, for as long as shown says so.
+    struct Extra {
+        std::string title;
+        std::function<bool()> shown;
+        std::function<void()> chosen;
+    };
+    virtual void offer(Extra extra) = 0;
     // Opens the menu about the village where the player is.
     virtual void blueprint() = 0;
 };

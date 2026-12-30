@@ -586,9 +586,10 @@ private:
         double number = 1;
         std::string name, object;
     };
-    [[nodiscard]] bool allowed(const RecipeKind& kind) const {
+    [[nodiscard]] bool allowed(const RecipeKind& kind) const { return kind.when.empty() || isSo(kind.when); }
+    [[nodiscard]] bool isSo(const std::string& when) const {
         try {
-            return kind.when.empty() || commands_->isSo(kind.when, doer());
+            return commands_->isSo(when, doer());
         } catch (const std::exception&) {
             return false; // something it is about is not there now
         }
@@ -949,10 +950,20 @@ private:
             all.push_back({here ? Look::good : Look::bad, say("Made at") + ": " + where});
         }
         if (kind.seconds > 0 && work_) all.push_back({Look::usual, say("Takes") + " " + textOf(kind.seconds) + " " + say("seconds")});
-        if (!kind.when.empty()) {
-            std::string when = kind.when;
-            if (const auto from = when.find(" >= "); from != std::string::npos) when.replace(from, 4, " " + say("at least") + " ");
-            all.push_back({allowed(kind) ? Look::good : Look::bad, say("Needs") + " " + when});
+        // One line for each part of the condition, with the titles of items instead of their names.
+        for (std::string left = kind.when; !left.empty();) {
+            const auto more = left.find(" and ");
+            std::string when = left.substr(0, more);
+            left = more == std::string::npos ? "" : left.substr(more + 5);
+            const bool now = isSo(when);
+            if (const auto from = when.find(" >= "); from != std::string::npos) {
+                std::string what = when.substr(0, from);
+                const auto space = what.rfind(' ');
+                const auto item = items().find(what.substr(space == std::string::npos ? 0 : space + 1));
+                if (item != items().end()) what = what.substr(0, space == std::string::npos ? 0 : space + 1) + say(itemKind(item->first).title);
+                when = what + " " + say("at least") + " " + when.substr(from + 4);
+            }
+            all.push_back({now ? Look::good : Look::bad, say("Needs") + " " + when});
         }
         if (!kind.makes.empty()) {
             all.push_back({});

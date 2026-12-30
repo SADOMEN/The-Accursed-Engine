@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_labor STATIC src/labor_module.cpp src/labor_files.cpp)
+target_include_directories(accursed_labor PUBLIC include)
+target_link_libraries(accursed_labor PUBLIC accursed_project PRIVATE accursed_blocks accursed_building accursed_fishing accursed_gameplay accursed_growing accursed_interface accursed_network accursed_people accursed_towns)

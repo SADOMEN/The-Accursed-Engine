@@ -71,6 +71,13 @@ public:
     [[nodiscard]] virtual std::string about(const Person& person) = 0;
 };
 
+// Where somebody goes for their work.
+struct Trip {
+    Vec3 goal;
+    double speed = 1;                   // a part of their own. With 0 they stand still
+    std::optional<BlockPlace> beside;   // with one, they are inside next to this block after they came close. Doors only open for players
+};
+
 // A place where people live together.
 struct Village {
     std::string id;     // such as "200 -400", the place of its middle
@@ -126,6 +133,12 @@ public:
     virtual void setOrder(const std::string& id, const std::string& order, const std::string& player) = 0;
     virtual void addPart(TalkPart& part) = 0;
     virtual void removePart(TalkPart& part) = 0;
+    // For the host: whether somebody can do something of their own now. They are there, awake, and neither fight nor do
+    // what a player asked them for. Only then they go where setTrip says, until that is called again without one.
+    [[nodiscard]] virtual bool isFree(const std::string& id) const = 0;
+    virtual void setTrip(const std::string& id, const std::optional<Trip>& trip) = 0;
+    // On this computer: what they have in their hand for their work, a [held], and whether they swing it. Empty for the usual.
+    virtual void setTool(const std::string& id, const std::string& held, bool swings) = 0;
     // Whether their job is one that goes after monsters.
     [[nodiscard]] virtual bool fights(const std::string& id) const = 0;
     virtual void cheerOne(const std::string& id, double by) = 0; // the mood

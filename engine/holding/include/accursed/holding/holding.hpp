@@ -22,6 +22,8 @@ public:
     [[nodiscard]] virtual const std::string& held() const = 0;
     // Lets an object of the current scene hold what such a line says. What this game does not know is left out.
     virtual void show(ObjectId object, const std::string& held) = 0;
+    // Lets it swing what it has in its main hand, such as at work, until this is called with false.
+    virtual void swing(ObjectId object, bool swings) = 0;
     // Whether there is such a [held].
     [[nodiscard]] virtual bool knows(const std::string& held) const = 0;
     // How many things are shown now, of everyone together.

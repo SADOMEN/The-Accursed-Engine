@@ -68,7 +68,7 @@ std::optional<std::vector<int>> numbers(const std::string& text) {
 class TownsModule final : public Module, public Towns, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-towns", {0, 1}, {{"towns", {1, 1}}},
+        return {"AI_accursed-towns", {0, 1}, {{"towns", {1, 2}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"people", {1, 1}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -144,6 +144,10 @@ public:
         }
         return all;
     }
+    void earn(const std::string& id, double coins) override {
+        if (const auto town = towns_.find(id); town != towns_.end() && !guest()) town->second.treasury = std::max(town->second.treasury + coins, 0.0);
+    }
+    void offer(Extra extra) override { extras_.push_back(std::move(extra)); }
     void notice(const BlockPlace& inside) override {
         if (!files_.there || !project_ || guest() || !blocks_->find(scene_)) return;
         if (const auto town = at({static_cast<double>(inside.x), static_cast<double>(inside.y), static_cast<double>(inside.z)})) searches_.push_front({town->id, RoomSearch(inside, doors_), true, false, 0});
@@ -767,6 +771,9 @@ private:
             menu.choices.push_back({t("Empty the treasury") + (why.empty() ? "" : " (" + t("needs") + ": " + why + ")"), [this, id = town.id] { wants(id, "take"); }, false});
             menu.choices.back().dim = !can;
         }
+        for (const auto& one : extras_) {
+            if (one.shown()) menu.choices.push_back({t(one.title), one.chosen, false});
+        }
         for (auto& one : menu.choices) one.details = [about] { return about; };
     }
 
@@ -859,6 +866,7 @@ private:
     Subscription heard_, arrived_, changed_;
 
     TownFiles files_;
+    std::vector<Extra> extras_;
     std::string scene_;
     std::map<std::string, Town> towns_;             // that were near a player
     std::map<std::string, std::string> kept_;       // from the saved game, about the others

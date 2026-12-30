@@ -109,8 +109,8 @@ double away(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-people", {0, 1}, {{"people", {1, 4}}},
-                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"holding", {1, 0}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 5}}},
+                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"holding", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -264,6 +264,9 @@ public:
         kept_.erase(id);
         fighters_.erase(id);
         asleep_.erase(id);
+        trips_.erase(id);
+        tools_.erase(id);
+        indoors_.erase(id);
     }
     void setGone(const std::string& id, bool gone) override {
         if (!gone) {
@@ -279,6 +282,28 @@ public:
             if (who == id && project_->find(object)) return;
         }
         putThere(id, ground);
+    }
+    bool isFree(const std::string& id) const override {
+        const auto person = persons_.find(id);
+        if (guest() || !project_ || person == persons_.end() || !person->second.order.empty() || asleep_.contains(id)) return false;
+        if (const auto fighter = fighters_.find(id); fighter != fighters_.end() && fighter->second.enemy != 0 && scene()->has(fighter->second.enemy)) return false;
+        if (!isUp(person->second) && commands_->read("night", {}).value_or("no") == "yes") return false;
+        return std::any_of(objects_.begin(), objects_.end(), [&](const auto& one) { return one.second == id && project_->find(one.first); });
+    }
+    void setTrip(const std::string& id, const std::optional<Trip>& trip) override {
+        if (trip) trips_[id] = *trip;
+        else trips_.erase(id);
+    }
+    void setTool(const std::string& id, const std::string& held, bool swings) override {
+        const auto found = persons_.find(id);
+        if (held.empty()) tools_.erase(id);
+        else tools_[id] = held;
+        for (const auto& [object, who] : objects_) {
+            const PlacedObject* placed = who == id && found != persons_.end() ? project_->find(object) : nullptr;
+            if (!placed || !scene()->has(placed->id)) continue;
+            holding_->show(placed->id, holdsOf(found->second));
+            holding_->swing(placed->id, swings && !held.empty());
+        }
     }
     bool fights(const std::string& id) const override {
         const auto found = persons_.find(id);
@@ -547,6 +572,9 @@ private:
         lost_.clear();
         keepsJob_.clear();
         asleep_.clear();
+        trips_.clear();
+        tools_.clear();
+        indoors_.clear();
         fighters_.clear();
         angry_.clear();
         told_.clear();
@@ -924,13 +952,14 @@ private:
     }
 
     // Before their house, under the open sky. The same place each time, as long as nobody builds there.
-    [[nodiscard]] static std::optional<BlockPlace> outside(const BlockGrid& grid, const Person& person) {
+    [[nodiscard]] static std::optional<BlockPlace> outside(const BlockGrid& grid, const Person& person) { return outside(grid, person, person.home); }
+    [[nodiscard]] static std::optional<BlockPlace> outside(const BlockGrid& grid, const Person& person, const BlockPlace& of) {
         std::uint32_t seed = 17;
         for (const char c : person.id) seed = seed * 31 + static_cast<unsigned char>(c);
         Luck luck(seed);
         for (int i = 0; i < 60; ++i) {
             const double reach = 5 + i / 4.0, angle = luck.roll() * 6.28318, far = reach * (0.5 + 0.5 * luck.roll());
-            BlockPlace at = person.home;
+            BlockPlace at = of;
             at.x += static_cast<int>(std::lround(std::cos(angle) * far));
             at.z += grid.flat() ? 0 : static_cast<int>(std::lround(std::sin(angle) * far));
             at.y = grid.landscape().surface(at.x, at.z);
@@ -955,6 +984,15 @@ private:
         }
     }
 
+    [[nodiscard]] std::string holdsOf(const Person& person) const {
+        const auto *works = named(files_.jobs, person.job), *stage = stageOf(person);
+        const auto tool = tools_.find(person.id);
+        const std::string main = tool != tools_.end() ? tool->second : works && !works->mainHand.empty() ? works->mainHand : stage ? stage->mainHand : "";
+        std::string holds = main.empty() ? "" : "main hand=" + main;
+        if (works && !works->offHand.empty()) holds += (holds.empty() ? "" : ";") + ("off hand=" + works->offHand);
+        return holds;
+    }
+
     // Gives those who just came their name and their face. On a guest their village can still be unknown.
     void dressAll() {
         for (auto one = objects_.begin(); one != objects_.end(); ++one) {
@@ -969,11 +1007,7 @@ private:
             const Person& person = found->second;
             if (const auto told = told_.find(id); told != told_.end()) read(told->second, found->second);
             looks_->dress(placed->id, person.shown);
-            const auto *works = named(files_.jobs, person.job), *stage = stageOf(person);
-            const std::string main = works && !works->mainHand.empty() ? works->mainHand : stage ? stage->mainHand : "";
-            std::string holds = main.empty() ? "" : "main hand=" + main;
-            if (works && !works->offHand.empty()) holds += (holds.empty() ? "" : ";") + ("off hand=" + works->offHand);
-            if (!holds.empty()) holding_->show(placed->id, holds);
+            if (const std::string holds = holdsOf(person); !holds.empty()) holding_->show(placed->id, holds);
             std::string title = person.first;
             if (const auto* job = named(files_.jobs, person.job)) title += ", " + interface_->translate(job->title);
             names_->setName(placed->id, title);
@@ -1031,6 +1065,28 @@ private:
         const auto place = inside(*blocks_->find(scene_), person.home, tall);
         if (place) putAt(object, *place);
         return true;
+    }
+
+    // Where their work sends them. Once they are inside they stay there until it sends them somewhere else.
+    void travel(const std::string& id, const Person& person, ObjectId object, const Vec3& at, double tall, double seconds) {
+        const auto found = trips_.find(id);
+        const std::optional<BlockPlace> to = found == trips_.end() ? std::nullopt : found->second.beside;
+        if (const auto in = indoors_.find(id); in != indoors_.end() && (!to || *to != in->second.first)) {
+            const auto [place, left] = in->second;
+            indoors_.erase(in);
+            const auto feet = left <= 0 ? outside(*blocks_->find(scene_), person, place) : std::nullopt;
+            if (feet) putAt(object, {static_cast<double>(feet->x), feet->y + tall / 2 + 0.02, static_cast<double>(feet->z)});
+        }
+        if (found == trips_.end()) return;
+        const Trip& trip = found->second;
+        if (to) {
+            double& left = indoors_.try_emplace(id, *to, knocksFor).first->second.second;
+            if (left > 0 && std::hypot(at.x - trip.goal.x, at.z - trip.goal.z) < walksHome && (left -= seconds) <= 0) {
+                if (const auto place = inside(*blocks_->find(scene_), *to, tall)) putAt(object, *place);
+            }
+            if (left <= 0) return project_->direct(object, Errand{});
+        }
+        project_->direct(object, trip.speed > 0 ? Errand{.goal = trip.goal, .speed = trip.speed} : Errand{});
     }
 
     [[nodiscard]] bool isUp(const Person& person) const {
@@ -1117,7 +1173,12 @@ private:
             const Vec3 at = scene()->placement(placed->id).position;
             if (fight(id, person, placed->id, at, seconds)) continue;
             if (person.order.empty()) {
-                if (sleeps(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, night && !isUp(person), seconds)) continue;
+                if (sleeps(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, night && !isUp(person), seconds)) {
+                    indoors_.erase(id);
+                    continue;
+                }
+                travel(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, seconds);
+                if (trips_.contains(id)) continue;
                 const Vec3 home = middleOf(person.home);
                 const double far = std::hypot(at.x - home.x, at.z - home.z);
                 // Their usual walks are around the place where they appeared, which is not far from their house.
@@ -1500,6 +1561,9 @@ private:
     std::map<std::string, Fighter> fighters_;
     std::map<std::pair<std::string, std::string>, double> angry_; // a village at a player, and until when
     std::map<std::string, double> asleep_; // seconds until they are inside, at night
+    std::map<std::string, Trip> trips_;        // of those who work
+    std::map<std::string, std::string> tools_; // what they hold for it
+    std::map<std::string, std::pair<BlockPlace, double>> indoors_; // the block that they work at, and seconds until they are there
     double time_ = 0, untilLook_ = 0, untilAppears_ = 0;
     ObjectId met_ = 0;     // who the menu is about
     std::string answer_;   // what they said last

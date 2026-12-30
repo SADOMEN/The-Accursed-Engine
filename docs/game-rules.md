@@ -1140,6 +1140,90 @@ when used = raise cottage
 
 `{building site}` shows how far the nearest one is. A `[building]` looks the same each time at the same place, and can be as big as `smallest` and `biggest` say. For one size, give both the same number.
 
+### Work and goods in villages
+
+With `[labor]` in `game.txt`, the people of villages really do their jobs. They plant and harvest fields, hunt animals, fish, gather, make goods out of others and trade with other places. What they get goes into the store of their village, they eat from it, and shops can sell what is there. This needs `[people]`.
+
+```
+[labor]
+meals = bread, food
+day length = 1200
+
+[goods bread]
+start = 6
+most = 24
+worth = 3
+
+[task field]
+title = Working on the field
+work = grow
+jobs = farmer
+crops = wheat seedling: 3 wheat, carrot seedling: 3 carrot
+holds = hoe
+
+[task hunt]
+work = hunt
+jobs = hunter
+hunts = hare: 1 meat, deer: 3 meat & 1 hide
+holds = bow
+
+[task fish]
+work = fish
+jobs = fisher
+pond = water 8
+
+[task wood]
+work = gather
+jobs = carpenter
+at = log
+gives = 2 log | 3 log
+
+[task bake]
+work = make
+jobs = baker
+at = oven
+takes = 2 wheat
+gives = 1 bread
+
+[recipe buy bread]
+title = Buy 1 bread for 5
+makes = 1 bread
+when = coins >= 5 and village store bread >= 1
+when made = add -5 coins; village sells 1 bread
+```
+
+| Section | Setting | What it does | Without it |
+| --- | --- | --- | --- |
+| `[labor]` | `keeps` | The most of each item that a village keeps | `40` |
+| | `reach` | How many blocks from the middle of a village they go | `60` |
+| | `rests` | Seconds between two tasks | `15` |
+| | `day length` | Seconds that `arrives` and the work of villages far away count as a day | `1200` |
+| | `meals`, `eats every` | Items and groups that they eat, and the seconds between two meals | Nothing, `600` |
+| | `fed`, `hungry` | How much a meal helps the mood, and how much it hurts when there is none | `1`, `4` |
+| | `eats title`, `brings title` | What they are said to do then | `Eating`, `Bringing goods home` |
+| `[goods]` | `start`, `most` | How many of this item a village has at first, and at most | `0`, `keeps` |
+| | `arrives` | How many come with carts each day | `0` |
+| | `worth` | Coins for the treasury for each one that is sold | `0` |
+| `[task]` | `title` | What the person is said to do | The name |
+| | `work` | `grow`, `hunt`, `fish`, `gather`, `make` or `trade` | It has to be there |
+| | `jobs` | Who does it | It has to be there |
+| | `others help` | `yes` lets others do it in a village where nobody has one of these jobs. Their own work comes first | `no` |
+| | `share` | How often, compared with their other tasks | `1` |
+| | `seconds`, `times` | How long it takes at one place, and at how many | |
+| | `holds`, `swings` | A `[held]` thing in the hand, and whether they swing it | Nothing, `yes` except for `fish` and `trade` |
+| | `when works`, `when done` | Commands, every 1.6 seconds and at the end. For `hunt`, `when works` is done at the animal with each hit | None |
+| | `crops`, `field` | For `grow`: seedlings of a `[growing]` with what the ripe plant gives, and how wide a field is | , `4` |
+| | `hunts`, `hits`, `reach`, `sees` | For `hunt`: animals with what they give, how many hits they need, from how far, and how far they are seen | |
+| | `rod level` | For `fish`: which catches the rod is good enough for | `0` |
+| | `pond` | For `fish`: the fluid block of a pond that a village without water digs | They only fish where there is water |
+| | `at` | Blocks to `gather` from, or furniture to `make` something at | Somewhere outside, or at home |
+| | `takes` | Items or groups that are used up | Nothing |
+| | `gives` | What comes of it. One of the parts between `|` each time | |
+
+Items that are scarce are made first. Fields and ponds are only made on ground that nobody has touched, and trees and rocks stay as they are. When players come back to a village after some time, its people have worked in the meantime.
+
+`village store` shows what the village has and who is at work. `village sells <number> <item>` takes something out for a shop, and `village gets <number> <item>` puts something in. `{village store <item>}` is how many there are, and `{doing}` is what the person that somebody talks with is doing.
+
 ### Rites and bosses
 
 A `[rite]` is something that players do at a block, when certain other blocks are around it. A `[boss]` is a creature with moves of its own, on top of its usual attack. The moves come in a shuffled order, and none comes again before all the others did.

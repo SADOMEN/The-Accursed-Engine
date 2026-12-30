@@ -56,6 +56,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Death, graves, sickness and coming back | `engine/graves/src/graves_module.cpp` |
 | What people of villages ask of the player | `engine/errands/src/errands_module.cpp` |
 | Buildings that are put up block by block | `engine/builders/src/builders_module.cpp` |
+| What people of villages do at work, and what a village has | `engine/labor/src/labor_module.cpp` |
 | Growing older, and birthdays | `engine/birthdays/src/birthdays_module.cpp` |
 | The map | `engine/map/src/map_module.cpp` |
 | Moves of bosses, and rites | `engine/bosses/src/bosses_module.cpp` |

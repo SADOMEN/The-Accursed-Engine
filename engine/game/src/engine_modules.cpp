@@ -25,6 +25,7 @@
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/input/input.hpp"
 #include "accursed/interface/interface.hpp"
+#include "accursed/labor/labor.hpp"
 #include "accursed/machines/machines.hpp"
 #include "accursed/magic/magic.hpp"
 #include "accursed/mainmenu/main_menu.hpp"
@@ -139,6 +140,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeBosses());
     kernel.add(makeErrands());
     kernel.add(makeBuilders());
+    kernel.add(makeLabor());
     kernel.add(makeBirthdays());
     kernel.add(makeWorldMap());
     kernel.add(makeLog());

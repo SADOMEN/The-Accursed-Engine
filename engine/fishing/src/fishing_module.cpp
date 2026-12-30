@@ -73,7 +73,7 @@ std::vector<std::string> namesIn(const std::string& text) {
 class FishingModule final : public Module, public Fishing, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-fishing", {0, 1}, {{"fishing", {1, 0}}},
+        return {"AI_accursed-fishing", {0, 1}, {{"fishing", {1, 1}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"input", {1, 0}}, {"rendering", {1, 0}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 4}}, {"game parts", {1, 0}}}};
     }
 
@@ -125,6 +125,20 @@ public:
         if (line_ == Line::none) cast();
         else if (line_ == Line::bite) pull();
         else reelIn();
+    }
+
+    std::optional<std::pair<std::string, int>> bites(const BlockPlace& water, int level) override {
+        const std::string fluid = kind_.there && project_ && !scene_.empty() ? fluidAt(water) : "";
+        if (fluid.empty()) return std::nullopt;
+        const CatchKind* got = any(fluid, level, 1, {scene_, project_->player(), 0, Vec3{static_cast<double>(water.x), water.y + 0.5, static_cast<double>(water.z)}});
+        return got ? std::optional(std::pair{got->item, got->amount}) : std::nullopt;
+    }
+    void showLine(ObjectId from, const std::optional<Vec3>& place) override {
+        if (place) others_[from].place = *place;
+        else if (const auto found = others_.find(from); found != others_.end()) {
+            wipe(found->second);
+            others_.erase(found);
+        }
     }
 
     // ---- As a part of the game ----
@@ -212,9 +226,11 @@ public:
     void enter(Project& project, const RunningScene&) override {
         project_ = &project;
         scene_ = project.currentScene();
+        others_.clear();
         forget();
     }
     void leave() override {
+        others_.clear();
         forget();
         scene_.clear();
     }
@@ -232,7 +248,9 @@ public:
     }
 
     void tick(double seconds) override {
-        if (line_ == Line::none || !project_ || project_->paused()) return;
+        if (!project_ || project_->paused()) return;
+        showOthers(seconds);
+        if (line_ == Line::none) return;
         const Scene* now = here();
         if (!now || geometry::dot(way(*now), way(*now)) > kind_.reach * kind_.reach * tears * tears || fluidAt(water_) != fluid_ || gameplay_->count(rod_) < 1) {
             reelIn();
@@ -346,23 +364,25 @@ private:
     [[nodiscard]] static bool lives(const CatchKind& one, const std::string& fluid) {
         return one.fluids.empty() || std::find(one.fluids.begin(), one.fluids.end(), fluid) != one.fluids.end();
     }
-    void pull() {
-        const auto rod = rods_.find(rod_);
-        const int level = rod == rods_.end() ? 0 : rod->second.level;
-        const double luck = 1 + std::max(valueOf(kind_.luck), 0.0) / 100;
+    [[nodiscard]] const CatchKind* any(const std::string& fluid, int level, double luck, const Doer& who) {
         std::vector<double> shares;
         double all = 0;
         for (const auto& one : catches_) {
-            const bool can = lives(one, fluid_) && one.level <= level && (one.when.empty() || commands_->isSo(one.when, doer()));
+            const bool can = lives(one, fluid) && one.level <= level && (one.when.empty() || commands_->isSo(one.when, who));
             shares.push_back(can ? one.share * (one.rare ? luck : 1) : 0);
             all += shares.back();
         }
-        if (all <= 0) {
+        return all <= 0 ? nullptr : &catches_[static_cast<std::size_t>(std::discrete_distribution<int>(shares.begin(), shares.end())(random_))];
+    }
+    void pull() {
+        const auto rod = rods_.find(rod_);
+        const CatchKind* bitten = any(fluid_, rod == rods_.end() ? 0 : rod->second.level, 1 + std::max(valueOf(kind_.luck), 0.0) / 100, doer());
+        if (!bitten) {
             say("It got away");
             reelIn();
             return;
         }
-        const CatchKind got = catches_[static_cast<std::size_t>(std::discrete_distribution<int>(shares.begin(), shares.end())(random_))]; // a copy, because commands can change everything
+        const CatchKind got = *bitten; // a copy, because commands can change everything
         gameplay_->give(got.item, got.amount);
         const auto& items = gameplay_->items();
         const auto found = items.find(got.item);
@@ -383,19 +403,39 @@ private:
 
     // ---- What it looks like: a red and white float, and a thin line to the player ----
 
+    struct Drawn {
+        ObjectId floats = 0, string = 0;
+        double length = 0;
+        Vec3 place; // of the float
+    };
     void show() {
-        Scene& now = *here();
         const double down = line_ == Line::bite ? dips * (0.6 + 0.4 * std::sin(clock_ * 25)) : 0.02 * std::sin(clock_ * 2);
-        const Vec3 place{float_.x, float_.y - down, float_.z};
-        if (floats_ == 0 || !now.has(floats_)) {
-            floats_ = now.add({place, {}});
+        draw(*here(), project_->player(), own_, {float_.x, float_.y - down, float_.z});
+    }
+    void showOthers(double seconds) {
+        Scene* now = others_.empty() || scene_.empty() ? nullptr : world_->findScene(scene_);
+        if (!now) return;
+        othersClock_ += seconds;
+        for (auto one = others_.begin(); one != others_.end();) {
+            if (now->has(one->first)) {
+                draw(*now, one->first, one->second, plus(one->second.place, {0, -0.02 * std::sin(othersClock_ * 2), 0}));
+                ++one;
+            } else {
+                wipe(one->second);
+                one = others_.erase(one);
+            }
+        }
+    }
+    void draw(Scene& now, ObjectId holder, Drawn& line, const Vec3& place) {
+        if (line.floats == 0 || !now.has(line.floats)) {
+            line.floats = now.add({place, {}});
             const double half = floatSize / 2;
-            rendering_->setLook(scene_, floats_, Look{.size = {}, .parts = {{.position = {0, half / 2, 0}, .size = {floatSize, half, floatSize}, .color = {0.85f, 0.12f, 0.10f}},
+            rendering_->setLook(scene_, line.floats, Look{.size = {}, .parts = {{.position = {0, half / 2, 0}, .size = {floatSize, half, floatSize}, .color = {0.85f, 0.12f, 0.10f}},
                                                                              {.position = {0, -half / 2, 0}, .size = {floatSize, half, floatSize}, .color = {0.95f, 0.95f, 0.92f}}}});
         }
-        now.place(floats_, {place, {}});
-        // From a little beside the player, towards the water.
-        const Vec3 feet = now.placement(project_->player()).position;
+        now.place(line.floats, {place, {}});
+        // From a little beside whoever holds it, towards the water.
+        const Vec3 feet = now.placement(holder).position;
         Vec3 from = plus(feet, {0, fromHand - 1, 0});
         Vec3 flat = minus(place, feet);
         flat.y = 0;
@@ -405,18 +445,21 @@ private:
         if (length < 0.05) return;
         const Vec3 z = times(along, 1 / length), x = geometry::unit(geometry::cross(std::abs(z.y) > 0.99 ? Vec3{1, 0, 0} : Vec3{0, 1, 0}, z));
         const Placement middle{times(plus(from, place), 0.5), geometry::turnOf({x, geometry::cross(z, x), z})};
-        if (string_ == 0 || !now.has(string_)) {
-            string_ = now.add(middle);
-            long_ = 0;
+        if (line.string == 0 || !now.has(line.string)) {
+            line.string = now.add(middle);
+            line.length = 0;
         }
-        now.place(string_, middle);
-        if (std::abs(length - long_) > 0.01) rendering_->setLook(scene_, string_, {.color = {0.9f, 0.9f, 0.9f}, .size = {lineWide, lineWide, long_ = length}});
+        now.place(line.string, middle);
+        if (std::abs(length - line.length) > 0.01) rendering_->setLook(scene_, line.string, {.color = {0.9f, 0.9f, 0.9f}, .size = {lineWide, lineWide, line.length = length}});
     }
-    void reelIn() {
+    void wipe(const Drawn& line) {
         Scene* now = scene_.empty() ? nullptr : world_->findScene(scene_);
-        for (const ObjectId object : {floats_, string_}) {
+        for (const ObjectId object : {line.floats, line.string}) {
             if (now && object != 0 && now->has(object)) now->remove(object);
         }
+    }
+    void reelIn() {
+        wipe(own_);
         forget();
     }
     void forget() {
@@ -424,8 +467,7 @@ private:
         rod_.clear();
         bait_.clear();
         fluid_.clear();
-        floats_ = string_ = 0;
-        long_ = 0;
+        own_ = {};
     }
 
     FishingKind kind_;
@@ -436,8 +478,9 @@ private:
     std::string scene_, rod_, bait_, fluid_;
     BlockPlace water_;
     Vec3 float_;
-    double until_ = 0, clock_ = 0, long_ = 0;
-    ObjectId floats_ = 0, string_ = 0;
+    double until_ = 0, clock_ = 0, othersClock_ = 0;
+    Drawn own_;
+    std::map<ObjectId, Drawn> others_; // the lines of NPCs
     std::mt19937 random_{std::random_device{}()};
     World* world_ = nullptr;
     Blocks* blocks_ = nullptr;

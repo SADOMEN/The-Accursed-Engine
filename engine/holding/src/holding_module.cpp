@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -93,7 +94,7 @@ struct Holder {
 class HoldingModule final : public Module, public Holding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-holding", {0, 1}, {{"holding", {1, 0}}},
+        return {"AI_accursed-holding", {0, 1}, {{"holding", {1, 1}}},
                 {{"platform", {1, 0}}, {"world", {1, 0}}, {"rendering", {1, 7}}, {"rigging", {1, 3}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"game parts", {1, 2}}, {"magic", {1, 1}}, {"equipment", {1, 0}}, {"tools", {1, 0}}, {"commands", {1, 0}}}};
     }
 
@@ -116,6 +117,7 @@ public:
     void stop() noexcept override {
         parts_->remove(*this);
         holders_.clear();
+        swinging_.clear();
         kinds_.clear();
         creatures_.clear();
         held_.clear();
@@ -142,6 +144,10 @@ public:
             if (!holder.things.contains(at)) take(holder, at, piece.substr(is + 1));
         }
         for (auto& [spot, thing] : holder.things) put(object, spot, thing);
+    }
+    void swing(ObjectId object, bool now) override {
+        if (now) swinging_.insert(object);
+        else swinging_.erase(object);
     }
     bool knows(const std::string& held) const override { return kinds_.contains(held); }
     int shown() const override {
@@ -216,6 +222,7 @@ public:
     void leave() override {
         for (auto& [object, holder] : holders_) drop(holder);
         holders_.clear();
+        swinging_.clear();
         held_.clear(); // so that everyone hears of it again after this
         project_ = nullptr;
         scene_.clear();
@@ -409,7 +416,7 @@ private:
         if (kind && kind->bobs > 0) aside.y += kind->bobs * std::sin(clock_ * 2.2 + spot);
         Scene& now = *scene();
         const ObjectId player = project_->player();
-        const bool digs = object == player && spot == mainHand && !project_->diggingUp().empty();
+        const bool digs = spot == mainHand && (swinging_.contains(object) || (object == player && !project_->diggingUp().empty()));
         const Rotation swing = rotation({digs ? -swings * (0.5 + 0.5 * std::sin(clock_ / swingsEach * 6.2832)) : 0.0, 0, 0});
         const bool eyes = object == player && project_->firstPerson();
         if (eyes != thing.small) {
@@ -458,6 +465,7 @@ private:
     std::map<std::string, HeldKind> kinds_;
     std::map<std::pair<std::string, std::string>, std::string> creatures_; // by scene and object
     std::map<ObjectId, Holder> holders_;
+    std::set<ObjectId> swinging_; // see swing
     std::string held_, scene_;
     double clock_ = 0;
     Platform* platform_ = nullptr;
