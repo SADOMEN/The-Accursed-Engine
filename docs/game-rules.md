@@ -1764,6 +1764,7 @@ usual = Easy
 
 - A new world gets a name and a seed. The seed makes its landscape. The same seed makes the same one, and an empty box gives a surprise.
 - Each world is a saved game. Players can go back to it or delete it in the list of worlds. Set `autosave` under [Saving](#saving), so that nothing is lost.
+- A choice can also decide where the player begins. `start near oaks in cold` looks for the nearest `oaks` in a cold place, up to 6400 blocks away, and puts the player next to it. They also come back there with `send back`. It works for everything in the pool of a `[structures]`, and `in` can be left out, or name a biome, a climate or a group. Several names with commas between them mean any of these.
 - Escape in the game has **Save and go to the main menu**, and `main menu` is a command for buttons of your own.
 - Add your own lines to it with `[button credits]` and `menu = main menu`.
 - `world`, `seed` and `choice difficulty` can be used in conditions and texts.

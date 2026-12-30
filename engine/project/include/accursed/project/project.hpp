@@ -79,6 +79,10 @@ public:
     [[nodiscard]] virtual const PlacedObject* find(const std::string& name) const = 0;
     [[nodiscard]] virtual ObjectId player() const = 0; // the first one, or 0
 
+    // Where the players of this computer begin in this scene, and are sent back to. They go there at once, and it is
+    // saved with the game. It is the place of their feet.
+    virtual void setStart(const Vec3& feet) = 0;
+
     // Adds one more of an [object] of this scene, also one with 'starts = no'. Without a place, it
     // goes where the file says.
     virtual ObjectId make(const std::string& name, const Vec3* at = nullptr) = 0;

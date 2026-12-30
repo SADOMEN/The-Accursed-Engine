@@ -753,8 +753,13 @@ private:
         if (!placed_) anew.erase("places");
         stands_.reset();
         const std::string building = about != anew.end() && about->second.contains("building") ? about->second.at("building") : "";
+        std::map<std::string, std::string> starts;
+        for (const auto& [key, value] : about == anew.end() ? starts : about->second) {
+            if (key.starts_with("start ")) starts[key] = value;
+        }
         anew.erase("character");
         anew["game"] = {{"scene", name}, {"joined", again ? "again" : "yes"}};
+        anew["game"].insert(starts.begin(), starts.end());
         if (!building.empty()) anew["game"]["building"] = building;
         if (!seed.empty()) {
             (void)numberOf(seed.substr(0, 8)); // only digits get further

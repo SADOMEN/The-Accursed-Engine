@@ -77,6 +77,7 @@ constexpr std::size_t mostTrunk = 3000; // blocks of one trunk. Bigger ones do n
 constexpr int leavesReach = 6;          // blocks from a trunk to the leaves it holds
 // The cracks in a block that is being dug, in sixteenths of a side: left, bottom, width and height. They grow from the middle.
 constexpr std::array<std::array<int, 4>, 14> crackLines{{{7, 7, 3, 1}, {9, 8, 1, 3}, {5, 6, 2, 1}, {10, 10, 2, 1}, {5, 3, 1, 3}, {7, 4, 1, 3}, {11, 11, 1, 3}, {3, 3, 2, 1}, {8, 3, 3, 1}, {12, 13, 3, 1}, {5, 8, 1, 4}, {1, 2, 2, 1}, {11, 2, 1, 1}, {2, 11, 3, 1}}};
+constexpr const char* startOf = "start "; // and the scene, in saved games
 constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
 
 // A player or an NPC.
@@ -432,10 +433,16 @@ public:
     }
     void reload() override { reload_ = true; }
 
+    void setStart(const Vec3& feet) override {
+        starts_[current_] = feet;
+        beginAtStart();
+    }
+
     SaveData save() const override {
         SaveData data;
         sceneState(data);
         data["game"]["scene"] = current_;
+        for (const auto& [scene, at] : starts_) data["game"][startOf + scene] = words({at});
         if (building_) data["game"]["building"] = *building_;
         if (seed_) data["game"]["seed"] = std::to_string(*seed_);
         for (const auto& [name, scene] : game_.scenes) {
@@ -462,6 +469,7 @@ public:
             data["places"][object.name] = words({at.position, {at.turn.x, at.turn.y, at.turn.z}, {}});
         }
         data["character"]["scene"] = current_;
+        for (const auto& [name, start] : starts_) data["character"][startOf + name] = words({start});
         if (building_) data["character"]["building"] = *building_;
         return onlyPlayer(std::move(data));
     }
@@ -1101,6 +1109,11 @@ private:
             seed_ = number ? std::optional(static_cast<std::uint32_t>(std::clamp(*number, 0.0, 4294967295.0))) : std::nullopt;
             rememberLand();
             building_ = game->second.contains("building") ? std::optional(game->second.at("building")) : std::nullopt;
+            starts_.clear();
+            for (const auto& [key, value] : game->second) {
+                const auto at = key.starts_with(startOf) ? numbers(value) : std::vector<double>{};
+                if (at.size() == 3) starts_[key.substr(std::string(startOf).size())] = {at[0], at[1], at[2]};
+            }
         }
         goal_.clear();
         others_.clear();
@@ -1121,6 +1134,7 @@ private:
         pause(still_);
         const RunningScene scene{name, &data, running_.objects};
         for (auto* part : parts()) part->enter(*this, scene);
+        beginAtStart();
         if (opens) {
             const SaveData from = *std::exchange(restoring_, std::nullopt);
             kept_.clear();
@@ -1815,6 +1829,17 @@ private:
         (void)commands_->run(line, {current_, player, object});
     }
 
+    void beginAtStart() {
+        const auto found = starts_.find(current_);
+        if (found == starts_.end()) return;
+        for (auto& one : running_.players) {
+            if (!world_->findScene(current_)->has(one.id)) continue;
+            one.start.position = found->second;
+            one.start.position.y += sizeOf(one.id).y / 2 + 0.02;
+            toStart(one);
+            look(one.start.position);
+        }
+    }
     void toStart(const Character& one) {
         world_->findScene(current_)->place(one.id, one.start);
         physics_->setVelocity(current_, one.id, {});
@@ -2319,6 +2344,7 @@ private:
     double untilCarried_ = 0;                 // seconds until that is looked at again
     bool fresh_ = false;                      // the next scene starts from the beginning, also when it is kept
     std::map<std::string, SaveData> kept_;    // how the player left scenes with 'keeps = yes'
+    std::map<std::string, Vec3> starts_;      // of scenes where it is not what the file says. See setStart
     std::optional<SaveData> restoring_;       // a saved game to open with the next scene
     struct Dug {
         BlockPlace place;

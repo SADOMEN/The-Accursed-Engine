@@ -1049,5 +1049,47 @@ int main() {
         refused("[village b]\nhouses = house\n", "what the road is made of");
     });
 
+    test("a world can start near a structure in a certain climate, and players come back there", [] {
+        TestFolder files;
+        std::string all = "start = a\n[value lives]\nstart = 3\nleast = 0\nwhen least = send back\n";
+        for (const char* name : {"stone", "snow", "sand", "wall", "planks", "step", "tilt", "door", "bed", "gravel"}) all += std::string("[block ") + name + "]\n";
+        all += "[room home]\nfurniture = bed\n[building house]\nwalls = wall\nfloor = planks\nstairs = step\nroof stairs = tilt\ndoor = door\nthemes = home\n[village oaks]\nhouses = house\nroad = gravel\nmany = 4\nstreets = 2\n";
+        files.write("structures/post.txt", "[blocks]\np = wall\n[layer]\n1 = p\n");
+        files.write("game.txt", all).write("scenes/a.txt", "environment = 3D\nbiome size = 60\nclimate size = 400\n[landscape]\nsurface = stone\nhills = 4\ncaves = no\ndepth = 40\n"
+            "[biome ice]\nclimate = cold\nsurface = snow\n[biome wood]\nclimate = cool\n[biome meadow]\nclimate = warm\n[biome dunes]\nclimate = hot\nsurface = sand\n"
+            "[structures all]\npool = oaks, post\nevery = 200\nchance = 1\n[object hero]\ncontrols = player\nposition = 1, 0, 0\nsize = 0.6, 1.8, 0.6\n");
+        SaveData saved;
+        Vec3 there;
+        const auto where = [](Playing& game) { return game.scene().placement(game.project().player()).position; };
+        {
+            Playing game(files.folder);
+            game.run(0.5);
+            const auto& building = game.kernel.get<WorldBuilding>();
+            for (const char* climate : {"cold", "hot"}) {
+                CHECK(game.say("start near oaks in " + std::string(climate)));
+                there = where(game);
+                const auto near = building.settlements("a", blockAt(there), 70, {"oaks"});
+                CHECK(!near.empty() && building.isIn("a", near.front().middle, climate));
+                game.run(1);
+                CHECK(std::abs(where(game).x - there.x) < 0.1 && std::abs(where(game).y - there.y) < 0.2); // on the ground
+            }
+            CHECK(game.say("start near post"));
+            CHECK(!building.settlements("a", blockAt(where(game)), 5, {"post"}).empty());
+            CHECK(!game.say("start near house")); // these are only inside villages
+            there = where(game);
+            Placement away = game.scene().placement(game.project().player());
+            away.position.x += 30;
+            game.scene().place(game.project().player(), away);
+            saved = game.project().save();
+        }
+        Playing again(files.folder);
+        again.project().restore(saved);
+        again.run(0.2);
+        CHECK(std::abs(where(again).x - there.x - 30) < 0.5);
+        again.say("add -3 lives");
+        CHECK(std::abs(where(again).x - there.x) < 0.1 && std::abs(where(again).z - there.z) < 0.1);
+        CHECK(!again.say("start near"));
+    });
+
     return failures == 0 ? 0 : 1;
 }

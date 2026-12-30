@@ -821,6 +821,7 @@ struct Sizes {
     double snowBelow = -2;            // degrees
 };
 
+constexpr int startsWithin = 6400;      // blocks at which 'start near' stops looking
 constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, such as a gate
 
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
@@ -845,6 +846,9 @@ public:
             const std::string name = nameAndPlace(rest).first;
             if (!structures_.contains(name)) throw CommandError("There is no structure named '" + name + "'");
         }});
+        commands.add({"start near", "start near <structures>: the player begins at the nearest of these, and comes back there. Add 'in <biome, climate or group>' for a certain one", [this](const std::string& rest, const Doer&) {
+            startNear(startIn(rest));
+        }, [](const std::string& rest) { (void)startIn(rest); }});
         commands.add({"set block", "set block <block> at <x>, <y>, <z>: changes one block. Use 'nothing' to take it away", [this](const std::string& rest, const Doer& doer) {
             const auto [name, at] = nameAndPlace(rest);
             const BlockGrid& grid = gridOf(scene_);
@@ -1211,6 +1215,44 @@ private:
             if (scene && id != 0 && scene->has(id)) return blockAt(scene->placement(id).position);
         }
         throw BlocksError("Say where, such as: at 4, 0, 2");
+    }
+
+    // "oaks, ford in cold"
+    struct StartNear {
+        std::vector<std::string> kinds;
+        std::string in;
+    };
+    static StartNear startIn(const std::string& rest) {
+        const auto in = rest.rfind(" in ");
+        StartNear made{namesIn(rest.substr(0, in)), in == std::string::npos ? "" : trimmed(rest.substr(in + 4))};
+        if (made.kinds.empty()) throw CommandError("Say near what, such as: start near village in cold");
+        return made;
+    }
+    void startNear(const StartNear& wanted) {
+        const BlockGrid* grid = project_ ? blocks_->find(scene_) : nullptr;
+        if (!grid) return;
+        const Scene* scene = world_->findScene(scene_);
+        const ObjectId player = project_->player();
+        const BlockPlace from = scene && player != 0 && scene->has(player) ? blockAt(scene->placement(player).position) : BlockPlace{};
+        for (int within = 400; within <= startsWithin; within *= 2) {
+            for (const auto& one : settlements(scene_, from, within, wanted.kinds)) {
+                if (!wanted.in.empty() && !isIn(scene_, one.middle, wanted.in)) continue;
+                // On the ground under the open sky, as close as there is room.
+                for (int reach = 3; reach <= 60; ++reach) {
+                    for (int side = 0; side < 8; ++side) {
+                        const int dx = std::array{1, -1, 0, 0, 1, 1, -1, -1}[static_cast<std::size_t>(side)] * reach, dz = std::array{0, 0, 1, -1, 1, -1, 1, -1}[static_cast<std::size_t>(side)] * reach;
+                        if (grid->flat() && dz != 0) continue;
+                        BlockPlace at{one.middle.x + dx, 0, one.middle.z + dz};
+                        at.y = grid->landscape().surface(at.x, at.z);
+                        const BlockId below = grid->at({at.x, at.y - 1, at.z});
+                        bool open = below != air && grid->kinds().kind(below).solid;
+                        for (int up = 0; up < 14 && open; ++up) open = grid->at({at.x, at.y + up, at.z}) == air;
+                        if (open) return project_->setStart({static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)});
+                    }
+                }
+            }
+        }
+        throw CommandError("There is none of these near enough to start at");
     }
 
     // Worlds that are already there follow what is built in the scene now.
@@ -1739,10 +1781,10 @@ private:
             if (!data.pool.empty()) {
                 Pool pool{.biomes = made.biomes, .on = made.on, .every = made.every, .sink = made.sink, .chance = made.chance};
                 for (const auto& name : data.pool) {
+                    Growth& one = pool.choices.emplace_back();
+                    one.name = name;
                     if (const auto maker = makers_.find(name); maker != makers_.end()) {
                         const MakerData& from = maker->second;
-                        Growth& one = pool.choices.emplace_back();
-                        one.name = name;
                         one.called = from.called;
                         one.after = from.after;
                         if (settings.flat) throw ProjectError(from.file, from.line, "Buildings and dungeons from rooms need a 3D world");
@@ -1773,8 +1815,8 @@ private:
                         pool.reach = std::max(pool.reach, one.reach);
                         continue;
                     }
-                    shape(pool.choices.emplace_back(), name);
-                    pool.reach = std::max(pool.reach, pool.choices.back().reach);
+                    shape(one, name);
+                    pool.reach = std::max(pool.reach, one.reach);
                 }
                 above = std::max(above, tall - std::min(data.sink, 0));
                 pools.push_back(std::move(pool));
