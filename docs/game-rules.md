@@ -772,6 +772,54 @@ A `[way]` of talking has a `chance`, the `hearts` it brings or takes when it `fa
 
 `{person}`, `{job}`, `{personality}` and `{hearts}` can be used in commands of the object that is used. When players share a world, each has hearts of their own.
 
+#### Buildings, ranks and laws
+
+With `[towns]` in `game.txt`, a village has buildings, a treasury, laws, and ranks for players. The command `blueprint` shows them, such as for an item or a notice board. A player who stands in a new room can add it there.
+
+```
+[towns]
+doors = door, open door
+beds = bed
+groups = seats: chair/bench
+treasury for = mayor
+treasury gives = add <coins> coins
+
+[housing inn]
+title = Inn
+needs = 4 bed, 2 seats, 1 oven
+mood = 5
+coins = 6
+
+[rank peasant]
+
+[rank mayor]
+hearts = 200
+needs = inn
+
+[law taxes]
+rank = mayor
+choice 1 = None: mood 3
+choice 2 = High: coins 4, mood -7
+usual = 1
+```
+
+| `[towns]` | What it does | Without it |
+| --- | --- | --- |
+| `doors` | Blocks that close a room, also while they are open | None |
+| `beds` | One block of each bed. Newcomers come for the free beds of houses that players added | None |
+| `groups` | Names for one of several blocks, to use in `needs` | None |
+| `reach` | Blocks from the middle of the village that still belong to it | `90` |
+| `treasury for`, `treasury needs` | The rank from which players can empty the treasury, and the building that it needs | Everybody, none |
+| `treasury gives` | Commands for that, with `<coins>` in them | The treasury cannot be emptied |
+| `outlaw`, `outlaw below` | The title of somebody whom the village dislikes, and the hearts of everybody together that are too few | None, `0` |
+| `day length` | Seconds of a day, for games without `[day]` | `1200` |
+
+A room has walls, a floor, a roof and doors, and no more than 3000 free places. It is the first `[housing]` in the files that has all it `needs` in it, so write those that need much before the others. When something is dug up later, it can stop being one. `mood` and `coins` are for each day, and `most` is how many of them count for that.
+
+A `[rank]` can ask for `hearts` of everybody together, `people`, `buildings`, `needs` (kinds of buildings) and `when` (a condition). `when reached` has commands. The first one is where everybody begins. A `[law]` has choices with `coins` from each grown-up, `mood`, and `newcomers`, where 2 is twice as many. `rank` is who decides about it.
+
+`{village}`, `{rank}`, `{village treasury}` and `{village has inn}` (how many) can be used in texts and conditions.
+
 ### Fighting
 
 These are settings of an `[object]`:

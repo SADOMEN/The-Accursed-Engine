@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <functional>
+#include <future>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -38,6 +40,8 @@ constexpr double kneesBelow = 0.25;           // of how tall someone is, below t
 constexpr double caveBegins = 2, caveFades = 8; // meters below the ground: where the background of caves begins, and until it is all there is
 constexpr double outOfTheWay = 100000;       // meters above the world, for a player who is not there
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
+constexpr double checkTakes = 0.1;           // seconds before that when it begins, next to the game, because it takes long with many files
+constexpr std::size_t manyFiles = 300;       // from this many on the game does not wait for it
 constexpr double hitReach = 3.5;             // meters from the player to the nearest side of what they can hit
 constexpr double turnPerPixel = 0.15;         // degrees that the camera turns for each pixel of the mouse
 constexpr double turnPerSecond = 150;         // and with a stick or a key
@@ -169,9 +173,15 @@ public:
 
     void update(double seconds) override {
         sinceCheck_ += seconds;
-        if (sinceCheck_ >= secondsBetweenChecks || reload_) {
+        if (sinceCheck_ >= secondsBetweenChecks - checkTakes && !looking_.valid()) {
+            looking_ = std::async(std::launch::async, [folders = assets_->folders()] { return openAssets(folders)->times(); });
+        }
+        const bool seen = looking_.valid() && (saved_.size() < manyFiles || looking_.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+        if (reload_ || (sinceCheck_ >= secondsBetweenChecks && seen)) {
             sinceCheck_ = 0;
-            reloadIfSaved();
+            const SaveTimes now = reload_ ? assets_->times() : looking_.get();
+            looking_ = {};
+            reloadIfSaved(now);
         }
         if (!next_.empty()) enter(std::exchange(next_, {}));
         steer(seconds);
@@ -1753,8 +1763,7 @@ private:
         }
         rendering_->setLook(current_, sample_, look);
     }
-    void reloadIfSaved() {
-        const SaveTimes now = assets_->times();
+    void reloadIfSaved(const SaveTimes& now) {
         if (now == saved_ && !reload_) return;
         // While a scene is made, usually only its own file changes.
         const bool only = still_ && std::all_of(now.begin(), now.end(), [&](const auto& file) {
@@ -2265,6 +2274,7 @@ private:
     std::function<GameExtras()> extras_;
     GameData game_;
     SaveTimes saved_;
+    std::future<SaveTimes> looking_; // how they are now, from next to the game
     double sinceCheck_ = 0, sinceForgot_ = 0;
     std::set<ObjectId> wasGone_; // the last time that forgetGone looked
     std::string problem_;

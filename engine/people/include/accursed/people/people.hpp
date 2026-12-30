@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/building/building.hpp"
 #include "accursed/kernel/module.hpp"
 #include "accursed/world/scene.hpp"
 
@@ -29,6 +30,13 @@ struct Person {
     std::string follows; // the name of the player, when that is the order. Empty is the one who owns the world
 };
 
+// A place where people live together.
+struct Village {
+    std::string id;     // such as "200 -400", the place of its middle
+    Settlement of;
+    std::vector<Person> people;
+};
+
 // The "people" contract: villages have people with names, faces, jobs, personalities and moods, who can be talked to
 // and given things, and who like each player more or less. Games use [people], [job], [personality], [trait], [mood]
 // and [way], and the command "meet".
@@ -44,6 +52,17 @@ public:
     // How much somebody likes the player of this computer, from -100 to 200.
     [[nodiscard]] virtual double hearts(const std::string& person) const = 0;
     virtual void addHearts(const std::string& person, double by) = 0;
+
+    // The same for a player of a shared game, by name. The one who owns the world has none. Only the host knows it of everybody.
+    [[nodiscard]] virtual double heartsFor(const std::string& person, const std::string& player) const = 0;
+
+    // The nearest village with its middle within so many blocks along x or z.
+    [[nodiscard]] virtual std::optional<Village> villageAt(const Vec3& place, double within) = 0;
+    // One more of the people, who comes from elsewhere and sleeps at this place. The same number is always the same
+    // person. Whoever asks for it has to do so again when the game is loaded, and on each computer.
+    virtual void settleIn(const std::string& village, int number, const BlockPlace& bed) = 0;
+    // Changes the mood of everybody there.
+    virtual void cheer(const std::string& village, double by) = 0;
 
     // Opens the menu for talking.
     virtual void meet(ObjectId object) = 0;

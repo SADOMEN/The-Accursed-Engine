@@ -103,7 +103,7 @@ double away(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-people", {0, 1}, {{"people", {1, 0}}},
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 1}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -124,6 +124,9 @@ public:
         });
         arrived_ = kernel.messages().subscribe<GuestArrived>([this](const GuestArrived& guest) {
             for (const auto& [object, id] : objects_) tellAbout(object, guest.number);
+            for (const auto& [who, count] : hearts_) {
+                if (who.second == nameOf(guest.number)) network_->send(channel, "likes;" + who.first + ";" + textOf(std::round(count)), guest.number);
+            }
         });
         commands_->add({"meet", "meet: talks with the villager that is used", [this](const std::string&, const Doer& doer) { meet(doer.object); }, [this](const std::string& rest) {
             if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
@@ -166,6 +169,46 @@ public:
     double hearts(const std::string& person) const override { return heartsOf(person, me()); }
     void addHearts(const std::string& person, double by) override { changeHearts(person, me(), by); }
     const std::string& answer() const override { return answer_; }
+    double heartsFor(const std::string& person, const std::string& player) const override { return heartsOf(person, player); }
+
+    std::optional<Village> villageAt(const Vec3& place, double within) override {
+        if (!files_.there || !project_ || scene_.empty() || !blocks_->find(scene_)) return std::nullopt;
+        // Asked often, and always about the same few places.
+        const Home* best = nullptr;
+        double least = within;
+        for (const auto& [key, village] : villages_) {
+            const double far_ = std::max(std::abs(village.of.middle.x - place.x), std::abs(village.of.middle.z - place.z));
+            if (far_ > least) continue;
+            least = far_;
+            best = &village;
+        }
+        if (!best) {
+            const auto all = building_->settlements(scene_, blockAt(place), static_cast<int>(within), files_.people.livesIn);
+            if (all.empty()) return std::nullopt;
+            settle(all.front());
+            best = &villages_.at(keyOf(all.front()));
+        }
+        Village found{.id = keyOf(best->of), .of = best->of, .people = {}};
+        for (const auto& id : best->people) found.people.push_back(persons_.at(id));
+        return found;
+    }
+    void settleIn(const std::string& village, int number, const BlockPlace& bed) override {
+        const auto to = villages_.find(village);
+        const std::string id = village + " " + std::to_string(number);
+        if (to == villages_.end() || persons_.contains(id)) return;
+        std::set<std::string> called;
+        for (const auto& one : to->second.people) called.insert(persons_.at(one).first);
+        Person person = born(to->second.of, number, static_cast<std::size_t>(number), false, to->second.workplaces, to->second.taken, called);
+        person.home = bed;
+        if (const auto kept = kept_.find(id); kept != kept_.end()) read(kept->second, person);
+        to->second.people.push_back(id);
+        persons_[id] = std::move(person);
+    }
+    void cheer(const std::string& village, double by) override {
+        const auto to = villages_.find(village);
+        if (to == villages_.end() || guest()) return;
+        for (const auto& id : to->second.people) changeMood(persons_.at(id), by);
+    }
 
     void talk(ObjectId object, const std::string& way) override { say("talk", object, way); }
     void give(ObjectId object, const std::string& item) override {
@@ -296,9 +339,10 @@ public:
     }
 
 private:
-    struct Village {
+    struct Home { // a village, with who lives there
         Settlement of;
         std::vector<std::string> people;
+        std::map<std::string, int> workplaces, taken; // blocks to work at, and how many have each job
     };
     struct Reply {
         std::string said, takes; // and the item that they take
@@ -403,11 +447,11 @@ private:
 
     void settle(const Settlement& of) {
         if (villages_.contains(keyOf(of))) return;
-        Village& village = villages_[keyOf(of)];
+        Home& village = villages_[keyOf(of)];
         village.of = of;
         const PeopleKind& kind = files_.people;
         const auto beds = building_->furniture(scene_, of, kind.beds);
-        std::map<std::string, int> workplaces, taken;
+        auto& [place_, people_, workplaces, taken] = village;
         std::vector<std::string> wanted;
         for (const auto& job : files_.jobs) wanted.insert(wanted.end(), job.places.begin(), job.places.end());
         for (const auto& [block, place] : building_->furniture(scene_, of, wanted)) ++workplaces[block];
@@ -866,6 +910,7 @@ private:
 
     // ---- Between computers ----
     // The host tells: "is;object;person;mood;order;follows" and "said;object;hearts;present;item;text".
+    // And "likes;person;hearts" for those that a new guest knows from before.
     // Guests ask: "talk;object;joke", and the same with the other words of 'decide'.
 
     void tellAbout(const std::string& object, int to) {
@@ -891,6 +936,8 @@ private:
             objects_[object] = id;
             told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5);
             if (const auto person = persons_.find(id); person != persons_.end()) read(told_[id], person->second);
+        } else if (parts.front() == "likes") {
+            hearts_[{partOf(parts, 1), me()}] = std::clamp(numberIn(partOf(parts, 2)).value_or(0), leastHearts, mostHearts);
         } else if (parts.front() == "said" && parts.size() == 6) {
             const auto person = objects_.find(object);
             if (person == objects_.end()) return;
@@ -970,7 +1017,7 @@ private:
 
     PeopleFiles files_;
     std::string scene_;
-    std::map<std::string, Village> villages_;       // by the place of their middle
+    std::map<std::string, Home> villages_;       // by the place of their middle
     std::map<std::string, Person> persons_;         // everybody of those
     std::map<std::string, std::string> objects_;    // the name of an object, and who it is
     std::set<ObjectId> dressed_;

@@ -1,0 +1,52 @@
+// Made by AI
+#pragma once
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "accursed/blocks/blocks.hpp"
+#include "accursed/kernel/module.hpp"
+
+namespace accursed {
+
+// A room of a village that counts as something, by what stands in it.
+struct TownBuilding {
+    std::string kind;    // the name of a [housing]
+    BlockPlace start;    // a free place inside
+    BlockPlace low, high; // its corners
+    std::vector<BlockPlace> beds;
+    bool added = false;  // by a player
+};
+
+// What a village is like now.
+struct Town {
+    std::string id, name;
+    BlockPlace middle;
+    std::vector<TownBuilding> buildings;
+    std::map<std::string, std::string> ranks;  // by the name of a player, with an empty one for who owns the world
+    std::map<std::string, std::size_t> laws;   // which choice of each [law]
+    std::map<int, BlockPlace> newcomers;       // by their number, with their bed
+    double treasury = 0;
+    long long day = -1;                        // the last one that was counted, or -1
+};
+
+// The "towns" contract: villages have buildings, ranks for players, laws and a treasury, with [towns], [housing],
+// [rank] and [law]. The command "blueprint" shows them.
+class Towns {
+public:
+    virtual ~Towns() = default;
+
+    // The one that a place belongs to, or nothing.
+    [[nodiscard]] virtual std::optional<Town> at(const Vec3& place) = 0;
+    // The rank that a player has there, or empty. The one who owns the world has an empty name.
+    [[nodiscard]] virtual std::string rank(const std::string& town, const std::string& player) const = 0;
+    // Opens the menu about the village where the player is.
+    virtual void blueprint() = 0;
+};
+
+[[nodiscard]] std::unique_ptr<Module> makeTowns();
+
+} // namespace accursed
