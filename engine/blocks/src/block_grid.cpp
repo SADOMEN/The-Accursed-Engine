@@ -89,6 +89,37 @@ Vec3 BlockGrid::chunkMiddle(const BlockPlace& at) const {
     return {at.x * chunkSize + half, at.y * chunkSize + chunkSize / 2.0, flat_ ? 0 : at.z * chunkSize + half};
 }
 
+std::uint32_t BlockGrid::rulesAt(const BlockPlace& place) const {
+    const BlockId id = at(place);
+    if (id == air || kinds_->kind(id).rules.empty()) return 0;
+    const auto& rules = kinds_->kind(id).rules;
+    const BlockTurn turn = turnAt(place);
+    const auto next = [](BlockPlace from, int side) {
+        (side / 2 == 0 ? from.x : side / 2 == 1 ? from.y : from.z) += side % 2 == 0 ? -1 : 1;
+        return from;
+    };
+    const auto holds = [&](const JoinTest& test) {
+        const int side = turnedSide(test.side, turn);
+        BlockPlace there = next(place, side);
+        BlockId other = at(there);
+        if (test.what == JoinTest::What::is) return other != air && kinds_->kind(other).name == test.block;
+        if (!kinds_->joins(id, other, side, turnAt(there))) return false;
+        constexpr int front = 4;
+        if (test.what == JoinTest::What::faces) return turnedSide(front, turnAt(there)) == turnedSide(test.way, turn);
+        for (int i = 1; i < test.many; ++i) {
+            there = next(there, side);
+            other = at(there);
+            if (!kinds_->joins(id, other, side, turnAt(there))) return false;
+        }
+        return true;
+    };
+    std::uint32_t so = 0;
+    for (std::size_t i = 0; i < rules.size() && i < mostJoinRules; ++i) {
+        if (std::all_of(rules[i].begin(), rules[i].end(), [&](const JoinTest& test) { return holds(test) != test.no; })) so |= std::uint32_t{1} << i;
+    }
+    return so;
+}
+
 int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const {
     int hidden = 0;
     for (int side = 0; side < 6; ++side) {
@@ -215,7 +246,9 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                 const int hidden = hiddenSides(own, at, x, y, z);
                 if (hidden == 63) continue;
                 const BlockTurn turn = own.turn(slot(x, y, z));
+                const std::uint32_t rules = rulesAt(place);
                 for (const auto& face : kinds_->faces(id)) {
+                    if (!isShown(face.rule, rules)) continue;
                     if (face.side >= 0 && (hidden >> turnedSide(face.side, turn) & 1) != 0) continue;
                     if (onlyFronts && !(apply(rotationOf(turn), cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0]))).z < 0)) continue;
                     Mesh::Face corners;
@@ -256,7 +289,7 @@ void BlockGrid::forget(const BlockPlace& near_, int further) {
     });
 }
 
-std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direction, double furthest) {
+std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direction, double furthest, bool fluidsToo) {
     // Moves from one block's edge to the next, so none can be skipped.
     from.x += 0.5; // now every block starts at a whole number
     from.z += 0.5;
@@ -273,7 +306,7 @@ std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direct
         next[i] = speed == 0 ? never : (speed > 0 ? whole + 1 - part(from, d) : part(from, d) - whole) * step[i];
     }
     for (double distance = 0; distance <= furthest;) {
-        if (const BlockId id = grid.at(at); id != air && grid.kinds().kind(id).fluid.empty()) return BlockHit{at, before};
+        if (const BlockId id = grid.at(at); id != air && (fluidsToo || grid.kinds().kind(id).fluid.empty())) return BlockHit{at, before};
         before = at;
         const auto d = static_cast<std::size_t>(std::min_element(next.begin(), next.end()) - next.begin());
         distance = next[d];

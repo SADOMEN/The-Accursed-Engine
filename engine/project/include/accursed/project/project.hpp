@@ -4,9 +4,11 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "accursed/blocks/block_grid.hpp"
 #include "accursed/kernel/module.hpp"
 #include "accursed/project/game_files.hpp"
 #include "accursed/project/game_part.hpp"
@@ -35,6 +37,14 @@ public:
     virtual ~Fighter() = default;
     [[nodiscard]] virtual bool fighting() const = 0; // then there is no digging and no building
     virtual void attack(bool left) = 0;              // while fighting
+};
+
+// What the key for using things would do something with now.
+struct Usable {
+    ObjectId object = 0; // or 0 for a block
+    Vec3 top;            // the middle of its upper side
+    std::string name;    // of the object or the block, as in the game's files
+    std::string title, item; // of the block, or empty
 };
 
 // Something that knows about tools.
@@ -91,6 +101,12 @@ public:
     virtual void useFighter(Fighter* fighter) = 0;
     // Hits the object that is pointed at, if it has 'when hit' and is close enough.
     virtual bool strike() = 0;
+
+    // What the player points at if it can be used and is close enough, or else the nearest thing that can be.
+    [[nodiscard]] virtual std::optional<Usable> usable() const = 0;
+
+    // The first block that the player points at within their reach, and the empty place before it. In a 2D world both are the same.
+    [[nodiscard]] virtual std::optional<BlockHit> pointed(bool fluidsToo) const = 0;
 
     // Whether the player can turn the camera in this scene and zoom, and whether they look through their own eyes now.
     [[nodiscard]] virtual bool cameraTurns() const = 0;

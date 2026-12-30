@@ -33,6 +33,7 @@ struct Body {
     double bounce = 0;     // 0 stops dead, 1 bounces back just as fast
     double friction = 10;  // how quickly it stops sliding on the ground
     double gravity = 1;    // 0 floats, 1 is normal
+    double climbs = 0;     // how high a step can be that it walks up without a jump
     bool passes = false;   // two bodies that both have this walk through each other, and still report touching
 };
 
@@ -79,6 +80,7 @@ public:
     virtual void setBody(const std::string& scene, ObjectId object, const Body& body) = 0;
     virtual void removeBody(const std::string& scene, ObjectId object) = 0;
     [[nodiscard]] virtual const Body& body(const std::string& scene, ObjectId object) const = 0;
+    [[nodiscard]] virtual bool hasBody(const std::string& scene, ObjectId object) const = 0;
     virtual void setVelocity(const std::string& scene, ObjectId object, Vec3 velocity) = 0;
     // True when the body is resting on something, so it may jump.
     [[nodiscard]] virtual bool onGround(const std::string& scene, ObjectId object) const = 0;

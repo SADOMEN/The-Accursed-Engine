@@ -26,6 +26,7 @@ namespace accursed {
 // ---- Numbers worth changing ----
 constexpr int noiseStep = 4;    // blocks. In between, the shape of a cave is a mix of the places around
 constexpr int longestHang = 7;  // blocks
+constexpr int longestGrow = 4;  // from the floor
 constexpr int deepestFall = 12; // blocks that something big looks for a floor below it
 constexpr double slopeAhead = 1.6;  // meters ahead for each meter that a way in goes down, so that anyone can walk it
 constexpr int slopeRoof = 3;    // blocks of ground that a way in keeps above it, once it is under the ground
@@ -49,7 +50,7 @@ struct Cave {
     std::vector<std::size_t> biomes;                 // that are above it, or empty for any
     std::vector<BlockId> grows, hangs;               // on the floor, and down from the ceiling
     double growsChance = 0.1, hangsChance = 0.08;
-    int hangsLength = 3;
+    int hangsLength = 3, growsLength = 1;
     BlockId pond = air;
     double pondShare = 0.25;
     // Bigger things on the floor. The blocks of each, by x and z from its middle.
@@ -100,13 +101,18 @@ public:
                 const bool onFloor = !open(0, -1, 0);
                 int up = 1;
                 while (up <= longestHang && open(0, up, 0)) ++up;
-                if (!onFloor && up > longestHang) return;
+                int down = 1; // to the floor
+                while (down <= longestGrow && open(0, -down, 0)) ++down;
+                if (!onFloor && up > longestHang && down > longestGrow) return;
                 const std::size_t number = caveAt(x, y, z);
                 if (number == none) return;
                 const Cave& own = caves_[number];
-                if (onFloor && !own.grows.empty() && chance(s_.seed + static_cast<std::uint32_t>(y), x, z, 5101) < own.growsChance) {
-                    const std::size_t under = caveAt(x, y - 1, z);
-                    if (under == none || !isPond(*cube, caves_[under], x, y - 1, z)) block = pick(own.grows, x, y, z, 5102);
+                // Everything about it follows from the lowest block of it.
+                const int foot = y - down + 1;
+                if (!own.grows.empty() && down <= own.growsLength && chance(s_.seed + static_cast<std::uint32_t>(foot), x, z, 5101) < own.growsChance &&
+                    down <= 1 + static_cast<int>(chance(s_.seed + static_cast<std::uint32_t>(foot), x, z, 5106) * own.growsLength)) {
+                    const std::size_t under = caveAt(x, foot - 1, z);
+                    if (under == none || !isPond(*cube, caves_[under], x, foot - 1, z)) block = pick(own.grows, x, foot, z, 5102);
                 } else if (!own.hangs.empty() && up <= longestHang && y + up < top - 1) {
                     // Everything about it follows from where it hangs.
                     const int from = y + up;
@@ -170,7 +176,7 @@ public:
 private:
     // A cube of the world with a little around it, so that a block can see what is next to it.
     struct Cube {
-        static constexpr int around = 1, below = 2, above = longestHang + 1, wide = chunkSize + 2 * around, tall = chunkSize + below + above;
+        static constexpr int around = 1, below = longestGrow + 2, above = longestHang + 1, wide = chunkSize + 2 * around, tall = chunkSize + below + above;
         int x = 0, y = 0, z = 0; // of its first own block
         bool nothing = true;
         std::vector<char> open;

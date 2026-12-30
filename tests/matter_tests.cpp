@@ -6,6 +6,7 @@
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/building/building.hpp"
 #include "accursed/fluids/fluids.hpp"
+#include "accursed/rendering/rendering.hpp"
 #include "accursed/sky/sky.hpp"
 #include "playing.hpp"
 
@@ -110,6 +111,47 @@ int main() {
         CHECK_FAILS(checkGame(game.folder), "no fluid or block named 'steam'");
         game.write("game.txt", fluids + "[mix sludge]\nof = lava, milk\n");
         CHECK_FAILS(checkGame(game.folder), "no [fluid milk]");
+    });
+
+    test("a fluid that swallows another one is used up, so that a bucket does not eat a sea", [] {
+        TestFolder game;
+        game.write("game.txt", "[fluid water]\nwait = 0.05\n[fluid acid]\nwait = 0.05\n[mix acid]\nof = water, acid\n[block stone]\n").write("scenes/a.txt", ground);
+        Playing playing(game.folder);
+        playing.run(0.2);
+        basin(playing, 5, 1);
+        auto& flowing = playing.kernel.get<Fluids>();
+        for (int x = 0; x < 5; ++x) {
+            for (int z = 0; z < 5; ++z) (void)flowing.pour("water", {x, -1, z}, 8);
+        }
+        (void)flowing.pour("acid", {2, 0, 2}, 8);
+        playing.run(20);
+        const auto all = amounts(playing);
+        CHECK(all.contains("water") && all.at("water") == 200 - 16 && !all.contains("acid"));
+    });
+
+    test("a bucket is filled and emptied where the player points", [] {
+        TestFolder game;
+        game.write("game.txt", "[item bucket]\n[item full]\n[fluid water]\nwait = 0.05\nfilled = full\nempty = bucket\n[fluid oil]\n[block stone]\n").write("scenes/a.txt", ground);
+        Playing playing(game.folder);
+        playing.run(1);
+        const BlockPlace feet = blockAt(playing.at("hero"));
+        const BlockPlace pool{feet.x + 2, feet.y - 1, feet.z + 2};
+        CHECK(playing.kernel.get<Blocks>().find("a")->at(pool) != air);
+        set(playing, pool, "air");
+        (void)playing.kernel.get<Fluids>().pour("water", pool, 8);
+        const auto aim = [&] {
+            const auto pixel = playing.kernel.get<Rendering>().pixelOf({static_cast<double>(pool.x), pool.y + 0.95, static_cast<double>(pool.z)});
+            CHECK(pixel.has_value());
+            playing.kernel.get<Input>().setPointer({pixel->first, pixel->second});
+            playing.run(0.1);
+        };
+        aim();
+        CHECK(playing.say("scoop") && playing.value("full") == "0"); // without a bucket
+        playing.say("give 1 bucket");
+        CHECK(playing.say("scoop") && playing.value("full") == "1" && playing.value("bucket") == "0" && blockAtPlace(playing, pool) == "air");
+        aim();
+        CHECK(!playing.say("pour out oil") && playing.say("pour out water") && playing.value("full") == "0" && playing.value("bucket") == "1");
+        CHECK(amounts(playing).at("water") == 8);
     });
 
     test("what is frozen melts where it is warm, and fluid freezes where it is cold", [] {

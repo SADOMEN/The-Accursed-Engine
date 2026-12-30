@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <set>
@@ -26,6 +27,8 @@ namespace {
 constexpr double stepLength = 0.05; // seconds
 constexpr int mostPerStep = 200;    // places that get a turn in one step
 constexpr int levelReach = 8;       // blocks that a fluid looks around to lie level
+constexpr int swallows = 2;         // how much of one fluid is gone for each part of the one that it only makes more of
+constexpr std::size_t mostScooped = 60; // places that one bucket is filled from
 constexpr double meltsAfter = 8;    // seconds until something frozen melts, and up to twice that
 
 constexpr std::array<BlockPlace, 4> sides{BlockPlace{1, 0, 0}, {0, 0, 1}, {-1, 0, 0}, {0, 0, -1}};
@@ -36,6 +39,7 @@ struct FluidKind {
     std::string frozen;             // the block it becomes, or empty
     double freezesAt = 0;           // degrees Celsius
     bool endless = false;           // where it is by nature
+    std::string filled, empty;      // items: a full bucket of it, and what is left of that one
     std::string file;
     int line = 0;
 };
@@ -77,6 +81,22 @@ public:
             if (!kinds_.contains(trimmed(rest.substr(0, at)))) throw CommandError("There is no [fluid " + trimmed(rest.substr(0, at)) + "]");
             if (at != std::string::npos) (void)placeIn(rest.substr(at + 4));
         }});
+        commands_->add({"scoop", "scoop: fills what the player holds, such as a bucket, with the fluid they point at. That needs a 'filled' and an 'empty' in its [fluid]", [this](const std::string&, const Doer& doer) { scoop(doer); }, {}});
+        commands_->add({"pour out", "pour out <fluid>: empties the 'filled' item of a fluid where the player points", [this](const std::string& rest, const Doer& doer) {
+            const FluidKind& kind = inBucket(rest);
+            const auto hit = project_ ? project_->pointed(false) : std::nullopt;
+            if (!hit || !grid() || number(kind.filled, doer) < 1) return;
+            const Some there = fluidAt(hit->before);
+            if (there.amount == 0 && grid()->at(hit->before) != air) return;
+            if (there.amount > 0 && *there.name == rest && there.amount == mostFluid) return;
+            // It can also be poured into another fluid, and then they mix.
+            if (there.amount > 0 && *there.name != rest) (void)mix(hit->before, *there.name, there.amount, false, hit->before, {&rest, mostFluid});
+            else (void)pour(rest, hit->before, mostFluid);
+            (void)commands_->run("take 1 " + std::string(kind.filled), doer);
+            if (!kind.empty.empty()) (void)commands_->run("give 1 " + std::string(kind.empty), doer);
+        }, [this](const std::string& rest) {
+            (void)inBucket(rest);
+        }});
         commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
             if (name != "fluid" || !grid()) return std::nullopt;
             const auto at = placeOf(doer);
@@ -92,6 +112,7 @@ public:
         changes_.reset();
         kinds_.clear();
         mixes_.clear();
+        found_.clear();
         frozen_.clear();
         scene_.clear();
         forget();
@@ -126,6 +147,8 @@ public:
                 made.frozen = fields.text("frozen", "");
                 made.freezesAt = fields.number("freezes at", made.freezesAt);
                 made.endless = fields.yes("endless", false);
+                made.filled = fields.text("filled", "");
+                made.empty = fields.text("empty", "");
                 fields.finish();
                 if (made.wait < stepLength || made.wait > 60) wrong("'wait' should be from 0.05 to 60 seconds");
                 kinds[section.name] = made;
@@ -157,6 +180,8 @@ public:
         }
         kinds_ = std::move(kinds);
         mixes_ = std::move(mixes);
+        found_.clear();
+        for (std::size_t i = 0; i < mixes_.size(); ++i) found_.emplace(std::minmax(mixes_[i].one, mixes_[i].other), i);
         frozen_.clear();
         for (const auto& [name, kind] : kinds_) {
             if (!kind.frozen.empty()) frozen_[kind.frozen] = name;
@@ -201,6 +226,51 @@ private:
         const std::string* name = nullptr;
         int amount = 0;
     };
+
+    [[nodiscard]] double number(const std::string& item, const Doer& doer) const {
+        const auto text = commands_->read(item, doer);
+        return text && !text->empty() ? std::strtod(text->c_str(), nullptr) : 0;
+    }
+
+    [[nodiscard]] const FluidKind& inBucket(const std::string& fluid) const {
+        const auto found = kinds_.find(fluid);
+        if (found == kinds_.end()) throw CommandError("There is no [fluid " + fluid + "]");
+        if (found->second.filled.empty()) throw CommandError("[fluid " + fluid + "] has no 'filled', which is the item that holds it");
+        return found->second;
+    }
+
+    // One full block of the fluid that the player points at, together with what lies around it.
+    void scoop(const Doer& doer) {
+        const auto hit = project_ ? project_->pointed(true) : std::nullopt;
+        if (!hit || !grid()) return;
+        const Some there = fluidAt(hit->block);
+        if (there.amount == 0 || !kinds_.contains(*there.name)) return;
+        const std::string fluid = *there.name;
+        const FluidKind kind = kinds_.at(fluid);
+        if (kind.filled.empty() || (!kind.empty.empty() && number(kind.empty, doer) < 1)) return;
+        std::vector<BlockPlace> places{hit->block};
+        int all = there.amount;
+        for (std::size_t i = 0; i < places.size() && all < mostFluid && places.size() < mostScooped; ++i) {
+            for (const auto& side : sides) {
+                const BlockPlace next = plus(places[i], side);
+                if ((grid()->flat() && side.z != 0) || std::find(places.begin(), places.end(), next) != places.end()) continue;
+                const Some more = fluidAt(next);
+                if (more.amount == 0 || *more.name != fluid) continue;
+                places.push_back(next);
+                all += more.amount;
+            }
+        }
+        if (all < mostFluid) return;
+        int left = mostFluid;
+        for (const auto& place : places) {
+            const int amount = fluidAt(place).amount, taken = std::min(amount, left);
+            if (kind.endless && building_->natural(scene_, place) == grid()->at(place)) break; // there is always more of it
+            put(place, fluid, amount - taken);
+            if ((left -= taken) == 0) break;
+        }
+        if (!kind.empty.empty()) (void)commands_->run("take 1 " + kind.empty, doer);
+        (void)commands_->run("give 1 " + kind.filled, doer);
+    }
 
     void forget() {
         queue_.clear();
@@ -363,13 +433,24 @@ private:
     // Two fluids touch. Whether they became something else.
     bool mix(const BlockPlace& at, const std::string& fluid, int amount, bool endless, const BlockPlace& other, const Some& there) {
         const std::string second = *there.name;
-        const auto found = std::find_if(mixes_.begin(), mixes_.end(), [&](const MixKind& one) { return (one.one == fluid && one.other == second) || (one.one == second && one.other == fluid); });
-        if (found == mixes_.end()) return false;
-        const std::string makes = found->makes;
+        const auto found = found_.find(std::minmax(fluid, second));
+        if (found == found_.end()) return false;
+        const std::string makes = mixes_.at(found->second).makes;
+        if (makes == fluid || makes == second) {
+            // One of them uses up the other, and some of itself, so that a bucket of acid does not eat a whole sea.
+            int own = amount, others = there.amount;
+            int &wins = makes == fluid ? own : others, &loses = makes == fluid ? others : own;
+            const int gone = std::min(loses, wins * swallows);
+            loses -= gone;
+            wins -= (gone + swallows - 1) / swallows;
+            if (&at != &other || own > 0) put(at, fluid, own);
+            if (&at != &other || own == 0) put(other, second, others);
+            return true;
+        }
         if (kinds_.contains(makes)) {
             const int all = amount + there.amount, first = std::min(all, mostFluid);
             put(other, makes, first);
-            put(at, makes, all - first);
+            if (&at != &other) put(at, makes, all - first);
             return true;
         }
         const auto block = grid()->kinds().find(makes);
@@ -377,7 +458,7 @@ private:
         // A block uses up all of one and as much of the other.
         const int used = there.amount;
         blocks_->setBlock(scene_, other, *block);
-        if (!endless) put(at, fluid, std::max(amount - used, 0));
+        if (!endless && &at != &other) put(at, fluid, std::max(amount - used, 0));
         return true;
     }
 
@@ -390,6 +471,7 @@ private:
     std::string scene_;
     std::map<std::string, FluidKind> kinds_;
     std::vector<MixKind> mixes_;
+    std::map<std::pair<std::string, std::string>, std::size_t> found_; // the mix of two fluids
     std::map<std::string, std::string> frozen_; // blocks, and the fluid they melt into
     std::set<std::tuple<long long, long long, BlockPlace>> queue_; // when, in which order, and where
     std::set<BlockPlace> known_;                                   // the places in it

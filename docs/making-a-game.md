@@ -115,6 +115,7 @@ Each `[object name]` adds something to the scene. The name is only for you.
 | `animation` | An [animation](#animations) that it plays all the time | None, or what a player or NPC is doing |
 | `speed`, `jump` | How fast a player or NPC walks and jumps | `6` and `11`. `3` and `11` for NPCs |
 | `sprint` | How many times as fast a player is while holding Shift | `1`, so not at all |
+| `climbs` | How high a step, in meters, it walks up without jumping, such as stairs and slabs | `0.5` for players and NPCs |
 | `when touched` | What happens when a player touches it: `disappear`, `restart`, `send back` or `go to <scene>`. `send back` puts the player where they started and keeps the world as it is | Nothing |
 | `copies` | How many to make in each direction | `1, 1, 1` |
 | `spacing` | The distance between copies | Its size |
@@ -425,6 +426,33 @@ One model can be many blocks: `colors = petal #FF0000, leaf #3A8A3A` in a `[bloc
 | `solid` | `no` lets everything pass through it | `yes` |
 | `turn` | Turns the block before anyone does, in steps of 90 degrees, such as `0, 90, 0` | `0, 0, 0` |
 | `light`, `light reach`, `light strength` | Makes the block a lamp, as for objects | No light |
+| `counts as` | Other names that blocks can join it by | None |
+| `faces builder` | `yes` turns its front to whoever builds it. The keys for turning come on top | `no` |
+| `joins` | Blocks that it connects to. See below | None |
+| `part <name>` | When a part of its model is there. See below | Always |
+
+**Blocks that join.** A fence, a wall, a window pane, a stalactite or the corner of a stair changes with what is next to it. Make one model that has all parts, and say when each of them is there:
+
+```
+[block fence]
+model = block/fence
+joins = fence, solid
+part left = left
+part right = right
+
+[block stalactite]
+model = block/stalactite
+joins = stalactite
+part tip = not below
+part middle = below and not below 2
+part base = below 2
+```
+
+- `joins` lists blocks by name, or by what they count as: `counts as = fence` in the `[block]` of every fence lets `joins = fence` mean all of them. `solid` is every block with a whole side there.
+- A condition is `left`, `right`, `above`, `below`, `front` or `back`, which means that a block it joins is on that side. `below 2` asks for a row of at least two. `not` turns it around, and `and` puts several together.
+- `front faces left` is so when the block in front, which it joins, has its own front on the left. `below is lava` asks for one block by name.
+- The name is the start of the names of the parts, so `part left` goes for `left rail` and `left post` as well. The longest one that fits counts. Parts that are not there are not solid either.
+- Sides turn along with the block when it is built. The front of a block looks to negative z until then. With `faces builder = yes` it looks at whoever builds it, which suits stairs, chests and furniture.
 
 In a 2D world, each tile shows the front side of its skin. In a 3D world, every side of a block shows its own. The four blocks of the sample have skins of 16 x 16 pixels, which you can open in the model editor.
 

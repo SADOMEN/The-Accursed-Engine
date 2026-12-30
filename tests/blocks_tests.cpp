@@ -111,8 +111,50 @@ struct Playing {
 } // namespace
 
 int main(int count, char** arguments) {
-    if (count != 2) return 2;
+    if (count != 2 && count != 3) return 2;
     root = arguments[1];
+    // With the name of a sample world, only that one is played. It takes long, so they can be done side by side.
+    const std::string only = count == 3 ? arguments[2] : "";
+    const auto played = [&](const std::string& scene) {
+        Playing game(scene);
+        CHECK(game.sceneName() == scene);
+        const Vec3 start = game.at();
+        // Players begin at 0, 0 and are 2 meters tall, so the middle is 1 meter above the ground.
+        CHECK(std::abs(start.y - 1 - game.grid().landscape().surface(0, 0)) < 1e-3);
+        // Most of the picture is not sky.
+        const Image image = game.kernel.get<Rendering>().capture();
+        int ground = 0;
+        for (std::size_t i = 0; i < image.pixels.size(); i += 4) ground += image.pixels[i + 2] < 180;
+        CHECK(ground > image.width * image.height / 4);
+
+        const BlockPlace under = blockAt({start.x, start.y - 1.5, 0});
+        const BlockPlace beside{under.x - 2, game.grid().landscape().surface(under.x - 2, 0) - 1, 0};
+        CHECK(game.click(MouseButton::left, beside, false));
+        CHECK(game.grid().at(beside) == air);
+        game.run(0.1);
+        game.kernel.messages().publish(KeyChanged{"4", true});
+        CHECK(game.click(MouseButton::right, beside, true));
+        CHECK(game.grid().at(beside) == 4);
+        // Not where the player stands, and not from far away.
+        const BlockPlace body = blockAt({start.x, start.y - 0.5, 0});
+        (void)game.click(MouseButton::right, body, true);
+        CHECK(game.grid().at(body) == air);
+
+        // Walking a long way makes new land and forgets the old.
+        const std::size_t objects = game.kernel.get<World>().findScene(scene)->objectCount();
+        game.kernel.messages().publish(KeyChanged{"right", true});
+        for (int i = 0; i < 40; ++i) {
+            game.kernel.messages().publish(KeyChanged{"space", i % 2 == 0});
+            game.run(0.5);
+        }
+        CHECK(game.at().x > start.x + 60);
+        CHECK(game.at().y > game.grid().landscape().lowest());
+        CHECK(game.kernel.get<World>().findScene(scene)->objectCount() < objects * 2 + 50);
+    };
+    if (!only.empty()) {
+        test(("the sample world '" + only + "' can be walked, dug and built in").c_str(), [&] { played(only); });
+        return failures == 0 ? 0 : 1;
+    }
 
     test("landscapes are the same every time, and stay in their limits", [] {
         for (const bool flat : {false, true}) {
@@ -178,6 +220,52 @@ int main(int count, char** arguments) {
         CHECK(!kinds.covers(moss, 2) && kinds.covers(slab, 2) && !kinds.covers(slab, 3));
     });
 
+    test("parts of a block can depend on what is next to it", [] {
+        const auto refused = [](const std::string& text) {
+            try {
+                (void)readJoinRule(text);
+            } catch (const std::invalid_argument&) {
+                return true;
+            }
+            return false;
+        };
+        CHECK(refused("") && refused("up") && refused("left 9") && refused("left right") && refused("left and") && refused("left faces") && refused("below is"));
+        auto kinds = threeKinds();
+        BlockKind fence = plainBlock("fence", {1, 1, 1});
+        fence.joins = {"fence", "solid"};
+        for (const char* rule : {"left", "not left", "above 2", "right and not left", "front faces left", "below is grass"}) fence.rules.push_back(readJoinRule(rule));
+        fence.parts = {{.position = {0, 0.5, 0}, .size = {0.2, 1, 0.2}}, {.position = {-0.3, 0.5, 0}, .size = {0.4, 0.2, 0.2}}};
+        fence.partRules = {-1, 0};
+        const BlockId id = kinds->add(fence);
+        BlockGrid grid(kinds, makeLandscape(shaped("level", -10)), false);
+        grid.set({0, 5, 0}, id);
+        CHECK(grid.rulesAt({0, 5, 0}) == 0b10);
+        const auto faces = [&] { return grid.chunkMesh({0, 0, 0}, false)->faces.size(); };
+        CHECK(faces() == 6);
+        grid.set({-1, 5, 0}, 3); // a slab has no whole side there
+        CHECK(grid.rulesAt({0, 5, 0}) == 0b10);
+        grid.set({-1, 5, 0}, 1);
+        CHECK(grid.rulesAt({0, 5, 0}) == 0b1 && faces() == 11); // the end that touches the other block is not drawn
+        grid.set({-1, 5, 0}, air);
+        grid.set({1, 5, 0}, id);
+        grid.set({0, 6, 0}, id);
+        CHECK(grid.rulesAt({0, 5, 0}) == 0b1010);
+        grid.set({0, 7, 0}, id);
+        grid.set({0, 4, 0}, 1);
+        CHECK(grid.rulesAt({0, 5, 0}) == 0b101110);
+        // Turned around, its left is where its right was.
+        const BlockTurn around = blockTurn(Turn{0, 180, 0});
+        grid.set({0, 5, 0}, id, around);
+        CHECK((grid.rulesAt({0, 5, 0}) & 0b1011) == 0b1);
+        // The front of the one in front of it looks to its left.
+        grid.set({0, 5, 0}, id);
+        for (const double degrees : {0.0, 90.0, 180.0, 270.0}) {
+            const BlockTurn way = blockTurn(Turn{0, degrees, 0});
+            grid.set({0, 5, -1}, id, way);
+            CHECK(((grid.rulesAt({0, 5, 0}) & 0b10000) != 0) == (turned({0, 0.5, -0.5}, way).x < -0.4));
+        }
+    });
+
     test("a line finds the first block, from any direction", [] {
         BlockGrid grid(threeKinds(), makeLandscape(shaped("level")), false);
         const auto down = firstBlock(grid, {0.3, 9.5, -0.7}, {0, -1, 0}, 50);
@@ -227,45 +315,6 @@ int main(int count, char** arguments) {
         CHECK_FAILS(kernel.get<Blocks>().addWorld("side", threeKinds(), {}, 32), "not yet in 2.5D");
         CHECK_FAILS(kernel.get<Blocks>().addWorld("3D", threeKinds(), shaped("cheese"), 32), "no landscape shape named 'cheese'");
         CHECK_FAILS(kernel.get<Blocks>().setBlock("3D", {}, 9), "no block number 9");
-    });
-
-    test("the sample worlds can be walked, dug and built in", [] {
-        for (const std::string scene : {"blocks", "tiles"}) {
-            Playing game(scene);
-            CHECK(game.sceneName() == scene);
-            const Vec3 start = game.at();
-            // Players begin at 0, 0 and are 2 meters tall, so the middle is 1 meter above the ground.
-            CHECK(std::abs(start.y - 1 - game.grid().landscape().surface(0, 0)) < 1e-3);
-            // Most of the picture is not sky.
-            const Image image = game.kernel.get<Rendering>().capture();
-            int ground = 0;
-            for (std::size_t i = 0; i < image.pixels.size(); i += 4) ground += image.pixels[i + 2] < 180;
-            CHECK(ground > image.width * image.height / 4);
-
-            const BlockPlace under = blockAt({start.x, start.y - 1.5, 0});
-            const BlockPlace beside{under.x - 2, game.grid().landscape().surface(under.x - 2, 0) - 1, 0};
-            CHECK(game.click(MouseButton::left, beside, false));
-            CHECK(game.grid().at(beside) == air);
-            game.run(0.1);
-            game.kernel.messages().publish(KeyChanged{"4", true});
-            CHECK(game.click(MouseButton::right, beside, true));
-            CHECK(game.grid().at(beside) == 4);
-            // Not where the player stands, and not from far away.
-            const BlockPlace body = blockAt({start.x, start.y - 0.5, 0});
-            (void)game.click(MouseButton::right, body, true);
-            CHECK(game.grid().at(body) == air);
-
-            // Walking a long way makes new land and forgets the old.
-            const std::size_t objects = game.kernel.get<World>().findScene(scene)->objectCount();
-            game.kernel.messages().publish(KeyChanged{"right", true});
-            for (int i = 0; i < 40; ++i) {
-                game.kernel.messages().publish(KeyChanged{"space", i % 2 == 0});
-                game.run(0.5);
-            }
-            CHECK(game.at().x > start.x + 60);
-            CHECK(game.at().y > game.grid().landscape().lowest());
-            CHECK(game.kernel.get<World>().findScene(scene)->objectCount() < objects * 2 + 50);
-        }
     });
 
     return failures == 0 ? 0 : 1;

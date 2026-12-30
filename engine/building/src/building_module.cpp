@@ -1151,7 +1151,7 @@ private:
         one.hangsChance = fields.number("hangs chance", one.hangsChance);
         one.pondShare = fields.number("pond share", one.pondShare);
         one.bigChance = fields.number("big chance", one.bigChance);
-        const double length = fields.number("hangs length", one.hangsLength), every = fields.number("big every", one.bigEvery);
+        const double length = fields.number("hangs length", one.hangsLength), every = fields.number("big every", one.bigEvery), tall = fields.number("grows length", one.growsLength);
         fields.finish();
         for (const double share : {one.share, one.growsChance, one.hangsChance, one.pondShare, one.bigChance}) {
             if (share < 0 || share > 1) wrong("A chance or share should be from 0 to 1");
@@ -1160,6 +1160,8 @@ private:
         if (length < 1 || length > longestHang || length != std::floor(length)) wrong("'hangs length' should be a whole number from 1 to " + std::to_string(longestHang));
         if (every < 4 || every > 200 || every != std::floor(every)) wrong("'big every' should be a whole number from 4 to 200");
         one.hangsLength = static_cast<int>(length);
+        if (tall < 1 || tall > longestGrow || tall != std::floor(tall)) wrong("'grows length' should be a whole number from 1 to " + std::to_string(longestGrow));
+        one.growsLength = static_cast<int>(tall);
         one.bigEvery = static_cast<int>(every);
         return made;
     }

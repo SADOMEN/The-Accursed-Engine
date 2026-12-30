@@ -315,6 +315,7 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     if (object.npc) object.speed = 3;
     object.speed = fields.number("speed", object.speed);
     object.jump = fields.number("jump", object.jump);
+    const double climbs = numberWithin(fields, "climbs", object.player || object.npc ? 0.5 : 0, 0, 5);
     object.sprint = numberWithin(fields, "sprint", object.sprint, 1, 10);
 
     // Players move and touchable things can be touched, unless told otherwise.
@@ -327,6 +328,7 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     body.friction = fields.number("friction", body.friction);
     body.gravity = fields.number("gravity", body.gravity);
     body.passes = object.player || object.npc; // so nobody can stand in the way
+    body.climbs = climbs;
     if (kind == "still") body.kind = BodyKind::still;
     else if (kind == "moving") body.kind = BodyKind::moving;
     else if (kind == "sensor") body.kind = BodyKind::sensor;
@@ -407,6 +409,53 @@ Model paint(const Section& section, Fields& fields, Model model) {
     return model;
 }
 
+// Blocks that join with what is next to them, such as a fence: 'joins = fence, solid', and 'part rail = left' for every
+// part of the model with a name that starts like that. It is only there then.
+std::vector<std::string> namesIn(Fields& fields, const std::string& setting) {
+    std::vector<std::string> all;
+    std::istringstream names(fields.text(setting, ""));
+    for (std::string one; std::getline(names, one, ',');) {
+        if (!trimmed(one).empty()) all.push_back(trimmed(one));
+    }
+    return all;
+}
+void readJoins(const Section& section, Fields& fields, const Model& model, BlockKind& kind) {
+    kind.joins = namesIn(fields, "joins");
+    if (kind.joins.empty()) return;
+    std::vector<int> rules(model.parts.size(), -1);
+    std::vector<std::size_t> how(model.parts.size(), 0); // how much of its name a rule has matched
+    for (const auto& setting : section.settings) {
+        if (!setting.key.starts_with("part ")) continue;
+        const std::string part = trimmed(setting.key.substr(5));
+        (void)fields.find(setting.key);
+        if (kind.rules.size() >= mostJoinRules) throw ProjectError(setting.file, setting.line, "A block can have at most " + std::to_string(mostJoinRules) + " parts with a condition");
+        try {
+            kind.rules.push_back(readJoinRule(setting.value));
+        } catch (const std::invalid_argument& problem) {
+            throw ProjectError(setting.file, setting.line, problem.what());
+        }
+        bool any = false;
+        for (std::size_t i = 0; i < model.parts.size(); ++i) {
+            if (!model.parts[i].name.starts_with(part)) continue;
+            any = true;
+            if (part.size() < how[i]) continue; // the longest name counts
+            how[i] = part.size();
+            rules[i] = static_cast<int>(kind.rules.size()) - 1;
+        }
+        if (!any) throw ProjectError(setting.file, setting.line, "The model has no part with a name that starts with '" + part + "'");
+    }
+    // One part of the model can be several here.
+    kind.parts.clear();
+    for (std::size_t i = 0; i < model.parts.size(); ++i) {
+        Model one = model;
+        one.parts = {model.parts[i]};
+        for (auto& piece : lookOf(one, {}).parts) {
+            kind.parts.push_back(std::move(piece));
+            kind.partRules.push_back(rules[i]);
+        }
+    }
+}
+
 // A [block name] or [tile name]: one kind of block, one meter wide.
 void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, const Section& section, Models& models, const Sounds& sounds) {
     if (section.name.empty()) throw ProjectError(section.file, section.line, "A " + section.kind + " needs a name");
@@ -424,16 +473,20 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
             bounds.high.y > 1 + spare || bounds.high.z > 0.5 + spare) {
             throw ProjectError(setting->file, setting->line, "'" + setting->value + "' does not fit in one block, which is 1 x 1 x 1 meters");
         }
-        kind.parts = lookOf(paint(section, fields, *model), {}).parts;
+        const Model painted = paint(section, fields, *model);
+        kind.parts = lookOf(painted, {}).parts;
         kind.glow = lightsOf(*model, {});
+        readJoins(section, fields, painted, kind);
     } else if (const auto* colors = fields.find("colors")) throw ProjectError(colors->file, colors->line, "'colors' needs a 'model' with parts");
     kind.solid = fields.yes("solid", true);
+    kind.countsAs = namesIn(fields, "counts as");
     kind.light = readOwnLight(fields);
     kind = turned(std::move(kind), readBlockTurn(fields));
     kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", ""), fields.text("when used", ""), fields.text("when dug", ""), fields.text("when found", ""), fields.text("bonus", ""), fields.text("title", "")};
     BlockSounds& made = kindSounds[section.name];
     made.hardness = fields.number("hardness", 0);
     made.tool = fields.text("tool", "");
+    made.facesBuilder = fields.yes("faces builder", false);
     made.toolLevel = static_cast<int>(fields.number("tool level", 0));
     made.tree = fields.text("tree", "");
     if (!made.tree.empty() && made.tree != "trunk" && made.tree != "leaves") throw ProjectError(section.file, section.line, "'tree' should be trunk or leaves");

@@ -1,4 +1,5 @@
 // Made by AI
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <random>
@@ -114,6 +115,29 @@ int main() {
         engine.run(5);
         CHECK(std::abs(engine.at(id).x - 30) < 0.1);
         CHECK(close(engine.at(id).y, 1.3));
+    });
+
+    test("a body that climbs walks up low steps, and not up high ones", [] {
+        for (const char* environment : {"2D", "2.5D", "3D"}) {
+            for (const double climbs : {0.0, 0.5}) {
+                Running engine({.environment = environment});
+                engine.add({0, 0, 0}, {.size = {30, 1, 4}});
+                engine.add({4, 0.75, 0}, {.size = {4, 0.5, 4}}); // its left side is at 2
+                engine.add({5, 1.25, 0}, {.size = {2, 0.5, 4}}); // at 4
+                engine.add({8, 1, 0}, {.size = {1, 5, 4}});       // a wall at 7.5
+                Body walker = mover;
+                walker.climbs = climbs;
+                const auto id = engine.add({0, 1, 0}, walker);
+                engine.run(0.2);
+                double highest = 0;
+                for (int i = 0; i < 240; ++i) {
+                    engine.physics().setVelocity("a", id, {3, engine.physics().body("a", id).velocity.y, 0});
+                    engine.run(1.0 / 60);
+                    highest = std::max(highest, engine.at(id).y);
+                }
+                CHECK(climbs > 0 ? close(highest, 2) && close(engine.at(id).x, 7) : close(engine.at(id).x, 1.5) && close(highest, 1));
+            }
+        }
     });
 
     test("friction stops a slide and bounce sends things back up", [] {

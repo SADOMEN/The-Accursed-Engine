@@ -714,6 +714,10 @@ private:
         commands_->addReader([this](const std::string& name, const Doer& who) -> std::optional<std::string> {
             if (kinds_.values.contains(name)) return textOf(value(name, ""));
             if (kinds_.items.contains(name)) return std::to_string(countOf(name));
+            if (name.starts_with("title of ")) {
+                const auto kind = kinds_.items.find(name.substr(9));
+                return kind != kinds_.items.end() ? std::optional(interface_->translate(kind->second.title)) : std::nullopt;
+            }
             if (name == "next block title") {
                 const auto item = commands_->read("next block item", who);
                 if (!item) return std::nullopt;

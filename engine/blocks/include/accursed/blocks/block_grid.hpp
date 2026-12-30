@@ -33,7 +33,27 @@ struct BlockPlace {
 
 struct SolidBox {
     Vec3 middle, size;
+    int rule = -1; // of BlockKind::rules, or -1 for always
 };
+
+// What a part of a block can depend on: what is next to it. Sides are 0 to 5, for -x, x, down, up, -z and z, before
+// the block is turned. A block's front is -z.
+struct JoinTest {
+    enum class What {
+        joined, // something there that it joins with, in a row of at least 'many'
+        faces,  // it joins with what is there, and that one's front looks to the side 'way'
+        is      // the block there is named 'block'
+    };
+    What what = What::joined;
+    int side = 0, many = 1, way = 0;
+    std::string block;
+    bool no = false; // when it is not so
+};
+using JoinRule = std::vector<JoinTest>; // all of them have to be so
+constexpr std::size_t mostJoinRules = 32;
+constexpr int joinReach = 4; // blocks that a row is followed
+// Such as "left", "not below and above 2", "front faces left" or "below is lamp". Throws std::invalid_argument.
+[[nodiscard]] JoinRule readJoinRule(const std::string& text);
 
 // One kind of block, such as grass. Its parts are placed as in a block model.
 constexpr int mostFluid = 8; // how much fits in one block
@@ -45,6 +65,10 @@ struct BlockKind {
     std::vector<Light> glow;    // from glowing pixels in its skin, placed like the parts
     std::string fluid;          // the fluid this is some of, or empty
     int amount = 0;             // of that fluid, up to mostFluid
+    std::vector<std::string> countsAs; // names that others can join it by, such as "fence"
+    std::vector<std::string> joins; // names of the blocks that it joins with, or what those count as. "solid" is every block with a whole side there
+    std::vector<JoinRule> rules;
+    std::vector<int> partRules; // for each part, the rule that has to be so for it to be there, or -1. Can be left out
 };
 [[nodiscard]] BlockKind plainBlock(const std::string& name, const Color& color);
 // The same kind, already turned.
@@ -66,11 +90,15 @@ public:
         std::vector<PicturePoint> skin; // in pixels of picture(), or empty for a plain color
         std::vector<Vec3> normals; // which way it looks at each point, or empty when it is flat
         int side = -1; // 0 to 5 when it lies against that side of the block, so a neighbour can hide it
+        int rule = -1; // of BlockKind::rules, or -1 for always
     };
     [[nodiscard]] const std::vector<Face>& faces(BlockId id) const { return kinds_.at(id - 1u).faces; }
     // Whether the block fills this whole side, after turning it.
     [[nodiscard]] bool covers(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).covered >> sideBefore(side, turn) & 1) != 0; }
     [[nodiscard]] const std::vector<SolidBox>& boxes(BlockId id) const { return kinds_.at(id - 1u).boxes; }
+
+    // Whether a block joins with another one that lies at one of its sides, with these sides turned already.
+    [[nodiscard]] bool joins(BlockId id, BlockId other, int side, BlockTurn otherTurn) const;
 
     // The skins of every kind together, or null when none has one.
     [[nodiscard]] const std::shared_ptr<const Image>& picture() const { return picture_; }
@@ -143,6 +171,8 @@ public:
     [[nodiscard]] BlockId at(const BlockPlace& place) const;
     [[nodiscard]] BlockTurn turnAt(const BlockPlace& place) const;
     void set(const BlockPlace& place, BlockId block, BlockTurn turn = {});
+    // The rules of the block there that are so now, one bit for each.
+    [[nodiscard]] std::uint32_t rulesAt(const BlockPlace& place) const;
 
     // Every place that someone changed, and what is there now. For saved games.
     struct Change {
@@ -200,10 +230,12 @@ private:
     mutable std::unordered_map<BlockPlace, Chunk, Hash> chunks_;
 };
 
+[[nodiscard]] inline bool isShown(int rule, std::uint32_t rules) { return rule < 0 || (rules >> rule & 1) != 0; }
+
 // The first block along a line, and the empty place just before it.
 struct BlockHit {
     BlockPlace block, before;
 };
-[[nodiscard]] std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direction, double furthest);
+[[nodiscard]] std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direction, double furthest, bool fluidsToo = false);
 
 } // namespace accursed

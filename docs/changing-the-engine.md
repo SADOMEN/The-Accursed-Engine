@@ -37,6 +37,9 @@ Each module has an `include` folder with its contract, which is what other modul
 | Texts, bars, buttons and menus | `engine/interface/src/interface_module.cpp`, and how letters are drawn in the painter next to it |
 | Particles, materials and the look of the screen | `engine/effects/src/effects_module.cpp` |
 | Flat pictures with frames | `engine/effects/src/sprites_module.cpp` |
+| Names and keys above what the mouse points at | `engine/names/src/names_module.cpp` |
+| What the player can use, and from how far | `pointedToUse` and `nearestToUse` in `engine/project/src/project_module.cpp` |
+| How blocks join what is next to them | `rulesAt` in `engine/blocks/src/block_grid.cpp` |
 | Music | `engine/music/src/music_module.cpp` |
 | Saved games, and where they are kept | `engine/saves/src/saves_module.cpp` |
 | Plants, structures and biomes | `engine/building/src/building_module.cpp` |

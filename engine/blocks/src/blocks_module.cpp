@@ -41,7 +41,9 @@ public:
                     const BlockId id = grid_->at({x, y, z});
                     if (id == air) continue;
                     const BlockTurn turn = grid_->turnAt({x, y, z});
+                    const std::uint32_t rules = grid_->rulesAt({x, y, z});
                     for (const auto& box : grid_->kinds().boxes(id)) {
+                        if (!isShown(box.rule, rules)) continue;
                         const Vec3 middle = turned(box.middle, turn);
                         visit({middle.x + x, middle.y + y, middle.z + z}, turnedSize(box.size, turn));
                     }
@@ -69,7 +71,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 4}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 5}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -124,6 +126,10 @@ public:
         return found == worlds_.end() ? nullptr : found->second.grid.get();
     }
 
+    static bool joining(const BlockWorld& blocks, const BlockPlace& place) {
+        const BlockId block = blocks.grid->at(place);
+        return block != air && !blocks.grid->kinds().kind(block).rules.empty();
+    }
     void setBlock(const std::string& scene, const BlockPlace& place, BlockId block, BlockTurn turn) override {
         BlockWorld& blocks = get(scene);
         if (block > blocks.grid->kinds().count()) throw BlocksError("There is no block number " + std::to_string(block));
@@ -133,6 +139,8 @@ public:
         // The chunks next to it may now show or hide a side.
         for (const BlockPlace& step : {BlockPlace{}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
             again(blocks, BlockGrid::chunkOf({place.x + step.x, place.y + step.y, place.z + step.z}));
+            // Blocks that join in a row look further.
+            if (joining(blocks, {place.x + step.x, place.y + step.y, place.z + step.z})) again(blocks, BlockGrid::chunkOf({place.x + step.x * joinReach, place.y + step.y * joinReach, place.z + step.z * joinReach}));
         }
     }
 

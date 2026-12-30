@@ -46,7 +46,7 @@ struct SceneBodies {
     BodyGrid grid; // where they all are
     std::uint64_t changes = 0; // of the scene, when the bodies were last put where their objects are
     bool ordered = false;      // whether movers is right
-    std::vector<Moving*> found; // kept to save time
+    std::vector<Moving*> found, near; // kept to save time
 };
 
 // How far two boxes overlap in one direction. Negative is the gap between them.
@@ -71,7 +71,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-physics", {0, 1}, {{"physics", {1, 5}}}, {{"world", {1, 0}}}};
+        return {"AI_accursed-physics", {0, 1}, {{"physics", {1, 6}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -258,6 +258,11 @@ public:
         }
     }
 
+    bool hasBody(const std::string& scene, ObjectId object) const override {
+        const auto bodies = scenes_.find(scene);
+        return bodies != scenes_.end() && bodies->second.bodies.contains(object);
+    }
+
 private:
     static PhysicsError noBody(const std::string& scene, ObjectId object) {
         return PhysicsError("Object " + std::to_string(object) + " in scene '" + scene + "' has no body");
@@ -432,6 +437,7 @@ private:
                 });
                 if (hitTerrain) hit = nullptr; // it is at least as near as any body
             }
+            if ((hit || hitTerrain) && wasOnGround && pull == 0 && body.climbs > 0 && climb(scene, state, moving, direction, speed * stepSeconds)) continue;
             const double target = part(moving.at, direction) + sign * allowed;
             Vec3 next = moving.at;
             part(next, direction) = target;
@@ -444,6 +450,50 @@ private:
             collide(body, hit && hit->body.kind == BodyKind::moving ? &hit->body : nullptr, direction);
         }
         state.grid.put(moving);
+    }
+
+    // Up a low step that is in the way. False when it is too high, or there is no room on it.
+    static bool climb(const Scene& scene, SceneBodies& state, Moving& moving, std::size_t direction, double wanted) {
+        const Body& body = moving.body;
+        std::size_t up = 3;
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (part(state.rules.gravity, i) != 0 && state.rules.moves.at(i)) up = i;
+        }
+        if (up == 3 || body.gravity <= 0) return false;
+        const double over = part(state.rules.gravity, up) > 0 ? -1 : 1;
+        // Everything that a body of this size there would be in.
+        const auto inTheWay = [&](const Vec3& at, const auto& each) {
+            Vec3 low = at, high = at;
+            for (std::size_t i = 0; i < 3; ++i) {
+                part(low, i) -= part(body.size, i) / 2;
+                part(high, i) += part(body.size, i) / 2;
+            }
+            const auto look = [&](const Vec3& position, const Vec3& size) {
+                for (std::size_t i = 0; i < 3; ++i) {
+                    if (state.rules.collides.at(i) && overlap(at, body.size, position, size, i) <= touchGap) return;
+                }
+                each(position, size);
+            };
+            state.grid.find(low, high, state.near);
+            for (const Moving* other : state.near) {
+                if (other != &moving && other->body.kind != BodyKind::sensor && !(other->body.passes && body.passes)) look(other->at, other->body.size);
+            }
+            if (state.terrain) state.terrain->boxes(low, high, look);
+        };
+        Vec3 there = moving.at;
+        part(there, direction) += wanted;
+        double high = 0; // of the step
+        inTheWay(there, [&](const Vec3& position, const Vec3& size) {
+            high = std::max(high, (part(position, up) - part(there, up)) * over + (part(size, up) + part(body.size, up)) / 2);
+        });
+        if (high <= 0 || high > body.climbs + touchGap) return false;
+        part(there, up) += over * (high + touchGap);
+        bool free = scene.limited(there) == there;
+        Vec3 above = moving.at;
+        part(above, up) = part(there, up);
+        for (const Vec3& place : {above, there}) inTheWay(place, [&](const Vec3&, const Vec3&) { free = false; });
+        if (free) moving.at = there;
+        return free;
     }
 
     // Bodies all weigh the same, so two that meet share their speed.

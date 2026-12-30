@@ -1,6 +1,8 @@
 // Made by AI
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -117,7 +119,9 @@ bool leavesNoHole(const std::vector<std::vector<Vec3>>& faces, int axis) {
 BlockId BlockKinds::add(BlockKind kind) {
     Known known;
     std::array<double, 6> filled{};
-    for (const auto& piece : kind.parts) {
+    for (std::size_t number = 0; number < kind.parts.size(); ++number) {
+        const LookPart& piece = kind.parts[number];
+        const int rule = number < kind.partRules.size() ? kind.partRules[number] : -1;
         const Mesh& mesh = piece.mesh ? *piece.mesh : boxMesh();
         const Rotation turned = rotation(piece.turn);
         Vec3 low{1e9, 1e9, 1e9}, high{-1e9, -1e9, -1e9};
@@ -138,7 +142,7 @@ BlockId BlockKinds::add(BlockKind kind) {
         }
         for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
             const auto& corners = mesh.faces[f];
-            Face face{{}, piece.color, {}, {}, -1};
+            Face face{{}, piece.color, {}, {}, -1, rule};
             if (!mesh.cornerNormals.empty()) {
                 for (const auto& n : mesh.cornerNormals.at(f)) face.normals.push_back(unit(apply(turned, {n.x / piece.size.x, n.y / piece.size.y, n.z / piece.size.z})));
             }
@@ -149,16 +153,16 @@ BlockId BlockKinds::add(BlockKind kind) {
             }
             for (const auto id : corners) face.points.push_back(points.at(id));
             face.side = sideOf(face.points);
-            if (face.side >= 0) filled.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);
+            if (face.side >= 0 && rule < 0) filled.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);
             known.faces.push_back(std::move(face));
         }
-        if (kind.solid && !points.empty()) known.boxes.push_back({times(plus(low, high), 0.5), minus(high, low)});
+        if (kind.solid && !points.empty()) known.boxes.push_back({times(plus(low, high), 0.5), minus(high, low), rule});
     }
     for (int side = 0; side < 6; ++side) {
         if (filled.at(static_cast<std::size_t>(side)) <= 1 - closeEnough) continue;
         std::vector<std::vector<Vec3>> faces;
         for (const auto& face : known.faces) {
-            if (face.side == side) faces.push_back(face.points);
+            if (face.side == side && face.rule < 0) faces.push_back(face.points);
         }
         if (leavesNoHole(faces, side / 2)) known.covered |= 1 << side;
     }
@@ -168,6 +172,56 @@ BlockId BlockKinds::add(BlockKind kind) {
     known.kind = std::move(kind);
     kinds_.push_back(std::move(known));
     return static_cast<BlockId>(kinds_.size());
+}
+
+bool BlockKinds::joins(BlockId id, BlockId other, int side, BlockTurn otherTurn) const {
+    if (other == air) return false;
+    const auto& names = kind(id).joins;
+    const std::string& name = kind(other).name;
+    const auto& also = kind(other).countsAs;
+    return std::any_of(names.begin(), names.end(), [&](const std::string& one) { return one == name || std::find(also.begin(), also.end(), one) != also.end() || (one == "solid" && kind(other).solid && covers(other, side ^ 1, otherTurn)); });
+}
+
+JoinRule readJoinRule(const std::string& text) {
+    const auto sideNamed = [](const std::string& word) {
+        constexpr std::array<const char*, 6> names{"left", "right", "below", "above", "front", "back"};
+        const auto found = std::find(names.begin(), names.end(), word);
+        if (found == names.end()) throw std::invalid_argument("'" + word + "' is not a side. Use left, right, above, below, front or back");
+        return static_cast<int>(found - names.begin());
+    };
+    JoinRule rule;
+    std::istringstream words(text);
+    std::string word;
+    bool more = static_cast<bool>(words >> word);
+    while (more) {
+        JoinTest test;
+        if (word == "not") {
+            test.no = true;
+            if (!(words >> word)) throw std::invalid_argument("'not' needs a side after it");
+        }
+        test.side = sideNamed(word);
+        more = static_cast<bool>(words >> word);
+        if (more && word == "faces") {
+            test.what = JoinTest::What::faces;
+            if (!(words >> word)) throw std::invalid_argument("'faces' needs a side after it");
+            test.way = sideNamed(word);
+            more = static_cast<bool>(words >> word);
+        } else if (more && word == "is") {
+            test.what = JoinTest::What::is;
+            while ((more = static_cast<bool>(words >> word)) && word != "and") test.block += (test.block.empty() ? "" : " ") + word;
+            if (test.block.empty()) throw std::invalid_argument("'is' needs the name of a block after it");
+        } else if (more && word != "and") {
+            if (word.size() != 1 || word[0] < '1' || word[0] > '0' + joinReach) throw std::invalid_argument("'" + word + "' should be a number from 1 to " + std::to_string(joinReach));
+            test.many = word[0] - '0';
+            more = static_cast<bool>(words >> word);
+        }
+        rule.push_back(std::move(test));
+        if (!more) break;
+        if (word != "and") throw std::invalid_argument("There should be 'and' before '" + word + "'");
+        if (!(words >> word)) throw std::invalid_argument("'and' needs something after it");
+    }
+    if (rule.empty()) throw std::invalid_argument("It is empty");
+    return rule;
 }
 
 std::optional<BlockId> BlockKinds::find(const std::string& name) const {

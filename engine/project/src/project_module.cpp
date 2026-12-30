@@ -63,6 +63,7 @@ constexpr double eyeHeight = 0.375;          // above the middle, as a part of t
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 constexpr double pointerSpeed = 0.9;         // of the window's height each second, with a controller
 constexpr double useReach = 2.5;             // meters from the player to something they can use
+constexpr double usePointed = 4;             // the same for what they point at
 constexpr double betweenBlocks = 0.2;         // seconds between blocks that take no time, while the button is down
 constexpr double knockEvery = 0.35;          // seconds between two sounds of digging
 constexpr Color crackColor{0.07f, 0.06f, 0.07f};
@@ -125,8 +126,8 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 10}}},
-                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+                {{"project", {1, 11}}},
+                {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -304,6 +305,25 @@ public:
     bool paused() const override { return paused_; }
     void useFighter(Fighter* fighter) override { fighter_ = fighter; }
     bool strike() override { return hit(); }
+    std::optional<BlockHit> pointed(bool fluidsToo) const override {
+        const auto pointer = input_->pointer();
+        const BlockGrid* grid = current_.empty() ? nullptr : blocks_->find(current_);
+        const Scene* scene = world_->findScene(current_);
+        if (!pointer || !grid || running_.players.empty() || !scene->has(running_.players.front().id)) return std::nullopt;
+        const Sight sight = rendering_->sightAt(pointer->x, pointer->y);
+        const BlockPlace flat = blockAt({sight.from.x, sight.from.y, 0});
+        const auto hit = grid->flat() ? std::optional(BlockHit{flat, flat}) : firstBlock(*grid, sight.from, sight.direction, 100, fluidsToo);
+        if (!hit) return std::nullopt;
+        const Vec3 way = geometry::minus(middleOf(hit->block), scene->placement(running_.players.front().id).position);
+        return std::sqrt(geometry::dot(way, way)) <= buildReach ? hit : std::nullopt;
+    }
+    std::optional<Usable> usable() const override {
+        if (current_.empty() || paused_ || running_.players.empty()) return std::nullopt;
+        const ObjectId player = running_.players.front().id;
+        if (!world_->findScene(current_)->has(player)) return std::nullopt;
+        const auto found = toUse(player);
+        return found ? std::optional(found->what) : std::nullopt;
+    }
     bool cameraTurns() const override {
         const auto scene = game_.scenes.find(current_);
         if (absent_ || scene == game_.scenes.end() || !scene->second.cameraTurns || !walksDeep()) return false;
@@ -1032,60 +1052,120 @@ private:
         messages_->publish(SceneEntered{name});
     }
 
-    // Does what the nearest thing around the player is for.
+    struct ToUse {
+        Usable what;
+        std::string line; // of commands
+        std::optional<Vec3> at; // the middle of a block
+    };
+
+    [[nodiscard]] Vec3 sizeOf(ObjectId object) const { return physics_->hasBody(current_, object) ? physics_->body(current_, object).size : Vec3{}; }
+    [[nodiscard]] ToUse useObject(ObjectId object) const {
+        const auto placed = std::find_if(running_.objects.begin(), running_.objects.end(), [&](const PlacedObject& one) { return one.id == object; });
+        Vec3 top = world_->findScene(current_)->placement(object).position;
+        top.y += sizeOf(object).y / 2;
+        return {{object, top, placed == running_.objects.end() ? "" : placed->data->name, "", ""}, running_.used.at(object), std::nullopt};
+    }
+    [[nodiscard]] std::optional<ToUse> useOfBlock(const BlockGrid& grid, const BlockPlace& place) const {
+        const BlockId block = grid.at(place);
+        const auto& landscape = game_.scenes.at(current_).landscape;
+        if (block == air || !landscape) return std::nullopt;
+        const std::string& name = grid.kinds().kind(block).name;
+        const auto found = landscape->sounds.find(name);
+        if (found == landscape->sounds.end() || found->second.used.empty()) return std::nullopt;
+        const Vec3 middle = middleOf(place);
+        return ToUse{{0, {middle.x, middle.y + 0.5, middle.z}, name, found->second.title, found->second.item}, found->second.used, middle};
+    }
+
+    // What the player points at, if it can be used and nothing is in front of it.
+    [[nodiscard]] std::optional<ToUse> pointedToUse(ObjectId player) const {
+        const auto pointer = input_->pointer();
+        const Scene& scene = *world_->findScene(current_);
+        if (!pointer) return std::nullopt;
+        const Sight sight = rendering_->sightAt(pointer->x, pointer->y);
+        const Vec3 at = scene.placement(player).position;
+        const auto near = [&](const Vec3& middle, const Vec3& size) {
+            const Vec3 way = geometry::minus(middle, at);
+            return std::hypot(std::max(std::abs(way.x) - size.x / 2, 0.0), std::max(std::abs(way.y) - size.y / 2, 0.0), std::max(std::abs(way.z) - size.z / 2, 0.0)) <= usePointed;
+        };
+        const auto object = [&](ObjectId id) { return running_.used.contains(id) && scene.has(id) && near(scene.placement(id).position, sizeOf(id)) ? std::optional(useObject(id)) : std::nullopt; };
+        const BlockGrid* grid = blocks_->find(current_);
+        if (scene.environment().space->limit(Vec3{0, 0, 1}).z == 0) {
+            for (const ObjectId id : physics_->bodiesIn(current_, {sight.from.x, sight.from.y, -0.1}, {sight.from.x, sight.from.y, 0.1})) {
+                if (auto found = object(id)) return found;
+            }
+            const BlockPlace place = blockAt({sight.from.x, sight.from.y, 0});
+            return grid && near(middleOf(place), {1, 1, 1}) ? useOfBlock(*grid, place) : std::nullopt;
+        }
+        const auto body = physics_->firstHit(current_, sight.from, sight.direction, 200, player);
+        const auto block = grid ? firstBlock(*grid, sight.from, sight.direction, 100) : std::nullopt;
+        // Blocks that are not solid can be used too, and those are not bodies.
+        const bool blockFirst = block && (!body || body->object == 0 || geometry::dot(geometry::minus(middleOf(block->block), sight.from), sight.direction) < body->distance);
+        if (blockFirst) return near(middleOf(block->block), {1, 1, 1}) ? useOfBlock(*grid, block->block) : std::nullopt;
+        return body && body->object != 0 ? object(body->object) : std::nullopt;
+    }
+
+    // The nearest object that can be used, or else the nearest block.
+    [[nodiscard]] std::optional<ToUse> nearestToUse(ObjectId player) const {
+        const Scene& scene = *world_->findScene(current_);
+        const Vec3 at = scene.placement(player).position, half = geometry::times(physics_->body(current_, player).size, 0.5);
+        double nearest = useReach;
+        ObjectId best = 0;
+        for (const auto& [object, line] : running_.used) {
+            if (!scene.has(object)) continue;
+            const Vec3 way = geometry::minus(scene.placement(object).position, at);
+            const double distance = std::max(std::sqrt(geometry::dot(way, way)) - std::max({half.x, half.y, half.z}), 0.0);
+            if (distance >= nearest) continue;
+            nearest = distance;
+            best = object;
+        }
+        if (best != 0) return useObject(best);
+        const BlockGrid* grid = blocks_->find(current_);
+        if (!grid) return std::nullopt;
+        const BlockPlace middle = blockAt(at);
+        const int reach = static_cast<int>(std::ceil(useReach));
+        nearest = useReach + 0.5; // to its middle
+        std::optional<ToUse> found;
+        for (int x = middle.x - reach; x <= middle.x + reach; ++x) {
+            for (int y = middle.y - reach; y <= middle.y + reach; ++y) {
+                for (int z = middle.z - reach; z <= middle.z + reach; ++z) {
+                    const Vec3 way = geometry::minus(middleOf({x, y, z}), at);
+                    const double distance = std::sqrt(geometry::dot(way, way));
+                    if (distance >= nearest) continue;
+                    auto one = useOfBlock(*grid, {x, y, z});
+                    if (!one) continue;
+                    nearest = distance;
+                    found = std::move(one);
+                }
+            }
+        }
+        return found;
+    }
+
+    [[nodiscard]] std::optional<ToUse> toUse(ObjectId player) const {
+        auto found = player == running_.players.front().id ? pointedToUse(player) : std::nullopt;
+        return found ? found : nearestToUse(player);
+    }
+
     void use() {
         const Scene& scene = *world_->findScene(current_);
         for (const auto& one : running_.players) {
             if (!scene.has(one.id)) continue;
-            const Vec3 at = scene.placement(one.id).position, half = geometry::times(physics_->body(current_, one.id).size, 0.5);
-            double nearest = useReach;
-            ObjectId best = 0;
-            for (const auto& [object, line] : running_.used) {
-                if (!scene.has(object)) continue;
-                const Vec3 way = geometry::minus(scene.placement(object).position, at);
-                const double distance = std::max(std::sqrt(geometry::dot(way, way)) - std::max({half.x, half.y, half.z}), 0.0);
-                if (distance >= nearest) continue;
-                nearest = distance;
-                best = object;
-            }
-            if (best == 0) {
-                if (useBlock(at, one.id)) return;
-                continue;
-            }
-            const std::string line = running_.used.at(best); // a copy, because it may take the object away
-            (void)commands_->run(line, {current_, one.id, best});
+            const ObjectId player = one.id;
+            const auto found = toUse(player);
+            if (!found) continue;
+            (void)commands_->run(found->line, {current_, player, found->what.object, found->at});
             return;
         }
     }
-
-    // Does what the nearest block with 'when used' is for.
-    bool useBlock(const Vec3& at, ObjectId player) {
-        const BlockGrid* grid = blocks_->find(current_);
-        const auto& landscape = game_.scenes.at(current_).landscape;
-        if (!grid || !landscape) return false;
-        const BlockPlace middle = blockAt(at);
-        const int reach = static_cast<int>(std::ceil(useReach));
-        double nearest = useReach + 0.5; // to its middle
-        std::string line;
-        BlockPlace place;
-        for (int x = middle.x - reach; x <= middle.x + reach; ++x) {
-            for (int y = middle.y - reach; y <= middle.y + reach; ++y) {
-                for (int z = middle.z - reach; z <= middle.z + reach; ++z) {
-                    const BlockId block = grid->at({x, y, z});
-                    if (block == air) continue;
-                    const auto found = landscape->sounds.find(grid->kinds().kind(block).name);
-                    if (found == landscape->sounds.end() || found->second.used.empty()) continue;
-                    const Vec3 way = geometry::minus(middleOf({x, y, z}), at);
-                    const double distance = std::sqrt(geometry::dot(way, way));
-                    if (distance >= nearest) continue;
-                    nearest = distance;
-                    line = found->second.used;
-                    place = {x, y, z};
-                }
-            }
-        }
-        if (!line.empty()) (void)commands_->run(line, {current_, player, 0, middleOf(place)});
-        return !line.empty();
+    // False when there is nothing to use there. Creatures are left to the hands of a player who fights.
+    bool usePointedAt() {
+        if (running_.players.empty() || !world_->findScene(current_)->has(running_.players.front().id)) return false;
+        const ObjectId player = running_.players.front().id;
+        const auto found = pointedToUse(player);
+        if (!found) return false;
+        if (fighter_ && fighter_->fighting() && std::any_of(running_.npcs.begin(), running_.npcs.end(), [&](const Character& one) { return one.id == found->what.object; })) return false;
+        (void)commands_->run(found->line, {current_, player, found->what.object, found->at});
+        return true;
     }
 
     // How far the camera can be from a player before a wall or the ground is between them.
@@ -1123,6 +1203,8 @@ private:
     void act(const std::string& action) {
         if (action == "zoom in" || action == "zoom out") return zoomCamera(action == "zoom in" ? 1 : -1);
         if (action == "use") use();
+        // The button for building uses what it points at, unless the key for sprinting is held down.
+        if (action == "build" && !input_->held("sprint") && usePointedAt()) return;
         if (fighter_ && fighter_->fighting() && (action == "dig" || action == "build")) return fighter_->attack(action == "dig");
         if (action == "dig" && hit()) return;
         if (action == "dig" || action == "build") dig(action == "dig");
@@ -1301,18 +1383,38 @@ private:
         const BlockGrid& grid = *blocks_->find(current_);
         const BlockId building = nextBlock();
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        bool facesBuilder = false;
         if (const auto made = sounds.find(grid.kinds().kind(building).name); made != sounds.end()) {
             if (const std::string& item = made->second.item; !item.empty() && building_ != "free") {
                 const Doer doer{current_, running_.players.front().id, 0};
                 if (numberIn(commands_->read(item, doer).value_or("0")).value_or(0) < 1) return;
                 (void)commands_->run("take 1 " + item, doer);
             }
+            facesBuilder = made->second.facesBuilder;
             if (!made->second.build.empty()) audio_->playAt(made->second.build, current_, middleOf(*place));
             // Digging it up again finds nothing new.
             if (!made->second.found.empty() || !made->second.bonus.empty() || !made->second.tree.empty()) placedHere_.insert(*place);
         }
-        blocks_->setBlock(current_, *place, building, blockTurn_);
+        blocks_->setBlock(current_, *place, building, turnToBuild(facesBuilder, *place));
         lookAtCarried();
+    }
+
+    // Its front goes to whoever builds it when it 'faces builder', and what the player turned it comes on top.
+    [[nodiscard]] BlockTurn turnToBuild(bool facesBuilder, const BlockPlace& place) const {
+        const BlockGrid& grid = *blocks_->find(current_);
+        if (!facesBuilder || grid.flat()) return blockTurn_;
+        const Vec3 way = geometry::minus(world_->findScene(current_)->placement(running_.players.front().id).position, middleOf(place));
+        BlockTurn best;
+        double most = 0;
+        for (const double degrees : {0.0, 90.0, 180.0, 270.0}) {
+            const BlockTurn turn = blockTurn(Turn{0, degrees, 0});
+            const Vec3 front = geometry::minus(turned({0, 0.5, -0.5}, turn), {0, 0.5, 0});
+            if (const double same = geometry::dot(front, way); same > most) {
+                most = same;
+                best = turn;
+            }
+        }
+        return after(best, blockTurn_);
     }
 
     // ---- Trees ----

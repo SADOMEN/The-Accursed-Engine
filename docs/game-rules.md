@@ -637,6 +637,20 @@ least = 0
 when least = loot; disappear
 ```
 
+### What the mouse points at
+
+With `[names]` in `game.txt`, a creature's name appears above it while the mouse points at it. What can be used has the key above it too, such as `[X] Chest`:
+
+```
+[names]
+reach = 40
+keys = yes
+```
+
+`title = Old hermit` in an `[object]` is the name to show. The `[item]` of a block gives a block its name. `reach` is how many meters away it still works, and `keys = no` shows only names.
+
+The key for `use` takes what the mouse points at, or else what is nearest. The right mouse button uses what it points at too, such as a chest, a door or a workbench. Hold the key for `sprint` to build against it instead.
+
 ### Trees that come down
 
 A `[block]` with `tree = trunk` or `tree = leaves` is a part of a tree. When a player cuts a trunk so that nothing holds up the part above it any more, that part comes down in about a second, with its leaves, and the player gets everything as if they had dug it. Leaves that another trunk holds stay. A trunk stands for as long as one piece of it is on the ground, so a thick one needs all of its lowest blocks cut. What players build themselves never comes down.
@@ -920,7 +934,7 @@ big = small tree
 | `biomes` | Only below these biomes, groups or climates | Any |
 | `share` | How many of its turns it takes. With `0.25` it is four times as rare, and other caves take its place | `1` |
 | `floor`, `walls`, `ceiling` | Blocks that take the place of bare rock. Ore stays | The rock |
-| `grows`, `grows chance` | Blocks that stand on the floor | None, `0.1` |
+| `grows`, `grows chance`, `grows length` | Blocks that stand on the floor, up to 4 high | None, `0.1`, `1` |
 | `hangs`, `hangs chance`, `hangs length` | Blocks that hang down, up to 7 long | None, `0.08`, `3` |
 | `pond`, `pond share` | A fluid or block that lies in the floor | None, `0.25` |
 | `big`, `big every`, `big chance` | Structures that stand on the floor | None, `10`, `0.5` |
@@ -1117,8 +1131,25 @@ of = water, lava
 | `wait` | Seconds from one move to the next, so thick fluids have more | `0.15` |
 | `frozen`, `freezes at` | The block it is when it is cold, and how many degrees that is | It never freezes |
 | `endless` | `yes` when it never runs out where the world is made of it | `no` |
+| `filled`, `empty` | The item that holds one block of it, such as a full bucket, and the item that is left when it is poured out | It cannot be carried |
 
-`[mix]` says what two fluids become where they touch: a block, or another fluid. `pour water` fills the block where the player is, and `pour water at 3, 0, 5` another one. A condition can ask for the fluid that the player is in, such as `fluid = lava`, or `none`.
+`[mix]` says what two fluids become where they touch: a block, or another fluid. When `makes` is one of the two, that one swallows the other and gets less itself, so a bucket of acid does not eat a whole sea. `pour water` fills the block where the player is, and `pour water at 3, 0, 5` another one. A condition can ask for the fluid that the player is in, such as `fluid = lava`, or `none`.
+
+**Buckets.** `scoop` fills the `empty` item with the fluid that the player points at, and `pour out water` empties the `filled` one there. In a hand, a click does it:
+
+```
+[fluid water]
+filled = water_bucket
+empty = bucket
+
+[gear bucket]
+slot = main hand
+when swung = scoop
+
+[gear water_bucket]
+slot = main hand
+when swung = pour out water
+```
 
 A `[landscape]` with `core = lava` and `core depth = 12` is molten at the bottom.
 
