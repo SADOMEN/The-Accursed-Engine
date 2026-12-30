@@ -4,11 +4,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/kernel/module.hpp"
 
 namespace accursed {
+
+// Sent when a device gets a signal or loses it.
+struct MachineTurned {
+    std::string scene;
+    BlockPlace place;
+    bool on = false;
+};
 
 // The "machines" contract: blocks that pass signals on to each other, with [machine].
 //

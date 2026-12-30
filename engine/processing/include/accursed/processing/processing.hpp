@@ -4,7 +4,10 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/kernel/module.hpp"
@@ -43,6 +46,14 @@ public:
     [[nodiscard]] virtual WorkState state(const BlockPlace& at) const = 0;
     // How many of an item could be put in, or with a negative number taken out.
     virtual int put(const BlockPlace& at, const std::string& item, int count) = 0;
+    // For conveyors and other things that bring and fetch. The station that a block is a part of, when it keeps anything.
+    [[nodiscard]] virtual std::optional<BlockPlace> storeAt(const BlockPlace& at) = 0;
+    // One thing that can be taken away from there: what a station made, or anything out of a chest. Empty for nothing.
+    [[nodiscard]] virtual std::string ready(const BlockPlace& at) = 0;
+    // Puts in one, if there is room and a station has a use for it.
+    virtual bool bring(const BlockPlace& at, const std::string& item) = 0;
+    // Where the line of this block goes on through the air, with 'reaches'. Each wire is only there once, at one of its ends.
+    [[nodiscard]] virtual std::vector<std::pair<BlockPlace, BlockPlace>> wires() const = 0;
     // The recipe it goes on with, or empty for none.
     virtual bool keep(const BlockPlace& at, const std::string& recipe) = 0;
     [[nodiscard]] virtual std::size_t working() const = 0; // stations that work now

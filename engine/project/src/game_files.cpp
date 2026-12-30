@@ -497,7 +497,8 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     BlockSounds& made = kindSounds[section.name];
     made.hardness = fields.number("hardness", 0);
     made.tool = fields.text("tool", "");
-    made.facesBuilder = fields.yes("faces builder", false);
+    made.facesAway = fields.text("faces builder", "no") == "away";
+    made.facesBuilder = made.facesAway || fields.yes("faces builder", false);
     made.toolLevel = static_cast<int>(fields.number("tool level", 0));
     made.tree = fields.text("tree", "");
     if (!made.tree.empty() && made.tree != "trunk" && made.tree != "leaves") throw ProjectError(section.file, section.line, "'tree' should be trunk or leaves");

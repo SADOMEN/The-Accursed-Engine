@@ -4,7 +4,9 @@
 #include <chrono>
 #include <thread>
 
+#include "accursed/blocks/blocks.hpp"
 #include "accursed/gameplay/gameplay.hpp"
+#include "accursed/motion/motion.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/processing/processing.hpp"
@@ -139,5 +141,39 @@ int main() {
         run(0.4, {&host, &ann});
         CHECK(items(ann, "gem") == 20 && items(ann, "chest") == 1 && items(host, "gem") == 0 && items(host, "chest") == 0);
     });
+    test("guests can use a lever and a lift, ride along, and see the same blocks", [] {
+        TestFolder game;
+        game.write("game.txt", settings("[block stone]\n[block crate]\n[block lever]\nwhen used = operate\n[machine lever]\nis = switch\n[block piston]\n[machine piston]\nis = device\n[block arm]\n[piston piston]\narm = arm\n[block lift]\nwhen used = go\n[block rail]\n[block frame]\n[carriage lift]\ntrack = rail\nglue = frame\nspeed = 4\n"))
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = stone\nhills = 0\ncaves = no\ndepth = 8\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n");
+        Playing host(game.folder), ann(game.folder);
+        CHECK(host.say("host"));
+        for (int y = 0; y <= 8; ++y) CHECK(host.say("set block rail at 3, " + std::to_string(y) + ", 0"));
+        CHECK(host.say("set block lift at 3, 0, 1; set block frame at 3, 0, 2; set block frame at 3, 0, 3; set block lever at -3, 0, 1; set block piston at -3, 0, 0; set block crate at -3, 0, -1"));
+        CHECK(ann.say("nickname Ann; join 127.0.0.1"));
+        run(1, {&host, &ann});
+        CHECK(network(ann).role() == NetworkRole::guest);
+        const auto block = [](Playing& one, const BlockPlace& at) {
+            const BlockGrid& grid = *one.kernel.get<Blocks>().find("a");
+            return grid.at(at) == air ? std::string("air") : grid.kinds().kind(grid.at(at)).name;
+        };
+        CHECK(ann.say("operate at -3, 0, 1"));
+        run(1, {&host, &ann});
+        CHECK(block(host, {-3, 0, -2}) == "crate" && block(ann, {-3, 0, -2}) == "crate" && block(ann, {-3, 0, -1}) == "arm");
+        Placement on = ann.scene().placement(ann.project().player());
+        on.position = {3, on.position.y + 1.05, 2.5};
+        ann.scene().place(ann.project().player(), on);
+        run(0.4, {&host, &ann});
+        const double from = ann.at("hero").y;
+        CHECK(ann.say("go at 3, 0, 1"));
+        run(1, {&host, &ann});
+        CHECK(ann.kernel.get<Motion>().moving() == 1 && ann.at("hero").y > from + 2 && block(ann, {3, 0, 2}) == "air");
+        run(2.5, {&host, &ann});
+        CHECK(ann.kernel.get<Motion>().moving() == 0 && block(ann, {3, 8, 2}) == "frame" && block(host, {3, 8, 1}) == "lift");
+        if (std::abs(ann.at("hero").y - from - 8) >= 0.1) std::cout << ann.at("hero").y - from << "\n";
+        CHECK(std::abs(ann.at("hero").y - from - 8) < 0.1);
+        // Too far away for her now.
+        CHECK(ann.say("operate at -3, -20, 1"));
+    });
+
     return failures == 0 ? 0 : 1;
 }

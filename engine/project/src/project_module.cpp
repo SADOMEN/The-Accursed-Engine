@@ -1493,7 +1493,7 @@ private:
             if (building != air && !part->canBuild(*place, grid.kinds().kind(building).name)) return;
         }
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-        bool facesBuilder = false, paid = false;
+        bool facesBuilder = false, facesAway = false, paid = false;
         if (const auto made = sounds.find(grid.kinds().kind(building).name); made != sounds.end()) {
             if (const std::string& item = made->second.item; !item.empty() && building_ != "free") {
                 const Doer doer{current_, running_.players.front().id, 0};
@@ -1502,17 +1502,18 @@ private:
                 paid = true;
             }
             facesBuilder = made->second.facesBuilder;
+            facesAway = made->second.facesAway;
             if (!made->second.build.empty()) audio_->playAt(made->second.build, current_, middleOf(*place));
             // Digging it up again finds nothing new.
             if (!made->second.found.empty() || !made->second.bonus.empty() || !made->second.tree.empty()) placedHere_.insert(*place);
         }
-        blocks_->setBlock(current_, *place, building, turnToBuild(facesBuilder, *place));
+        blocks_->setBlock(current_, *place, building, turnToBuild(facesBuilder, facesAway, *place));
         lookAtCarried();
         if (paid && digger_) digger_->built(*place, sounds.at(grid.kinds().kind(building).name));
     }
 
-    // Its front goes to whoever builds it when it 'faces builder', and what the player turned it comes on top.
-    [[nodiscard]] BlockTurn turnToBuild(bool facesBuilder, const BlockPlace& place) const {
+    // Its front goes to whoever builds it when it 'faces builder', or its back with 'away', and what the player turned it comes on top.
+    [[nodiscard]] BlockTurn turnToBuild(bool facesBuilder, bool facesAway, const BlockPlace& place) const {
         const BlockGrid& grid = *blocks_->find(current_);
         if (!facesBuilder || grid.flat()) return blockTurn_;
         const Vec3 way = geometry::minus(world_->findScene(current_)->placement(running_.players.front().id).position, middleOf(place));
@@ -1521,7 +1522,7 @@ private:
         for (const double degrees : {0.0, 90.0, 180.0, 270.0}) {
             const BlockTurn turn = blockTurn(Turn{0, degrees, 0});
             const Vec3 front = geometry::minus(turned({0, 0.5, -0.5}, turn), {0, 0.5, 0});
-            if (const double same = geometry::dot(front, way); same > most) {
+            if (const double same = geometry::dot(front, way) * (facesAway ? -1 : 1); same > most) {
                 most = same;
                 best = turn;
             }

@@ -67,6 +67,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | Who lives in villages, what they say, and what they think of players | `engine/people/src/people_module.cpp`, `people_files.cpp` |
 | What players choose for their character, and how a body is dressed | `engine/looks/src/looks_module.cpp`, `dressing.cpp` |
 | Stations that work by themselves, power, and lines between them | `engine/processing/src/processing_module.cpp` |
+| Pistons, lifts and trains | `engine/motion/src/motion_module.cpp` |
+| Conveyors, and how wires hang between poles | `engine/belts/src/belts_module.cpp` |
 | Skills and perks | `engine/skills/src/skills_module.cpp` |
 | Food, its quality and its bonuses | `engine/food/src/food_module.cpp` |
 | Tools, and how long digging takes | `engine/tools/src/tools_module.cpp` |

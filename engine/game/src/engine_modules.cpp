@@ -17,7 +17,9 @@
 #include "accursed/controls/controls.hpp"
 #include "accursed/creatures/creatures.hpp"
 #include "accursed/day/day.hpp"
+#include "accursed/belts/belts.hpp"
 #include "accursed/disasters/disasters.hpp"
+#include "accursed/motion/motion.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/errands/errands.hpp"
 #include "accursed/effects/sprites.hpp"
@@ -119,7 +121,6 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeSky());
     kernel.add(makeDay());
     kernel.add(makeCreatures());
-    kernel.add(makeMachines());
     kernel.add(makeGameplay());
     kernel.add(makeSkills());
     kernel.add(makeFood());
@@ -134,6 +135,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeProcessing());
     kernel.add(makeLooks());
     kernel.add(makeNetwork());
+    kernel.add(makeMachines());
     kernel.add(makeNames());
     kernel.add(makePeople());
     kernel.add(makeTowns());
@@ -146,6 +148,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeBirthdays());
     kernel.add(makeWeather());
     kernel.add(makeDisasters());
+    kernel.add(makeMotion());
+    kernel.add(makeBelts());
     kernel.add(makeWorldMap());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());

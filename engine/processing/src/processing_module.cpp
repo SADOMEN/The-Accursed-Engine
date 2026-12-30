@@ -33,6 +33,7 @@ constexpr double usualBudget = 0.002;   // seconds in each frame
 constexpr std::size_t mostOrders = 99;  // that wait at one station
 constexpr int fullAt = 64;              // of one thing it made, a station that goes on by itself stops
 constexpr double lookAgain = 5;         // seconds until a condition is asked again
+constexpr double mostReach = 64;        // meters from one pole to the next
 constexpr std::size_t longest = 20000;  // blocks in one line
 constexpr int atOnce = 10;              // things in or out of a chest
 
@@ -85,7 +86,7 @@ struct Net {
 class ProcessingModule final : public Module, public Processing, public WorkingStations, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 2}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
+        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 3}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -138,6 +139,37 @@ public:
         if (const int most = roomFor(kind, item); most > 0) count = std::min(count, std::max(most - filled(*work, item), 0));
         change(at, *work, item, count);
         return count;
+    }
+    std::optional<BlockPlace> storeAt(const BlockPlace& at) override {
+        if (!grid_) return std::nullopt;
+        const auto station = stationAt(at);
+        if (!station || kindOf(works_.at(*station)).holds <= 0) return std::nullopt;
+        return station;
+    }
+    std::string ready(const BlockPlace& at) override {
+        const Work* work = workAt(at);
+        if (!work) return "";
+        const auto& recipes = slow_.at(work->station);
+        for (const auto& [item, count] : work->inside) {
+            if (count <= 0 || !carried(item)) continue;
+            // What a station still needs for its own work stays inside.
+            if (recipes.empty() || (makesIt(recipes, item) && !needsIt(recipes, item))) return item;
+        }
+        return "";
+    }
+    bool bring(const BlockPlace& at, const std::string& item) override {
+        const Work* work = workAt(at);
+        if (!work || (!slow_.at(work->station).empty() && !needsIt(slow_.at(work->station), item))) return false;
+        return put(at, item, 1) == 1;
+    }
+    std::vector<std::pair<BlockPlace, BlockPlace>> wires() const override {
+        std::vector<std::pair<BlockPlace, BlockPlace>> all;
+        for (const auto& pole : poles_) {
+            for (const auto& other : wiredTo(pole)) {
+                if (pole < other) all.emplace_back(pole, other);
+            }
+        }
+        return all;
     }
     bool keep(const BlockPlace& at, const std::string& recipe) override {
         Work* work = workAt(at);
@@ -268,6 +300,7 @@ public:
 
     void load(const GameData& game) override {
         std::map<std::string, Carries> lines;
+        std::map<std::string, double> reaches;
         for (const auto& [scene, section] : game.others) {
             if (section.kind != "line") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
@@ -276,6 +309,11 @@ public:
             Fields fields(section);
             const std::string carries = lowercase(fields.text("carries", ""));
             if (carries != "power" && carries != "things") wrong("'carries' should be power or things");
+            if (const double far_ = fields.number("reaches", 0); far_ != 0) {
+                if (carries != "power") wrong("Only a line with 'carries = power' can have 'reaches'");
+                if (!(far_ >= 2 && far_ <= 64)) wrong("'reaches' should be from 2 to 64 meters");
+                reaches[section.name] = far_;
+            }
             fields.finish();
             const bool there = std::any_of(game.scenes.begin(), game.scenes.end(), [&](const auto& scene_) { return scene_.second.landscape && scene_.second.landscape->kinds->find(section.name); });
             if (!there) wrong("There is no [block " + section.name + "]");
@@ -315,6 +353,7 @@ public:
             lootAt_.emplace_back(section.file, section.line);
         }
         lines_ = std::move(lines);
+        reaches_ = std::move(reaches);
         loot_ = std::move(loot);
         lootAt_.erase(lootAt_.begin(), lootAt_.end() - static_cast<std::ptrdiff_t>(loot_.size())); // only those of these files
     }
@@ -355,6 +394,12 @@ public:
         }
         for (const auto& [name, carries] : lines_) {
             if (const auto block = grid_->kinds().find(name)) lineOf_[*block] = carries;
+        }
+        for (const auto& [name, far_] : reaches_) {
+            if (const auto block = grid_->kinds().find(name)) reachOf_[*block] = far_;
+        }
+        for (const auto& [place, change] : grid_->changes()) {
+            if (reachOf_.contains(change.block)) poles_.insert(place);
         }
     }
     void leave() override {
@@ -476,6 +521,8 @@ private:
         unfinished_.clear();
         stationOf_.clear();
         lineOf_.clear();
+        reachOf_.clear();
+        poles_.clear();
         near_.clear();
         nearKnown_ = false;
         grid_ = nullptr;
@@ -493,6 +540,21 @@ private:
     [[nodiscard]] bool does(const Work& work, const std::string& recipe) const { return slow_.at(work.station).contains(recipe); }
     // It gives power all the time, because there is nothing for it to do.
     [[nodiscard]] bool alwaysGives(const Work& work) const { return kindOf(work).givesPower > 0 && slow_.at(work.station).empty(); }
+    [[nodiscard]] bool makesIt(const std::set<std::string>& recipes, const std::string& item) const {
+        return std::any_of(recipes.begin(), recipes.end(), [&](const std::string& name) {
+            const auto& makes = gameplay_->recipes().at(name).makes;
+            return std::any_of(makes.begin(), makes.end(), [&](const auto& amount) { return amount.item == item; });
+        });
+    }
+    [[nodiscard]] bool needsIt(const std::set<std::string>& recipes, const std::string& item) const {
+        return std::any_of(recipes.begin(), recipes.end(), [&](const std::string& name) {
+            const auto& needs = gameplay_->recipes().at(name).needs;
+            return std::any_of(needs.begin(), needs.end(), [&](const auto& amount) {
+                const auto fitting = gameplay_->fitting(amount.item);
+                return std::find(fitting.begin(), fitting.end(), item) != fitting.end();
+            });
+        });
+    }
     [[nodiscard]] static int insideOf(const Work& work, const std::string& item) {
         const auto found = work.inside.find(item);
         return found == work.inside.end() ? 0 : found->second;
@@ -654,6 +716,15 @@ private:
             dropNear(core, work);
             ask(core, work);
         }
+        // A pole joins others that are not next to it.
+        const bool wasPole = poles_.erase(at) > 0, isPole = reachOf_.contains(block);
+        if (wasPole || isPole) {
+            // Any of these can have a wire to another one now, so all of their nets are looked at again.
+            for (const auto& pole : std::vector<BlockPlace>(polesNear(at, 2 * mostReach))) {
+                if (const auto net = netOf_.find(pole); net != netOf_.end()) drop(net->second);
+            }
+            if (isPole) poles_.insert(at);
+        }
         // Lines and stations next to it may be joined in another way now.
         if (const auto own = netOf_.find(at); own != netOf_.end()) drop(own->second);
         const bool joins = lineOf_.contains(block);
@@ -727,6 +798,39 @@ private:
         }
     }
 
+    [[nodiscard]] static double farFrom(const BlockPlace& a, const BlockPlace& b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+    // The set is in the order of x, so only some of them are looked at.
+    [[nodiscard]] std::vector<BlockPlace> polesNear(const BlockPlace& at, double within) const {
+        std::vector<BlockPlace> all;
+        const int reach = static_cast<int>(std::ceil(within));
+        for (auto one = poles_.lower_bound({at.x - reach, std::numeric_limits<int>::min(), 0}); one != poles_.end() && one->x <= at.x + reach; ++one) {
+            if (*one != at && farFrom(*one, at) <= within) all.push_back(*one);
+        }
+        return all;
+    }
+    // Two poles have a wire when both reach that far, unless a third one is closer to each of them. So a row of poles has
+    // one wire from each to the next, and everything that could be joined is.
+    [[nodiscard]] std::vector<BlockPlace> wiredTo(const BlockPlace& pole) const {
+        const BlockId block = grid_->at(pole);
+        const auto own = reachOf_.find(block);
+        std::vector<BlockPlace> all;
+        if (own == reachOf_.end()) return all;
+        const auto around_ = polesNear(pole, own->second);
+        const auto joined = [&](const BlockPlace& a, const BlockPlace& b) {
+            const auto one = reachOf_.find(grid_->at(a)), two = reachOf_.find(grid_->at(b));
+            return one != reachOf_.end() && two != reachOf_.end() && farFrom(a, b) <= std::min(one->second, two->second);
+        };
+        for (const auto& other : around_) {
+            if (!joined(pole, other)) continue;
+            const auto length = std::pair(farFrom(pole, other), std::minmax(pole, other));
+            const bool shorter = std::any_of(around_.begin(), around_.end(), [&](const BlockPlace& third) {
+                return third != other && joined(pole, third) && joined(third, other) && std::pair(farFrom(pole, third), std::minmax(pole, third)) < length && std::pair(farFrom(third, other), std::minmax(third, other)) < length;
+            });
+            if (!shorter) all.push_back(other);
+        }
+        return all;
+    }
+
     // The net of a line that carries things.
     int thingNet(const BlockPlace& from) {
         if (const auto known = netOf_.find(from); known != netOf_.end()) return known->second;
@@ -789,6 +893,9 @@ private:
             if (work == works_.end()) {
                 net.lines.push_back(at);
                 for (const auto& way : ways) visit(beside(at, way));
+                if (poles_.contains(at)) {
+                    for (const auto& other : wiredTo(at)) visit(other);
+                }
                 continue;
             }
             net.works.push_back(at);
@@ -1230,6 +1337,9 @@ private:
     std::map<std::string, std::set<std::string>> slow_;   // the recipes of each station that works by itself
     std::unordered_map<BlockId, std::string> stationOf_;
     std::unordered_map<BlockId, Carries> lineOf_;
+    std::map<std::string, double> reaches_;               // of poles, by block
+    std::unordered_map<BlockId, double> reachOf_;
+    std::set<BlockPlace> poles_;                          // that somebody built
 
     std::unordered_map<BlockPlace, Work, Hash> works_;
     std::unordered_map<BlockPlace, BlockPlace, Hash> partOf_; // the station of each block of one

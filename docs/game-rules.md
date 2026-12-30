@@ -666,6 +666,7 @@ carries = things
 - What a station made stays inside until the player takes it. An item with `carried = no` can only be inside stations, such as molten metal.
 - A station also uses what is in the stations it touches, and in those at the other end of a `[line]` with `carries = things`. A `[line]` is a block, and lines next to each other are one line.
 - Power goes through a `[line]` with `carries = power`, and from one station to the next when they touch.
+- **Power lines.** `reaches = 24` in a `[line]` with `carries = power` makes its block a pole. Poles up to that far from each other are joined through the air, with a wire that hangs between them. Two poles with different numbers use the smaller one. A row of poles gets one wire from each to the next, and what touches a pole has its power.
 - **Go on by itself** in the menu of a station repeats its last recipe, for as long as it finds what it needs and has room for 64 of what it makes. Without `needs`, a recipe always goes on like this.
 - `when` is about the place of the station, so `when = temperature > 300` works deep down, wherever the player is.
 - `makes = nothing` is for a recipe that only has a `when made`, or that a station burns for power.
@@ -738,7 +739,79 @@ when on = play click
 
 Gates, which are `and` to `memory`, give their signal at the front only, and listen at every other side. Their front is where a model looks, and `turn block` turns them. `wait` is in seconds, in steps of 0.05. `lit` is another block to show while a part is on. Give that one its own `[block]`, with the same `item` and `when used`. A lit block that is not `solid` makes a door. `signal at 4, 0, 2` is `on` or `off` in a condition.
 
-Parts have their turn one after the other, always in the same order: from the source outwards, and gates after the wires. Only parts where something changes have a turn, so machines that stand still cost nothing. When a machine is too large to finish in a few milliseconds, it goes on in the next frame. The machine becomes slower, and the game stays smooth. In a shared game, the host's computer runs the machines, and only the host can use switches and buttons for now.
+Parts have their turn one after the other, always in the same order: from the source outwards, and gates after the wires. Only parts where something changes have a turn, so machines that stand still cost nothing. When a machine is too large to finish in a few milliseconds, it goes on in the next frame. The machine becomes slower, and the game stays smooth. In a shared game, the host's computer runs the machines, and guests can use switches and buttons up to 12 meters away.
+
+### Pistons
+
+```
+[block piston]
+model = block/piston
+faces builder = away
+
+[machine piston]
+is = device
+
+[piston piston]
+arm = piston arm
+```
+
+A `[piston]` pushes what is in front of it by one block while its `[machine]` has a signal, and goes back in without it. Its front is where the model looks.
+
+| `[piston]` | What it does | When left out |
+| --- | --- | --- |
+| `arm` | The block that comes out of it. Give it no `item` | Needed |
+| `pushes` | How many blocks it can push at once | `12` |
+| `pulls` | `yes` takes one block back with it | `no` |
+| `speed` | Meters each second | `6` |
+
+Stations and chests cannot be pushed, and neither can another piston that is out. When there is too much in front of it, it tries again each second. Plants and fluids give way.
+
+### Lifts, trains and large doors
+
+```
+[block lift]
+when used = go
+
+[machine lift]
+is = device
+
+[carriage lift]
+track = rail
+glue = frame
+```
+
+A `[carriage]` goes along a line of `track` blocks that it touches, up, down or around corners, to the other end. It starts with the command `go`, or with a signal. It takes along every `glue` block that is joined to it, and each block that touches one of these. A lever that only touches the carriage stays where it is, so it can call a lift.
+
+| `[carriage]` | What it does | When left out |
+| --- | --- | --- |
+| `track` | The block it goes along | Needed |
+| `glue` | The block that holds on to others | It goes alone |
+| `speed` | Meters each second | `4` |
+| `waits` | Seconds from a signal until it goes | `2` |
+| `most` | The most blocks that it takes along, up to 2000 | `300` |
+
+- Only blocks that somebody built go along, so the ground stays. A floor that touches the glue does go along.
+- Stations and chests stay behind. A carriage with too many blocks does not go at all.
+- It stops when something is in its way, and `go` sends it back or on.
+- Whoever stands on it rides along, and whoever is in its way is pushed.
+- While blocks move they are one object, so machines on them wait until it stops. Something that stands still costs nothing.
+- A saved game that was made on the way goes on from there.
+- Guests see everything move, and can send off a carriage up to 12 meters away.
+
+### Conveyors
+
+```
+[conveyor belt]
+speed = 2
+```
+
+A `[conveyor]` is a block that carries who stands on it towards its front, `speed` meters each second. `needs signal = yes` makes it run only with a signal, for a block that is also a `[machine]` with `is = device`. `high` is where things lie on it, in meters from its bottom, `1` when left out.
+
+- Conveyors one after the other are one belt. It takes things from the station or chest behind its start, and puts them into the one in front of its end. One that comes from the side puts its things onto the other.
+- A chest gives everything, and a station that works gives only what it made. A station only takes what its recipes need, so other things wait on the belt.
+- When there is no room at the end, the belt fills up and waits. Nothing gets lost.
+- A guest sees no things on belts for now, only what is in the chests.
+- `things on conveyors` is how many there are.
 
 ## Rules and scripts
 

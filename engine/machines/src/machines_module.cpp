@@ -16,6 +16,7 @@
 
 #include "accursed/commands/commands.hpp"
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/network/network.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/world/world_module.hpp"
 
@@ -24,6 +25,7 @@ namespace accursed {
 namespace {
 
 // ---- Numbers worth changing ----
+constexpr double guestsReach = 12;      // meters to a switch that a guest uses
 constexpr double stepLength = 0.05;     // seconds
 constexpr double usualBudget = 0.003;   // seconds of work in each frame
 constexpr int looksPerFrame = 200;      // blocks that change how they look
@@ -74,22 +76,39 @@ struct Hash {
 class MachinesModule final : public Module, public Machines, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-machines", {0, 1}, {{"machines", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-machines", {0, 1}, {{"machines", {1, 1}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"network", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
         world_ = &kernel.get<World>();
         blocks_ = &kernel.get<Blocks>();
         commands_ = &kernel.get<Commands>();
+        network_ = &kernel.get<Network>();
         parts_ = &kernel.get<GameParts>();
+        messages_ = &kernel.messages();
         parts_->add(*this);
         changes_ = kernel.messages().subscribe<BlockChanged>([this](const BlockChanged& change) {
             if (change.scene == scene_ && !showing_ && grid_) changed(change.place, change.block, change.turn);
         });
+        heard_ = kernel.messages().subscribe<ChannelHeard>([this](const ChannelHeard& message) {
+            if (message.channel != "machines" || !grid_ || network_->role() != NetworkRole::host) return;
+            std::istringstream words(message.text);
+            std::string what;
+            BlockPlace at;
+            if (!(words >> what >> at.x >> at.y >> at.z) || what != "operate") return;
+            // Only what is close to them.
+            const Scene& scene = *world_->findScene(scene_);
+            const ObjectId figure = network_->figure(message.from);
+            if (figure == 0 || !scene.has(figure)) return;
+            const Vec3 from = scene.placement(figure).position;
+            if (std::hypot(from.x - at.x, from.y - at.y, from.z - at.z) <= guestsReach) (void)operate(at);
+        });
         commands_->add({"operate", "operate: turns the switch or presses the button that is used. Add 'at <x>, <y>, <z>' for another one", [this](const std::string& rest, const Doer& doer) {
             const auto place = rest.empty() ? (doer.at ? std::optional(blockAt(*doer.at)) : std::nullopt) : std::optional(placeIn(rest));
             if (!place) throw CommandError("Say which one, such as: operate at 4, 0, 2");
-            if (!guest() && !operate(*place)) throw CommandError("There is no switch or button there");
+            // The host's computer runs the machines, so a guest asks it.
+            if (guest()) network_->send("machines", "operate " + std::to_string(place->x) + " " + std::to_string(place->y) + " " + std::to_string(place->z));
+            else if (!operate(*place)) throw CommandError("There is no switch or button there");
         }, [](const std::string& rest) {
             if (!rest.empty()) (void)placeIn(rest);
         }});
@@ -108,6 +127,7 @@ public:
     void stop() noexcept override {
         parts_->remove(*this);
         changes_.reset();
+        heard_.reset();
         kinds_.clear();
         project_ = nullptr;
         scene_.clear();
@@ -320,7 +340,7 @@ private:
         looks_.clear();
         timed_.clear();
     }
-    [[nodiscard]] bool guest() const { return commands_->read("network", {}).value_or("") == "guest"; }
+    [[nodiscard]] bool guest() const { return network_->role() == NetworkRole::guest; }
 
     static BlockPlace placeIn(const std::string& text) {
         const Section section{.settings = {{"at", trimmed(text.starts_with("at ") ? text.substr(3) : text), "", 0}}};
@@ -485,6 +505,7 @@ private:
         done(at, one, on);
     }
     void done(const BlockPlace& at, const Cell& one, bool on) {
+        if (kindOf(one).does == Does::device) messages_->publish(MachineTurned{scene_, at, on});
         const std::string line = on ? kindOf(one).whenOn : kindOf(one).whenOff; // a copy, because commands can change everything
         if (line.empty()) return;
         const double z = grid_->flat() ? 0.0 : at.z;
@@ -637,7 +658,9 @@ private:
     World* world_ = nullptr;
     Blocks* blocks_ = nullptr;
     Commands* commands_ = nullptr;
+    Network* network_ = nullptr;
     GameParts* parts_ = nullptr;
+    MessageBus* messages_ = nullptr;
     Project* project_ = nullptr;
     const BlockGrid* grid_ = nullptr; // of the current scene, when it has any
     std::string scene_;
@@ -659,7 +682,7 @@ private:
     std::uint64_t fired_ = 0;
     double behind_ = 0, budget_ = usualBudget;
     bool showing_ = false, restoring_ = false;
-    Subscription changes_;
+    Subscription changes_, heard_;
 };
 
 } // namespace
