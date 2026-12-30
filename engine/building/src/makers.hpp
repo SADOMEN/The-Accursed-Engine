@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "accursed/blocks/block_turn.hpp"
 #include "climate.hpp"
 
 namespace accursed {
@@ -22,7 +23,9 @@ struct Maker {
     bool dungeon = false;
     std::vector<BlockId> walls;    // one is picked for each block
     BlockId floor = air, roof = air, lamp = air, window = air; // window and lamp can be left out
-    std::vector<BlockId> treasure; // blocks in rooms at the end of a way
+    std::vector<BlockId> treasure; // blocks in rooms at the end of a way, or one on the highest floor of a building
+    std::vector<BlockId> furniture; // of a building, along its walls. Their front is the side of -z
+    int pieces = 0;                // of furniture on each floor, or 0 for as many as suit its size
     int fewest = 5, most = 9;      // of the inside of a room, or of the outside of a building
     int rooms = 10, floors = 1;
     int tall = 4;                  // inside
@@ -34,7 +37,13 @@ struct Maker {
 };
 
 // Every block of one of them, by x and z, with the real height. Holes are air.
-using Made = std::map<std::pair<int, int>, std::map<int, BlockId>>;
+struct MadeBlock {
+    BlockId block = air;
+    BlockTurn turn;
+    MadeBlock() = default;
+    MadeBlock(BlockId what, BlockTurn way = {}) : block(what), turn(way) {}
+};
+using Made = std::map<std::pair<int, int>, std::map<int, MadeBlock>>;
 using SurfaceAt = std::function<int(int x, int z)>;
 
 // The next number from 0 to 1 each time, for one place.
@@ -149,6 +158,7 @@ inline Made makeDungeon(const Maker& kind, Dice dice, int ox, int oz, int lowest
 
 // A house with a door, windows, floors with stairs between them, and a wall inside when it is wide
 // enough. It stands on the highest ground below it, with walls down to the lowest.
+inline void furnish(const Maker& kind, Dice& dice, Made& made, int ox, int oz, int base, int wide, int deep, int floors, const std::pair<int, int>& door, const std::vector<std::pair<int, int>>& keepFree);
 inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowest, const SurfaceAt& surface) {
     const int wide = dice.from(kind.fewest, kind.most) / 2, deep = dice.from(kind.fewest, kind.most) / 2, floors = dice.from(1, kind.floors), step = kind.tall + 1;
     const BlockId wall = dice.oneOf(kind.walls);
@@ -157,6 +167,7 @@ inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowes
         for (int z = -deep; z <= deep; ++z) base = std::max(base, surface(ox + x, oz + z));
     }
     Made made;
+    std::vector<std::pair<int, int>> keepFree; // openings in walls inside, on every floor
     const auto set = [&](int x, int y, int z, BlockId block) { made[{ox + x, oz + z}][base + y] = block; };
     const auto edge = [&](int x, int z) { return std::abs(x) == wide || std::abs(z) == deep; };
     const int top = floors * step;
@@ -183,6 +194,7 @@ inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowes
         // A wall inside, with an opening.
         if (wide >= 5) {
             const int at = dice.from(0, 1) * 2 + 1, gap = dice.from(-deep + 2, deep - 3);
+            for (int side = -1; side <= 1; ++side) keepFree.insert(keepFree.end(), {{at + side, gap}, {at + side, gap + 1}});
             for (int z = -deep + 1; z < deep; ++z) {
                 for (int y = 0; y < kind.tall; ++y) {
                     if ((z != gap && z != gap + 1) || y > 2) set(at, floor * step + y, z, wall);
@@ -213,7 +225,71 @@ inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowes
         for (int y = 1 - i; y < 4; ++y) set(x, y, z, air);
         for (int y = ground; y <= -i; ++y) set(x, y, z, wall);
     }
+    // Last, so that a world from before there was furniture keeps the same houses.
+    furnish(kind, dice, made, ox, oz, base, wide, deep, floors, {doorX, doorZ}, keepFree);
     return made;
+}
+
+// Furniture stands with its back to a wall, where it leaves the way free.
+inline void furnish(const Maker& kind, Dice& dice, Made& made, int ox, int oz, int base, int wide, int deep, int floors, const std::pair<int, int>& door, const std::vector<std::pair<int, int>>& keepFree) {
+    if (kind.furniture.empty() && kind.treasure.empty()) return;
+    const auto at = [&](int x, int y, int z) -> MadeBlock& { return made[{ox + x, oz + z}][base + y]; };
+    // Its front is at -z, and has to look into the room.
+    const auto looking = [](int dx, int dz) {
+        for (const double degrees : {0.0, 90.0, 180.0, 270.0}) {
+            const BlockTurn turn = blockTurn(Turn{0, degrees, 0});
+            const Vec3 front = turned({0, 0.5, -0.5}, turn);
+            if (std::abs(front.x - dx * 0.5) < 0.01 && std::abs(front.z - dz * 0.5) < 0.01) return turn;
+        }
+        return BlockTurn{};
+    };
+    struct Spot {
+        int x = 0, z = 0, dx = 0, dz = 0; // and the way into the room
+    };
+    std::vector<BlockId> cards; // each comes once before one comes twice, on all floors together
+    for (int floor = 0; floor < floors; ++floor) {
+        const int y = floor * (kind.tall + 1);
+        const auto stairs = [&](int z) { // of this floor, and those that come up from below
+            const auto side = [&](int from) { return from % 2 == 0 ? deep - 1 : -deep + 1; };
+            return (floor + 1 < floors && z == side(floor)) || (floor > 0 && z == side(floor - 1));
+        };
+        const auto free = [&](int x, int z) { return std::abs(x) < wide && std::abs(z) < deep && at(x, y, z).block == air && at(x, y + 1, z).block == air && at(x, y - 1, z).block != air; };
+        std::vector<Spot> spots;
+        for (int x = -wide + 1; x < wide; ++x) {
+            for (int z = -deep + 1; z < deep; ++z) {
+                if (!free(x, z) || stairs(z) || (floor == 0 && std::abs(x - door.first) + std::abs(z - door.second) <= 3)) continue;
+                if (std::find(keepFree.begin(), keepFree.end(), std::pair{x, z}) != keepFree.end()) continue;
+                for (const auto& [dx, dz] : ways) {
+                    if (at(x - dx, y, z - dz).block == air || !free(x + dx, z + dz) || !free(x + 2 * dx, z + 2 * dz)) continue;
+                    spots.push_back({x, z, dx, dz});
+                    break;
+                }
+            }
+        }
+        std::set<std::pair<int, int>> fronts; // of what stands there already
+        const auto place = [&](BlockId block) {
+            while (!spots.empty()) {
+                const auto chosen = spots.begin() + dice.from(0, static_cast<int>(spots.size()) - 1);
+                const Spot spot = *chosen;
+                spots.erase(chosen);
+                // Something else can be in its way by now.
+                if (!free(spot.x + spot.dx, spot.z + spot.dz) || !free(spot.x + 2 * spot.dx, spot.z + 2 * spot.dz) || fronts.contains({spot.x, spot.z})) continue;
+                fronts.insert({{spot.x + spot.dx, spot.z + spot.dz}, {spot.x + 2 * spot.dx, spot.z + 2 * spot.dz}});
+                at(spot.x, y, spot.z) = {block, looking(spot.dx, spot.dz)};
+                return;
+            }
+        };
+        if (floor + 1 == floors && !kind.treasure.empty()) place(dice.oneOf(kind.treasure));
+        if (kind.furniture.empty()) continue;
+        const int many = kind.pieces > 0 ? kind.pieces : std::max((2 * wide - 1) * (2 * deep - 1) / 8, 2);
+        for (int i = 0; i < many; ++i) {
+            if (cards.empty()) cards = kind.furniture;
+            const auto card = cards.begin() + dice.from(0, static_cast<int>(cards.size()) - 1);
+            const BlockId block = *card;
+            cards.erase(card);
+            place(block);
+        }
+    }
 }
 
 } // namespace accursed

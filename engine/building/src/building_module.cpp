@@ -99,7 +99,7 @@ struct CaveData {
 struct MakerData {
     std::string scene;
     Maker maker; // without its blocks
-    std::vector<std::string> walls, treasure;
+    std::vector<std::string> walls, treasure, furniture;
     std::string floor, roof, lamp, window;
     std::string file;
     int line = 0;
@@ -161,7 +161,7 @@ public:
                 return std::any_of(column.second.begin(), column.second.end(), [](const Growth::Piece& piece) { return piece.turn != BlockTurn{}; });
             });
         };
-        const auto turned = [&](const Growth& one) { return anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), anyIn); };
+        const auto turned = [&](const Growth& one) { return (one.maker && !one.maker->dungeon && !(one.maker->furniture.empty() && one.maker->treasure.empty())) || anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), anyIn); };
         return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), turned) ||
                std::any_of(pools_.begin(), pools_.end(), [&](const Pool& pool) { return std::any_of(pool.choices.begin(), pool.choices.end(), turned); });
     }
@@ -415,7 +415,7 @@ private:
         }
         const auto made = madeAt(*found.one, what, found.x, found.z);
         if (const auto column = made->find({x, z}); column != made->end()) {
-            for (const auto& [y, block] : column->second) set(Growth::Piece{.y = y, .block = block}, y);
+            for (const auto& [y, one] : column->second) set(Growth::Piece{.y = y, .block = one.block, .turn = one.turn}, y);
         }
     }
     // Making one is a lot more work than looking something up in it, so the last ones are kept.
@@ -1071,13 +1071,15 @@ private:
         maker.most = whole("biggest", maker.dungeon ? 9 : 13, maker.fewest, 31);
         maker.tall = whole("height", maker.dungeon ? 4 : 3, 3, maker.dungeon ? 12 : 4);
         maker.floors = whole("floors", 1, 1, 8);
+        made.treasure = namesIn(fields.text("treasure", ""));
         if (maker.dungeon) {
-            made.treasure = namesIn(fields.text("treasure", ""));
             maker.rooms = whole("rooms", 10, 1, 60);
             maker.depth = whole("depth", 16, maker.tall + 3, 200);
         } else {
             made.roof = fields.text("roof", made.floor);
             made.window = fields.text("window", "");
+            made.furniture = namesIn(fields.text("furniture", ""));
+            maker.pieces = whole("pieces", 0, 0, 100);
             maker.reach = maker.most / 2 + 8;
         }
         fields.finish();
@@ -1291,6 +1293,7 @@ private:
                         if (settings.flat) throw ProjectError(from.file, from.line, "Buildings and dungeons from rooms need a 3D world");
                         for (const auto& wall : from.walls) one.maker->walls.push_back(block(wall, from.file, from.line));
                         for (const auto& treasure : from.treasure) one.maker->treasure.push_back(block(treasure, from.file, from.line));
+                        for (const auto& piece : from.furniture) one.maker->furniture.push_back(block(piece, from.file, from.line));
                         one.maker->floor = block(from.floor, from.file, from.line);
                         one.maker->roof = block(from.roof, from.file, from.line);
                         one.maker->lamp = block(from.lamp, from.file, from.line);

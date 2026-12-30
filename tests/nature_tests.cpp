@@ -776,5 +776,33 @@ int main() {
         CHECK(count >= 48 && count <= 60);
     });
 
+    test("houses have furniture along their walls, looking into the room", [] {
+        TestFolder game;
+        game.write("game.txt", "[block stone]\n[block wall]\n[block planks]\n[block shelf]\n[block table]\n[block chest]\n[building house]\nwalls = wall\nfloor = planks\nfloors = 3\nfurniture = shelf, table\ntreasure = chest\n")
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = stone\nhills = 0\ncaves = no\ndepth = 8\n[structures houses]\npool = house\nevery = 40\nchance = 1\n");
+        Playing playing(game.folder);
+        playing.run(0.1);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const auto name = [&](const BlockPlace& at) { const BlockId block = grid.at(at); return block == air ? std::string() : grid.kinds().kind(block).name; };
+        std::map<std::string, int> found;
+        int wrong = 0;
+        for (int x = -120; x <= 120; ++x) {
+            for (int z = -120; z <= 120; ++z) {
+                for (int y = 0; y < 20; ++y) {
+                    const BlockPlace at{x, y, z};
+                    const std::string what = name(at);
+                    if (what != "shelf" && what != "table" && what != "chest") continue;
+                    ++found[what];
+                    // The front is free, and there is a wall at the back.
+                    const Vec3 front = turned({0, 0.5, -0.5}, grid.turnAt(at));
+                    const int dx = static_cast<int>(std::lround(front.x * 2)), dz = static_cast<int>(std::lround(front.z * 2));
+                    wrong += std::abs(dx) + std::abs(dz) != 1 || !name({x + dx, y, z + dz}).empty() || name({x - dx, y, z - dz}).empty() || name({x, y - 1, z}).empty();
+                }
+            }
+        }
+        std::cout << "    " << found["shelf"] << " shelves, " << found["table"] << " tables, " << found["chest"] << " chests\n";
+        CHECK(wrong == 0 && found["shelf"] > 50 && found["table"] > 50 && found["chest"] >= 25 && found["chest"] <= 49);
+    });
+
     return failures == 0 ? 0 : 1;
 }
