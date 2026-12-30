@@ -8,6 +8,7 @@
 #include "accursed/creatures/creatures.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
+#include "accursed/holding/holding.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/mainmenu/main_menu.hpp"
 #include "accursed/network/network.hpp"
@@ -93,6 +94,26 @@ int main() {
         CHECK(late.say("join 127.0.0.1"));
         run(0.7, {&host, &guest, &late});
         CHECK(pieces(late, 1) == 1 && pieces(late, 2) == 2);
+    });
+
+    test("players see what the others hold", [] {
+        TestFolder game;
+        game.write("game.txt", settings("[item sword]\n[slot right]\nattack = left\n[gear sword]\nslot = right\n[spell spark]\nknown = yes\n[holding]\nmain hand = head\n[held blade]\nmodel = hero\nitems = sword\n"))
+            .write("models/hero.txt", "[part head]\nposition = 0, 0.5, 0\n")
+            .write("scenes/a.txt", "environment = 3D\n[object floor]\nposition = 0, -1, 0\nsize = 60, 1, 60\nbody = still\n[object hero]\ncontrols = player\nmodel = hero\n");
+        Playing host(game.folder), guest(game.folder), late(game.folder);
+        const auto shown = [](Playing& at) { return at.kernel.get<Holding>().shown(); };
+        host.run(0.1);
+        CHECK(shown(host) == 1); // the spell
+        CHECK(host.say("give 1 sword; equip sword"));
+        together(host, guest);
+        CHECK(shown(host) == 3 && shown(guest) == 3);
+        CHECK(guest.say("give 1 sword; equip sword"));
+        run(0.4, {&host, &guest});
+        CHECK(shown(host) == 4 && shown(guest) == 4);
+        CHECK(late.say("join 127.0.0.1"));
+        run(0.7, {&host, &guest, &late});
+        CHECK(shown(late) == 5 && shown(host) == 5);
     });
 
     test("objects, values and blocks are the same for everybody", [] {
@@ -290,6 +311,32 @@ int main() {
         CHECK(two.say("join 127.0.0.1"));
         run(3, {&server, &one, &two});
         CHECK(server.kernel.get<Creatures>().count("wild") == 2); // as many for each
+    });
+
+    test("a guest sees the old plants where the host built, and the new ones elsewhere", [&] {
+        TestFolder game;
+        const std::string scene = "environment = 3D\n[block grass]\n[block stone]\n[block old]\n[block new]\n[landscape]\nsurface = grass\nhills = 0\ncaves = no\nversion = 2\n[plant old]\nevery = 3\nblock = old\nuntil version = 1\n[plant new]\nevery = 3\nblock = new\nsince version = 2\n[object hero]\ncontrols = player\n";
+        game.write("game.txt", settings()).write("scenes/a.txt", scene);
+        Playing server(game.folder), guest(game.folder);
+        // A world from before there were versions, with one block in it.
+        server.project().restore({{"game", {{"scene", "a"}, {"seed", "77"}}}, {"blocks", {{"500 3 500", "0 0 0|stone"}}}});
+        run(0.1, {&server, &guest});
+        const auto counted = [](Playing& playing, const std::string& name, int from) {
+            const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+            int count = 0;
+            for (int x = from; x < from + 30; ++x) {
+                for (int z = from; z < from + 30; ++z) count += grid.at({x, 0, z}) == *grid.kinds().find(name);
+            }
+            return count;
+        };
+        network(server).serve(true);
+        CHECK(guest.say("join 127.0.0.1"));
+        run(1, {&server, &guest});
+        CHECK(network(guest).role() == NetworkRole::guest);
+        for (auto* one : {&server, &guest}) {
+            CHECK(counted(*one, "old", 485) > 50 && counted(*one, "new", 485) == 0);
+            CHECK(counted(*one, "old", 5000) == 0 && counted(*one, "new", 5000) > 50);
+        }
     });
 
     test("a world that is joined gets its choices, and the own world stays as it is", [&] {

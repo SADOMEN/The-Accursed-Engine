@@ -118,6 +118,10 @@ public:
     // The same for one player or NPC, on top of that. 1 is as usual. It lasts until the scene ends.
     virtual void setPaceOf(ObjectId object, double part) = 0;
 
+    // The block that the player would build with, and the one that they dig up now. Empty for none.
+    [[nodiscard]] virtual std::string chosenBlock() const = 0;
+    [[nodiscard]] virtual std::string diggingUp() const = 0;
+
     // Digs up a block as if the player did it, with all that it gives. False when there is nothing to dig.
     virtual bool digUp(const BlockPlace& place) = 0;
     // Decides how long players dig, instead of the hardness of each block alone. Null takes it away.

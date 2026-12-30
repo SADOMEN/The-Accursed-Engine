@@ -354,5 +354,61 @@ int main() {
         CHECK(playing.life("rat") == then);
     });
 
+    test("each hand has a spell of its own, some take both, and the same in both can be stronger", [] {
+        TestFolder game;
+        std::string more = rules;
+        more.replace(more.find("[magic]\n"), 8, "[value room]\n[value dual]\n[value enhanced]\n[value together]\n[item big scroll]\n[magic]\npages = room\nboth hands = together\ndual power = dual\nenhanced power = enhanced\n");
+        game.write("game.txt", more + "[spell needle]\nschool = fire\nshape = beam\ncosts = 2 mana\ndamage = 2\nknown = yes\n"
+                                     "[spell pin]\nschool = fire\nshape = beam\ncosts = 1 mana\ndamage = 3\nknown = yes\n"
+                                     "[spell wide]\nschool = fire\nshape = beam\nhands = 2\ncosts = 4 mana\ndamage = 10\nknown = yes\n"
+                                     "[spell big]\nschool = fire\nshape = beam\nhands = 2\nby = book\nscroll = big scroll\ncosts = 4 mana\ndamage = 20\n")
+            .write("scenes/a.txt", field).write("models/npc/a.txt", smallModel);
+        Casting playing(game.folder);
+        auto& magic = playing.magic();
+        const auto hurt = [&](const std::string& commands) {
+            playing.kernel.get<Gameplay>().setValue("life", 100, "rat");
+            playing.kernel.get<Gameplay>().setValue("mana", 50);
+            playing.say(commands);
+            playing.run(0.2);
+            return 100 - playing.life("rat");
+        };
+        playing.pointAt(playing.at("rat"));
+        playing.say("ready needle; ready off hand pin");
+        CHECK(magic.inHand(true) == "needle" && magic.inHand(false) == "pin" && playing.value("off spell") == "Pin");
+        const double needle = hurt("cast"), pin = hurt("cast off hand");
+        CHECK(needle > 0 && std::abs(pin - needle * 1.5) < 0.01);
+        // Both at once is something to learn.
+        CHECK(hurt("cast both") == 0);
+        playing.say("set together to 1");
+        CHECK(std::abs(hurt("cast both") - needle - pin) < 0.01);
+        // The same in both: two of them, until it can be one that is stronger.
+        playing.say("ready off hand needle");
+        CHECK(std::abs(hurt("cast both") - 2 * needle) < 0.01);
+        playing.say("set dual to 150; set enhanced to 400");
+        CHECK(std::abs(hurt("cast both") - 2.5 * needle) < 0.01);
+        playing.say("set room to 2");
+        CHECK(std::abs(hurt("cast both") - 5 * needle) < 0.01);
+        // One for both hands takes the place of the others, and goes away for them.
+        playing.say("ready wide");
+        CHECK(magic.inHand(true) == "wide" && magic.inHand(false) == "wide" && std::abs(hurt("cast off hand") - 5 * needle) < 0.01);
+        playing.say("ready off hand pin");
+        CHECK(magic.inHand(true).empty() && magic.inHand(false) == "pin");
+        playing.say("ready needle");
+        const SaveData saved = playing.project().save();
+        playing.say("ready off hand");
+        CHECK(magic.inHand(false).empty());
+        playing.project().restore(saved);
+        playing.run(0.1);
+        CHECK(magic.inHand(true) == "needle" && magic.inHand(false) == "pin");
+        // Hands and a book: it is in both hands while its page is open.
+        playing.say("give 1 big scroll; read scroll big");
+        playing.run(0.1);
+        playing.press("enter");
+        playing.run(0.2);
+        CHECK(magic.onPage() == "big" && magic.inHand(true) == "big" && magic.inHand(false) == "big");
+        CHECK(std::abs(hurt("cast") - 10 * needle) < 0.01);
+        CHECK(magic.lookOf("big").school == "fire" && magic.lookOf("nothing").spell.empty());
+    });
+
     return failures == 0 ? 0 : 1;
 }

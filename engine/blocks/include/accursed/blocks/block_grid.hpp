@@ -157,6 +157,16 @@ struct LandscapeSettings {
     BlockId surface = 1, under = 1, deep = 1;
     BlockId core = 1;   // near the bottom of the world
     int coreDepth = 0;  // how many blocks of it
+    // Counts up when a game changes what grows. Parts of a saved world where players were keep what they had.
+    int version = 1;
+    static constexpr int partSize = 48; // meters
+    std::shared_ptr<const std::map<std::pair<int, int>, int>> older; // the version of such parts, or null
+    [[nodiscard]] int versionAt(int x, int z) const {
+        if (!older) return version;
+        const auto part = [](int at) { return (at >= 0 ? at : at - partSize + 1) / partSize; };
+        const auto found = older->find({part(x), part(z)});
+        return found == older->end() ? version : found->second;
+    }
     bool operator==(const LandscapeSettings&) const = default;
 };
 // "hills" or "level". Null for any other shape.

@@ -372,6 +372,167 @@ int main() {
         }
     });
 
+    test("plants stand in groups with clearings, and one kind stays together", [] {
+        TestFolder game;
+        const std::string plants = "[plant wood]\nblock = wood\nevery = 1\nchance = 1\n", groups = "clumps = 20\nclearings = 0.5\n";
+        const auto many = [&](const std::string& text, const std::string& what = "wood") {
+            game.write("game.txt", "").write("scenes/a.txt", ground + text);
+            Playing playing(game.folder);
+            return counted(playing, what, 0);
+        };
+        const int all = many(plants), some = many(plants + groups), rest = many(plants + groups + "in clearings = yes\n");
+        CHECK(all > 6200 && some > all / 4 && some < all * 3 / 4);
+        // Whatever is not in the groups is in the clearings, apart from the edges.
+        CHECK(std::abs(some + rest - all) < all / 6);
+        // Next to one kind there is most of the time the same one.
+        game.write("scenes/a.txt", ground + "[plant both]\npool = wood, sand\nevery = 1\ntogether = 25\n");
+        Playing playing(game.folder);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        int same = 0, pairs = 0;
+        for (int x = -40; x < 40; ++x) {
+            for (int z = -40; z < 40; ++z) {
+                const BlockId one = grid.at({x, 0, z}), next = grid.at({x + 1, 0, z});
+                if (one == air || next == air) continue;
+                ++pairs;
+                same += one == next;
+            }
+        }
+        CHECK(pairs > 5000 && same > pairs * 6 / 10 && counted(playing, "wood", 0) > 300 && counted(playing, "sand", 0) > 300);
+    });
+
+    test("a kind of tree can have several forms, turned around, with room between them", [] {
+        TestFolder game;
+        const std::string low = "[blocks]\nw = wood\n[layer]\n1 = www\n2 = ...\n3 = ...\n", tall = "[blocks]\nw = sand\n[layer]\n1 = w\n[layer]\n1 = w\n";
+        game.write("game.txt", "").write("structures/oak_low.txt", low).write("structures/oak_tall.txt", tall);
+        game.write("scenes/a.txt", ground + "[plant oaks]\npool = oak\nforms = _low, _tall\nevery = 6\napart = 4\nturns = yes\n");
+        Playing playing(game.folder);
+        CHECK(counted(playing, "wood", 0) > 150 && counted(playing, "sand", 0) > 40 && counted(playing, "sand", 1) == counted(playing, "sand", 0));
+        // Rows of three lie along both directions, and never touch another one.
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const BlockId wood = *grid.kinds().find("wood");
+        const auto is = [&](int x, int z) { return grid.at({x, 0, z}) == wood; };
+        int across = 0, along = 0;
+        for (int x = -40; x < 40; ++x) {
+            for (int z = -40; z < 40; ++z) {
+                if (!is(x, z)) continue;
+                across += is(x - 1, z) && is(x + 1, z);
+                along += is(x, z - 1) && is(x, z + 1);
+                CHECK(!(is(x + 1, z) && is(x, z + 1)));
+            }
+        }
+        CHECK(across > 15 && along > 15);
+        // Another kind of tree has all forms at once.
+        game.write("scenes/a.txt", ground + "[variant pine]\nof = oak\nforms = _low, _tall\nchange = wood > grass, sand > wood\n[plant pines]\npool = pine\nforms = _low, _tall\nevery = 6\napart = 4\n");
+        {
+            Playing pines(game.folder);
+            CHECK(counted(pines, "grass", 0) > 150 && counted(pines, "wood", 1) > 40 && counted(pines, "sand", 0) == 0);
+        }
+        game.write("scenes/a.txt", ground + "[variant pine]\nof = oak\nforms = _low, _round\n");
+        CHECK_FAILS(checkGame(game.folder), "oak_round");
+        game.write("scenes/a.txt", ground + "[plant oaks]\npool = oak\nforms = _low, _wide\n");
+        CHECK_FAILS(checkGame(game.folder), "oak_wide");
+        game.write("scenes/a.txt", ground + "[plant oaks]\npool = oak\nforms = _low\nevery = 4\napart = 4\n");
+        CHECK_FAILS(checkGame(game.folder), "less than");
+    });
+
+    test("plants keep away from slopes, and stay near ponds and where it is warm", [] {
+        TestFolder game;
+        const std::string hills = "environment = 3D\n[block grass]\n[block wood]\n[landscape]\nsurface = grass\nhills = 20\nhill width = 30\ncaves = no\n[object hero]\ncontrols = player\n";
+        const auto grown = [&](const std::string& more) {
+            game.write("game.txt", "").write("scenes/a.txt", hills + "[plant post]\nblock = wood\nevery = 2\n" + more);
+            Playing playing(game.folder);
+            const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+            const BlockId wood = *grid.kinds().find("wood");
+            std::pair<int, int> found; // all, and those on a slope
+            for (int x = -40; x < 40; ++x) {
+                for (int z = -40; z < 40; ++z) {
+                    const int top = grid.landscape().surface(x, z);
+                    if (grid.at({x, top, z}) != wood) continue;
+                    ++found.first;
+                    found.second += std::abs(grid.landscape().surface(x + 2, z) - top) > 1 || std::abs(grid.landscape().surface(x, z - 2) - top) > 1;
+                }
+            }
+            return found;
+        };
+        const auto everywhere = grown(""), level = grown("steepest = 1\n");
+        CHECK(everywhere.second > 50 && level.first > 50 && level.second == 0 && level.first < everywhere.first);
+        CHECK(grown("coldest = 900\n").first == 0 && grown("hottest = 900\n").first == everywhere.first);
+        game.write("game.txt", "[fluid water]\n").write("scenes/a.txt", "environment = 3D\n[block grass]\n[block wood]\n[landscape]\nsurface = grass\nhills = 0\ncaves = no\n[biome wet]\npond = water\npond share = 0.2\n[plant reeds]\nblock = wood\nevery = 1\nnear pond = 2\n[object hero]\ncontrols = player\n");
+        Playing playing(game.folder);
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const auto water = [&](int x, int z) { return grid.at({x, -1, z}) != *grid.kinds().find("grass"); };
+        int reeds = 0;
+        for (int x = -40; x < 40; ++x) {
+            for (int z = -40; z < 40; ++z) {
+                if (grid.at({x, 0, z}) != *grid.kinds().find("wood")) continue;
+                ++reeds;
+                bool near = false;
+                for (int dx = -2; dx <= 2; ++dx) {
+                    for (int dz = -2; dz <= 2; ++dz) near = near || water(x + dx, z + dz);
+                }
+                CHECK(near);
+            }
+        }
+        CHECK(reeds > 50 && reeds < 4000);
+        for (const auto& [text, words] : std::vector<std::pair<std::string, std::string>>{{"in clearings = yes\n", "needs 'clumps'"}, {"clearings = 2\n", "from 0 to 1"}, {"near pond = 1.5\n", "a whole number"}}) {
+            game.write("game.txt", "").write("scenes/a.txt", hills + "[plant post]\nblock = wood\n" + text);
+            CHECK_FAILS(checkGame(game.folder), words);
+        }
+    });
+
+    test("a saved world keeps its plants where somebody built, and gets the new ones elsewhere", [] {
+        TestFolder game;
+        const auto scene = [](const std::string& version, const std::string& more) {
+            std::string text = ground;
+            text.replace(text.find("surface = grass"), 15, "surface = grass\n" + version);
+            return text + "[plant old]\nblock = wood\nevery = 3\nuntil version = 1\n" + more;
+        };
+        game.write("game.txt", "").write("scenes/a.txt", scene("", ""));
+        SaveData saved;
+        int before = 0;
+        {
+            Playing playing(game.folder);
+            playing.run(0.1);
+            before = counted(playing, "wood", 0);
+            CHECK(playing.say("set block sand at 5, 3, 5"));
+            saved = playing.project().save();
+        }
+        // As it was before there were versions.
+        saved.erase("land");
+        game.write("scenes/a.txt", scene("version = 2\n", "[plant new]\nblock = sand\nevery = 3\nsince version = 2\n"));
+        Playing playing(game.folder);
+        CHECK(counted(playing, "wood", 0) == 0 && counted(playing, "sand", 0) > 300);
+        // What has a version stays where it is when something else comes before it.
+        TestFolder later;
+        later.write("game.txt", "").write("scenes/a.txt", ground + "[plant new]\nblock = sand\nevery = 3\nsince version = 1\n");
+        TestFolder more;
+        more.write("game.txt", "").write("scenes/a.txt", ground + "[plant other]\nblock = wood\nevery = 40\nchance = 0\n[plant new]\nblock = sand\nevery = 3\nsince version = 1\n");
+        {
+            Playing one(later.folder), two(more.folder);
+            const BlockGrid &a = *one.kernel.get<Blocks>().find("a"), &b = *two.kernel.get<Blocks>().find("a");
+            for (int x = -20; x < 20; ++x) {
+                for (int z = -20; z < 20; ++z) CHECK((a.at({x, 0, z}) == air) == (b.at({x, 0, z}) == air));
+            }
+        }
+        const auto check = [&](const SaveData& from) {
+            playing.project().restore(from);
+            playing.run(0.1);
+            CHECK(counted(playing, "wood", 0) == before && counted(playing, "sand", 0) == 0);
+            const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+            int sand = 0, wood = 0;
+            for (int x = 300; x < 340; ++x) {
+                for (int z = 300; z < 340; ++z) {
+                    sand += grid.at({x, 0, z}) == *grid.kinds().find("sand");
+                    wood += grid.at({x, 0, z}) == *grid.kinds().find("wood");
+                }
+            }
+            CHECK(sand > 80 && wood == 0);
+        };
+        check(saved);
+        // Saved once more, it still knows which parts are old.
+        check(playing.project().save());
+    });
+
     test("structures can stand at one place, and be built by a command", [] {
         TestFolder game;
         game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 2, 0.8\nposition = 0, 1, 0\n").write("game.txt", "").write("structures/gate.txt", "[blocks]\nw = wood\n[wall]\n1 = www\n2 = w_w\n3 = w_w\n").write("scenes/a.txt", ground + "[structure gate]\nat = 8, 0, 4\n");

@@ -109,6 +109,7 @@ SpellKind readSpell(const Section& section, const Wrong& wrong) {
         if (by != "hand" && by != "book") wrong("'by' should be hand or book");
         made.book = by == "book";
         made.scroll = fields.text("scroll", "");
+        made.hands = whole(fields, wrong, "hands", 1, 1, 2);
         if (made.book && made.known) wrong("'known' is for spells that are cast by hand");
     }
     if (section.kind == "rune") {
@@ -183,6 +184,9 @@ MagicFiles readMagic(const GameData& game) {
             made.savesItems = valueOrNumber("saves items", fields.text("saves items", made.savesItems));
             made.castsFaster = valueOrNumber("casts faster", fields.text("casts faster", made.castsFaster));
             made.waitsLess = valueOrNumber("waits less", fields.text("waits less", made.waitsLess));
+            made.bothHands = valueOrNumber("both hands", fields.text("both hands", made.bothHands));
+            made.dualPower = valueOrNumber("dual power", fields.text("dual power", made.dualPower));
+            made.enhancedPower = valueOrNumber("enhanced power", fields.text("enhanced power", made.enhancedPower));
             for (const auto& piece : namesIn(fields.text("writing", ""))) {
                 const auto [first, item] = firstWord(piece);
                 const auto count = numberIn(first);

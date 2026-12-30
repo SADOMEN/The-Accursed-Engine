@@ -28,7 +28,7 @@ struct Rigged {
 class RiggingModule final : public Module, public Rigging {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 2}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 3}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -75,6 +75,16 @@ public:
         if (objects == scenes_.end()) return nullptr;
         const auto found = objects->second.find(object);
         return found == objects->second.end() ? nullptr : found->second.rig.get();
+    }
+
+    std::optional<JointPlace> jointPlace(const std::string& scene, ObjectId object, const std::string& joint) const override {
+        const auto objects = scenes_.find(scene);
+        if (objects == scenes_.end()) return std::nullopt;
+        const auto found = objects->second.find(object);
+        if (found == objects->second.end()) return std::nullopt;
+        const auto number = found->second.rig->find(joint);
+        if (!number) return std::nullopt;
+        return placesOf(*found->second.rig, found->second.pose, found->second.facing)[*number];
     }
 
     void setPose(const std::string& scene, ObjectId object, Pose pose) override {

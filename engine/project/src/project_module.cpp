@@ -126,7 +126,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 12}}},
+                {{"project", {1, 13}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -219,6 +219,7 @@ public:
         paused_ = guided_ = reload_ = absent_ = false;
         before_.clear();
         seed_.reset();
+        land_.clear();
         building_.reset();
         carried_.clear();
         others_.clear();
@@ -366,6 +367,14 @@ public:
         if (part == 1) paces_.erase(object);
         else paces_[object] = std::max(part, 0.0);
     }
+    std::string chosenBlock() const override {
+        const BlockGrid* grid = builds() ? blocks_->find(current_) : nullptr;
+        return !grid || nextBlock() == air ? "" : grid->kinds().kind(nextBlock()).name;
+    }
+    std::string diggingUp() const override {
+        const BlockGrid* grid = dug_ && dug_->seconds > 0 ? blocks_->find(current_) : nullptr;
+        return grid ? grid->kinds().kind(dug_->block).name : "";
+    }
     bool digUp(const BlockPlace& place) override { return digOut(place, true); }
     void useDigger(Digger* digger) override {
         digger_ = digger;
@@ -410,6 +419,12 @@ public:
         data["game"]["scene"] = current_;
         if (building_) data["game"]["building"] = *building_;
         if (seed_) data["game"]["seed"] = std::to_string(*seed_);
+        for (const auto& [name, scene] : game_.scenes) {
+            if (scene.landscape) data["land"][name] = std::to_string(scene.landscape->settings.version);
+        }
+        for (const auto& [name, parts] : land_) {
+            for (const auto& [part, version] : parts) data["land"][name + "|" + std::to_string(part.first) + " " + std::to_string(part.second)] = std::to_string(version);
+        }
         for (const auto& [name, state] : kept_) {
             if (name == current_) continue;
             for (const auto& [group, values] : state) data["kept " + name + "/" + group] = values;
@@ -475,7 +490,7 @@ private:
     }
     // Everything else in a saved game belongs to its player.
     static bool ofWorld(const std::string& group) {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world"};
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "land"};
         return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
     }
 
@@ -627,6 +642,9 @@ private:
         }, [](const std::string& rest) {
             if (rest != "carried" && rest != "free" && rest != "usual") throw CommandError("This should be 'building carried', 'building free' or 'building usual'");
         }});
+        commands_->add({"zoom", "zoom <steps>: brings the camera closer, or further away with a number below 0. Past the closest is first person", [this](const std::string& rest, const Doer&) { zoomCamera(numberIn(rest).value_or(0)); }, [](const std::string& rest) {
+            if (!numberIn(rest)) throw CommandError("This needs a number of steps, such as: zoom 3");
+        }});
         commands_->add({"push", "push <x>, <y>, <z>: throws the player or an object that way, in meters per second. Such as 'push 0, 12'", [this](const std::string& rest, const Doer& doer) {
             const Vec3 speed = vectorIn(rest);
             const ObjectId who = doer.player != 0 ? doer.player : player();
@@ -754,6 +772,50 @@ private:
             for (auto* part : parts()) part->removed(object);
         }
         wasGone_ = std::move(gone);
+    }
+
+    // ---- Land that was there before the game changed ----
+
+    // Parts of a saved world where players built, dug or are keep the version that they have, so that nothing
+    // new grows into what somebody built. All others are of the version that the game has now.
+    void rememberLand() {
+        land_.clear();
+        const auto group = [&](const std::string& name) {
+            const auto found = restoring_->find(name);
+            return found == restoring_->end() ? std::map<std::string, std::string>{} : found->second;
+        };
+        const auto saved = group("land");
+        for (const auto& [key, version] : saved) {
+            const auto line = key.rfind('|');
+            const auto at = line == std::string::npos ? std::vector<double>{} : numbers(key.substr(line + 1));
+            if (at.size() == 2) land_[key.substr(0, line)][{static_cast<int>(at[0]), static_cast<int>(at[1])}] = static_cast<int>(numberIn(version).value_or(1));
+        }
+        const std::string here = group("game")["scene"];
+        for (const auto& [name, scene] : game_.scenes) {
+            if (!scene.landscape) continue;
+            const int before = saved.contains(name) ? static_cast<int>(numberIn(saved.at(name)).value_or(1)) : 1;
+            if (before >= scene.landscape->settings.version) continue;
+            auto& parts = land_[name];
+            const std::string prefix = name == here ? "" : "kept " + name + "/";
+            const auto keep = [&](const std::vector<double>& at) {
+                if (at.size() < 3) return;
+                const auto part = [](double one) { return static_cast<int>(std::floor(one / LandscapeSettings::partSize)); };
+                for (int x = -1; x <= 1; ++x) {
+                    for (int z = -1; z <= 1; ++z) parts.try_emplace({part(at[0]) + x, part(at[2]) + z}, before);
+                }
+            };
+            for (const auto& [place, change] : group(prefix + "blocks")) keep(numbers(place));
+            for (const auto& [object, place] : group(prefix + "places")) {
+                // Creatures walk everywhere, so only those who play count.
+                const auto found = std::find_if(scene.objects.begin(), scene.objects.end(), [&](const ObjectData& one) { return one.name == object; });
+                if (found != scene.objects.end() && found->player) keep(numbers(place));
+            }
+        }
+    }
+    [[nodiscard]] std::shared_ptr<const std::map<std::pair<int, int>, int>> olderParts(const std::string& scene, const LandscapeSettings& settings) const {
+        const auto found = land_.find(scene);
+        if (found == land_.end() || std::all_of(found->second.begin(), found->second.end(), [&](const auto& part) { return part.second == settings.version; })) return nullptr;
+        return std::make_shared<const std::map<std::pair<int, int>, int>>(found->second);
     }
 
     // ---- Saving ----
@@ -928,6 +990,7 @@ private:
             try {
                 LandscapeSettings settings = data.landscape->settings;
                 settings.seed += seed_.value_or(0); // so that every scene still has one of its own
+                settings.older = olderParts(name, settings);
                 blocks_->addWorld(name, data.landscape->kinds, settings, data.landscape->view);
                 landscape = &blocks_->find(name)->landscape();
             } catch (const std::exception& error) {
@@ -1016,6 +1079,7 @@ private:
             const auto game = restoring_->find("game");
             const auto number = game->second.contains("seed") ? numberIn(game->second.at("seed")) : std::nullopt;
             seed_ = number ? std::optional(static_cast<std::uint32_t>(std::clamp(*number, 0.0, 4294967295.0))) : std::nullopt;
+            rememberLand();
             building_ = game->second.contains("building") ? std::optional(game->second.at("building")) : std::nullopt;
         }
         goal_.clear();
@@ -2209,6 +2273,7 @@ private:
     bool still_ = false;
     bool reload_ = false;                     // look at the files now
     bool sameGround_ = false;                 // the next scene is the same one, and only its objects changed
+    std::map<std::string, std::map<std::pair<int, int>, int>> land_; // by scene and part: the version of what grows there
     std::optional<std::uint32_t> seed_;       // of this world, on top of those of the landscapes
     bool paused_ = false;
     [[nodiscard]] double paceOf(ObjectId object) const {

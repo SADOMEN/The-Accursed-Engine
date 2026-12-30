@@ -27,6 +27,9 @@ public:
     // Null when the object has none.
     [[nodiscard]] virtual const Rig* rig(const std::string& scene, ObjectId object) const = 0;
 
+    // Where a joint is now, compared with the object, in the pose of its animation. Nothing without a rig or such a joint.
+    [[nodiscard]] virtual std::optional<JointPlace> jointPlace(const std::string& scene, ObjectId object, const std::string& joint) const = 0;
+
     virtual void setPose(const std::string& scene, ObjectId object, Pose pose) = 0;
 
     // Lets a model fall or be hit, from now on. An empty one ends that. Soft parts and loose joints need no call:

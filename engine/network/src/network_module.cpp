@@ -36,6 +36,7 @@
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/holding/holding.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
@@ -62,12 +63,12 @@ constexpr double patience = 10;          // seconds for connecting, and for sayi
 constexpr double searchesFor = 1;        // seconds to wait for answers of games nearby
 constexpr std::size_t linesAtOnce = 1000; // in one message
 constexpr std::size_t mostMade = 2000;   // objects that guests can add to one scene
-constexpr std::size_t longestText = 200, longestLooks = 2000;
+constexpr std::size_t longestText = 200, longestLooks = 2000, longestHeld = 1000;
 constexpr double keepsEvery = 5;         // seconds between two times that a guest tells what they have
 constexpr std::size_t mostKept = 200;    // guests that one world remembers
 constexpr std::size_t longestMine = 200 * 1024; // bytes
 constexpr std::size_t longestName = 24;  // bytes
-constexpr const char* protocol = "4";    // change this when messages change, so old and new do not mix
+constexpr const char* protocol = "5";    // change this when messages change, so old and new do not mix
 
 using Lines = std::vector<std::string>;
 
@@ -171,6 +172,10 @@ public:
             if (role_ == NetworkRole::host) tellPeople();
             else tell({"look", toldLooks_});
         });
+        holding_ = kernel.find<Holding>();
+        holdingChanges_ = messages_->subscribe<HoldingChanged>([this](const HoldingChanged&) {
+            if (connected() && !serves_) tell({"holds", std::to_string(number_), holding_->held()});
+        });
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         attacks_ = messages_->subscribe<OtherAttacked>([this](const OtherAttacked& attack) {
@@ -210,6 +215,7 @@ public:
         blockChanges_.reset();
         valueChanges_.reset();
         lookChanges_.reset();
+        holdingChanges_.reset();
         looks_ = nullptr;
         parts_->remove(*this);
         transport_.reset();
@@ -405,7 +411,7 @@ private:
     };
     struct Other {
         std::string name;
-        std::string looks = {};
+        std::string looks = {}, holds = {};
         ObjectId figure = 0;
         std::optional<Where> where = {};
     };
@@ -481,7 +487,7 @@ private:
     void tell(const Lines& message, int except = 0) {
         const std::string text = joined(message);
         if (role_ == NetworkRole::guest) return transport_->send(host_, text);
-        const bool aboutScene = message.front() != "scene" && message.front() != "people" && message.front() != "chat" && message.front() != "value";
+        const bool aboutScene = message.front() != "scene" && message.front() != "people" && message.front() != "chat" && message.front() != "holds" && message.front() != "value";
         for (const auto& [connection, peer] : peers_) {
             if (peer.number != 0 && connection != except && (peer.here || !aboutScene)) transport_->send(connection, text);
         }
@@ -552,6 +558,9 @@ private:
         } else if (kind == "look") {
             setLooks(others_.at(peer.number), part(message, 1));
             tellPeople();
+        } else if (kind == "holds") {
+            setHolds(others_.at(peer.number), part(message, 2));
+            tell({"holds", std::to_string(peer.number), others_.at(peer.number).holds}, connection);
         } else if (kind == "chat") {
             const std::string text = plain(part(message, 1), longestSaid);
             const std::string& name = others_.at(peer.number).name;
@@ -636,6 +645,9 @@ private:
             led_ = true;
             project_->goTo(name);
         } else if (kind == "people") people(message);
+        else if (kind == "holds") {
+            if (const auto other = others_.find(whole(numberOf(part(message, 1)))); other != others_.end()) setHolds(other->second, part(message, 2));
+        }
         else if (kind == "chat") heard(plain(part(message, 1)), plain(part(message, 2), longestSaid));
         else if (kind == "value") {
             const std::string &name = part(message, 1), object = here(part(message, 2));
@@ -692,6 +704,13 @@ private:
         if (const auto world = now.find("world"); world != now.end()) {
             for (const auto& [name, text] : world->second) line.push_back(name + "|" + text);
         }
+        // Parts of the land that are older than the game: "land x z|version".
+        if (const auto land = now.find("land"); land != now.end()) {
+            for (const auto& [place, version] : land->second) {
+                if (place == scene_) line.push_back("land|" + version);
+                else if (place.starts_with(scene_ + "|")) line.push_back("land " + place.substr(scene_.size() + 1) + "|" + version);
+            }
+        }
         return line;
     }
     // Everything starts as new, and then gets the values of the host.
@@ -717,7 +736,12 @@ private:
         }
         for (std::size_t i = at + 2; i < message.size(); ++i) {
             const auto line = split(message[i], '|');
-            anew["world"][part(line, 0)] = part(line, 1);
+            const std::string& what = part(line, 0);
+            if (what == "land") anew["land"][name] = std::to_string(static_cast<int>(std::clamp(numberOf(part(line, 1)), 0.0, 1e6)));
+            else if (what.starts_with("land ")) {
+                const auto place = numbers(what.substr(5), 2);
+                anew["land"][name + "|" + std::to_string(static_cast<int>(std::clamp(place[0], -1e6, 1e6))) + " " + std::to_string(static_cast<int>(std::clamp(place[1], -1e6, 1e6)))] = std::to_string(static_cast<int>(std::clamp(numberOf(part(line, 1)), 0.0, 1e6)));
+            } else anew["world"][what] = part(line, 1);
         }
         led_ = true;
         project_->restore(std::move(anew));
@@ -861,9 +885,15 @@ private:
         other.looks = looks;
         dress(other);
     }
+    void setHolds(Other& other, const std::string& holds) {
+        if (holds.size() > longestHeld) return;
+        other.holds = holds;
+        dress(other);
+    }
     void dress(const Other& other) {
         const Scene* now = scene();
         if (looks_ && now && other.figure != 0 && now->has(other.figure)) looks_->dress(other.figure, other.looks);
+        if (holding_ && now && other.figure != 0 && now->has(other.figure)) holding_->show(other.figure, other.holds);
     }
 
     // Nobody can take the name of someone else.
@@ -980,6 +1010,10 @@ private:
     // Everything about this scene that is not in its file, for someone who just came in.
     void tellAll(int connection, Peer& peer) {
         peer.here = true;
+        if (holding_ && !serves_) transport_->send(connection, joined({"holds", std::to_string(number_), holding_->held()}));
+        for (const auto& [number, other] : others_) {
+            if (number != peer.number) transport_->send(connection, joined({"holds", std::to_string(number), other.holds}));
+        }
         const auto send = [&](const std::string& kind, const Lines& all) {
             for (std::size_t from = 0; from < all.size(); from += linesAtOnce) {
                 Lines message{kind, scene_};
@@ -1321,6 +1355,8 @@ private:
     MessageBus* messages_ = nullptr;
     Looks* looks_ = nullptr;
     std::string toldLooks_;
+    Holding* holding_ = nullptr;
+    Subscription holdingChanges_;
     Subscription lookChanges_;
     Project* project_ = nullptr;
     Subscription blockChanges_, valueChanges_;

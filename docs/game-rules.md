@@ -29,6 +29,7 @@ Press F1 in a game and type `help` for all of them. These are the ones every gam
 | `remove <object>` | Takes away an object, with its copies |
 | `restart`, `go to <scene>` | Starts this scene again, or another one |
 | `send back` | Puts the player where they started |
+| `zoom <steps>` | Brings the camera closer. Past the closest is first person |
 | `push <x>, <y>, <z>` | Throws the player that way, in meters per second |
 | `shake <object> <speed>` | The soft parts of a model get a blow from the side of the player, in meters per second. The object can also be `this`, which is what was touched, or `player` |
 | `play <sound>`, `animate <object> <animation>` | Plays a sound or an animation |
@@ -279,6 +280,20 @@ Creatures are NPCs. An `[object]` can have `weak to = fire`, `resists = frost`, 
 A **helper** is an object with `starts = no` and `body = none`. `helps` is what it does to a creature, such as `add -5 life to this`. `helper reach`, `helper every`, `helper speed`, `helper sees` and `helper height` are the rest.
 
 `[magic]` is for everything together: `life` is the value of creatures that damage takes from, `health` that of the player, `power` a value that is set to how strong a spell is, `helpers` how many there can be at once, `runes` how many of each sort fit in a spell of the player's own, and `training` for each point of a pool that a spell costs. `helpers` and `runes` can be values, so that a perk can change them.
+
+#### Two hands
+
+Each hand has a spell of its own. `cast` is for the main hand and `cast off hand` for the other one, and the grimoire casts by itself, so all three can go on at the same time.
+
+| Command | What it does |
+| --- | --- |
+| `ready <spell>`, `ready off hand <spell>` | Puts a spell into a hand. `ready off hand` alone empties that hand |
+| `next spell`, `next off spell` | Another one of those that the player knows |
+| `cast both` | Casts with both hands at once |
+
+A `[spell]` with `hands = 2` goes into both hands. With `by = book` as well, it needs both hands and a grimoire: it is in both hands while its page is open.
+
+In `[magic]`, `both hands` is a value that has to be above 0 before `cast both` does anything. Without it, everybody can. `dual power` is how much stronger the same spell in both hands is, in percent, for twice the cost, and `enhanced power` the same with a grimoire in use, for three times the cost. While they are 0, both hands cast their own. So `400` is five times as strong. Texts can show `off spell` and `off spell cost`.
 
 #### Grimoires and scrolls
 
@@ -852,6 +867,45 @@ To translate a game, make `languages/dutch.txt` with lines such as `Coins: {coin
 
 An object can be a flat picture with `picture = cat.png`, from the folder `pictures`. When the picture has more than one frame next to each other, `frames = 4` cuts it up and plays them. `walk frames = 2, 5` uses the second to the fifth while walking, and `stand frames` and `jump frames` work the same. In 3D, `faces camera = yes` turns it to whoever looks.
 
+## What is in the hands
+
+With `[holding]` in `game.txt`, players and NPCs show what they hold: the chosen block, the gear in their hands, the tool that digs, the spell on each hand, and a book that floats before the chest with the spell of its page in front of it. Other players see it too, and in first person it is in front of the eyes.
+
+```
+[holding]
+
+[held blade]
+model = held/blade
+items = iron sword, steel sword
+replaces = #FFFFFF
+color = #C4C8CE
+turn = -50, 0, 0
+
+[held flame]
+model = held/flame
+schools = fire
+takes color = yes
+glows = yes
+spins = 90
+bobs = 0.03
+light = 4
+```
+
+| `[held]` | What it does |
+| --- | --- |
+| `model` | From the folder `models`. The hand is at `0, 0, 0`, and the front looks along `-z` |
+| `items`, `schools` | What looks like this: items, or the spells of a `[school]`. A spell without one is a small bright cube |
+| `replaces`, `color` | Every part with the first color gets the second one, so many items can share a model |
+| `takes color` | The model gets the color of the spell, or `color` for an NPC |
+| `size`, `place`, `turn` | How large it is, and where it is, compared with the hand |
+| `spins`, `bobs` | Degrees a second, and meters up and down |
+| `glows`, `light` | Always bright, and how many meters it gives light |
+| `floats` | `yes` for a book that floats before the chest |
+
+`[holding]` can say which joints of a body are the `main hand`, the `off hand` and the `chest`, and `place in hand`, `place of spells`, `place of book` and `place of page`, in meters from there. Models name their sides as somebody sees them who stands before them, so the main hand is the `left arm` when it is left out.
+
+An NPC holds what its `[object]` says, with the names of `[held]`: `holds main hand`, `holds off hand`, `holds main spell`, `holds off spell`, `holds book` and `holds page`.
+
 ## What the player looks like
 
 With a `[look]` or more in `game.txt`, players choose what their character looks like. The menu opens by itself in each new world, and with the command `looks`. The body is always the model of the player's `[object]`.
@@ -911,6 +965,27 @@ at = 9, 0, 12
 | `sink` | How many meters it goes into the ground | `0` |
 | `at` | One, at this place. The height is measured from the ground, unless `on ground = no` | |
 
+These are for plants, so that a forest looks like one instead of like a field of trees:
+
+| `[plant]` | What it does | If left out |
+| --- | --- | --- |
+| `clumps` | They stand in groups, about this many meters from one to the next. Plants with the same number share their groups | `0`, for evenly |
+| `clearings` | How much of the land stays free between the groups, from 0 to 1 | `0.35` |
+| `in clearings` | `yes`: only where others with the same `clumps` and `clearings` are not | `no` |
+| `together` | How many meters one kind out of the `pool` goes on, before it is another one's turn | `0`, for all mixed |
+| `forms` | Everything in the `pool` has several shapes: what comes after its name, such as `_young, _old`. A form can be there twice to be more frequent, and `usual` is the name alone | |
+| `turns` | `yes`: each stands there another way around | `no` |
+| `apart` | Meters between two of them that are always free | `0` |
+| `steepest` | How many meters the ground can go up or down next to it | `0`, for any |
+| `near pond` | Only this many meters from a pond, up to `8` | `0`, for anywhere |
+| `coldest`, `hottest` | In degrees, such as for a line on a mountain above which no trees grow | Any |
+| `since version`, `until version` | See below | |
+
+A game that is played already can change what grows without breaking the worlds of its players. Count up `version` in the
+`[landscape]`, give what is new `since version = 2`, and what was there before `until version = 1`. Worlds that are saved keep the
+old plants around the places where somebody built or stood, and have the new ones everywhere else. Keep the old ones in their
+order. New ones can be in any order, because where they grow follows from their name.
+
 The same tree from other blocks needs no file of its own:
 
 ```
@@ -919,7 +994,8 @@ of = tree
 change = log > birch log, leaves > birch leaves
 ```
 
-`birch` is then a structure like all others.
+`birch` is then a structure like all others. With `forms = _young, _old`, it is made from `tree_young` and `tree_old`, and there are a
+`birch_young` and a `birch_old`.
 
 `biome size` at the top of a scene is about how many meters a biome is wide. A `[biome]` can also have:
 

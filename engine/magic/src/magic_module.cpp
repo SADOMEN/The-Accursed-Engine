@@ -42,6 +42,7 @@ using geometry::times;
 constexpr double furthestAim = 150;      // meters away that the player can point at
 constexpr double jumpReach = 9;          // from one creature to the next, for a spell that goes on
 constexpr double homingReach = 16, homingTurn = 6; // meters, and how quickly a bolt turns
+constexpr double besideChest = 0.4;      // meters that a hand is to the side of the chest
 constexpr double rainFrom = 22;          // meters above the place where it falls
 constexpr double beamLasts = 0.14, beamWide = 0.09;
 constexpr double weakPart = 1.5, resistPart = 0.5;
@@ -87,7 +88,7 @@ struct Helper {
 class MagicModule final : public Module, public Magic, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-magic", {0, 1}, {{"magic", {1, 0}}}, {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 7}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}, {"interface", {1, 5}}, {"gameplay", {1, 0}}, {"skills", {1, 0}}}};
+        return {"AI_accursed-magic", {0, 1}, {{"magic", {1, 1}}}, {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 7}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}, {"interface", {1, 5}}, {"gameplay", {1, 0}}, {"skills", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -145,15 +146,52 @@ public:
     void makeReady(const std::string& name) override {
         if (spellKind(name).book) throw CommandError("'" + name + "' has 'by = book', so nobody can cast it by hand");
         ready_ = name;
+        // The other hand has to be free for one that takes both, and cannot keep one like that.
+        if (spellKind(name).hands == 2 || (!off_.empty() && spellKind(off_).hands == 2)) off_.clear();
         std::erase(recent_, name);
         recent_.insert(recent_.begin(), name);
         if (recent_.size() > mostRecent) recent_.pop_back();
     }
 
-    bool cast(const std::string& name) override {
+    std::string inHand(bool main) const override {
+        if (const std::string page = onPage(); !page.empty() && spellKind(page).hands == 2) return page;
+        return main || (!ready_.empty() && spellKind(ready_).hands == 2) ? ready_ : off_;
+    }
+    std::string onPage() const override {
+        const auto open = openPages();
+        return std::find(open.begin(), open.end(), page_) == open.end() ? "" : page_;
+    }
+    void putInHand(const std::string& name, bool main) override {
+        if (name.empty()) (main ? ready_ : off_).clear();
+        else if (main || spellKind(name).hands == 2) makeReady(name);
+        else {
+            if (spellKind(name).book) throw CommandError("'" + name + "' has 'by = book', so nobody can cast it by hand");
+            if (!ready_.empty() && spellKind(ready_).hands == 2) ready_.clear();
+            off_ = name;
+            if (std::find(recent_.begin(), recent_.end(), name) == recent_.end()) recent_.push_back(name);
+        }
+    }
+    bool castHand(bool main) override {
+        const std::string name = inHand(main);
+        if (name.empty()) {
+            interface_->say(interface_->translate("Choose a spell first"));
+            return false;
+        }
+        return spellKind(name).book ? castPage() : castBy(name, main || spellKind(name).hands == 2 ? "main" : "off");
+    }
+    SpellLook lookOf(const std::string& name) const override {
+        if (!isSpell(name)) return {};
+        const SpellKind& spell = spellKind(name);
+        const SchoolKind* school = schoolOf(spell);
+        return {name, school ? school->name : "", spell.color ? *spell.color : school ? school->color : Color{0.7f, 0.8f, 1}};
+    }
+
+    bool cast(const std::string& name) override { return castBy(name, "main"); }
+    bool castBy(const std::string& name, const std::string& from) {
         SpellKind spell = spellKind(name);
-        if (stream_ && stream_->spell->name == name) {
-            stream_.reset(); // the same again ends it
+        spell.from = from;
+        if (const auto now = streams_.find(from); now != streams_.end() && now->second.spell->name == name) {
+            streams_.erase(now); // the same again ends it
             return false;
         }
         if (spell.book) {
@@ -161,6 +199,32 @@ public:
             return false;
         }
         spell.boost = std::max(1 + numberOf(files_.magic.handPower) / 100, 0.0);
+        return begin(spell);
+    }
+    // Both at once. The same spell in both hands can become one that is much stronger, and more so with a grimoire.
+    bool castBoth() {
+        if (const std::string page = onPage(); !page.empty() && spellKind(page).hands == 2) return castPage();
+        const std::string main = inHand(true), off = inHand(false);
+        if (main.empty() || main != off || spellKind(main).hands == 2) {
+            if (main.empty() && off.empty()) return castHand(true); // says why
+            const bool one = !main.empty() && castHand(true);
+            if (off.empty() || spellKind(off).hands == 2) return one;
+            return castHand(false) || one;
+        }
+        const double dual = numberOf(files_.magic.dualPower), enhanced = numberOf(files_.magic.enhancedPower);
+        if (dual <= 0) {
+            const bool one = castHand(true);
+            return castHand(false) || one;
+        }
+        SpellKind spell = spellKind(main);
+        spell.from = "both";
+        if (const auto now = streams_.find("both"); now != streams_.end() && now->second.spell->name == main) {
+            streams_.erase(now);
+            return false;
+        }
+        const bool book = enhanced > 0 && numberOf(files_.magic.pages) >= 1;
+        spell.boost = std::max(1 + numberOf(files_.magic.handPower) / 100, 0.0) * (1 + (book ? enhanced : dual) / 100);
+        for (auto& cost : spell.costs) cost.count *= book ? 3 : 2;
         return begin(spell);
     }
     // From a page of the grimoire: stronger, and without a skill for it.
@@ -171,11 +235,12 @@ public:
             interface_->say(interface_->translate(numberOf(files_.magic.pages) < 1 ? "You hold no grimoire" : "There is no scroll in the grimoire"));
             return false;
         }
-        if (stream_ && stream_->spell->name == page_) {
-            stream_.reset();
+        if (streams_.contains("page") && streams_.at("page").spell->name == page_) {
+            streams_.erase("page");
             return false;
         }
         SpellKind spell = spellKind(page_);
+        spell.from = "page";
         spell.boost = std::max(1 + numberOf(files_.magic.bookPower) / 100, 0.0);
         spell.level = 0;
         return begin(spell);
@@ -190,14 +255,14 @@ public:
     }
     bool begin(const SpellKind& kind) {
         const auto spell = std::make_shared<const SpellKind>(kind);
-        if (!playing() || casting_ || rests_.contains(spell->name)) return false;
-        stream_.reset();
+        if (!playing() || rests_.contains(restOf(*spell)) || busy(*spell)) return false;
+        for (auto at = streams_.begin(); at != streams_.end();) at = sameHand(at->first, *spell) ? streams_.erase(at) : std::next(at);
         if (const std::string problem = missing(*spell); !problem.empty()) {
             interface_->say(problem);
             return false;
         }
         if (spell->castTime > 0) {
-            casting_ = {spell, spell->castTime / std::max(1 + numberOf(files_.magic.castsFaster) / 100, 0.1)};
+            casting_[spell->from] = {spell, spell->castTime / std::max(1 + numberOf(files_.magic.castsFaster) / 100, 0.1)};
             if (!spell->castFlash.empty()) effects_->burst(spell->castFlash, chest());
         } else release(spell);
         return true;
@@ -262,6 +327,7 @@ public:
         std::erase_if(lasting_, [&](const auto& one) { return !files_.statuses.contains(one.first.second); });
         std::erase_if(recent_, [&](const std::string& name) { return !byHand(name); });
         if (!byHand(ready_)) ready_.clear();
+        if (!byHand(off_)) off_.clear();
         std::erase_if(pages_, [&](const std::string& name) { return !isSpell(name); });
     }
 
@@ -289,8 +355,11 @@ public:
         project_ = &project;
         scene_ = scene.name;
         setPaces("");
-        // Something is ready from the start: the last of these is an easy one, that does damage if there is one.
-        if (!ready_.empty()) return;
+        readyFirst();
+    }
+    // Something is ready from the start: the last of these is an easy one, that does damage if there is one.
+    void readyFirst() {
+        if (!ready_.empty() || !off_.empty()) return;
         std::vector<std::tuple<double, double, std::string>> order;
         for (const auto& name : known()) if (byHand(name)) order.push_back({-spellKind(name).level, spellKind(name).damage, name});
         std::sort(order.begin(), order.end());
@@ -308,6 +377,7 @@ public:
     void save(SaveData& to) const override {
         for (const auto& name : known_) to["magic known"][name] = "yes";
         if (!ready_.empty()) to["magic"]["ready"] = ready_;
+        if (!off_.empty()) to["magic"]["off"] = off_;
         for (const auto& name : recent_) to["magic"]["recent"] += (to["magic"]["recent"].empty() ? "" : "|") + name;
         for (const auto& name : pages_) to["magic"]["pages"] += (to["magic"]["pages"].empty() ? "" : "|") + name;
         if (!page_.empty()) to["magic"]["page"] = page_;
@@ -332,6 +402,7 @@ public:
         remake();
         each("magic", [&](const std::string& name, const std::string& text) {
             if (name == "ready" && byHand(text)) ready_ = text;
+            if (name == "off" && byHand(text)) off_ = text;
             if (name == "page" && isSpell(text)) page_ = text;
             if (name == "pages") {
                 for (const auto& one : split(text)) {
@@ -357,6 +428,7 @@ public:
         for (const auto& [key, one] : lasting_) about.insert(key.first);
         for (const auto& object : about) setPaces(object);
         each("helpers", [&](const std::string& name, const std::string& text) { helpers_.push_back({name, numberIn(text).value_or(0), 1}); });
+        readyFirst(); // also for a guest who comes into a world for the first time
     }
 
     void tick(double seconds) override {
@@ -366,11 +438,12 @@ public:
         if (!burning_.empty()) burnNow();
         for (auto& [name, left] : rests_) left -= seconds;
         std::erase_if(rests_, [](const auto& one) { return one.second <= 0; });
-        if (casting_ && (casting_->second -= seconds) <= 0) {
-            const auto spell = casting_->first;
-            casting_.reset();
-            if (const std::string problem = missing(*spell); !problem.empty()) interface_->say(problem);
-            else release(spell);
+        for (const auto& [from, waiting] : std::map(casting_)) {
+            if ((casting_.at(from).second -= seconds) > 0) continue;
+            casting_.erase(from);
+            if (const std::string problem = missing(*waiting.first); !problem.empty()) interface_->say(problem);
+            else release(waiting.first);
+            if (!here()) return;
         }
         flow(seconds);
         fly(seconds);
@@ -389,6 +462,21 @@ private:
         std::vector<std::string> runes;
         SpellKind spell;
     };
+
+    // ---- Hands: each casts by itself, and so does the grimoire ----
+
+    [[nodiscard]] static std::string restOf(const SpellKind& spell) { return (spell.from == "off" ? "off|" : spell.from == "page" ? "page|" : "main|") + spell.name; }
+    // Whether a spell from there uses a hand that this one needs too.
+    [[nodiscard]] static bool sameHand(const std::string& from, const SpellKind& spell) {
+        if (from == spell.from) return true;
+        const bool takesBoth = spell.from == "both" || spell.hands == 2;
+        return from != "page" && spell.from != "page" ? takesBoth || from == "both" : takesBoth && spell.hands == 2 && from != "page";
+    }
+    [[nodiscard]] bool busy(const SpellKind& spell) const {
+        return std::any_of(casting_.begin(), casting_.end(), [&](const auto& one) {
+            return sameHand(one.first, spell) || (one.second.first->hands == 2 && (spell.from == "main" || spell.from == "off" || spell.from == "both"));
+        });
+    }
 
     // ---- Looking things up ----
 
@@ -584,20 +672,39 @@ private:
         made.way = lengthOf(way) > 0.01 ? geometry::unit(way) : Vec3{0, 1, 0};
         return made;
     }
+    // Out of the hand that casts it, at the same thing.
+    [[nodiscard]] Aim aimFrom(const std::string& hand) const {
+        Aim made = aim();
+        if (flat() || (hand != "main" && hand != "off")) return made;
+        const Vec3 ahead{made.way.x, 0, made.way.z};
+        if (lengthOf(ahead) < 0.01) return made;
+        const Vec3 side = geometry::unit(Vec3{ahead.z, 0, -ahead.x}); // to the right, because z goes away from the camera
+        const Vec3 from = plus(made.from, times(side, hand == "main" ? besideChest : -besideChest)), way = minus(made.to, from);
+        // Not from inside a wall next to the player, and not at something that is closer than the hand.
+        if (lengthOf(way) < 1.5 || physics_->firstHit(scene_, made.from, minus(from, made.from), 1, project_->player())) return made;
+        made.from = from;
+        made.way = geometry::unit(way);
+        return made;
+    }
     [[nodiscard]] static double reachOf(const SpellKind& spell) { return spell.reach > 0 ? spell.reach : usualReach(spell.shape); }
 
     // One that goes on by itself, such as a flame out of the hand. Each part of it costs what the spell costs.
     void flow(double seconds) {
-        if (!stream_) return;
-        stream_->left -= seconds;
-        stream_->next -= seconds;
-        if (stream_->next > 0) return;
-        const auto spell = stream_->spell;
-        if (stream_->left <= 0 || !missing(*spell).empty()) return stream_.reset();
-        stream_->next += spell->streamEvery;
-        const auto before = stream_;
-        release(spell);
-        if (here()) stream_ = before;
+        for (auto [from, one] : std::map(streams_)) {
+            one.left -= seconds;
+            one.next -= seconds;
+            if (one.next <= 0) {
+                const auto spell = one.spell;
+                if (one.left <= 0 || !missing(*spell).empty()) {
+                    streams_.erase(from);
+                    continue;
+                }
+                one.next += spell->streamEvery;
+                release(spell);
+                if (!here()) return;
+            }
+            streams_[from] = one;
+        }
     }
     void release(const std::shared_ptr<const SpellKind>& spell) {
         double paid = 0;
@@ -611,8 +718,8 @@ private:
             else gameplay_->setValue(cost.name, gameplay_->value(cost.name) - now);
             if (files_.pools.contains(cost.name)) paid += cost.count;
         }
-        if (spell->wait > 0) rests_[spell->name] = spell->wait * std::clamp(1 - numberOf(files_.magic.waitsLess) / 100, 0.1, 10.0);
-        if (spell->streams > 0) stream_ = Stream{spell, spell->streams, spell->streamEvery};
+        if (spell->wait > 0) rests_[restOf(*spell)] = spell->wait * std::clamp(1 - numberOf(files_.magic.waitsLess) / 100, 0.1, 10.0);
+        if (spell->streams > 0) streams_[spell->from] = Stream{spell, spell->streams, spell->streamEvery};
         const double factor = factorOf(*spell);
         const std::string skill = schoolOf(*spell) ? schoolOf(*spell)->skill : "";
         if (!skill.empty()) skills_->train(skill, std::max(paid, spell->streams > 0 ? 0.0 : 5.0) * files_.magic.training);
@@ -622,7 +729,7 @@ private:
         tell(factor);
         run(spell->whenCast, "", chest());
         if (!here()) return;
-        const Aim to = aim();
+        const Aim to = aimFrom(spell->from);
         const double reach = reachOf(*spell);
         switch (spell->shape) {
         case SpellShape::self: {
@@ -1124,16 +1231,25 @@ private:
         const auto needsSpell = [this](const std::string& rest) { (void)spellKind(rest); };
         const auto needsAny = [this](const std::string& rest) { (void)spellKind(rest, true); };
         commands_->add({"cast", "cast <spell>: casts it where the player points. Without a name, the one that is ready", [this](const std::string& rest, const Doer&) {
-            if (rest.empty() && ready_.empty()) interface_->say(interface_->translate("Choose a spell first"));
-            else (void)cast(rest.empty() ? ready_ : rest);
+            if (rest.empty()) (void)castHand(true);
+            else (void)cast(rest);
         }, [this](const std::string& rest) {
             if (!rest.empty()) (void)spellKind(rest);
         }});
         commands_->add({"ready", "ready <spell>: the one that 'cast' does next", [this](const std::string& rest, const Doer&) { makeReady(rest); }, needsSpell});
+        commands_->add({"cast off hand", "cast off hand: casts the spell in the other hand", [this](const std::string&, const Doer&) { (void)castHand(false); }, {}});
+        commands_->add({"cast both", "cast both: casts with both hands at once. The same spell in both can become a stronger one", [this](const std::string&, const Doer&) {
+            if (numberOf(files_.magic.bothHands) > 0 || (!inHand(true).empty() && spellKind(inHand(true)).hands == 2)) (void)castBoth();
+            else interface_->say(interface_->translate("You cannot cast with both hands at once yet"));
+        }, {}});
+        commands_->add({"ready off hand", "ready off hand <spell>: puts a spell into the other hand. Without one, that hand is empty again", [this](const std::string& rest, const Doer&) { putInHand(rest, false); }, [this](const std::string& rest) {
+            if (!rest.empty()) (void)spellKind(rest);
+        }});
+        commands_->add({"next off spell", "next off spell: puts another spell into the other hand, of those that were ready before", [this](const std::string&, const Doer&) { nextOff(); }, {}});
         commands_->add({"next spell", "next spell: makes another one ready, of those that were ready before", [this](const std::string&, const Doer&) {
             if (recent_.size() < 2) return;
             std::rotate(recent_.begin(), recent_.begin() + 1, recent_.end());
-            ready_ = recent_.front();
+            makeReady(recent_.front());
         }, {}});
         commands_->add({"cast page", "cast page: casts the scroll in the grimoire that is open", [this](const std::string&, const Doer&) { (void)castPage(); }, {}});
         commands_->add({"next page", "next page: opens the grimoire at another scroll", [this](const std::string&, const Doer&) {
@@ -1184,15 +1300,17 @@ private:
         }, {}});
         commands_->addReader([this](const std::string& name, const Doer& who) -> std::optional<std::string> {
             if (files_.spells.empty() && files_.runes.empty() && files_.pools.empty() && files_.statuses.empty()) return std::nullopt;
-            if (name == "spell") return ready_.empty() ? interface_->translate("None") : interface_->translate(spellKind(ready_).title);
+            if (name == "spell") return interface_->translate(inHand(true).empty() ? "None" : spellKind(inHand(true)).title);
             if (name == "page") {
-                const auto open = openPages();
-                return std::find(open.begin(), open.end(), page_) == open.end() ? interface_->translate("None") : interface_->translate(spellKind(page_).title);
+                const std::string open = onPage();
+                return interface_->translate(open.empty() ? "None" : spellKind(open).title);
             }
+            if (name == "off spell") return interface_->translate(inHand(false).empty() ? "None" : spellKind(inHand(false)).title);
+            if (name == "off spell cost") return inHand(false).empty() ? "" : costsOf(spellKind(inHand(false)));
             if (name == "page cost") return isSpell(page_) ? costsOf(spellKind(page_)) : "";
             if (name == "scrolls in grimoire") return std::to_string(openPages().size());
-            if (name == "spell wait") return textOf(std::ceil(rests_.contains(ready_) ? rests_.at(ready_) : 0));
-            if (name == "spell cost") return ready_.empty() ? "" : costsOf(spellKind(ready_));
+            if (name == "spell wait") return textOf(std::ceil(rests_.contains("main|" + ready_) ? rests_.at("main|" + ready_) : 0));
+            if (name == "spell cost") return inHand(true).empty() ? "" : costsOf(spellKind(inHand(true)));
             if (name == "helpers") return std::to_string(helpers_.size());
             if (name == "statuses") {
                 std::string all;
@@ -1273,6 +1391,7 @@ private:
             all.push_back({have >= need ? Look::good : Look::bad, titleOf(cost.name) + "   " + round(need) + "   (" + say("you have") + " " + textOf(std::floor(have)) + ")"});
         }
         if (const SchoolKind* school = schoolOf(spell); school && !school->skill.empty() && spell.level > 0) all.push_back({levelOf(school->skill) >= spell.level ? Look::good : Look::bad, say("Needs level") + " " + textOf(spell.level) + "   (" + say("you have") + " " + textOf(levelOf(school->skill)) + ")"});
+        if (spell.hands == 2) add(say(spell.book ? "Needs both hands and a grimoire" : "Needs both hands"));
         if (spell.castTime > 0) add(say("Takes") + " " + round(spell.castTime) + " " + say("seconds"));
         if (spell.wait > 0) add(say("Rests for") + " " + round(spell.wait) + " " + say("seconds"));
         return all;
@@ -1291,9 +1410,15 @@ private:
             }
             std::sort(order.begin(), order.end());
             for (const auto& [school, level, name] : order) {
-                MenuChoice line{interface_->translate(spellKind(name).title), [this, name] { makeReady(name); }, true, {school}};
+                MenuChoice line{interface_->translate(spellKind(name).title), [this, name] {
+                    if (spellKind(name).hands == 2) makeReady(name);
+                    else showHands(name);
+                }, true, {school}};
                 line.details = [this, name] { return isSpell(name) ? about(spellKind(name)) : std::vector<MenuDetail>{}; };
-                line.value = [this, name] { return name == ready_ ? "\xE2\x97\x8F" : ""; };
+                line.value = [this, name] { 
+                    const bool main = name == ready_, off = name == inHand(false);
+                    return main && off ? interface_->translate("Both hands") : main ? interface_->translate("Main hand") : off ? interface_->translate("Off hand") : "";
+                };
                 // It can be made ready before there is enough for it.
                 line.dim = schoolOf(spellKind(name)) && levelOf(schoolOf(spellKind(name))->skill) < spellKind(name).level;
                 data.choices.push_back(std::move(line));
@@ -1312,6 +1437,25 @@ private:
             }
         };
         interface_->open(std::move(menu));
+    }
+
+    // Which hand a spell goes into.
+    void showHands(const std::string& name) {
+        MenuData menu{.title = interface_->translate(spellKind(name).title)};
+        menu.choices.push_back({interface_->translate("Main hand"), [this, name] { putInHand(name, true); }});
+        menu.choices.push_back({interface_->translate("Off hand"), [this, name] { putInHand(name, false); }});
+        menu.choices.push_back({interface_->translate("Both hands"), [this, name] {
+            putInHand(name, true);
+            putInHand(name, false);
+        }});
+        interface_->open(std::move(menu));
+    }
+    void nextOff() {
+        std::vector<std::string> all;
+        for (const auto& name : known()) if (byHand(name) && spellKind(name).hands == 1) all.push_back(name);
+        if (all.empty()) return;
+        const auto found = std::find(all.begin(), all.end(), off_);
+        putInHand(found == all.end() || found + 1 == all.end() ? all.front() : *(found + 1), false);
     }
 
     // One scroll: into the grimoire, or gone in a single cast.
@@ -1474,6 +1618,7 @@ private:
         std::erase(recent_, name);
         std::erase(pages_, name);
         if (page_ == name) page_ = pages_.empty() ? "" : pages_.front();
+        if (off_ == name) off_.clear();
         if (ready_ == name) ready_ = recent_.empty() ? "" : recent_.front();
     }
 
@@ -1496,14 +1641,15 @@ private:
         fields_.clear();
         beams_.clear();
         helpers_.clear();
-        casting_.reset();
-        stream_.reset();
+        casting_.clear();
+        streams_.clear();
         std::erase_if(lasting_, [](const auto& one) { return !one.first.first.empty(); });
     }
     void forgetPlayer() {
         known_.clear();
         own_.clear();
         ready_.clear();
+        off_.clear();
         recent_.clear();
         pages_.clear();
         page_.clear();
@@ -1519,15 +1665,15 @@ private:
     MagicFiles files_;
     std::set<std::string> known_;              // that were learned
     std::map<std::string, Own> own_;           // spells the player made, by title
-    std::string ready_;
+    std::string ready_, off_;                  // in the main hand, and in the other one
     std::vector<std::string> recent_;          // that were ready, the last one first
     std::vector<std::string> pages_;           // spells of the scrolls in the grimoire
     std::string page_;                         // the one that is open
     std::string burning_;                      // a scroll to cast when the menu is closed
-    std::optional<Stream> stream_;
-    std::map<std::string, double> rests_;      // seconds until a spell can be cast again
+    std::map<std::string, Stream> streams_;    // by where they come from: main, off, both or page
+    std::map<std::string, double> rests_;      // seconds until a spell can be cast again, by hand and spell
     std::map<std::string, double> pauses_;     // of pools, before they fill again
-    std::optional<std::pair<std::shared_ptr<const SpellKind>, double>> casting_; // and the seconds left
+    std::map<std::string, std::pair<std::shared_ptr<const SpellKind>, double>> casting_; // by where it comes from, and the seconds left
     std::vector<Bolt> bolts_;
     std::vector<Field> fields_;
     std::vector<Beam> beams_;

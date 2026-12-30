@@ -40,14 +40,28 @@ struct BiomeData {
     std::string file;
     int line = 0;
 };
+// How plants stand together, and where they like to be.
+struct Habits {
+    double clumps = 0, clearings = 0.35; // meters from one group to the next, or 0 for evenly, and how much of the land stays free
+    bool inClearings = false;            // the other way around, so only where others with the same clumps are not
+    int apart = 0;                       // meters that are always free between two of them, along the grid
+    double together = 0;                 // meters that one kind out of a pool goes on, before it is another one's turn
+    bool turns = false;                  // each stands there another way around
+    int steepest = 0;                    // meters that the ground can go up or down next to it, or 0 for any
+    int nearPond = 0;                    // meters to a pond at most, or 0 for anywhere
+    double coldest = -1000, hottest = 100000; // degrees
+    int since = 0, until = 1000000;      // versions of the landscape that have it
+};
 struct GrowthData {
     std::string name, scene, block, structure, on;
-    std::vector<std::string> pool; // names of structures, for [structures]. Those of a [plant] can also be blocks
+    std::vector<std::string> pool;
+    std::vector<std::string> forms; // of everything in the pool: what comes after its name, or 'usual' // names of structures, for [structures]. Those of a [plant] can also be blocks
     bool plant = false;
     std::vector<std::string> biomes;
     int every = 8;
     double chance = 1;
     int sink = 0;
+    Habits habits;
     std::optional<Vec3> at; // one, at this place
     bool ground = true;     // whether the height of at is measured from the ground
     std::string file;
@@ -117,14 +131,30 @@ struct RoomData {
 };
 
 // The same, for one landscape, with the numbers of its blocks.
+// Quarter turns of a place around the middle.
+std::pair<int, int> turnedPlace(int x, int z, int quarters) {
+    for (int i = 0; i < quarters; ++i) x = std::exchange(z, -x);
+    return {x, z};
+}
 struct Growth {
     struct Piece {
         int y = 0;
         BlockId block = air;
         BlockTurn turn;
     };
+    using Columns = std::map<std::pair<int, int>, std::vector<Piece>>;
+    // One out of a pool. Many plants can use the same.
+    struct Choice {
+        struct Form {
+            std::shared_ptr<const Columns> columns;
+            bool turns = false; // it can stand there turned around
+        };
+        std::vector<Form> forms; // any of them, such as a young and an old one
+    };
     bool plant = false;
-    std::map<std::pair<int, int>, std::vector<Piece>> columns; // by x and z from its middle
+    std::uint32_t number = 0; // decides where it grows, together with the seed
+    Habits habits;
+    Columns columns; // by x and z from its middle
     int reach = 0;
     std::vector<std::size_t> biomes; // empty for all of them
     BlockId on = air;                // or air for any
@@ -132,7 +162,7 @@ struct Growth {
     double chance = 1;
     std::optional<Vec3> at;
     bool ground = true;
-    std::vector<std::map<std::pair<int, int>, std::vector<Piece>>> choices; // a plant from a pool has these instead
+    std::vector<Choice> choices; // a plant from a pool has these instead
     std::optional<Maker> maker;      // then it is another one everywhere, instead of the columns
     std::vector<std::string> called, after;
     std::string name;
@@ -173,7 +203,7 @@ public:
                 return std::any_of(column.second.begin(), column.second.end(), [](const Growth::Piece& piece) { return piece.turn != BlockTurn{}; });
             });
         };
-        const auto turned = [&](const Growth& one) { return one.maker || anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), anyIn); };
+        const auto turned = [&](const Growth& one) { return one.maker || anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), [&](const Growth::Choice& choice) { return std::any_of(choice.forms.begin(), choice.forms.end(), [&](const auto& form) { return anyIn(*form.columns); }); }); };
         return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), turned) ||
                std::any_of(pools_.begin(), pools_.end(), [&](const Pool& pool) { return std::any_of(pool.choices.begin(), pool.choices.end(), turned); });
     }
@@ -233,7 +263,7 @@ public:
         bool found = false;
         const auto see = [&](const Growth::Piece&, int) { found = true; };
         for (std::size_t i = 0; i < growths_.size() && !found; ++i) {
-            if (!growths_[i].plant) grow(growths_[i], static_cast<std::uint32_t>(i), x, z, see);
+            if (!growths_[i].plant) grow(growths_[i], growths_[i].number, x, z, see);
         }
         for (std::size_t i = 0; i < pools_.size() && !found; ++i) fromPool(pools_[i], 900001 + 2 * static_cast<std::uint32_t>(i), x, z, see);
         return found;
@@ -369,9 +399,10 @@ private:
                 const auto& there = near[tiles];
                 if (std::none_of(there.begin(), there.end(), [&](std::size_t biome) { return std::binary_search(one.biomes.begin(), one.biomes.end(), biome); })) continue;
             }
-            growAll(growths_[i], static_cast<std::uint32_t>(i), fromX, fromZ, fromX + Tile::wide - 1, fromZ + deep - 1, [&](const auto& columns, int ox, int oy, int oz) {
+            growAll(growths_[i], growths_[i].number, fromX, fromZ, fromX + Tile::wide - 1, fromZ + deep - 1, [&](const auto& columns, int ox, int oy, int oz, int quarters) {
                 for (const auto& [place, pieces] : columns) {
-                    const int px = ox + place.first, pz = oz + place.second;
+                    const auto [dx, dz] = turnedPlace(place.first, place.second, quarters);
+                    const int px = ox + dx, pz = oz + dz;
                     if (px < fromX || px >= fromX + Tile::wide || pz < fromZ || pz >= fromZ + deep) continue;
                     auto& column = made->columns[Tile::slot(px, pz)];
                     for (const auto& piece : pieces) column.emplace_back(oy + piece.y, piece);
@@ -460,29 +491,92 @@ private:
         return now;
     }
     template <typename Set> void grow(const Growth& one, std::uint32_t number, int x, int z, const Set& set) const {
-        growAll(one, number, x, z, x, z, [&](const auto& columns, int ox, int oy, int oz) { putColumns(columns, oy, ox, oz, x, z, set); });
+        growAll(one, number, x, z, x, z, [&](const auto& columns, int ox, int oy, int oz, int quarters) {
+            const auto [dx, dz] = turnedPlace(x - ox, z - oz, (4 - quarters) % 4);
+            putColumns(columns, oy, 0, 0, dx, dz, set);
+        });
     }
     // Calls each for everything of one kind that can reach into this part of the world, with its columns and place.
     template <typename Each> void growAll(const Growth& one, std::uint32_t number, int fromX, int fromZ, int toX, int toZ, const Each& each) const {
         if (one.at) {
             const BlockPlace at = blockAt(*one.at);
-            each(one.columns, at.x, at.y + (one.ground ? surface(at.x, at.z) : 0) - one.sink, at.z);
+            each(one.columns, at.x, at.y + (one.ground ? surface(at.x, at.z) : 0) - one.sink, at.z, 0);
             return;
         }
         for (int cx = cellOf(fromX - one.reach, one.every); cx <= cellOf(toX + one.reach, one.every); ++cx) {
             for (int cz = s_.flat ? 0 : cellOf(fromZ - one.reach, one.every); cz <= (s_.flat ? 0 : cellOf(toZ + one.reach, one.every)); ++cz) {
-                if (chance(s_.seed, cx, cz, number * 3 + 1) >= one.chance) continue;
-                const int ox = cx * one.every + static_cast<int>(chance(s_.seed, cx, cz, number * 3 + 2) * one.every);
-                const int oz = s_.flat ? 0 : cz * one.every + static_cast<int>(chance(s_.seed, cx, cz, number * 3 + 3) * one.every);
+                const double rolled = chance(s_.seed, cx, cz, number * 3 + 1);
+                if (rolled >= one.chance) continue;
+                const int ox = cx * one.every + static_cast<int>(chance(s_.seed, cx, cz, number * 3 + 2) * (one.every - one.habits.apart));
+                const int oz = s_.flat ? 0 : cz * one.every + static_cast<int>(chance(s_.seed, cx, cz, number * 3 + 3) * (one.every - one.habits.apart));
                 if (ox < fromX - one.reach || ox > toX + one.reach || oz < fromZ - one.reach || oz > toZ + one.reach) continue;
                 if (std::abs(ox) <= freeStart + one.reach && std::abs(oz) <= freeStart + one.reach) continue;
                 if (!fits(one.biomes, one.on, ox, oz)) continue;
                 if (caves_->anyOpen() && caves_->hollow(ox, surface(ox, oz) - 1, oz)) continue;
-                if (one.plant && isPond(ox, oz)) continue;
-                const std::size_t which = one.choices.empty() ? 0 : std::min(static_cast<std::size_t>(chance(s_.seed, cx, cz, 500001 + number) * static_cast<double>(one.choices.size())), one.choices.size() - 1);
-                each(one.choices.empty() ? one.columns : one.choices[which], ox, surface(ox, oz) - one.sink, oz);
+                if (one.plant && (isPond(ox, oz) || !likes(one, ox, oz, rolled))) continue;
+                if (one.choices.empty()) {
+                    each(one.columns, ox, surface(ox, oz) - one.sink, oz, 0);
+                    continue;
+                }
+                const Growth::Choice& choice = one.choices[choiceAt(one, number, cx, cz, ox, oz)];
+                const Growth::Choice::Form& form = choice.forms[std::min(static_cast<std::size_t>(chance(s_.seed, cx, cz, 800001 + number) * static_cast<double>(choice.forms.size())), choice.forms.size() - 1)];
+                const int quarters = form.turns && !s_.flat ? static_cast<int>(chance(s_.seed, cx, cz, 700001 + number) * 4) % 4 : 0;
+                each(*form.columns, ox, surface(ox, oz) - one.sink, oz, quarters);
             }
         }
+    }
+
+    // Whether a plant grows at a place. rolled is the number that was less than its chance.
+    [[nodiscard]] bool likes(const Growth& one, int x, int z, double rolled) const {
+        const Habits& habits = one.habits;
+        if (habits.since > 0 || habits.until < 1000000) {
+            const int version = s_.versionAt(x, z);
+            if (version < habits.since || version > habits.until) return false;
+        }
+        if (habits.clumps > 0) {
+            // Thick in the middle of a group, and thinner towards its edge.
+            const double deep = (softly(s_.seed, 4301, x / habits.clumps, z / habits.clumps) - softlyAbove(1 - habits.clearings)) * 7;
+            if (rolled >= one.chance * std::clamp(habits.inClearings ? 0.5 - deep : 0.5 + deep, 0.0, 1.0)) return false;
+        }
+        const int top = surface(x, z);
+        if (habits.steepest > 0) {
+            for (const auto& [dx, dz] : {std::pair{2, 0}, {-2, 0}, {0, 2}, {0, -2}}) {
+                if (!(s_.flat && dz != 0) && std::abs(surface(x + dx, z + dz) - top) > habits.steepest) return false;
+            }
+        }
+        if (habits.coldest > -1000 || habits.hottest < 100000) {
+            const double degrees = climate_->temperature({x, top, z}) + 3 * (softly(s_.seed, 4302, x / 9.0, z / 9.0) - 0.5);
+            if (degrees < habits.coldest || degrees > habits.hottest) return false;
+        }
+        if (habits.nearPond > 0) {
+            bool found = false;
+            for (int away = 1; away <= habits.nearPond && !found; ++away) {
+                for (const auto& [dx, dz] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}}) {
+                    if (!(s_.flat && dz != 0) && isPond(x + dx * away, z + dz * away)) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+    [[nodiscard]] std::size_t choiceAt(const Growth& one, std::uint32_t number, int cx, int cz, int x, int z) const {
+        const std::size_t count = one.choices.size();
+        if (one.habits.together <= 0) return std::min(static_cast<std::size_t>(chance(s_.seed, cx, cz, 500001 + number) * static_cast<double>(count)), count - 1);
+        // Each kind has its own hills and valleys, and the highest one wins, with some of the others between them.
+        std::size_t best = 0;
+        double most = -1;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto what = static_cast<std::uint32_t>(i);
+            const double here = softly(s_.seed, 4400 + what, x / one.habits.together, z / one.habits.together) + 0.35 * chance(s_.seed + 31 * what, cx, cz, 500001 + number);
+            if (here > most) {
+                most = here;
+                best = i;
+            }
+        }
+        return best;
     }
 
     template <typename Set> static void put(const Growth& one, int ox, int oy, int oz, int x, int z, const Set& set) {
@@ -878,10 +972,15 @@ public:
         for (const auto& [scene, section] : game.others) {
             if (section.kind != "variant") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
-            if (section.name.empty() || structures.contains(section.name)) wrong("This needs a name that no other structure has, such as [variant birch]");
+            if (section.name.empty()) wrong("This needs a name that no other structure has, such as [variant birch]");
             Fields fields(section);
-            const auto from = structures.find(fields.text("of", ""));
-            if (from == structures.end()) wrong("Say which structure it is like, such as: of = tree");
+            const std::string of = fields.text("of", "");
+            auto forms = namesIn(fields.text("forms", ""));
+            if (forms.empty()) forms.push_back("");
+            for (const auto& form : forms) {
+                if (!structures.contains(of + form)) wrong(form.empty() ? "Say which structure it is like, such as: of = tree" : "There is no structures/" + of + form + ".txt");
+                if (structures.contains(section.name + form)) wrong("There is already a structure named '" + section.name + form + "'");
+            }
             std::map<std::string, std::string> changes;
             for (const auto& change : namesIn(fields.text("change", ""))) {
                 const auto to = change.find('>');
@@ -889,12 +988,14 @@ public:
                 changes[trimmed(change.substr(0, to))] = trimmed(change.substr(to + 1));
             }
             fields.finish();
-            Structure made = from->second;
-            made.name = section.name;
-            for (auto& [place, block] : made.blocks) {
-                if (const auto change = changes.find(block.block); change != changes.end()) block.block = change->second;
+            for (const auto& form : forms) {
+                Structure made = structures.at(of + form);
+                made.name = section.name + form;
+                for (auto& [place, block] : made.blocks) {
+                    if (const auto change = changes.find(block.block); change != changes.end()) block.block = change->second;
+                }
+                structures[made.name] = std::move(made);
             }
-            structures[section.name] = std::move(made);
         }
         std::vector<BiomeData> biomes;
         std::vector<GrowthData> growths;
@@ -1345,6 +1446,34 @@ private:
         return made;
     }
 
+    static std::uint32_t numberOf(const std::string& name) {
+        std::uint32_t number = 2166136261u;
+        for (const char letter : name) number = (number ^ static_cast<unsigned char>(letter)) * 16777619u;
+        return number % 1000000;
+    }
+    template <typename Wrong> static Habits readHabits(Fields& fields, const Wrong& wrong) {
+        Habits made;
+        const auto within = [&](const std::string& name, double usual, double low, double high, bool whole) {
+            const double number = fields.number(name, usual);
+            if (number < low || number > high || (whole && number != std::floor(number))) wrong("'" + name + "' should be " + (whole ? "a whole number " : "") + "from " + textOf(low) + " to " + textOf(high));
+            return number;
+        };
+        made.clumps = within("clumps", 0, 0, 2000, false);
+        made.clearings = within("clearings", made.clearings, 0, 1, false);
+        made.inClearings = fields.yes("in clearings", false);
+        made.together = within("together", 0, 0, 2000, false);
+        made.turns = fields.yes("turns", false);
+        made.apart = static_cast<int>(within("apart", 0, 0, 1000, true));
+        made.steepest = static_cast<int>(within("steepest", 0, 0, 50, true));
+        made.nearPond = static_cast<int>(within("near pond", 0, 0, 8, true));
+        made.coldest = within("coldest", made.coldest, -1000, 100000, false);
+        made.hottest = within("hottest", made.hottest, -1000, 100000, false);
+        made.since = static_cast<int>(within("since version", 0, 0, 1000000, true));
+        made.until = static_cast<int>(within("until version", made.until, 0, 1000000, true));
+        if (made.inClearings && made.clumps <= 0) wrong("'in clearings' needs 'clumps', with the same number as what grows around them");
+        return made;
+    }
+
     static GrowthData readGrowth(const Section& section, const std::string& scene, const std::map<std::string, Structure>& structures, const std::map<std::string, MakerData>& makers) {
         const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
         if (section.name.empty()) wrong("This needs a name, such as [" + section.kind + " oak]");
@@ -1371,6 +1500,13 @@ private:
         } else if (made.plant && fields.find("pool")) {
             made.pool = names(fields.text("pool", ""));
             if (made.pool.empty() || !made.block.empty()) wrong("'pool' should be a list of blocks and structures, without a 'block'");
+            made.forms = names(fields.text("forms", ""));
+            for (const auto& form : made.forms) {
+                if (form != "usual" && std::none_of(made.pool.begin(), made.pool.end(), [&](const std::string& name) { return structures.contains(name + form); })) wrong("There is no structures/" + made.pool.front() + form + ".txt, or one for another name in the pool");
+            }
+            for (const auto& name : made.pool) {
+                if (!made.forms.empty() && std::none_of(made.forms.begin(), made.forms.end(), [&](const std::string& form) { return form == "usual" || structures.contains(name + form); })) wrong("'" + name + "' has none of these forms");
+            }
         } else if (made.block.empty()) made.structure = fields.text("structure", section.name);
         if (!made.structure.empty() && !structures.contains(made.structure)) wrong("There is no structures/" + made.structure + ".txt");
         const double every = fields.number("every", grid ? 200 : section.kind == "plant" ? 6 : 48), sink = fields.number("sink", 0);
@@ -1379,12 +1515,14 @@ private:
         made.biomes = names(fields.text("biomes", ""));
         if (!grid && fields.find("at")) made.at = fields.vector("at", {});
         if (!grid) made.ground = fields.yes("on ground", true);
+        if (made.plant) made.habits = readHabits(fields, wrong);
         fields.finish();
         if (every < 1 || every > 10000 || every != std::floor(every)) wrong("'every' should be a whole number of meters, from 1");
         if (made.chance < 0 || made.chance > 1) wrong("'chance' should be from 0 to 1");
         if (std::abs(sink) > 64 || sink != std::floor(sink)) wrong("'sink' should be a whole number of meters");
         made.every = static_cast<int>(every);
         made.sink = static_cast<int>(sink);
+        if (made.habits.apart >= made.every) wrong("'apart' should be less than 'every'");
         return made;
     }
 
@@ -1486,6 +1624,12 @@ private:
             all.erase(std::unique(all.begin(), all.end()), all.end());
             return all;
         };
+        struct DrawnOne {
+            std::shared_ptr<const Growth::Columns> columns;
+            int reach = 0, tall = 1;
+            bool plain = true;
+        };
+        std::map<std::string, DrawnOne> shapes;
         std::vector<Growth> growths;
         std::vector<Pool> pools;
         int above = 0;
@@ -1494,6 +1638,10 @@ private:
             Growth made{.every = data.every, .sink = data.sink, .chance = data.chance, .at = data.at, .ground = data.ground};
             made.on = block(data.on, data.file, data.line);
             made.plant = data.plant;
+            // Where something stands follows from its name if it has a version, so that new ones can be added
+            // before it later. Without one it follows from the order, as it always did.
+            made.number = data.habits.since > 0 ? 1000000 + numberOf(data.name) : static_cast<std::uint32_t>(growths.size());
+            made.habits = data.habits;
             made.biomes = biomesOf(data.biomes, data);
             int tall = 1;
             const auto shape = [&](Growth& one, const std::string& name) {
@@ -1505,15 +1653,31 @@ private:
                 tall = std::max(tall, structure.highest + 1);
             };
             if (data.plant && !data.pool.empty()) {
-                int reach = 0;
+                int reach = 0, highest = 1;
+                const auto shapeOf = [&](const std::string& name) {
+                    auto known = shapes.find(name);
+                    if (known == shapes.end()) {
+                        Growth one;
+                        tall = 1;
+                        if (structures_.contains(name)) shape(one, name);
+                        else one.columns[{0, 0}] = {{0, block(name, data.file, data.line)}};
+                        // Something with a front or a direction stays as it was drawn.
+                        const bool plain = std::none_of(one.columns.begin(), one.columns.end(), [](const auto& column) { return std::any_of(column.second.begin(), column.second.end(), [](const Growth::Piece& piece) { return piece.turn != BlockTurn{}; }); });
+                        known = shapes.emplace(name, DrawnOne{std::make_shared<const Growth::Columns>(std::move(one.columns)), one.reach, tall, plain}).first;
+                    }
+                    reach = std::max(reach, known->second.reach);
+                    highest = std::max(highest, known->second.tall);
+                    return Growth::Choice::Form{known->second.columns, known->second.plain && data.habits.turns};
+                };
                 for (const auto& name : data.pool) {
-                    made.columns.clear();
-                    made.reach = 0;
-                    if (structures_.contains(name)) shape(made, name);
-                    else made.columns[{0, 0}] = {{0, block(name, data.file, data.line)}};
-                    reach = std::max(reach, made.reach);
-                    made.choices.push_back(std::move(made.columns));
+                    Growth::Choice& choice = made.choices.emplace_back();
+                    if (data.forms.empty()) choice.forms.push_back(shapeOf(name));
+                    for (const auto& form : data.forms) {
+                        if (form == "usual") choice.forms.push_back(shapeOf(name));
+                        else if (structures_.contains(name + form)) choice.forms.push_back(shapeOf(name + form));
+                    }
                 }
+                tall = highest;
                 made.columns.clear();
                 made.reach = reach;
                 above = std::max(above, tall - std::min(data.sink, 0));

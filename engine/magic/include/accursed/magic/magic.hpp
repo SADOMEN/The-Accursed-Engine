@@ -7,8 +7,16 @@
 #include <vector>
 
 #include "accursed/kernel/module.hpp"
+#include "accursed/rendering/rendering.hpp"
 
 namespace accursed {
+
+// How a spell looks before it is cast.
+struct SpellLook {
+    std::string spell, school; // either can be empty
+    Color color;
+    bool operator==(const SpellLook&) const = default;
+};
 
 // The "magic" contract: spells, with [spell], [school] and [magic], spells that players put together
 // from [rune]s, pools such as mana that grow with use, with [pool], and what lasts for a while on a
@@ -24,6 +32,13 @@ public:
     // The one that is cast with the command 'cast'. Empty when there is none.
     [[nodiscard]] virtual const std::string& ready() const = 0;
     virtual void makeReady(const std::string& spell) = 0;
+
+    // The spell in a hand, or empty. One that needs both hands is in both, also when it is on the open page of the grimoire.
+    [[nodiscard]] virtual std::string inHand(bool main) const = 0;
+    [[nodiscard]] virtual std::string onPage() const = 0; // empty without a grimoire
+    virtual void putInHand(const std::string& spell, bool main) = 0; // an empty one empties the hand
+    virtual bool castHand(bool main) = 0;
+    [[nodiscard]] virtual SpellLook lookOf(const std::string& spell) const = 0;
     // Where the player points. False when something is missing for it, such as mana.
     virtual bool cast(const std::string& spell) = 0;
 

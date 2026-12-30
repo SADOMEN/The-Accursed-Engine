@@ -61,7 +61,9 @@ struct SpellKind {
     double streams = 0, streamEvery = 0.25; // seconds that it goes on by itself, and between two of them
     bool book = false;                       // too much for bare hands: it needs a page of a grimoire, or a scroll
     std::string scroll;                      // the item that it is written on
+    int hands = 1;                           // 2 for one that takes both
     double boost = 1;                        // for how it is cast now
+    std::string from;                        // main, off, page or both, for the same
     std::string file;
     int line = 0;
 
@@ -102,6 +104,8 @@ struct MagicKind {
     std::string savesHealth = "0", savesItems = "0"; // percent less health for a spell, and percent chance that an item for it is not used up
     std::string castsFaster = "0", waitsLess = "0";  // percent faster casting, and percent less time until it can be cast again
     std::vector<Cost> writing;                    // items for a scroll with a spell of the player's own. Without any, those are cast by hand
+    std::string bothHands = "1";                  // above 0 when the player can cast with both hands at once
+    std::string dualPower = "0", enhancedPower = "0"; // percent stronger for the same spell in both hands, and with a grimoire on top. 0 when the player cannot
     double training = 0.5;                        // for the skill of the school, for each point of a pool that a spell costs
 };
 

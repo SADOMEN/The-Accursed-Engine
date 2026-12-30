@@ -534,6 +534,7 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
     s.deep = block("deep", s.under);
     s.core = block("core", s.deep);
     s.coreDepth = whole("core depth", s.coreDepth, 0, 256);
+    s.version = whole("version", s.version, 1, 1000000);
     data.view = whole("view", static_cast<int>(data.view), 16, 256);
     data.buildCarried = lowercase(fields.text("build", "")) == "carried";
     if (!data.buildCarried) data.build = fields.yes("build", data.build);
