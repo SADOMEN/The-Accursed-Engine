@@ -288,5 +288,71 @@ int main() {
         }
     });
 
+    test("a grimoire holds scrolls, which are stronger than a spell by hand and burn without one", [] {
+        TestFolder game;
+        std::string more = rules;
+        more.replace(more.find("[magic]\n"), 8, "[value room]\n[item paper]\n[item storm scroll]\n[magic]\npages = room\nbook power = 100\nwriting = 2 paper\n");
+        game.write("game.txt", more + "[spell storm]\nschool = fire\nby = book\nscroll = storm scroll\nshape = beam\nlevel = 90\ncosts = 10 mana\ndamage = 15\n"
+                                     "[spell flames]\nschool = fire\nshape = beam\ncosts = 2 mana\ndamage = 3\nstreams = 1\nstream every = 0.2\n"
+                                     "[rune ray]\npart = form\nshape = beam\nknown = yes\n[rune hurt]\npart = act\ndamage = 10\ncosts = 3 mana\nknown = yes\n")
+            .write("scenes/a.txt", field).write("models/npc/a.txt", smallModel);
+        Casting playing(game.folder);
+        auto& magic = playing.magic();
+        // Not by hand, and not without a book.
+        CHECK(!magic.cast("storm"));
+        playing.say("give 3 storm scroll; cast page");
+        playing.run(0.2);
+        CHECK(playing.life("rat") == 100);
+        // Burned: twice as strong, and no mana.
+        const double mana = playing.number("mana");
+        playing.say("read scroll storm");
+        playing.run(0.1);
+        CHECK(playing.project().paused());
+        playing.press("down");
+        playing.press("enter");
+        playing.run(0.3);
+        CHECK(playing.life("rat") == 70 && playing.number("mana") >= mana && playing.value("storm scroll") == "2");
+        // In the book it stays, and costs mana.
+        playing.say("set room to 1; read scroll storm");
+        playing.run(0.1);
+        playing.press("enter");
+        playing.run(0.2);
+        CHECK(playing.value("storm scroll") == "1" && playing.value("page") == "Storm" && playing.value("scrolls in grimoire") == "1");
+        for (int i = 0; i < 2; ++i) {
+            playing.say("cast page");
+            playing.run(0.2);
+        }
+        CHECK(playing.life("rat") == 10 && playing.number("mana") < mana - 15 && playing.value("storm scroll") == "1");
+        // One of the player's own is written on paper.
+        CHECK(!magic.make("Zap", {"ray", "hurt"}));
+        playing.say("give 5 paper; set room to 2");
+        CHECK(magic.make("Zap", {"ray", "hurt"}) && playing.value("paper") == "3" && playing.value("page") == "Zap" && !magic.cast("Zap"));
+        playing.say("next page");
+        CHECK(playing.value("page") == "Storm");
+        playing.say("next page");
+        const SaveData saved = playing.project().save();
+        playing.say("forget spell Zap");
+        CHECK(playing.value("scrolls in grimoire") == "1");
+        playing.project().restore(saved);
+        playing.run(0.2);
+        CHECK(playing.value("scrolls in grimoire") == "2" && playing.value("page") == "Zap");
+        playing.say("set room to 0");
+        CHECK(playing.value("page") == "None");
+        // A stream goes on by itself until its time is over, or until the same spell again.
+        playing.say("learn flames; set mana to 50; set life to 100 for rat");
+        playing.pointAt(playing.at("cat"));
+        playing.kernel.get<Gameplay>().setValue("life", 100, "rat");
+        CHECK(magic.cast("flames"));
+        playing.run(2);
+        const double burnt = 100 - playing.life("rat");
+        CHECK(burnt >= 12 && burnt <= 18);
+        CHECK(magic.cast("flames"));
+        playing.run(0.3);
+        CHECK(!magic.cast("flames"));
+        const double then = playing.life("rat");
+        playing.run(1);
+        CHECK(playing.life("rat") == then);
+    });
+
     return failures == 0 ? 0 : 1;
 }

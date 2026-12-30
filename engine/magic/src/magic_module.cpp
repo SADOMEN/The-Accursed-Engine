@@ -130,7 +130,7 @@ public:
     void learn(const std::string& name) override {
         if (knows(name)) return;
         known_.insert(name);
-        if (files_.spells.contains(name)) makeReady(name);
+        if (files_.spells.contains(name) && !spellKind(name).book) makeReady(name);
         interface_->say(interface_->translate("You learned") + " " + interface_->translate(spellKind(name, true).title));
     }
     std::vector<std::string> known() const override {
@@ -143,7 +143,7 @@ public:
     }
     const std::string& ready() const override { return ready_; }
     void makeReady(const std::string& name) override {
-        (void)spellKind(name);
+        if (spellKind(name).book) throw CommandError("'" + name + "' has 'by = book', so nobody can cast it by hand");
         ready_ = name;
         std::erase(recent_, name);
         recent_.insert(recent_.begin(), name);
@@ -151,8 +151,47 @@ public:
     }
 
     bool cast(const std::string& name) override {
-        const auto spell = std::make_shared<const SpellKind>(spellKind(name));
-        if (!playing() || casting_ || rests_.contains(name)) return false;
+        SpellKind spell = spellKind(name);
+        if (stream_ && stream_->spell->name == name) {
+            stream_.reset(); // the same again ends it
+            return false;
+        }
+        if (spell.book) {
+            interface_->say(interface_->translate("This is too much for bare hands. Cast it from a grimoire or a scroll"));
+            return false;
+        }
+        spell.boost = std::max(1 + numberOf(files_.magic.handPower) / 100, 0.0);
+        return begin(spell);
+    }
+    // From a page of the grimoire: stronger, and without a skill for it.
+    bool castPage() {
+        const auto open = openPages();
+        const auto found = std::find(open.begin(), open.end(), page_);
+        if (found == open.end()) {
+            interface_->say(interface_->translate(numberOf(files_.magic.pages) < 1 ? "You hold no grimoire" : "There is no scroll in the grimoire"));
+            return false;
+        }
+        if (stream_ && stream_->spell->name == page_) {
+            stream_.reset();
+            return false;
+        }
+        SpellKind spell = spellKind(page_);
+        spell.boost = std::max(1 + numberOf(files_.magic.bookPower) / 100, 0.0);
+        spell.level = 0;
+        return begin(spell);
+    }
+    // A scroll that burns: as strong as a page, and it costs nothing else.
+    bool burn(const std::string& name) {
+        SpellKind spell = spellKind(name);
+        spell.boost = std::max(1 + numberOf(files_.magic.bookPower) / 100, 0.0);
+        spell.level = 0;
+        spell.costs.clear();
+        return begin(spell);
+    }
+    bool begin(const SpellKind& kind) {
+        const auto spell = std::make_shared<const SpellKind>(kind);
+        if (!playing() || casting_ || rests_.contains(spell->name)) return false;
+        stream_.reset();
         if (const std::string problem = missing(*spell); !problem.empty()) {
             interface_->say(problem);
             return false;
@@ -169,8 +208,13 @@ public:
         if (name.empty() || name.find('|') != std::string::npos || files_.spells.contains(name) || files_.runes.contains(name) || (!own_.contains(name) && own_.size() >= mostOwn)) return false;
         const auto spell = together(name, runes);
         if (!spell) return false;
+        for (const auto& cost : files_.magic.writing) {
+            if (gameplay_->count(cost.name) < static_cast<int>(cost.count)) return false;
+        }
+        for (const auto& cost : files_.magic.writing) (void)gameplay_->give(cost.name, -static_cast<int>(cost.count));
         own_[name] = {runes, *spell};
-        makeReady(name);
+        if (spell->book) (void)putIn(name);
+        else makeReady(name);
         return true;
     }
 
@@ -216,8 +260,9 @@ public:
         std::erase_if(known_, [&](const std::string& name) { return !files_.spells.contains(name) && !files_.runes.contains(name); });
         remake();
         std::erase_if(lasting_, [&](const auto& one) { return !files_.statuses.contains(one.first.second); });
-        std::erase_if(recent_, [&](const std::string& name) { return !isSpell(name); });
-        if (!isSpell(ready_)) ready_.clear();
+        std::erase_if(recent_, [&](const std::string& name) { return !byHand(name); });
+        if (!byHand(ready_)) ready_.clear();
+        std::erase_if(pages_, [&](const std::string& name) { return !isSpell(name); });
     }
 
     void check(const GameData&) override {
@@ -247,7 +292,7 @@ public:
         // Something is ready from the start: the last of these is an easy one, that does damage if there is one.
         if (!ready_.empty()) return;
         std::vector<std::tuple<double, double, std::string>> order;
-        for (const auto& name : known()) order.push_back({-spellKind(name).level, spellKind(name).damage, name});
+        for (const auto& name : known()) if (byHand(name)) order.push_back({-spellKind(name).level, spellKind(name).damage, name});
         std::sort(order.begin(), order.end());
         for (const auto& [level, damage, name] : order) makeReady(name);
     }
@@ -264,6 +309,8 @@ public:
         for (const auto& name : known_) to["magic known"][name] = "yes";
         if (!ready_.empty()) to["magic"]["ready"] = ready_;
         for (const auto& name : recent_) to["magic"]["recent"] += (to["magic"]["recent"].empty() ? "" : "|") + name;
+        for (const auto& name : pages_) to["magic"]["pages"] += (to["magic"]["pages"].empty() ? "" : "|") + name;
+        if (!page_.empty()) to["magic"]["page"] = page_;
         for (const auto& [name, made] : own_) {
             for (const auto& rune : made.runes) to["magic made"][name] += (to["magic made"][name].empty() ? "" : "|") + rune;
         }
@@ -284,10 +331,16 @@ public:
         each("magic made", [&](const std::string& name, const std::string& text) { own_[name].runes = split(text); });
         remake();
         each("magic", [&](const std::string& name, const std::string& text) {
-            if (name == "ready" && isSpell(text)) ready_ = text;
+            if (name == "ready" && byHand(text)) ready_ = text;
+            if (name == "page" && isSpell(text)) page_ = text;
+            if (name == "pages") {
+                for (const auto& one : split(text)) {
+                    if (isSpell(one)) pages_.push_back(one);
+                }
+            }
             if (name == "recent") {
                 for (const auto& one : split(text)) {
-                    if (isSpell(one)) recent_.push_back(one);
+                    if (byHand(one)) recent_.push_back(one);
                 }
             }
             if (name == "marked") {
@@ -310,6 +363,7 @@ public:
         if (!project_ || scene_.empty()) return;
         fillPools(project_->paused() ? 0 : seconds);
         if (!playing()) return;
+        if (!burning_.empty()) burnNow();
         for (auto& [name, left] : rests_) left -= seconds;
         std::erase_if(rests_, [](const auto& one) { return one.second <= 0; });
         if (casting_ && (casting_->second -= seconds) <= 0) {
@@ -318,6 +372,7 @@ public:
             if (const std::string problem = missing(*spell); !problem.empty()) interface_->say(problem);
             else release(spell);
         }
+        flow(seconds);
         fly(seconds);
         work(seconds);
         fade(seconds);
@@ -326,6 +381,10 @@ public:
     }
 
 private:
+    struct Stream {
+        std::shared_ptr<const SpellKind> spell;
+        double left = 0, next = 0;
+    };
     struct Own {
         std::vector<std::string> runes;
         SpellKind spell;
@@ -334,6 +393,27 @@ private:
     // ---- Looking things up ----
 
     [[nodiscard]] bool isSpell(const std::string& name) const { return files_.spells.contains(name) || own_.contains(name); }
+    [[nodiscard]] bool byHand(const std::string& name) const { return isSpell(name) && !spellKind(name).book; }
+    // Those that the grimoire in the hand has room for. A smaller one keeps the others closed.
+    [[nodiscard]] std::vector<std::string> openPages() const {
+        const auto room = static_cast<std::size_t>(std::max(numberOf(files_.magic.pages), 0.0));
+        return {pages_.begin(), pages_.begin() + static_cast<std::ptrdiff_t>(std::min(room, pages_.size()))};
+    }
+    [[nodiscard]] bool roomFor(const std::string& name) const { return static_cast<double>(pages_.size()) < std::floor(numberOf(files_.magic.pages)) && std::find(pages_.begin(), pages_.end(), name) == pages_.end(); }
+    // Into the grimoire. A scroll that is an item is used up.
+    bool putIn(const std::string& name) {
+        const SpellKind& spell = spellKind(name);
+        if (!roomFor(name) || (!own_.contains(name) && gameplay_->count(spell.scroll) < 1)) return false;
+        if (!own_.contains(name)) (void)gameplay_->give(spell.scroll, -1);
+        pages_.push_back(name);
+        page_ = name;
+        return true;
+    }
+    void takeOut(const std::string& name) {
+        if (std::erase(pages_, name) == 0) return;
+        if (!own_.contains(name)) (void)gameplay_->give(spellKind(name).scroll, 1);
+        if (page_ == name) page_ = pages_.empty() ? "" : pages_.front();
+    }
     [[nodiscard]] const SpellKind& spellKind(const std::string& name, bool orRune = false) const {
         if (const auto found = files_.spells.find(name); found != files_.spells.end()) return found->second;
         if (const auto found = own_.find(name); found != own_.end()) return found->second.spell;
@@ -362,10 +442,10 @@ private:
     // How many times as strong as it says.
     [[nodiscard]] double factorOf(const SpellKind& spell) const {
         const SchoolKind* school = schoolOf(spell);
-        if (!school) return 1;
+        if (!school) return spell.boost;
         double percent = levelOf(school->skill) * school->eachLevel;
         for (const auto& name : school->power) percent += valueOf(name);
-        return std::max(1 + percent / 100, 0.0);
+        return std::max(1 + percent / 100, 0.0) * spell.boost;
     }
     // What it costs now. Only what comes from a pool can become less.
     [[nodiscard]] double costNow(const SpellKind& spell, const Cost& cost) const {
@@ -503,6 +583,19 @@ private:
     }
     [[nodiscard]] static double reachOf(const SpellKind& spell) { return spell.reach > 0 ? spell.reach : usualReach(spell.shape); }
 
+    // One that goes on by itself, such as a flame out of the hand. Each part of it costs what the spell costs.
+    void flow(double seconds) {
+        if (!stream_) return;
+        stream_->left -= seconds;
+        stream_->next -= seconds;
+        if (stream_->next > 0) return;
+        const auto spell = stream_->spell;
+        if (stream_->left <= 0 || !missing(*spell).empty()) return stream_.reset();
+        stream_->next += spell->streamEvery;
+        const auto before = stream_;
+        release(spell);
+        if (here()) stream_ = before;
+    }
     void release(const std::shared_ptr<const SpellKind>& spell) {
         double paid = 0;
         for (const auto& cost : spell->costs) {
@@ -512,9 +605,10 @@ private:
             if (files_.pools.contains(cost.name)) paid += cost.count;
         }
         if (spell->wait > 0) rests_[spell->name] = spell->wait;
+        if (spell->streams > 0) stream_ = Stream{spell, spell->streams, spell->streamEvery};
         const double factor = factorOf(*spell);
         const std::string skill = schoolOf(*spell) ? schoolOf(*spell)->skill : "";
-        if (!skill.empty()) skills_->train(skill, std::max(paid, 5.0) * files_.magic.training);
+        if (!skill.empty()) skills_->train(skill, std::max(paid, spell->streams > 0 ? 0.0 : 5.0) * files_.magic.training);
         if (!here()) return; // paying for it was too much
         if (!spell->castFlash.empty() && spell->castTime == 0) effects_->burst(spell->castFlash, chest());
         if (!spell->sound.empty()) audio_->playAt(spell->sound, scene_, chest());
@@ -1034,6 +1128,25 @@ private:
             std::rotate(recent_.begin(), recent_.begin() + 1, recent_.end());
             ready_ = recent_.front();
         }, {}});
+        commands_->add({"cast page", "cast page: casts the scroll in the grimoire that is open", [this](const std::string&, const Doer&) { (void)castPage(); }, {}});
+        commands_->add({"next page", "next page: opens the grimoire at another scroll", [this](const std::string&, const Doer&) {
+            const auto open = openPages();
+            if (open.empty()) return;
+            const auto found = std::find(open.begin(), open.end(), page_);
+            page_ = found == open.end() || found + 1 == open.end() ? open.front() : *(found + 1);
+        }, {}});
+        commands_->add({"grimoire", "grimoire: shows the scrolls in it, and those that can go in", [this](const std::string&, const Doer&) { showGrimoire(); }, {}});
+        commands_->add({"read scroll", "read scroll <spell>: into the grimoire, or cast at once", [this](const std::string& rest, const Doer&) { showScroll(rest); }, [this](const std::string& rest) {
+            if (spellKind(rest).scroll.empty()) throw CommandError("[spell " + rest + "] has no 'scroll'");
+        }});
+        commands_->add({"ray", "ray <school>: shows a ray from this creature to the player, such as for a wizard who attacks", [this](const std::string& rest, const Doer& who) {
+            if (!here() || !scene().has(who.object)) return;
+            Vec3 from = scene().placement(who.object).position;
+            from.y += physics_->body(scene_, who.object).size.y * 0.2;
+            line(from, chest(), files_.schools.at(rest).color);
+        }, [this](const std::string& rest) {
+            if (!files_.schools.contains(rest)) throw CommandError("There is no [school " + rest + "]");
+        }});
         commands_->add({"learn", "learn <spell>: the player knows it from now on. Also for a [rune]", [this](const std::string& rest, const Doer&) { learn(rest); }, needsAny});
         commands_->add({"forget spell", "forget spell <name>: takes away one that the player made", [this](const std::string& rest, const Doer&) { forget(rest); }, {}});
         commands_->add({"spells", "spells: shows the spells that the player knows", [this](const std::string&, const Doer&) { showSpells(); }, {}});
@@ -1065,6 +1178,12 @@ private:
         commands_->addReader([this](const std::string& name, const Doer& who) -> std::optional<std::string> {
             if (files_.spells.empty() && files_.runes.empty() && files_.pools.empty() && files_.statuses.empty()) return std::nullopt;
             if (name == "spell") return ready_.empty() ? interface_->translate("None") : interface_->translate(spellKind(ready_).title);
+            if (name == "page") {
+                const auto open = openPages();
+                return std::find(open.begin(), open.end(), page_) == open.end() ? interface_->translate("None") : interface_->translate(spellKind(page_).title);
+            }
+            if (name == "page cost") return isSpell(page_) ? costsOf(spellKind(page_)) : "";
+            if (name == "scrolls in grimoire") return std::to_string(openPages().size());
             if (name == "spell wait") return textOf(std::ceil(rests_.contains(ready_) ? rests_.at(ready_) : 0));
             if (name == "spell cost") return ready_.empty() ? "" : costsOf(spellKind(ready_));
             if (name == "helpers") return std::to_string(helpers_.size());
@@ -1158,6 +1277,7 @@ private:
             data.choices.clear();
             std::vector<std::tuple<std::string, double, std::string>> order;
             for (const auto& name : known()) {
+                if (!byHand(name)) continue;
                 const SpellKind& spell = spellKind(name);
                 const SchoolKind* school = schoolOf(spell);
                 order.push_back({own_.contains(name) ? "Your own" : school ? school->title : "Other", spell.level, name});
@@ -1174,12 +1294,79 @@ private:
             data.text = data.choices.empty() ? interface_->translate("You know no spells yet") : interface_->translate("Ready") + ": " + (ready_.empty() ? interface_->translate("None") : interface_->translate(spellKind(ready_).title));
             if (!files_.runes.empty()) {
                 MenuChoice making{interface_->translate("Make a spell"), [this] { showMaking(); }, true};
-                making.details = [this] { return std::vector<MenuDetail>{{MenuDetail::Look::title, interface_->translate("Make a spell")}, {MenuDetail::Look::usual, interface_->translate("Put runes together to a spell of your own")}}; };
+                making.details = [this] { return std::vector<MenuDetail>{{MenuDetail::Look::title, interface_->translate("Make a spell")}, {MenuDetail::Look::usual, interface_->translate(files_.magic.writing.empty() ? "Put runes together to a spell of your own" : "Put glyphs together, and write the spell on a scroll")}}; };
                 making.last = true;
                 data.choices.push_back(std::move(making));
             }
+            if (numberOf(files_.magic.pages) >= 1 || !pages_.empty()) {
+                MenuChoice book{interface_->translate("Grimoire"), [this] { showGrimoire(); }, true};
+                book.last = true;
+                data.choices.push_back(std::move(book));
+            }
         };
         interface_->open(std::move(menu));
+    }
+
+    // One scroll: into the grimoire, or gone in a single cast.
+    void showScroll(const std::string& name) {
+        const SpellKind& spell = spellKind(name);
+        MenuData menu{.title = interface_->translate(spell.title)};
+        for (const auto& detail : about(spell)) {
+            if (detail.look != MenuDetail::Look::title) menu.text += (menu.text.empty() ? "" : "\n") + detail.text;
+        }
+        MenuChoice in{interface_->translate("Put it into the grimoire"), [this, name] {
+            if (!putIn(name)) interface_->say(interface_->translate("There is no free page"));
+        }, true};
+        in.dim = !roomFor(name);
+        menu.choices.push_back(std::move(in));
+        menu.choices.push_back({interface_->translate("Cast it now. The scroll burns"), [this, name] { burning_ = name; }, true});
+        interface_->open(std::move(menu));
+    }
+    void showGrimoire() {
+        MenuData menu{.title = interface_->translate("Grimoire"), .tabs = {"Pages", "Scrolls"}};
+        menu.refill = [this](MenuData& data) {
+            data.choices.clear();
+            const double room = std::floor(numberOf(files_.magic.pages));
+            data.text = room < 1 ? interface_->translate("You hold no grimoire") : std::to_string(openPages().size()) + " / " + textOf(room);
+            const auto line = [&](const std::string& name, std::function<void()> chosen, bool closes) {
+                MenuChoice made{interface_->translate(spellKind(name).title), std::move(chosen), closes};
+                made.details = [this, name] { return isSpell(name) ? about(spellKind(name)) : std::vector<MenuDetail>{}; };
+                return made;
+            };
+            if (data.tab == 0) {
+                for (const auto& name : openPages()) {
+                    MenuChoice made = line(name, [this, name] { page_ = name; }, false);
+                    made.value = [this, name] { return name == page_ ? "\xE2\x97\x8F" : ""; };
+                    data.choices.push_back(std::move(made));
+                }
+                if (std::find(pages_.begin(), pages_.end(), page_) != pages_.end()) {
+                    MenuChoice out{interface_->translate("Take out") + ": " + interface_->translate(spellKind(page_).title), [this] { takeOut(page_); }, false};
+                    out.last = true;
+                    data.choices.push_back(std::move(out));
+                }
+                return;
+            }
+            for (const auto& [name, spell] : files_.spells) {
+                if (const int count = spell.scroll.empty() ? 0 : gameplay_->count(spell.scroll); count > 0) {
+                    MenuChoice made = line(name, [this, name] { showScroll(name); }, true);
+                    made.value = [count] { return "x" + std::to_string(count); };
+                    data.choices.push_back(std::move(made));
+                }
+            }
+            for (const auto& [name, made] : own_) {
+                if (made.spell.book && std::find(pages_.begin(), pages_.end(), name) == pages_.end()) data.choices.push_back(line(name, [this, name] { showScroll(name); }, true));
+            }
+        };
+        interface_->open(std::move(menu));
+    }
+    // After the menu is closed, because spells need the game to go on.
+    void burnNow() {
+        const std::string name = std::exchange(burning_, "");
+        if (!isSpell(name)) return;
+        const bool own = own_.contains(name);
+        if ((!own && gameplay_->count(spellKind(name).scroll) < 1) || !burn(name)) return;
+        if (own) forget(name);
+        else (void)gameplay_->give(spellKind(name).scroll, -1);
     }
 
     [[nodiscard]] std::optional<SpellKind> together(const std::string& title, const std::vector<std::string>& runes) const {
@@ -1194,7 +1381,9 @@ private:
         for (const auto part : {SpellKind::Part::act, SpellKind::Part::change}) {
             if (std::count_if(all.begin(), all.end(), [&](const SpellKind* one) { return one->part == part; }) > most) return std::nullopt;
         }
-        return joined(title, all);
+        auto made = joined(title, all);
+        if (made) made->book = !files_.magic.writing.empty();
+        return made;
     }
     // Their runes can say something else after the files changed.
     void remake() {
@@ -1206,6 +1395,7 @@ private:
             std::stable_sort(all.begin(), all.end(), [](const SpellKind* a, const SpellKind* b) { return a->part < b->part; });
             const auto spell = all.size() == made.runes.size() ? joined(name, all) : std::nullopt;
             made.spell = spell.value_or(SpellKind{});
+            made.spell.book = !files_.magic.writing.empty();
         }
         std::erase_if(own_, [](const auto& one) { return one.second.spell.name.empty(); });
         std::erase_if(own_, [&](const auto& one) { return files_.spells.contains(one.first); });
@@ -1220,7 +1410,9 @@ private:
             data.choices.clear();
             const int most = static_cast<int>(std::max(numberOf(files_.magic.parts), 1.0));
             const auto spell = together(making_.title, making_.runes);
-            data.text = spell ? costsOf(*spell) : interface_->translate("Pick how it goes, and what it does");
+            std::string written;
+            for (const auto& cost : files_.magic.writing) written += (written.empty() ? "\n" + interface_->translate("Writing it needs") + " " : ", ") + textOf(cost.count) + " " + titleOf(cost.name);
+            data.text = spell ? costsOf(*spell) + written : interface_->translate("Pick how it goes, and what it does");
             const auto count = [this](Part part) { return std::count_if(making_.runes.begin(), making_.runes.end(), [&](const std::string& name) { return files_.runes.at(name).part == part; }); };
             for (const auto& [part, path] : {std::pair{Part::form, "How it goes"}, {Part::act, "What it does"}, {Part::change, "Changes"}}) {
                 std::vector<std::pair<double, std::string>> order;
@@ -1254,8 +1446,11 @@ private:
             MenuChoice done{interface_->translate("Make it"), [this] {
                 if (make(making_.title, making_.runes)) {
                     interface_->close();
-                    interface_->say(interface_->translate("Ready") + ": " + ready_);
-                } else interface_->say(interface_->translate("Give it another name"));
+                    interface_->say(interface_->translate(files_.magic.writing.empty() ? "Ready" : "Written") + ": " + trimmed(making_.title));
+                } else {
+                    const bool enough = std::all_of(files_.magic.writing.begin(), files_.magic.writing.end(), [this](const Cost& cost) { return gameplay_->count(cost.name) >= static_cast<int>(cost.count); });
+                    interface_->say(interface_->translate(enough ? "Give it another name" : "You have too little to write it with"));
+                }
             }, false};
             done.dim = !spell;
             done.last = true;
@@ -1270,6 +1465,8 @@ private:
     void forget(const std::string& name) {
         if (own_.erase(name) == 0) throw CommandError("The player made no spell named '" + name + "'");
         std::erase(recent_, name);
+        std::erase(pages_, name);
+        if (page_ == name) page_ = pages_.empty() ? "" : pages_.front();
         if (ready_ == name) ready_ = recent_.empty() ? "" : recent_.front();
     }
 
@@ -1293,6 +1490,7 @@ private:
         beams_.clear();
         helpers_.clear();
         casting_.reset();
+        stream_.reset();
         std::erase_if(lasting_, [](const auto& one) { return !one.first.first.empty(); });
     }
     void forgetPlayer() {
@@ -1300,6 +1498,9 @@ private:
         own_.clear();
         ready_.clear();
         recent_.clear();
+        pages_.clear();
+        page_.clear();
+        burning_.clear();
         rests_.clear();
         lasting_.clear();
         helpers_.clear();
@@ -1313,6 +1514,10 @@ private:
     std::map<std::string, Own> own_;           // spells the player made, by title
     std::string ready_;
     std::vector<std::string> recent_;          // that were ready, the last one first
+    std::vector<std::string> pages_;           // spells of the scrolls in the grimoire
+    std::string page_;                         // the one that is open
+    std::string burning_;                      // a scroll to cast when the menu is closed
+    std::optional<Stream> stream_;
     std::map<std::string, double> rests_;      // seconds until a spell can be cast again
     std::map<std::string, double> pauses_;     // of pools, before they fill again
     std::optional<std::pair<std::shared_ptr<const SpellKind>, double>> casting_; // and the seconds left

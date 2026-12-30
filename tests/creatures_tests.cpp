@@ -110,6 +110,19 @@ int main() {
         CHECK(playing.kernel.get<Creatures>().count("wild") == 4 && playing.value("life of hare 2") == "10" && !playing.project().find("hare"));
     });
 
+    test("attacks from afar do not go through walls", [] {
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n")
+            .write("game.txt", "[block stone]\n[value health]\nstart = 100\n")
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = stone\nhills = 0\ncaves = no\n[object hero]\ncontrols = player\nposition = 30, 0, 30\n[object mage]\ncontrols = npc\nmodel = npc/a\nposition = 38, 0, 30\nattack = add -10 health\nattack reach = 12\n[built]\n1 = stone at 34 0..3 27..33\n");
+        Playing playing(game.folder);
+        playing.run(2);
+        CHECK(playing.value("health") == "100");
+        for (int y = 0; y < 4; ++y) CHECK(playing.say("set block nothing at 34, " + std::to_string(y) + ", 30"));
+        playing.run(2);
+        CHECK(playing.value("health") != "100");
+    });
+
     test("attacks need to be near and take a rest, and hitting needs the mouse", [] {
         TestFolder game;
         game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n");

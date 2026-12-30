@@ -230,6 +230,8 @@ A **pool** is a value that comes back by itself. Using it trains its skill, and 
 | `when cast`, `when hit`, `when landed` | Commands. `this` is the creature that was hit |
 | `color`, `trail`, `flash`, `cast flash`, `sound` | Effects and a sound |
 | `known` | `yes` when the player knows it from the start |
+| `streams`, `stream every` | It goes on by itself for so many seconds, such as a flame out of the hand, and does and costs the same again every so often. `0.25` when left out. Casting it again ends it |
+| `by`, `scroll` | `by = book` is too much for bare hands: it needs a scroll. `scroll` is the item that it is written on |
 
 Creatures are NPCs. An `[object]` can have `weak to = fire`, `resists = frost`, and `friendly = yes` for one that spells do not hit.
 
@@ -243,6 +245,45 @@ Creatures are NPCs. An `[object]` can have `weak to = fire`, `resists = frost`, 
 A **helper** is an object with `starts = no` and `body = none`. `helps` is what it does to a creature, such as `add -5 life to this`. `helper reach`, `helper every`, `helper speed`, `helper sees` and `helper height` are the rest.
 
 `[magic]` is for everything together: `life` is the value of creatures that damage takes from, `health` that of the player, `power` a value that is set to how strong a spell is, `helpers` how many there can be at once, `runes` how many of each sort fit in a spell of the player's own, and `training` for each point of a pool that a spell costs. `helpers` and `runes` can be values, so that a perk can change them.
+
+#### Grimoires and scrolls
+
+A grimoire has pages for scrolls. A spell from a page is stronger than one by hand, costs what it always costs, and needs no level. A scroll can also be cast without a grimoire. Then it costs nothing, and burns.
+
+```
+[value pages]
+start = 0
+
+[magic]
+pages = pages
+book power = 40
+writing = 1 blank_scroll, 1 ink
+
+[spell storm]
+by = book
+scroll = storm_scroll
+costs = 40 mana
+damage = 60
+
+[item storm_scroll]
+when used = read scroll storm
+used up = no
+
+[gear grimoire]
+slot = off hand
+gives = 4 pages
+when swung = cast page
+
+[ability cast page]
+key = z
+do = cast page
+```
+
+`pages`, `book power` and `hand power` in `[magic]` are numbers or values. The powers are percent. With `writing`, spells that players make are written on scrolls, and each costs these items. Without it, they are cast by hand.
+
+`grimoire` opens the menu, `next page` turns to another scroll, and `read scroll storm` asks what to do with one. Texts can show `page`, `page cost` and `scrolls in grimoire`.
+
+A creature that casts is an NPC with a far `attack reach`. `ray fire` in its `attack` shows a ray in the color of that school.
 
 #### Spells of the player's own
 
@@ -521,6 +562,8 @@ one of = 1 gold_ring | 1 magic_sword
 
 `picks` is how many of the choices are in there, and `chance` is how often there is any of it, from 0 to 1. The choices are like cards: none comes twice before all of them came once. One without anything is bad luck. Several `[loot]` for one station are added together. The same world has the same things in the same places, and what players took does not come back. Chests that players build start out empty.
 
+With `each player = yes` in one `[loot]` of a station, every guest of a shared game finds things of their own in it, and nobody can take what is for someone else. Their names decide what it is, and what they put in there is only theirs as well. Digging up such a chest gives a player their own part, the host's part to the host, and the rest is gone.
+
 Only stations where something changes get a turn, one after the other. When there is too much to do in a few milliseconds, the stations become slower, and the game stays smooth. In a shared game, the host's computer runs the stations, and only the host can give them work for now. Everyone can put things into chests and take them out. `stations working` is how many work now.
 
 A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next, and `next block title` is the title of its item. `pointed title` is what the player points at: the `title` of the `[block]`, or of its item. `gained` lists what the player got in the last seconds. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
@@ -625,7 +668,7 @@ These are settings of an `[object]`:
 | Setting | What it does |
 | --- | --- |
 | `attack` | Commands for when the player is near, such as `add -5 health` |
-| `attack reach`, `attack every` | How near, in meters, and the seconds between attacks. `1.5` and `1` when left out |
+| `attack reach`, `attack every` | How near, in meters, and the seconds between attacks. `1.5` and `1` when left out. From more than 3 meters away it does not go through walls |
 | `when hit` | Commands for when a player clicks on it from nearby, such as `add -damage life to this`. The key is the one for digging |
 | `values` | What its own values start with, such as `values = 30 life, 2 armor` |
 | `drops` | Items the player gets from the command `loot`, such as `drops = 2 hide, meat` |

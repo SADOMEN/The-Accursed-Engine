@@ -22,6 +22,7 @@ namespace {
 
 // ---- Numbers worth changing ----
 constexpr int tries = 12;         // places to look at each time
+constexpr double byHand = 3;      // meters: attacks from further away do not go through walls
 constexpr int caveSearch = 24;    // blocks up and down from the player to look for a cave
 constexpr double lookEvery = 1;   // seconds between looking for those that are too far away
 
@@ -324,6 +325,18 @@ private:
         return std::nullopt;
     }
 
+    // Whether there is no wall between them, for those that attack from afar.
+    [[nodiscard]] bool sees(const Vec3& from, const Vec3& to) const {
+        const BlockGrid* grid = blocks_->find(scene_);
+        if (!grid) return true;
+        const Vec3 way = geometry::minus(to, from);
+        const int steps = static_cast<int>(std::ceil(std::sqrt(geometry::dot(way, way)) * 4));
+        for (int i = 1; i < steps; ++i) {
+            const BlockId block = grid->at(blockAt(geometry::plus(from, geometry::times(way, static_cast<double>(i) / steps))));
+            if (block != air && grid->kinds().kind(block).solid) return false;
+        }
+        return true;
+    }
     void attack(double seconds) {
         for (auto& [id, left] : rests_) left -= seconds;
         std::erase_if(rests_, [](const auto& one) { return one.second <= 0; });
@@ -349,7 +362,7 @@ private:
             const Vec3 way = geometry::minus(at, scene.placement(whom).position);
             const Vec3 half = object.data->body ? geometry::times(object.data->body->size, 0.5) : Vec3{};
             const Vec3 gap{std::max(std::abs(way.x) - half.x, 0.0), std::max(std::abs(way.y) - half.y, 0.0), std::max(std::abs(way.z) - half.z, 0.0)};
-            if (std::sqrt(geometry::dot(gap, gap)) <= found->second.reach) now.push_back({&object, &found->second, whom});
+            if (std::sqrt(geometry::dot(gap, gap)) <= found->second.reach && (found->second.reach <= byHand || sees(at, scene.placement(whom).position))) now.push_back({&object, &found->second, whom});
         }
         // Commands can make and take away objects, so nothing points at one while they run.
         std::vector<std::pair<OtherAttacked, ObjectId>> attacks;

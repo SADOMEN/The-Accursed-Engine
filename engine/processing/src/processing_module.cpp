@@ -51,6 +51,7 @@ enum class Carries { power, things };
 struct Loot {
     std::string station;
     double chance = 1;
+    bool each = false;                      // every player finds their own
     int least = 1, most = 1;                // how many of the choices
     std::vector<std::vector<Amount>> choices;
 };
@@ -84,7 +85,7 @@ struct Net {
 class ProcessingModule final : public Module, public Processing, public WorkingStations, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 1}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
+        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 2}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -172,6 +173,26 @@ public:
             change(at, *work, item, -count);
         }
         return all;
+    }
+    std::map<std::string, int> insideFor(const std::string& player, const BlockPlace& at) override {
+        if (auto* own = ownOf(player, at)) return *own;
+        return state(at).inside;
+    }
+    int putFor(const std::string& player, const BlockPlace& at, const std::string& item, int count) override {
+        auto* own = ownOf(player, at);
+        if (!own) return put(at, item, count);
+        if (!gameplay_->items().contains(item)) return 0;
+        const auto there = own->find(item);
+        int all = 0;
+        for (const auto& [name, some] : *own) all += some;
+        // Never less than what is there, and never more than it holds.
+        count = count < 0 ? -std::min(-count, there == own->end() ? 0 : there->second) : std::min(count, std::max(stations_->kinds().at(works_.at(at).station).holds - all, 0));
+        if (((*own)[item] += count) <= 0) own->erase(item);
+        return count;
+    }
+    std::map<std::string, int> emptiedFor(const std::string& player, const BlockPlace& at) override {
+        auto* own = ownOf(player, at);
+        return own ? std::exchange(*own, {}) : emptied(at);
     }
     std::size_t working() const override { return working_; }
     void setBudget(double seconds) override { budget_ = std::max(seconds, 0.0); }
@@ -265,7 +286,7 @@ public:
             if (section.kind != "loot") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
             Fields fields(section);
-            Loot made{.station = fields.text("station", section.name), .chance = fields.number("chance", 1)};
+            Loot made{.station = fields.text("station", section.name), .chance = fields.number("chance", 1), .each = fields.yes("each player", false)};
             if (made.station.empty()) wrong("Say which station has it, such as: station = old chest");
             if (made.chance < 0 || made.chance > 1) wrong("'chance' should be from 0 to 1");
             const std::string picks = fields.text("picks", "1");
@@ -343,6 +364,13 @@ public:
 
     void save(SaveData& to) const override {
         for (const auto& at : looted_) to["looted"][std::to_string(at.x) + " " + std::to_string(at.y) + " " + std::to_string(at.z)] = "yes";
+        for (const auto& [at, players] : own_) {
+            for (const auto& [player, things] : players) {
+                std::string text;
+                for (const auto& [item, count] : things) text += std::to_string(count) + " " + item + ";";
+                to["own chests"][std::to_string(at.x) + " " + std::to_string(at.y) + " " + std::to_string(at.z) + " " + player] = text;
+            }
+        }
         for (const auto& [at, work] : works_) {
             if (work.inside.empty() && work.orders.empty() && work.running.empty() && work.kept.empty() && work.last.empty()) continue;
             std::string text = work.running + "|" + textOf(work.busy ? std::max(work.due - now_, 0.0) : work.left) + "|" + work.kept + "|" + work.last + "|";
@@ -359,6 +387,19 @@ public:
                 std::istringstream place(name);
                 BlockPlace at;
                 if (place >> at.x >> at.y >> at.z) looted_.insert(at);
+            }
+        }
+        if (const auto known = from.find("own chests"); known != from.end()) {
+            for (const auto& [name, text] : known->second) {
+                std::istringstream place(name), things(text);
+                BlockPlace at;
+                std::string player;
+                if (!(place >> at.x >> at.y >> at.z) || !std::getline(place >> std::ws, player)) continue;
+                auto& own = own_[at][player];
+                for (std::string thing; std::getline(things, thing, ';');) {
+                    const auto [count, item] = firstWord(thing);
+                    if (gameplay_->items().contains(item)) own[item] = static_cast<int>(std::clamp(numberIn(count).value_or(0), 0.0, 1e6));
+                }
             }
         }
         const auto group = from.find("stations");
@@ -425,6 +466,7 @@ private:
     void forget() {
         works_.clear();
         looted_.clear();
+        own_.clear();
         settled_ = false;
         partOf_.clear();
         nets_.clear();
@@ -490,10 +532,24 @@ private:
     }
     // What the land put in there, once. The same world always has the same in the same place.
     std::map<std::string, int> findLoot(const BlockPlace& at, const std::string& station) {
+        if (guest() || std::none_of(loot_.begin(), loot_.end(), [&](const Loot& one) { return one.station == station; }) || !looted_.insert(at).second) return {};
+        return rollLoot(at, station, "");
+    }
+    // What this player has in a chest of the land where everybody finds their own, or null when it is like any other.
+    std::map<std::string, int>* ownOf(const std::string& player, const BlockPlace& at) {
+        const Work* work = workAt(at);
+        if (guest() || !work || player.empty() || grid_->changes().contains(at)) return nullptr;
+        if (std::none_of(loot_.begin(), loot_.end(), [&](const Loot& one) { return one.each && one.station == work->station; })) return nullptr;
+        auto& all = own_[at];
+        const auto found = all.find(player);
+        return &(found != all.end() ? found : all.emplace(player, rollLoot(at, work->station, player)).first)->second;
+    }
+    std::map<std::string, int> rollLoot(const BlockPlace& at, const std::string& station, const std::string& player) const {
         std::map<std::string, int> all;
-        if (guest() || std::none_of(loot_.begin(), loot_.end(), [&](const Loot& one) { return one.station == station; }) || !looted_.insert(at).second) return all;
         const auto part = [](int number) { return static_cast<std::uint32_t>(number); };
-        std::seed_seq mix{worldSeed(), part(at.x), part(at.y), part(at.z)};
+        std::vector<std::uint32_t> from{worldSeed(), part(at.x), part(at.y), part(at.z)};
+        for (const char letter : player) from.push_back(static_cast<unsigned char>(letter));
+        std::seed_seq mix(from.begin(), from.end());
         std::mt19937 random(mix);
         const int room = stations_->kinds().at(station).holds;
         int filled = 0;
@@ -616,6 +672,7 @@ private:
     }
     // Somebody took it away. What was inside is for the player.
     void takeDown(const BlockPlace& at) {
+        own_.erase(at);
         Work gone = works_.at(at);
         if (gone.busy) --working_;
         dropNear(at, works_.at(at));
@@ -1165,6 +1222,7 @@ private:
 
     std::vector<Loot> loot_;
     std::vector<std::pair<std::string, int>> lootAt_;     // the file and the line of each, for mistakes
+    std::map<BlockPlace, std::map<std::string, std::map<std::string, int>>> own_; // what each guest has in a chest of the land
     std::set<BlockPlace> looted_;                         // where the land already gave what it had
     bool settled_ = false;                                // whether all changes of a saved game are there
     MessageBus* messages_ = nullptr;

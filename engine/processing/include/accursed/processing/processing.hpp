@@ -50,6 +50,10 @@ public:
     virtual void told(const BlockPlace& at, const std::map<std::string, int>& inside, const std::string& item, int asked, int moved) = 0;
     // Takes out everything that can be carried, such as when a guest digs it up. Works for chests of the land too.
     virtual std::map<std::string, int> emptied(const BlockPlace& at) = 0;
+    // The same three for a guest of this name, who has things of their own in a chest with 'each player = yes' in its [loot].
+    [[nodiscard]] virtual std::map<std::string, int> insideFor(const std::string& player, const BlockPlace& at) = 0;
+    virtual int putFor(const std::string& player, const BlockPlace& at, const std::string& item, int count) = 0;
+    virtual std::map<std::string, int> emptiedFor(const std::string& player, const BlockPlace& at) = 0;
     // The seconds that all stations together may use in each frame.
     virtual void setBudget(double seconds) = 0;
 };

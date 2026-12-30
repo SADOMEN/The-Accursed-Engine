@@ -222,6 +222,39 @@ int main() {
         CHECK(inside(playing, 60).empty());
     });
 
+    test("each guest finds their own things in a chest of the land", [] {
+        TestFolder game;
+        game.write("game.txt", rules + "[block old]\nitem = gear\nwhen used = crafting old\n[station old]\nholds = 40\n[loot common]\nstation = old\neach player = yes\npicks = 1 to 3\none of = 2 ore | 3 coal, 1 dust | 5 rock | 1 iron\n")
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = old\nunder = stone\ndeep = stone\nhills = 0\ncaves = no\ndepth = 8\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n").write("structures/drill.txt", "[blocks]\nb = brick\nd = drill\n[layer]\n1 = bdb\n");
+        Playing playing(game.folder), again(game.folder);
+        playing.run(0.3);
+        again.run(0.3);
+        auto& work = playing.kernel.get<Processing>();
+        const int y = playing.kernel.get<Blocks>().find("a")->landscape().surface(3, 0) - 1;
+        bool different = false;
+        for (int x = 3; x < 20; ++x) {
+            const auto ann = work.insideFor("Ann Oak", {x, y, 0});
+            CHECK(!ann.empty() && ann == again.kernel.get<Processing>().insideFor("Ann Oak", {x, y, 0}) && !work.state({x, y, 0}).inside.empty());
+            different = different || (ann != work.insideFor("Ben", {x, y, 0}) && ann != work.state({x, y, 0}).inside);
+        }
+        CHECK(different);
+        // One takes everything, and the others still have theirs.
+        const BlockPlace at{3, y, 0};
+        const auto host = work.state(at).inside, ben = work.insideFor("Ben", at);
+        for (const auto& [item, count] : work.insideFor("Ann Oak", at)) CHECK(work.putFor("Ann Oak", at, item, -99) == -count);
+        CHECK(work.insideFor("Ann Oak", at).empty() && work.insideFor("Ben", at) == ben && work.state(at).inside == host);
+        CHECK(work.putFor("Ann Oak", at, "rock", 99) == 40 && work.putFor("Ann Oak", at, "nonsense", 1) == 0);
+        const SaveData saved = playing.project().save();
+        again.project().restore(saved);
+        again.run(0.3);
+        auto& later = again.kernel.get<Processing>();
+        CHECK(later.insideFor("Ann Oak", at).at("rock") == 40 && later.insideFor("Ben", at) == ben);
+        CHECK(later.emptiedFor("Ben", at) == ben && later.insideFor("Ben", at).empty() && later.state(at).inside == host);
+        // One that somebody built is for everyone.
+        CHECK(playing.say("set block chest at 30, " + std::to_string(y + 1) + ", 0"));
+        CHECK(work.putFor("Ann Oak", {30, y + 1, 0}, "rock", 4) == 4 && work.insideFor("Ben", {30, y + 1, 0}).at("rock") == 4);
+    });
+
     test("a saved game goes on in the middle of the work", [] {
         Yard yard;
         yard.put("melter", 2, 0, 0);

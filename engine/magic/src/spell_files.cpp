@@ -102,6 +102,15 @@ SpellKind readSpell(const Section& section, const Wrong& wrong) {
     made.castFlash = fields.text("cast flash", "");
     made.sound = fields.text("sound", "");
     made.known = fields.yes("known", false);
+    made.streams = number("streams", 0, 0, 60);
+    made.streamEvery = number("stream every", 0.25, 0.05, 10);
+    if (section.kind == "spell") {
+        const std::string by = fields.text("by", "hand");
+        if (by != "hand" && by != "book") wrong("'by' should be hand or book");
+        made.book = by == "book";
+        made.scroll = fields.text("scroll", "");
+        if (made.book && made.known) wrong("'known' is for spells that are cast by hand");
+    }
     if (section.kind == "rune") {
         const std::string part = fields.text("part", "");
         if (part == "form") made.part = SpellKind::Part::form;
@@ -167,6 +176,15 @@ MagicFiles readMagic(const GameData& game) {
             if (!known(values, made.power)) wrong("There is no [value " + made.power + "]");
             made.helpers = valueOrNumber("helpers", fields.text("helpers", made.helpers));
             made.parts = valueOrNumber("runes", fields.text("runes", made.parts));
+            made.pages = valueOrNumber("pages", fields.text("pages", made.pages));
+            made.bookPower = valueOrNumber("book power", fields.text("book power", made.bookPower));
+            made.handPower = valueOrNumber("hand power", fields.text("hand power", made.handPower));
+            for (const auto& piece : namesIn(fields.text("writing", ""))) {
+                const auto [first, item] = firstWord(piece);
+                const auto count = numberIn(first);
+                if (!count || *count < 1 || *count != std::floor(*count) || !items.contains(item)) wrong("'writing' should be a list of items, such as 1 paper, 2 ink");
+                made.writing.push_back({item, *count});
+            }
             made.training = within(fields, wrong, "training", made.training, 0, 1000);
         } else if (kind == "school") {
             SchoolKind made{.name = section.name, .title = titleOf(fields, section), .skill = fields.text("skill", "")};
@@ -222,6 +240,7 @@ MagicFiles readMagic(const GameData& game) {
             if (!values.contains(cost.name) && !items.contains(cost.name)) wrong("There is no value or item named '" + cost.name + "'");
             if (items.contains(cost.name) && cost.count != std::floor(cost.count)) wrong("Items are paid in whole numbers");
         }
+        if (!spell.scroll.empty() && !items.contains(spell.scroll)) wrong("There is no [item " + spell.scroll + "]");
         for (const auto& [status, seconds] : spell.statuses) {
             if (!all.statuses.contains(status)) wrong("There is no [status " + status + "]");
         }

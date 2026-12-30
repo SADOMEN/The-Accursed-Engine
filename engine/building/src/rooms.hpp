@@ -155,7 +155,7 @@ public:
         }
         if (theme.bars != air && deep >= 6 && wide >= 5) cells(theme.bars);
         if (!theme.middle.empty()) center(theme);
-        const int many = theme.pieces > 0 ? theme.pieces : std::max(wide * deep / 8, 2);
+        const int many = theme.pieces > 0 ? theme.pieces : std::max(wide * deep / 6, 2);
         std::vector<RoomPiece> cards; // each comes once before one comes twice
         for (int i = 0; i < many && !theme.furniture.empty(); ++i) {
             if (cards.empty()) cards = theme.furniture;

@@ -572,8 +572,8 @@ private:
             const std::string& item = part(message, 3);
             const int asked = static_cast<int>(std::clamp(numberOf(part(message, 4)), -1e6, 1e6));
             if (!processing_) return;
-            const int moved = item.empty() ? 0 : processing_->put(at, item, asked);
-            transport_->send(connection, joined({"stored", scene_, placeLine(at), item, std::to_string(asked), std::to_string(moved), thingsLine(processing_->state(at).inside)}));
+            const int moved = item.empty() ? 0 : processing_->putFor(others_.at(peer.number).name, at, item, asked);
+            transport_->send(connection, joined({"stored", scene_, placeLine(at), item, std::to_string(asked), std::to_string(moved), thingsLine(processing_->insideFor(others_.at(peer.number).name, at))}));
         } else if (kind == "block") {
             for (std::size_t i = 2; i < message.size(); ++i) {
                 // What was in a chest is for the one who digs it up.
@@ -582,7 +582,7 @@ private:
                     const BlockPlace at = placeIn(part(line, 0));
                     const BlockGrid* grid = blocks_->find(scene_);
                     if (const BlockId before = grid ? grid->at(at) : air; before != air && grid->kinds().kind(before).name != part(line, 2)) {
-                        if (const auto things = processing_->emptied(at); !things.empty()) transport_->send(connection, joined({"given", scene_, thingsLine(things)}));
+                        if (const auto things = processing_->emptiedFor(others_.at(peer.number).name, at); !things.empty()) transport_->send(connection, joined({"given", scene_, thingsLine(things)}));
                     }
                 }
                 setBlock(message[i]);

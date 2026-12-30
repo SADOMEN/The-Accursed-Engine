@@ -58,6 +58,10 @@ struct SpellKind {
     std::string trail, flash, castFlash; // effects
     std::string sound;
     bool known = false;
+    double streams = 0, streamEvery = 0.25; // seconds that it goes on by itself, and between two of them
+    bool book = false;                       // too much for bare hands: it needs a page of a grimoire, or a scroll
+    std::string scroll;                      // the item that it is written on
+    double boost = 1;                        // for how it is cast now
     std::string file;
     int line = 0;
 
@@ -93,6 +97,9 @@ struct MagicKind {
     std::string life = "life", health = "health"; // values of creatures, and of the player
     std::string power;                            // a value that is set to how strong a spell is, for its commands
     std::string helpers = "1", parts = "3";       // numbers or values: how many at once, and runes of each sort in one spell
+    std::string pages = "0";                      // in the grimoire, a number or a value
+    std::string bookPower = "0", handPower = "0"; // percent stronger from a page or a scroll, and by hand
+    std::vector<Cost> writing;                    // items for a scroll with a spell of the player's own. Without any, those are cast by hand
     double training = 0.5;                        // for the skill of the school, for each point of a pool that a spell costs
 };
 
