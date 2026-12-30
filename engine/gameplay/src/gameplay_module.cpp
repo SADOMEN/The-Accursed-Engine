@@ -594,10 +594,18 @@ private:
         }
     }
 
-    // Such as "5", "damage", "-damage" or "-damage-might".
+    // Such as "5", "damage", "-damage", "-damage-might" or "0.25*hunger_rate/100".
     [[nodiscard]] std::optional<double> amountIn(const std::string& text) const {
         if (const auto number = numberIn(text)) return number;
-        const auto one = [&](const std::string& name) { return kinds_.values.contains(name) ? std::optional(value(name, "")) : numberIn(name); };
+        const std::function<std::optional<double>(const std::string&)> one = [&](const std::string& name) -> std::optional<double> {
+            if (kinds_.values.contains(name)) return value(name, "");
+            if (const auto number = numberIn(name)) return number;
+            const auto sign = name.find_last_of("*/");
+            if (sign == std::string::npos) return std::nullopt;
+            const auto left = one(name.substr(0, sign)), right = one(name.substr(sign + 1));
+            if (!left || !right) return std::nullopt;
+            return name[sign] == '*' ? *left * *right : *right == 0 ? 0 : *left / *right;
+        };
         double all = 0;
         for (std::size_t from = 0; from < text.size();) {
             const double sign = text[from] == '-' ? -1 : 1;

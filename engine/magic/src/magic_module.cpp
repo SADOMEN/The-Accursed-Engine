@@ -197,7 +197,7 @@ public:
             return false;
         }
         if (spell->castTime > 0) {
-            casting_ = {spell, spell->castTime};
+            casting_ = {spell, spell->castTime / std::max(1 + numberOf(files_.magic.castsFaster) / 100, 0.1)};
             if (!spell->castFlash.empty()) effects_->burst(spell->castFlash, chest());
         } else release(spell);
         return true;
@@ -447,12 +447,15 @@ private:
         for (const auto& name : school->power) percent += valueOf(name);
         return std::max(1 + percent / 100, 0.0) * spell.boost;
     }
-    // What it costs now. Only what comes from a pool can become less.
+    // What it costs now. Only what comes from a pool can become less, and health.
     [[nodiscard]] double costNow(const SpellKind& spell, const Cost& cost) const {
         const SchoolKind* school = schoolOf(spell);
-        if (!school || !files_.pools.contains(cost.name)) return cost.count;
-        double percent = 0;
-        for (const auto& name : school->saving) percent += valueOf(name);
+        const bool blood = cost.name == files_.magic.health;
+        if (!blood && !files_.pools.contains(cost.name)) return cost.count;
+        double percent = blood ? numberOf(files_.magic.savesHealth) : 0;
+        if (school) {
+            for (const auto& name : school->saving) percent += valueOf(name);
+        }
         return cost.count * std::clamp(1 - percent / 100, 0.1, 10.0);
     }
     [[nodiscard]] bool isItem(const std::string& name) const { return gameplay_->items().contains(name); }
@@ -600,11 +603,15 @@ private:
         double paid = 0;
         for (const auto& cost : spell->costs) {
             const double now = costNow(*spell, cost);
-            if (isItem(cost.name)) (void)gameplay_->give(cost.name, -static_cast<int>(now));
+            if (isItem(cost.name)) {
+                int used = 0;
+                for (int i = 0; i < static_cast<int>(now); ++i) used += between(0, 100) >= numberOf(files_.magic.savesItems);
+                (void)gameplay_->give(cost.name, -used);
+            }
             else gameplay_->setValue(cost.name, gameplay_->value(cost.name) - now);
             if (files_.pools.contains(cost.name)) paid += cost.count;
         }
-        if (spell->wait > 0) rests_[spell->name] = spell->wait;
+        if (spell->wait > 0) rests_[spell->name] = spell->wait * std::clamp(1 - numberOf(files_.magic.waitsLess) / 100, 0.1, 10.0);
         if (spell->streams > 0) stream_ = Stream{spell, spell->streams, spell->streamEvery};
         const double factor = factorOf(*spell);
         const std::string skill = schoolOf(*spell) ? schoolOf(*spell)->skill : "";

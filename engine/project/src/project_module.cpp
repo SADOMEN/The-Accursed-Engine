@@ -126,7 +126,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 11}}},
+                {{"project", {1, 12}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -357,6 +357,10 @@ public:
     void setPace(double part, bool sprints) override {
         pace_ = std::max(part, 0.0);
         sprints_ = sprints;
+    }
+    void setStride(double walking, double jumping) override {
+        stride_ = std::max(walking, 0.0);
+        leap_ = std::max(jumping, 0.0);
     }
     void setPaceOf(ObjectId object, double part) override {
         if (part == 1) paces_.erase(object);
@@ -1844,12 +1848,12 @@ private:
         for (const auto& player : running_.players) {
             if (!scene.has(player.id)) continue;
             Vec3 velocity = physics_->body(current_, player.id).velocity;
-            const double speed = player.speed * pace_ * paceOf(player.id) * (sprints_ && input_->held("sprint") ? player.sprint : 1);
+            const double speed = player.speed * pace_ * stride_ * paceOf(player.id) * (sprints_ && input_->held("sprint") ? player.sprint : 1);
             velocity.x = (deep ? walking.x : across) * speed;
             if (zIsHeight) velocity.y = along * speed;
             if (deep) velocity.z = walking.z * speed;
             if (input_->held("jump") && physics_->onGround(current_, player.id)) {
-                (zIsHeight ? velocity.z : velocity.y) = player.jump;
+                (zIsHeight ? velocity.z : velocity.y) = player.jump * leap_;
                 play(player.id, player.jumpSound);
             }
             const Vec3 position = scene.placement(player.id).position;
@@ -2213,6 +2217,7 @@ private:
     }
     std::map<ObjectId, double> paces_;        // of those that are not as fast as usual
     std::set<BlockPlace> placedHere_;         // ore and such that a player put there
+    double stride_ = 1, leap_ = 1;            // on top of that, from attributes
     double pace_ = 1;                         // how fast players walk, compared to their own speed
     bool sprints_ = true;
     std::optional<std::string> building_;     // carried, free or usual, when a command chose that

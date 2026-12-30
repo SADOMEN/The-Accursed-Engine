@@ -55,6 +55,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Skills and perks | `engine/skills/src/skills_module.cpp` |
 | Food, its quality and its bonuses | `engine/food/src/food_module.cpp` |
 | Tools, and how long digging takes | `engine/tools/src/tools_module.cpp` |
+| Attributes, and their page | `engine/attributes/src/attributes_module.cpp` |
 | Slots, gear, fighting with two hands, and runes | `engine/equipment/src/equipment_module.cpp` |
 | Plants and other blocks that grow | `engine/growing/src/growing_module.cpp` |
 | Spells, pools and statuses | `engine/magic/src/magic_module.cpp`, and what files can say about them in `engine/magic/src/spell_files.cpp` |

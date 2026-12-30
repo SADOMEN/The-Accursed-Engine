@@ -96,6 +96,8 @@ public:
 
     // How fast players walk, as a part of their own speed, and whether they can sprint.
     virtual void setPace(double part, bool sprints) = 0;
+    // The same on top of that, for walking and for how fast a jump leaves the ground. 1 is as usual.
+    virtual void setStride(double walking, double jumping) = 0;
 
     // Null takes it away.
     virtual void useFighter(Fighter* fighter) = 0;

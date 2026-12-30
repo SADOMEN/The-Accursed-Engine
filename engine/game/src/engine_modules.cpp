@@ -39,6 +39,7 @@
 #include "accursed/growing/growing.hpp"
 #include "accursed/stations/stations.hpp"
 #include "accursed/tools/tools.hpp"
+#include "accursed/attributes/attributes.hpp"
 #include "accursed/equipment/equipment.hpp"
 #include "accursed/sky/sky.hpp"
 #include "accursed/work/work.hpp"
@@ -109,6 +110,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeGrowing());
     kernel.add(makeTools());
     kernel.add(makeEquipment());
+    kernel.add(makeAttributes());
     kernel.add(makeMagic());
     kernel.add(makeStations());
     kernel.add(makeProcessing());

@@ -179,6 +179,10 @@ MagicFiles readMagic(const GameData& game) {
             made.pages = valueOrNumber("pages", fields.text("pages", made.pages));
             made.bookPower = valueOrNumber("book power", fields.text("book power", made.bookPower));
             made.handPower = valueOrNumber("hand power", fields.text("hand power", made.handPower));
+            made.savesHealth = valueOrNumber("saves health", fields.text("saves health", made.savesHealth));
+            made.savesItems = valueOrNumber("saves items", fields.text("saves items", made.savesItems));
+            made.castsFaster = valueOrNumber("casts faster", fields.text("casts faster", made.castsFaster));
+            made.waitsLess = valueOrNumber("waits less", fields.text("waits less", made.waitsLess));
             for (const auto& piece : namesIn(fields.text("writing", ""))) {
                 const auto [first, item] = firstWord(piece);
                 const auto count = numberIn(first);

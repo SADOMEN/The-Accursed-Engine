@@ -60,6 +60,38 @@ when least = restart
 
 `add 1 coins`, `add -1 hearts` and `set coins to 0` change them. The number can be another value, or a few together: `add -damage-strength hearts to this`. Every object also has its own: `add -1 hearts to wolf`, or `to nearest`, `to this` and `to player`. A condition can ask for `hearts of wolf`.
 
+Numbers can also be multiplied and divided: `add -0.25*hunger_rate/100 hunger`. There are no spaces inside such a number. Dividing by 0 gives 0.
+
+### Attributes
+
+An attribute is a value that says what a player can do, such as how fast they walk or how much their spells cost. Gear, perks, food, statuses and rituals all change it in the same way, with `add`. The command `attributes` opens a page with all of them.
+
+```
+[value swiftness]
+
+[attribute swiftness]
+title = Walking speed
+group = Body
+unit = %
+text = How much faster you walk
+
+[attribute most mana]
+title = Most mana
+shows = {most mana}
+
+[movement]
+faster = swiftness
+jumps = leaping
+```
+
+| Setting | What it does |
+| --- | --- |
+| `title`, `text`, `group` | What players read, and where it stands on the page |
+| `unit` | Comes after the number |
+| `shows` | A text for a number that is no value of its own. Without it, the name of the attribute is the name of its value. One that starts at 0 is shown with a `+` |
+
+`[movement]` holds values with percent that players walk faster, and that their jumps leave the ground faster. `[magic]`, `[school]`, `[pool]` and `[digging]` have settings for the others.
+
 | Section | Settings | Commands |
 | --- | --- | --- |
 | `[item apple]` | `title`, `text`, `category`, `most`, `weight`, `when used`, `used up`, `carried` | `give 1 apple`, `take 1 apple`, `use item apple`, `inventory` |
@@ -204,6 +236,8 @@ A **pool** is a value that comes back by itself. Using it trains its skill, and 
 | `pause` | Seconds before it starts to come back | `0` |
 | `skill`, `training` | What using it trains, and how much for each point | None, and `1` |
 | `more`, `faster` | Values that add to what fits in it, and percent to how quickly it comes back. Perks can change them | None |
+
+In `[magic]`, four more settings take a number or a value, in percent: `saves health` makes spells cost less health, `saves items` is the chance that an item for a spell is not used up, `casts faster` is about `cast time`, and `waits less` about `wait`.
 
 | `[school]` | What it does | When left out |
 | --- | --- | --- |

@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_attributes STATIC src/attributes_module.cpp)
+target_include_directories(accursed_attributes PUBLIC include)
+target_link_libraries(accursed_attributes PUBLIC accursed_gameplay accursed_interface accursed_project)
