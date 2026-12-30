@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_builders STATIC src/builders_module.cpp)
+target_include_directories(accursed_builders PUBLIC include)
+target_link_libraries(accursed_builders PUBLIC accursed_project accursed_building PRIVATE accursed_gameplay accursed_interface accursed_network accursed_rigging accursed_towns)

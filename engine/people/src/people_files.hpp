@@ -32,6 +32,7 @@ struct PeopleKind {
     std::vector<std::string> women, men, families; // names
     LookPools never, womenNever, menNever, childrenNever; // looks that they do not have. An empty list is all but the first choice
     LookPools old;                        // looks of those over 60
+    double together = 0.7;                // how many houses of a village have its usual race
     std::map<std::string, double> usually; // how many have the first choice of a [look], such as no hat
     double children = 0.15, traits = 0.25; // parts of all
     double friends = 40, follows = 15;    // hearts for being a friend, and for following
@@ -50,7 +51,7 @@ struct PeopleKind {
     int line = 0;
 };
 
-// What a [job], [personality], [trait] and [mood] have in common.
+// What a [job], [personality], [trait], [race], [age] and [mood] have in common.
 struct PersonalKind {
     std::string name, title, text;
     double share = 1;                     // how frequent it is next to the others
@@ -69,6 +70,13 @@ struct PersonalKind {
     std::string mainHand, offHand;        // the [held] that they carry
     bool nights = false;                  // up at night
     std::string fights;                   // commands for a creature that they hit
+    // ---- Of a [race] ----
+    std::string object;                   // for its grown-ups, instead of the first of [people]
+    bool shown = true;                    // in what one reads about them
+    // ---- Of an [age] ----
+    int from = 0;                         // years
+    double stops = 0;                     // how many stop working then
+    std::string stopsAs;                  // and the job that they have after that
     double fightsEvery = 1.2, fightsReach = 2.4, sees = 16; // seconds and meters
     std::string file;
     int line = 0;
@@ -78,6 +86,7 @@ struct PersonalKind {
 struct WayKind {
     std::string name, title;
     bool grownUps = false;                // not for children
+    bool children = false;                // only for them
     std::string when;                     // a condition
     double chance = 0.7, needs = -100;    // that it goes well, and the hearts it needs
     double hearts = 2, fails = 2, mood = 2;
@@ -91,7 +100,7 @@ struct WayKind {
 struct PeopleFiles {
     bool there = false;
     PeopleKind people;
-    std::vector<PersonalKind> jobs, personalities, traits, moods; // moods from the lowest one
+    std::vector<PersonalKind> jobs, personalities, traits, races, ages, moods; // ages and moods from the lowest one
     std::vector<WayKind> ways;
 };
 

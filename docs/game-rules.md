@@ -768,6 +768,10 @@ bad = I do not get it.
 
 `[job]`, `[personality]` and `[trait]` can have `title`, `share` (how frequent it is), `likes` and `dislikes` (items or groups), `says`, `wears`, `mood`, `pace`, and `wins` and `loses`, which change how many hearts a good or a bad talk counts. A `[job]` also has `places`, the blocks in the village that make it more likely, `most` in one village, and `trade` with `trade title`. A `[mood]` has `from`, the mood at which it begins, from -100 to 100.
 
+`[race elf]` can have all of what those have in common, an `object` for its grown-ups, such as a smaller one, and `shown = no` for the one that need not be mentioned. When there is any, everybody has one: most houses of a village have the same, by `same race` of `[people]` (`0.7`), and children have that of a parent.
+
+`[age 60]` is for everybody from that age on, until the next one. Its `wears` go over the looks that they were born with, and it can have `pace`, `says` and `holds main hand`. With `stops working = 0.5` and `works as = retired`, half of them get that `[job]` instead of their own.
+
 A `[way]` of talking has a `chance`, the `hearts` it brings or takes when it `fails`, how much it changes the `mood`, the hearts it `needs`, and `fits` for those who like it more or less. With `tells of places = yes` they tell about a place nearby. Talking again and again bores them, and the same gift counts less each time.
 
 `{person}`, `{job}`, `{personality}` and `{hearts}` can be used in commands of the object that is used. When players share a world, each has hearts of their own.
@@ -899,13 +903,39 @@ gives = give 3 wheat | give 1 egg
 | `when married` | Commands for the player | None |
 | `weddings`, `births`, `twins` | The chance of a wedding in each village and of a child for each couple, every day, and that a birth is of two | `0.1`, `0.05`, `0.05` |
 | `years each day`, `most children`, `child hearts` | How fast children get older, how many a couple can have, and how much they like their parents at first | `2`, `5`, `50` |
+| `grown years each day` | The same as `years each day`, for those who are grown up | As fast |
 | `inherits` | Each `[look]` that comes from one of the parents | None |
 
 A `[chore]` is work that a child of the player can do. Each `every` seconds it finds one of `gives`, up to 8 until the player asks for them.
 
 Only people of 18 and older can marry, and nobody can marry somebody of their family, or, for players, somebody who was born or adopted in the game. `objects` of `[people]` can have a third object for those under 3.
 
-A `[way]` of talking can have `only grown ups = yes`, and `when` with a condition. `{bond}` is `none`, `courting`, `promised`, `married` or `family`, `{partner}` is `yes` for the one whom the player courts or married, and `{married}` is `yes` for a player who is. The choices of a `[law]` can have `weddings` and `births`, where 2 is twice as many.
+A `[way]` of talking can have `only grown ups = yes` or `only children = yes`, and `when` with a condition. `{bond}` is `none`, `courting`, `promised`, `married` or `family`, `{partner}` is `yes` for the one whom the player courts or married, and `{married}` is `yes` for a player who is. The choices of a `[law]` can have `weddings` and `births`, where 2 is twice as many.
+
+#### Birthdays
+
+With `[birthdays]` in `game.txt`, the people of villages get a year older on their birthday, and one can wish them well on that day.
+
+```
+[birthdays]
+year = 10
+says = It is my birthday today!
+thanks = You remembered!
+when wished = give 1 cookie
+```
+
+| `[birthdays]` | What it does | Without it |
+| --- | --- | --- |
+| `year` | How many days a year has. Everybody has one birthday in it | `10` |
+| `children grow` | The years that children get older each day, until they are 18. Those who were born in the game follow `[families]` | `1` |
+| `oldest` | Nobody gets older than this | `95` |
+| `hearts`, `mood` | What it changes when somebody wishes them well | `8`, `25` |
+| `gift hearts` | More hearts for the first present on that day | `15` |
+| `says`, `thanks` | What they say on that day, and as an answer | Nothing, needed |
+| `anniversary says` | What somebody who is married to the player says each year on the day of the wedding. A present is worth more then as well | Nothing |
+| `when wished` | Commands for the player | None |
+
+`{birthdays}` is the names of those in this village whose birthday it is, or `none`, and `{birthday}` is `yes` for the one that is talked to.
 
 #### Graves and sickness
 
@@ -1017,6 +1047,38 @@ asks = Would you take this to <to>?
 | `asks`, `waits`, `thanks` | What they say, with a `\|` between several. They can have `<count>`, `<what>`, `<where>` and `<to>` |
 
 Each errand has one of the first five. `errands` is a command that shows what the player promised, and `{errand}` in a text shows one of them with the way to it. Every player of a shared game has their own.
+
+#### Builders
+
+With `[builders]` in `game.txt`, whole buildings can be put up block by block, by whoever owns the plan.
+
+```
+[builders]
+speed = 10
+marker = flag
+
+[plan cottage]
+title = Cottage
+building = small_house
+takes = 2 log, deed
+
+[item deed]
+used up = no
+when used = raise cottage
+```
+
+`raise <plan>` shows where the building would be, in front of the player and with its door on their side, and asks. It is only built where nothing is in the way: neither what players made, nor what the world has. Whatever grows there goes first, and then it goes up from the ground. When somebody stands where a block has to be, the builders wait. A village notices a new building when it is done.
+
+| Section | Setting | What it does | Without it |
+| --- | --- | --- | --- |
+| `[builders]` | `speed` | Blocks each second | `8` |
+| | `marker` | An object that shows the corners while the player is asked | None |
+| | `when builds`, `every` | Commands at the block that was just set, and the seconds between two | None, `0.7` |
+| `[plan]` | `building` | A `[building]`, or a file in `structures` | The name of the plan |
+| | `takes` | Items | Nothing |
+| | `when done` | Commands | None |
+
+`{building site}` shows how far the nearest one is. A `[building]` looks the same each time at the same place, and can be as big as `smallest` and `biggest` say. For one size, give both the same number.
 
 ### Rites and bosses
 
@@ -1625,6 +1687,7 @@ chance = 0.6
 | `smallest`, `biggest` | Of the inside of a room, or the outside of a building | `5` and `9`, or `7` and `13` |
 | `height` | Of a room | `4`, or `3` |
 | `floors` | A dungeon has up to this many, and a building picks from 1 to this | `1` |
+| `fewest floors` | Of a building | `1` |
 | `roof stairs`, `ridge` | For a building: a steep roof made of these stairs, with this block along the top | A roof of `roof` |
 | `corners`, `foundation` | For a building: the blocks at its corners, and those below its floor | Its wall |
 | `door`, `secret door` | For a building: two of this block above each other. The secret one closes a hidden room, with one of its `treasure` | An opening, and no hidden rooms |

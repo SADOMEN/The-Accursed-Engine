@@ -24,6 +24,7 @@ struct FamilyKind {
     std::string whenMarried;        // commands for the player
     double weddings = 0.1, births = 0.05, twins = 0.05; // chances for each village, for each couple, and for each birth
     double yearsEachDay = 2;        // that children get older
+    double grownYearsEachDay = -1;  // and when they are grown up. Below 0 it is the same
     double childHearts = 50;        // of a child for its parents, from the start
     int mostChildren = 5;           // of one couple
     std::vector<std::string> inherits; // names of a [look]

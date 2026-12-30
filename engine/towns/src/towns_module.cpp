@@ -68,7 +68,7 @@ std::optional<std::vector<int>> numbers(const std::string& text) {
 class TownsModule final : public Module, public Towns, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-towns", {0, 1}, {{"towns", {1, 0}}},
+        return {"AI_accursed-towns", {0, 1}, {{"towns", {1, 1}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"people", {1, 1}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -143,6 +143,10 @@ public:
             if (const auto one = rates.find(what); one != rates.end()) all *= one->second;
         }
         return all;
+    }
+    void notice(const BlockPlace& inside) override {
+        if (!files_.there || !project_ || guest() || !blocks_->find(scene_)) return;
+        if (const auto town = at({static_cast<double>(inside.x), static_cast<double>(inside.y), static_cast<double>(inside.z)})) searches_.push_front({town->id, RoomSearch(inside, doors_), true, false, 0});
     }
     void blueprint() override {
         const Town* town = here();

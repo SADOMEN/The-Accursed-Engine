@@ -24,6 +24,8 @@ public:
     virtual ~Families() = default;
 
     [[nodiscard]] virtual Relatives of(const std::string& person) const = 0;
+    // Whether this module counts how old they are, because they were born or adopted here.
+    [[nodiscard]] virtual bool raises(const std::string& person) const = 0;
     // A child of these two, or of one when the second is empty, who is born now where the first one lives. Gives the
     // id, or nothing when that place is not known. Only for the host.
     virtual std::string born(const std::string& parent, const std::string& other) = 0;

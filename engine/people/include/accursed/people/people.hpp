@@ -20,7 +20,10 @@ struct Person {
     std::string first, family;
     bool woman = false;
     int age = 30;       // years
-    std::string looks;  // see Looks::chosen
+    int startAge = 30;  // how old they were at first, whatever happened since
+    std::string looks;  // those they were born with, see Looks::chosen. Their race is there too, such as "race=elf"
+    std::string shown;  // what they look like now, such as with gray hair
+    std::string race;   // the name of a [race], or empty
     std::string job, personality; // names of a [job] and a [personality], or empty
     std::vector<std::string> traits;
     BlockPlace home;    // their bed, or the middle of the village
@@ -39,6 +42,7 @@ struct Settler {
     std::string job = {}, first = {}, family = {}, personality = {}, looks = {};
     bool woman = false;
     int age = 0;
+    int startAge = -1; // when it is not the same, see Person
 };
 
 // Lets other modules take part in talking, such as with marriage. What is decided, the host decides. A player is a
@@ -58,6 +62,8 @@ public:
     // Nothing when it is a gift like any other.
     virtual std::optional<Answer> given(const Person& person, const std::string& player, const std::string& item) = 0;
     virtual std::optional<Answer> asked(const Person& person, const std::string& player, const std::string& what) = 0;
+    // They took a gift, and did not dislike it.
+    virtual void took(const Person&, const std::string& /*player*/, const std::string& /*item*/) {}
     // What they say when the player comes, instead of what they say to everybody. Empty for the usual.
     [[nodiscard]] virtual std::vector<std::string> greets(const Person& person, const std::string& player) = 0;
     // On every computer, for its own player: what can be asked, and a line about them, or empty.
@@ -73,8 +79,8 @@ struct Village {
 };
 
 // The "people" contract: villages have people with names, faces, jobs, personalities and moods, who can be talked to
-// and given things, and who like each player more or less. Games use [people], [job], [personality], [trait], [mood]
-// and [way], and the command "meet".
+// and given things, and who like each player more or less. Games use [people], [job], [personality], [trait], [mood],
+// [race], [age] and [way], and the command "meet".
 class People {
 public:
     virtual ~People() = default;

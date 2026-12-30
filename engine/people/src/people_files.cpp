@@ -113,6 +113,7 @@ PeopleKind readEverybody(const Section& section) {
     made.menNever = from.looks("men never");
     made.childrenNever = from.looks("children never");
     made.old = from.looks("old");
+    made.together = from.number("same race", made.together, 0, 1);
     made.usually = from.amounts("usually");
     made.children = from.number("children", made.children, 0, 1);
     made.traits = from.number("traits", made.traits, 0, 1);
@@ -139,7 +140,7 @@ PeopleKind readEverybody(const Section& section) {
 PersonalKind readPersonal(const Section& section) {
     Reading from(section);
     PersonalKind made{.name = section.name, .file = section.file, .line = section.line};
-    if (made.name.empty()) from.wrong("This needs a name, such as [" + section.kind + " " + (section.kind == "job" ? "farmer" : section.kind == "mood" ? "happy" : "friendly") + "]");
+    if (made.name.empty()) from.wrong("This needs a name, such as [" + section.kind + " " + (section.kind == "job" ? "farmer" : section.kind == "race" ? "elf" : section.kind == "age" ? "60" : section.kind == "mood" ? "happy" : "friendly") + "]");
     made.title = from.text("title", made.name);
     made.text = from.text("text");
     made.says = from.lines("says");
@@ -155,6 +156,20 @@ PersonalKind readPersonal(const Section& section) {
         made.mood = from.number("mood", 0, -100, 100);
         made.wins = from.number("wins", made.wins, 0, 10);
         made.loses = from.number("loses", made.loses, 0, 10);
+    }
+    if (section.kind == "race") {
+        if (made.name.find_first_of(";=^|~") != std::string::npos) from.wrong("The name of a race can not have ; = ^ | or ~ in it");
+        made.object = from.text("object");
+        made.shown = from.yes("shown", true);
+    }
+    if (section.kind == "age") {
+        const auto years = numberIn(made.name);
+        if (!years || *years < 0 || *years > 200) from.wrong("The name is the years at which it begins, such as [age 60]");
+        made.from = static_cast<int>(*years);
+        made.stops = from.number("stops working", 0, 0, 1);
+        made.stopsAs = from.text("works as");
+        if (made.stops > 0 && made.stopsAs.empty()) from.wrong("'stops working' needs 'works as', the name of the [job] that they have then");
+        made.mainHand = from.text("holds main hand");
     }
     if (section.kind == "job") {
         made.places = from.list("places");
@@ -189,6 +204,7 @@ WayKind readWay(const Section& section) {
     made.bad = from.lines("bad");
     made.tells = from.yes("tells of places", false);
     made.grownUps = from.yes("only grown ups", false);
+    made.children = from.yes("only children", false);
     made.when = from.text("when");
     if (made.good.empty() || made.bad.empty()) from.wrong("Say what they answer, with 'good' and 'bad'. More than one have a | between them");
     from.finish();
@@ -211,12 +227,22 @@ PeopleFiles readPeople(const GameData& game) {
         } else if (section.kind == "job") add(made.jobs, readPersonal(section));
         else if (section.kind == "personality") add(made.personalities, readPersonal(section));
         else if (section.kind == "trait") add(made.traits, readPersonal(section));
+        else if (section.kind == "race") add(made.races, readPersonal(section));
+        else if (section.kind == "age") add(made.ages, readPersonal(section));
         else if (section.kind == "mood") add(made.moods, readPersonal(section));
         else if (section.kind == "way") add(made.ways, readWay(section));
     }
     std::stable_sort(made.moods.begin(), made.moods.end(), [](const PersonalKind& a, const PersonalKind& b) { return a.mood < b.mood; });
+    std::stable_sort(made.ages.begin(), made.ages.end(), [](const PersonalKind& a, const PersonalKind& b) { return a.from < b.from; });
     if (!made.there) return made;
-    for (const auto& object : made.people.objects) {
+    for (const auto& one : made.ages) {
+        if (!one.stopsAs.empty() && std::none_of(made.jobs.begin(), made.jobs.end(), [&](const PersonalKind& job) { return job.name == one.stopsAs; })) throw ProjectError(one.file, one.line, "There is no [job " + one.stopsAs + "]");
+    }
+    std::vector<std::string> objects = made.people.objects;
+    for (const auto& race : made.races) {
+        if (!race.object.empty()) objects.push_back(race.object);
+    }
+    for (const auto& object : objects) {
         for (const auto& [name, scene] : game.scenes) {
             const auto found = std::find_if(scene.objects.begin(), scene.objects.end(), [&](const ObjectData& one) { return one.name == object; });
             if (scene.landscape && found != scene.objects.end() && (!found->npc || found->starts)) throw ProjectError(found->file, found->line, "'" + object + "' is one of the people, so it needs 'controls = npc' and 'starts = no'");
@@ -226,7 +252,7 @@ PeopleFiles readPeople(const GameData& game) {
     for (const auto& way : made.ways) {
         for (const auto& [name, unused] : way.fits) {
             const auto is = [&wanted = name](const auto& all) { return std::any_of(all.begin(), all.end(), [&](const auto& one) { return one.name == wanted; }); };
-            if (!is(made.personalities) && !is(made.traits) && !is(made.moods)) throw ProjectError(way.file, way.line, "There is no [personality], [trait] or [mood] named '" + name + "'");
+            if (!is(made.personalities) && !is(made.traits) && !is(made.races) && !is(made.moods)) throw ProjectError(way.file, way.line, "There is no [personality], [trait], [race] or [mood] named '" + name + "'");
         }
     }
     return made;

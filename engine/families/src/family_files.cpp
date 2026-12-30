@@ -56,6 +56,10 @@ FamilyKind readFamily(const Section& section) {
     made.births = within(section, fields, "births", made.births, 0, 1);
     made.twins = within(section, fields, "twins", made.twins, 0, 1);
     made.yearsEachDay = within(section, fields, "years each day", made.yearsEachDay, 0, 100);
+    if (const std::string grown = fields.text("grown years each day", ""); !grown.empty()) {
+        made.grownYearsEachDay = numberIn(grown).value_or(-1);
+        if (!(made.grownYearsEachDay >= 0 && made.grownYearsEachDay <= 100)) throw ProjectError(section.file, section.line, "'grown years each day' should be from 0 to 100");
+    }
     made.mostChildren = static_cast<int>(within(section, fields, "most children", made.mostChildren, 0, 50));
     made.inherits = parts(fields.text("inherits", ""), ',');
     fields.finish();

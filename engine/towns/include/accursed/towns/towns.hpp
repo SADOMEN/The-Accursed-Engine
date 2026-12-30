@@ -53,6 +53,9 @@ public:
     [[nodiscard]] virtual std::string rank(const std::string& town, const std::string& player) const = 0;
     // How many times as frequent something is because of the laws: "newcomers", "weddings" or "births".
     [[nodiscard]] virtual double rate(const std::string& town, const std::string& what) const = 0;
+    // For the host: there is a new room at this free place, such as in a building that was just finished. If it counts
+    // as something, the village has one more building a moment later.
+    virtual void notice(const BlockPlace& inside) = 0;
     // Opens the menu about the village where the player is.
     virtual void blueprint() = 0;
 };

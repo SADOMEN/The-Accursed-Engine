@@ -78,7 +78,7 @@ struct Child {
 class FamiliesModule final : public Module, public Families, public GamePart, public TalkPart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-families", {0, 1}, {{"families", {1, 1}}},
+        return {"AI_accursed-families", {0, 1}, {{"families", {1, 2}}},
                 {{"world", {1, 0}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"network", {1, 3}}, {"people", {1, 1}}, {"towns", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -559,7 +559,9 @@ private:
             return all;
         };
         auto made = read(own);
-        for (const auto& look : files_.families.inherits) {
+        auto looks = files_.families.inherits;
+        looks.push_back("race"); // see Person::looks
+        for (const auto& look : looks) {
             const auto from = read(faces[std::uniform_int_distribution<std::size_t>(0, faces.size() - 1)(random_)]);
             if (const auto found = from.find(look); found != from.end()) made[look] = found->second;
         }
@@ -594,7 +596,13 @@ private:
         expecting_.erase(bond.with);
         for (const auto* key : {"bond/", "expects/"}) tell(key + bond.with);
     }
-    [[nodiscard]] int ageOf(const Child& child) const { return child.from + static_cast<int>(std::floor(std::max(static_cast<double>(today()) - child.born, 0.0) * files_.families.yearsEachDay)); }
+    [[nodiscard]] int ageOf(const Child& child) const {
+        const FamilyKind& kind = files_.families;
+        const double years = std::max(static_cast<double>(today()) - child.born, 0.0) * kind.yearsEachDay, young = std::max(grownUp - child.from, 0);
+        // They are not children for long, but grown up for a long time.
+        return child.from + static_cast<int>(std::floor(years <= young || kind.grownYearsEachDay < 0 ? years : young + (years - young) / kind.yearsEachDay * kind.grownYearsEachDay));
+    }
+    bool raises(const std::string& person) const override { return children_.contains(person); }
 
     // Children live in their villages, and get older.
     void bringUp() {

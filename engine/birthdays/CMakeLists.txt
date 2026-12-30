@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_birthdays STATIC src/birthdays_module.cpp)
+target_include_directories(accursed_birthdays PUBLIC include)
+target_link_libraries(accursed_birthdays PUBLIC accursed_project accursed_people PRIVATE accursed_families accursed_interface accursed_network)

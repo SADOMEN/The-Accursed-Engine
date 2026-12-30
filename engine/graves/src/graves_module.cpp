@@ -377,7 +377,7 @@ private:
 
     // A person goes from the village, into a grave or as a creature.
     void leave(const Person& person, const Vec3& at, bool turned) {
-        Lost one{.who = {.bed = person.home, .job = person.job, .first = person.first, .family = person.family, .personality = person.personality, .looks = person.looks, .woman = person.woman, .age = person.age}, .turned = turned, .grave = {}, .object = {}, .lovedBy = {}};
+        Lost one{.who = {.bed = person.home, .job = person.job, .first = person.first, .family = person.family, .personality = person.personality, .looks = person.looks, .woman = person.woman, .age = person.age, .startAge = person.startAge}, .turned = turned, .grave = {}, .object = {}, .lovedBy = {}};
         const bool visits = numberOf(person.id) >= firstTraveler;
         const Relatives own = families_->of(person.id);
         std::vector<std::string> close = own.parents;
@@ -477,7 +477,7 @@ private:
             if (sick) now.insert(object);
             if (sick == shown_.contains(object)) continue;
             std::string looks;
-            for (const auto& one : split(person.looks, ';')) {
+            for (const auto& one : split(person.shown, ';')) {
                 const auto is = one.find('=');
                 const auto other = is == std::string::npos ? files_.sickness.looks.end() : files_.sickness.looks.find(one.substr(0, is));
                 looks += (looks.empty() ? "" : ";") + (sick && other != files_.sickness.looks.end() ? other->first + "=" + other->second : one);
@@ -628,7 +628,7 @@ private:
         for (const auto& [id, one] : lost_) {
             std::string looks = one.who.looks;
             std::replace(looks.begin(), looks.end(), ';', '~');
-            all["lost/" + id] = one.who.first + "^" + one.who.family + "^" + one.who.personality + "^" + (one.who.woman ? "woman" : "man") + "^" + std::to_string(one.who.age) + "^" + one.who.job + "^" + placeText(one.who.bed) + "^" + (one.turned ? "turned" : "") + "^" + (one.grave ? placeText(*one.grave) : "") + "^" + one.object + "^" + one.lovedBy + "^" + looks;
+            all["lost/" + id] = one.who.first + "^" + one.who.family + "^" + one.who.personality + "^" + (one.who.woman ? "woman" : "man") + "^" + std::to_string(one.who.age) + " " + std::to_string(one.who.startAge) + "^" + one.who.job + "^" + placeText(one.who.bed) + "^" + (one.turned ? "turned" : "") + "^" + (one.grave ? placeText(*one.grave) : "") + "^" + one.object + "^" + one.lovedBy + "^" + looks;
         }
         return all;
     }
@@ -651,7 +651,8 @@ private:
         } else if (what == "lost" && parts.size() == 12) {
             const auto bed = placeIn(parts[6]);
             if (!bed) return;
-            Lost one{.who = {.bed = *bed, .job = people_->isJob(parts[5]) ? parts[5] : "", .first = parts[0], .family = parts[1], .personality = parts[2], .looks = parts[11], .woman = parts[3] == "woman", .age = static_cast<int>(std::clamp(numberIn(parts[4]).value_or(30), 0.0, 200.0))}, .turned = parts[7] == "turned", .grave = placeIn(parts[8]), .object = parts[9], .lovedBy = parts[10]};
+            const auto years = split(parts[4], ' '); // when they died, and at first
+            Lost one{.who = {.bed = *bed, .job = people_->isJob(parts[5]) ? parts[5] : "", .first = parts[0], .family = parts[1], .personality = parts[2], .looks = parts[11], .woman = parts[3] == "woman", .age = static_cast<int>(std::clamp(numberIn(years[0]).value_or(30), 0.0, 200.0)), .startAge = static_cast<int>(std::clamp(years.size() > 1 ? numberIn(years[1]).value_or(-1) : -1, -1.0, 200.0))}, .turned = parts[7] == "turned", .grave = placeIn(parts[8]), .object = parts[9], .lovedBy = parts[10]};
             std::replace(one.who.looks.begin(), one.who.looks.end(), '~', ';');
             lost_[id] = std::move(one);
             people_->setGone(id, true);

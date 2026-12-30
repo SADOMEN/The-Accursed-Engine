@@ -827,7 +827,7 @@ constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, s
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 8}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 9}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -918,6 +918,33 @@ public:
             if (!id) throw BlocksError("The structure '" + name + "' needs a block named '" + block.block + "', which this scene does not have");
             blocks_->setBlock(scene, {at.x + place.x, at.y + place.y, at.z + place.z}, *id, block.turn);
         }
+    }
+
+    bool canPlan(const std::string& name) const override {
+        const auto maker = makers_.find(name);
+        return structures_.contains(name) || (maker != makers_.end() && maker->second.maker.kind == Maker::Kind::building);
+    }
+    std::vector<PlannedBlock> planned(const std::string& scene, const std::string& name, const BlockPlace& at, int way) const override {
+        const BlockGrid& grid = gridOf(scene);
+        std::vector<PlannedBlock> all;
+        if (!canPlan(name) || grid.flat()) return all;
+        const auto block = [&](const std::string& wanted, const std::string&, int) -> BlockId {
+            if (wanted.empty()) return air;
+            const auto id = grid.kinds().find(wanted);
+            if (!id) throw BlocksError("'" + name + "' needs a block named '" + wanted + "', which this scene does not have");
+            return *id;
+        };
+        const auto height = [&](int x, int z) { return grid.landscape().surface(x, z); };
+        if (const auto drawn = structures_.find(name); drawn != structures_.end()) {
+            const int ground = height(at.x, at.z);
+            for (const auto& [place, one] : drawn->second.blocks) all.push_back({{at.x + place.x, ground + place.y, at.z + place.z}, block(one.block, "", 0), one.turn});
+            return all;
+        }
+        const Made made = makeBuilding(makerOf(makers_.at(name), block), Dice(1, 700001, at.x, at.z), at.x, at.z, std::numeric_limits<int>::min() / 2, height, std::clamp(way, 0, 3));
+        for (const auto& [column, pieces] : made) {
+            for (const auto& [y, one] : pieces) all.push_back({{column.first, y, column.second}, one.block, one.turn});
+        }
+        return all;
     }
 
     BlockId natural(const std::string& scene, const BlockPlace& at) const override {
@@ -1401,6 +1428,7 @@ private:
         maker.most = whole("biggest", dungeon ? 9 : 13, maker.fewest, 31);
         maker.tall = whole("height", dungeon ? 4 : 3, 3, dungeon ? 12 : 4);
         maker.floors = whole("floors", 1, 1, 8);
+        if (!dungeon) maker.fewestFloors = whole("fewest floors", 1, 1, maker.floors);
         made.treasure = namesIn(fields.text("treasure", ""));
         if (dungeon) {
             made.roof = fields.text("roof", "");

@@ -47,6 +47,13 @@ struct Settlement {
     std::uint32_t seed = 0; // a number of its own, the same each time in the same world
 };
 
+// One block of something that is not there yet.
+struct PlannedBlock {
+    BlockPlace place;
+    BlockId block = air;
+    BlockTurn turn;
+};
+
 // The "world building" contract. It adds biomes, plants and structures to every landscape, with
 // [biome], [plant], [structure], [structures], [rocks], [deposit], [ore], [hollow], [cave] and the files in the folder structures.
 class WorldBuilding {
@@ -56,6 +63,11 @@ public:
     [[nodiscard]] virtual const std::map<std::string, Structure>& structures() const = 0;
     // Whether something with this name can be in a pool: a drawn structure, a [building], a [dungeon] or a [village].
     [[nodiscard]] virtual bool isStructure(const std::string& name) const = 0;
+    // Every block that a [building], with its rooms and what stands in them, or a drawn structure would have with its
+    // middle here, also those that make room. The same place always gives the same. The door of a [building] is at the
+    // side of 'way': 0 for east, 1 for north, 2 for west and 3 for south. Empty when it can not be there.
+    [[nodiscard]] virtual std::vector<PlannedBlock> planned(const std::string& scene, const std::string& name, const BlockPlace& at, int way) const = 0;
+    [[nodiscard]] virtual bool canPlan(const std::string& name) const = 0;
     // Puts one in a scene now. Throws a BlocksError when there is no such structure or world.
     virtual void build(const std::string& scene, const std::string& structure, const BlockPlace& at) = 0;
     // What is at a place without anything that was built by hand.

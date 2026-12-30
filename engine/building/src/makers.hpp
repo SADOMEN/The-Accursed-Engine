@@ -38,7 +38,7 @@ struct Maker {
     std::vector<RoomTheme> themes; // what is in the rooms
     int pieces = 0;                // of furniture without a theme on each floor, or 0 for as many as suit its size
     int fewest = 5, most = 9;      // of the inside of a room, or of the outside of a building
-    int rooms = 10, floors = 1;
+    int rooms = 10, floors = 1, fewestFloors = 1;
     int tall = 4;                  // inside
     int depth = 16;                // from the surface to the floor of the highest rooms
     int reach = 0;                 // furthest from its middle
@@ -249,7 +249,7 @@ inline void makeEntrance(const Maker& kind, Dice dice, Made& made, int x, int z,
 // A house with a door, windows, floors with stairs between them, and a wall inside when it is wide
 // enough. It stands on the highest ground below it, with walls down to the lowest.
 inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowest, const SurfaceAt& surface, int doorWay = -1) {
-    const int wide = dice.from(kind.fewest, kind.most) / 2, deep = dice.from(kind.fewest, kind.most) / 2, floors = dice.from(1, kind.floors), step = kind.tall + 1;
+    const int wide = dice.from(kind.fewest, kind.most) / 2, deep = dice.from(kind.fewest, kind.most) / 2, floors = dice.from(std::min(kind.fewestFloors, kind.floors), kind.floors), step = kind.tall + 1;
     const BlockId wall = dice.oneOf(kind.walls), corner = kind.corner != air ? kind.corner : wall, foundation = kind.foundation != air ? kind.foundation : wall;
     int base = surface(ox, oz);
     for (int x = -wide; x <= wide; ++x) {

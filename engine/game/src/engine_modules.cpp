@@ -8,6 +8,8 @@
 #include "accursed/audio/audio.hpp"
 #include "accursed/bosses/bosses.hpp"
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/birthdays/birthdays.hpp"
+#include "accursed/builders/builders.hpp"
 #include "accursed/building/building.hpp"
 #include "accursed/captions/captions.hpp"
 #include "accursed/commands/commands.hpp"
@@ -133,6 +135,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeGraves());
     kernel.add(makeBosses());
     kernel.add(makeErrands());
+    kernel.add(makeBuilders());
+    kernel.add(makeBirthdays());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);
