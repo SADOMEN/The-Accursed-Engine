@@ -121,7 +121,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 9}}},
+                {{"project", {1, 10}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -200,6 +200,7 @@ public:
             for (auto* part : parts()) part->leave();
         }
         doings_.reset();
+        fighter_ = nullptr;
         turns_.reset();
         orbit_.reset();
         away_ = 0;
@@ -295,6 +296,8 @@ public:
         if (!current_.empty()) physics_->setPaused(current_, paused);
     }
     bool paused() const override { return paused_; }
+    void useFighter(Fighter* fighter) override { fighter_ = fighter; }
+    bool strike() override { return hit(); }
     bool cameraTurns() const override {
         const auto scene = game_.scenes.find(current_);
         if (absent_ || scene == game_.scenes.end() || !scene->second.cameraTurns || !walksDeep()) return false;
@@ -1083,6 +1086,7 @@ private:
     void act(const std::string& action) {
         if (action == "zoom in" || action == "zoom out") return zoomCamera(action == "zoom in" ? 1 : -1);
         if (action == "use") use();
+        if (fighter_ && fighter_->fighting() && (action == "dig" || action == "build")) return fighter_->attack(action == "dig");
         if (action == "dig" && hit()) return;
         if (action == "dig" || action == "build") dig(action == "dig");
         if (!builds()) return;
@@ -1352,7 +1356,7 @@ private:
     // A small block where the mouse is, turned like the one that would be built there.
     void showSample() {
         Scene& scene = *world_->findScene(current_);
-        const auto place = pointer_ ? placeAt(pointer_->first, pointer_->second, false) : std::nullopt;
+        const auto place = pointer_ && !(fighter_ && fighter_->fighting()) ? placeAt(pointer_->first, pointer_->second, false) : std::nullopt;
         if (!place) {
             if (sample_ != 0 && scene.has(sample_)) scene.remove(sample_);
             sample_ = 0;
@@ -1936,6 +1940,7 @@ private:
     bool holds_ = false;                      // whether the button that digs is still down
     double rest_ = 0;                         // seconds until the next block that takes no time
     Digger* digger_ = nullptr;
+    Fighter* fighter_ = nullptr;
     ObjectId cracks_ = 0;                     // shows how far that is, or 0
     int crackCount_ = 0;
     BlockId chosen_ = 1;

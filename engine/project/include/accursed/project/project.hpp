@@ -29,6 +29,14 @@ struct Digging {
     bool gives = true; // or the block is only gone
 };
 
+// Decides what the mouse buttons do when players can fight with them. See Project::useFighter.
+class Fighter {
+public:
+    virtual ~Fighter() = default;
+    [[nodiscard]] virtual bool fighting() const = 0; // then there is no digging and no building
+    virtual void attack(bool left) = 0;              // while fighting
+};
+
 // Something that knows about tools.
 class Digger {
 public:
@@ -78,6 +86,11 @@ public:
 
     // How fast players walk, as a part of their own speed, and whether they can sprint.
     virtual void setPace(double part, bool sprints) = 0;
+
+    // Null takes it away.
+    virtual void useFighter(Fighter* fighter) = 0;
+    // Hits the object that is pointed at, if it has 'when hit' and is close enough.
+    virtual bool strike() = 0;
 
     // Whether the player can turn the camera in this scene and zoom, and whether they look through their own eyes now.
     [[nodiscard]] virtual bool cameraTurns() const = 0;

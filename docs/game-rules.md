@@ -602,6 +602,70 @@ least = 0
 when least = loot; disappear
 ```
 
+### Hands, clothes and jewelry
+
+A `[slot]` is a place for something that a player holds or wears. `[gear]` says which items go there, and what they do for as long as they are worn:
+
+```
+[slot main hand]
+title = Main hand
+attack = left
+empty = Bare hand
+
+[slot off hand]
+attack = right
+
+[slot ring]
+places = 2
+
+[gear iron_sword]
+slot = main hand, off hand
+hits for = 14
+runes = 2
+
+[gear lucky_ring]
+slot = ring
+gives = 3 armor, -5 health
+```
+
+- `gives` is a list of values and what is added to them. It goes away again with the item, and also when the item is sold or used up.
+- `hits for` is the damage of an attack with that hand. Without it, the hand hits as hard as the `start` of the damage value.
+- `when swung` holds commands for each attack, such as the spell of a staff.
+- `equipment` opens a menu with every slot. `equip iron_sword` puts one thing on, or takes it off again, which suits the `when used` of an item. `take off main hand` empties one place.
+
+**Fighting or building.** With a `[fighting]` section, the mouse buttons can do two things. The command `fight` changes over. While fighting, left and right click attack with the hand that has that `attack`, and nothing is dug or built:
+
+```
+[fighting]
+damage = damage
+wait = 0.35
+when fighting = say Fighting
+when building = say Building
+
+[ability fight]
+key = g
+do = fight
+```
+
+`damage` is the value that your `when hit` commands use. `wait` is the time between two attacks with the same hand. Texts can show `{worn main hand}`, `{damage of off hand}` and `{fighting}`, which is yes or no.
+
+**Runes to carve.** Players learn a rune first, with `learn rune sharpness`, and can then carve it into gear from the equipment menu:
+
+```
+[carving sharpness]
+title = Sharpness
+slot = main hand, off hand
+hits for = 2
+levels = 5
+needs = 1 fire_stone, 2 dust
+station = enchanting_table
+
+[item stone_of_sharpness]
+when used = learn rune sharpness
+```
+
+Each level gives `hits for` and `gives` once more, and costs `needs` again. `runes` in a `[gear]` is how many different ones it has room for. `known = yes` is for a rune that everybody knows from the start. Runes belong to the item, so all swords of one kind share them, and they are gone when the player has none left.
+
 ## On the screen
 
 ```
