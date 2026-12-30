@@ -1281,12 +1281,40 @@ do = inventory
 | --- | --- |
 | `[text]` | `text`, `place`, `size`, `color`, `shown when` |
 | `[bar]` | `value`, `most`, `width`, and the ones above |
-| `[image]` | `picture`, from the folder `pictures`, and the ones above |
+| `[image]` | `picture`, from the folder `pictures`, or `shows` with the name of a picture that the game makes, such as `map`. And the ones above |
 | `[button]` | `text`, `do`, `menu`, and the ones above. Without a menu it is on the screen, for the mouse |
 | `[menu]` | `title`, `text`, `key`, `pauses`, `can close`, `starts open` |
 | `[theme]` | `font`, `text size`, `text`, `title`, `back`, `button`, `chosen`, `solid` |
 
 `place` is `top left`, `top`, `top right`, `left`, `middle`, `right`, `bottom left`, `bottom` or `bottom right`. Things in the same place stand below each other. Menus work with the keyboard, the mouse and a controller. `say <text>` shows a line for a moment.
+
+### A map
+
+```
+[map]
+sight = 72
+sizes = 128, 256, 512, 1024
+small = 96
+
+[landmark village]
+kinds = oaks, pines
+color = #E05040
+
+[image small map]
+shows = map
+place = bottom right
+size = 5
+```
+
+The command `map` opens it. Each pixel is the average color of the highest block there, with light and shadow for slopes, and darker where water is deep. Only places where the player was near enough are on it, and that is saved. North is at the top. Choosing a landmark in the list goes there on the map. It is for 3D worlds of blocks.
+
+| Section | Settings | Without it |
+| --- | --- | --- |
+| `[map]` | `title` | `Map` |
+| | `sight`, the blocks around the player that come on the map | `72` |
+| | `sizes`, how many blocks wide it can be shown | `128, 256, 512, 1024` |
+| | `small`, how many blocks wide the picture `map` is, for an `[image]` | `0`, for none |
+| `[landmark]` | `kinds`, names from `[structures]` pools. `title` and `color` | Its own name, red |
 
 To translate a game, make `languages/dutch.txt` with lines such as `Coins: {coins} = Munten: {coins}`. Write `use = dutch` under `[language]`, or do `language dutch`.
 

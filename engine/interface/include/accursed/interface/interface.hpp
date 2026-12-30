@@ -69,6 +69,7 @@ struct MenuData {
     bool atSide = false;      // at the left, without the rest of the interface, so that there is something to see next to it
     bool alone = false;       // hides everything else on the screen, with a large title, such as for a main menu
     std::string picture = {}; // fills the window behind it, from the folder pictures
+    std::function<std::shared_ptr<const Image>()> image = {}; // at the left of the choices, as large as fits. Asked for each time, such as for a map
 
     // ---- Tabs, and lists that change while the menu is open ----
     std::vector<std::string> tabs = {};
@@ -113,6 +114,9 @@ public:
     [[nodiscard]] virtual std::string translate(const std::string& text) const = 0;
     virtual void setLanguage(const std::string& language) = 0; // empty for the game's own
     [[nodiscard]] virtual const std::string& language() const = 0;
+
+    // A picture that a module makes while the game runs, for an [image] with 'shows' and this name. Null takes it away.
+    virtual void givePicture(const std::string& name, std::shared_ptr<const Image> picture) = 0;
 
     // Mods add their own ways to draw here. "letters" is there already.
     [[nodiscard]] virtual PartShelf<Painter>& painters() = 0;

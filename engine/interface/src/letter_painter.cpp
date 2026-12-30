@@ -1,6 +1,8 @@
 // Made by AI
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 #include "accursed/interface/painter.hpp"
 #include "accursed/rendering/letters.hpp"
@@ -37,7 +39,18 @@ public:
                 }
             };
             if (one.kind == Paint::Kind::box) {
-                each([&](int, int, std::uint8_t* pixel) { lay(pixel, one.color, one.solid); });
+                // Pixels next to each other are nearly always the same, so most are only copied.
+                std::uint32_t before = 0, after = 0;
+                lay(reinterpret_cast<std::uint8_t*>(&after), one.color, one.solid);
+                each([&](int, int, std::uint8_t* pixel) {
+                    std::uint32_t now;
+                    std::memcpy(&now, pixel, 4);
+                    if (now != before) {
+                        before = after = now;
+                        lay(reinterpret_cast<std::uint8_t*>(&after), one.color, one.solid);
+                    }
+                    std::memcpy(pixel, &after, 4);
+                });
             } else if (one.kind == Paint::Kind::picture) {
                 if (!one.image || one.image->width <= 0 || one.image->height <= 0) continue;
                 const Image& from = *one.image;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <initializer_list>
 #include <map>
@@ -24,6 +25,7 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr double textPart = 1.0 / 32;    // height of the letters, as a part of the window's
 constexpr double widestMenu = 0.6;       // of the window
+constexpr double widestImage = 0.6, besideImage = 0.3; // a menu with a picture, and the choices next to it
 constexpr double tallestMenu = 0.85, tallestSide = 0.95; // the second is for one at the side, next to something to see
 constexpr double wideList = 0.9, highList = 0.82; // of the window, for menus with tabs, categories or details
 constexpr double groupColumn = 0.19, thingColumn = 0.36; // of such a menu. The details have the rest
@@ -32,7 +34,7 @@ constexpr double dimmed = 0.45;          // how clear a line is that cannot be c
 constexpr Color goodColor{0.55f, 0.85f, 0.5f}, badColor{0.95f, 0.45f, 0.4f};
 constexpr double shortestSaid = 2.5;     // seconds a line of text stays
 constexpr double readingSpeed = 16;      // letters per second, for longer lines
-const std::string hudName = "a hud ", menuName = "b menu", saidName = "b said", backdropName = "a backdrop"; // before the settings menu in the alphabet, so that one covers them
+const std::string hudName = "a hud ", menuName = "b menu", menuImageName = "b menu image", saidName = "b said", backdropName = "a backdrop"; // before the settings menu in the alphabet, so that one covers them
 
 constexpr const char* mainMenu = "main menu"; // is not a [menu], but can have [button]s as well. See main_menu.hpp
 
@@ -43,7 +45,7 @@ struct Item {
     std::string kind, name, scene; // scene is empty for every scene
     int line = 0;
     std::string file;
-    std::string text, shownWhen, commands, menu, picture;
+    std::string text, shownWhen, commands, menu, picture, shows;
     std::string value, most;       // of a bar
     std::size_t place = 0;         // which of the places
     double size = 1, width = 8;    // compared with the usual letters
@@ -65,7 +67,7 @@ public:
     InterfaceModule() { painters_.add("letters", makeLetterPainter); }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 6}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 7}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -195,6 +197,10 @@ public:
     }
     const std::string& language() const override { return language_; }
     PartShelf<Painter>& painters() override { return painters_; }
+    void givePicture(const std::string& name, std::shared_ptr<const Image> picture) override {
+        if (picture) given_[name] = std::move(picture);
+        else given_.erase(name);
+    }
 
     // ---- As a part of the game ----
 
@@ -603,6 +609,32 @@ private:
         rendering_->setPicture(name, drawn.picture, left, top);
     }
 
+    // Only the picture, as large as asked. Much faster than painting, for those that change all the time.
+    void showImage(const std::string& name, const std::shared_ptr<const Image>& image, int left, int top, int width, int height) {
+        const std::string looks = std::to_string(width) + "," + std::to_string(height);
+        Drawn& drawn = drawn_[name];
+        drawn.now = true;
+        if (drawn.of != image || drawn.looks != looks) {
+            Image made{width, height, std::vector<std::uint8_t>(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4)};
+            std::vector<std::size_t> from(static_cast<std::size_t>(width));
+            for (std::size_t x = 0; x < from.size(); ++x) from[x] = x * static_cast<std::size_t>(image->width) / from.size() * 4;
+            std::uint8_t* to = made.pixels.data();
+            for (int y = 0; y < height; ++y) {
+                const std::uint8_t* row = &image->pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(image->height) / static_cast<std::size_t>(height) * static_cast<std::size_t>(image->width) * 4];
+                for (const std::size_t x : from) {
+                    std::memcpy(to, row + x, 4);
+                    to += 4;
+                }
+            }
+            drawn.picture = std::make_shared<const Image>(std::move(made));
+            drawn.of = image;
+            drawn.looks = looks;
+        } else if (drawn.left == left && drawn.top == top) return;
+        drawn.left = left;
+        drawn.top = top;
+        rendering_->setPicture(name, drawn.picture, left, top);
+    }
+
     void draw() {
         const WindowSize window = platform_->windowSize();
         if (window.width <= 0 || window.height <= 0) return;
@@ -635,6 +667,7 @@ private:
             const Item* item;
             int width, height;
             std::vector<Paint> paints;
+            std::shared_ptr<const Image> image = nullptr; // instead of those
         };
         std::array<std::vector<Ready>, places.size()> ready;
         for (const Item* item : shownItems()) {
@@ -659,9 +692,13 @@ private:
                 if (!item->text.empty()) made.paints.push_back({Paint::Kind::text, edge, 0, inside, made.height, theme_.text, 1, nullptr, written(item->text), std::max(size * 3 / 5, 8), true});
             } else {
                 try {
-                    const auto image = assets_->picture(item->picture);
+                    std::shared_ptr<const Image> image;
+                    if (item->shows.empty()) image = assets_->picture(item->picture);
+                    else if (const auto given = given_.find(item->shows); given != given_.end()) image = given->second;
+                    if (!image) continue;
                     made.height = size * 2;
                     made.width = std::max(made.height * image->width / std::max(image->height, 1), 1);
+                    if (!item->shows.empty()) made.image = image;
                     made.paints.push_back({Paint::Kind::picture, 0, 0, made.width, made.height, color, 1, image});
                 } catch (const std::exception&) {
                     continue; // it was there when the game was read
@@ -678,7 +715,9 @@ private:
             int top = row == 0 ? edge : row == 1 ? (window.height - whole) / 2 : window.height - edge - whole;
             for (const auto& one : ready[place]) {
                 const int left = column == 0 ? edge : column == 1 ? (window.width - one.width) / 2 : window.width - edge - one.width;
-                show(hudName + one.item->scene + " " + one.item->kind + " " + one.item->name, left, top, one.width, one.height, one.paints);
+                const std::string name = hudName + one.item->scene + " " + one.item->kind + " " + one.item->name;
+                if (one.image) showImage(name, one.image, left, top, one.width, one.height);
+                else show(name, left, top, one.width, one.height, one.paints);
                 if (!one.item->commands.empty()) buttons_.push_back({{left, top, one.width, one.height}, one.item->commands});
                 top += one.height + between;
             }
@@ -919,7 +958,7 @@ private:
         if (menu.data.tabs.size() > 1 || std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return !one.path.empty() || one.details; })) return drawLists(window, menu, all);
         otherRows_.clear();
         tabs_.clear();
-        const int pad = letters_, row = menu.data.atSide ? letters_ * 7 / 5 : letters_ * 2, high = row - (menu.data.atSide ? std::max(letters_ / 12, 1) : letters_ / 4), most = static_cast<int>(window.width * widestMenu), large = menu.data.alone ? letters_ * 5 / 2 : letters_ * 3 / 2;
+        const int pad = letters_, row = menu.data.atSide ? letters_ * 7 / 5 : letters_ * 2, high = row - (menu.data.atSide ? std::max(letters_ / 12, 1) : letters_ / 4), most = static_cast<int>(window.width * (menu.data.image ? besideImage : widestMenu)), large = menu.data.alone ? letters_ * 5 / 2 : letters_ * 3 / 2;
         const std::string title = written(menu.data.title), text = written(menu.data.text);
         int inside = letters_ * 12, top = pad;
         std::pair<int, int> titleSize{0, 0}, textSize{0, 0};
@@ -939,7 +978,7 @@ private:
             }
         }
         inside = std::max(inside, std::min(names + things, most));
-        const int width = inside + 2 * pad;
+        int width = inside + 2 * pad;
 
         std::vector<Paint> paints(1);
         if (!title.empty()) {
@@ -980,7 +1019,18 @@ private:
         }
         if (menu.first > 0) paints.push_back({Paint::Kind::text, width - pad, pad / 2, pad, row / 2, theme_.title, 1, nullptr, "\xE2\x96\xB2", letters_ * 2 / 3, true});
         if (menu.first + fits < all.size()) paints.push_back({Paint::Kind::text, width - pad, top - row / 2, pad, row / 2, theme_.title, 1, nullptr, "\xE2\x96\xBC", letters_ * 2 / 3, true});
-        const int height = top + pad * 3 / 4;
+        int height = top + pad * 3 / 4;
+        // A picture has the left side, and everything else moves over.
+        if (const auto image = menu.data.image ? menu.data.image() : nullptr; image && image->width > 0 && image->height > 0) {
+            const double scale = std::min(static_cast<double>(window.height * tallestMenu - 2 * pad) / image->height, static_cast<double>(window.width) * widestImage / image->width);
+            const int wide = std::max(static_cast<int>(image->width * scale), 1), tall = std::max(static_cast<int>(image->height * scale), 1), over = wide + pad;
+            for (auto& one : paints) one.left += over;
+            for (auto& [area, index] : rows_) area.left += over;
+            for (auto& [index, area] : backArrows_) area.left += over;
+            width += over;
+            height = std::max(height, tall + 2 * pad);
+            showImage(menuImageName, image, (window.width - width) / 2 + pad, std::max((window.height - height) / 2, 0) + pad, wide, tall);
+        }
         paints.front() = {Paint::Kind::box, 0, 0, width, height, theme_.back, theme_.solid};
         const int left = menu.data.atSide ? letters_ : (window.width - width) / 2, down = menu.data.atBottom ? window.height - height - letters_ : (window.height - height) / 2;
         show(menuName, left, std::max(down, 0), width, height, paints);
@@ -1018,8 +1068,11 @@ private:
             item.width = fields.number("width", item.width);
         }
         if (image) {
-            item.picture = fields.text("picture", section.name + ".png");
-            (void)assets_->picture(item.picture);
+            item.shows = fields.text("shows", "");
+            if (item.shows.empty()) {
+                item.picture = fields.text("picture", section.name + ".png");
+                (void)assets_->picture(item.picture);
+            }
         }
         if (item.kind == "text" && item.text.empty()) throw ProjectError(section.file, section.line, "This needs a 'text', such as: text = Coins: {coins}");
         if (const auto* setting = fields.find("place")) {
@@ -1069,6 +1122,7 @@ private:
     }
 
     struct Drawn {
+        std::shared_ptr<const Image> of; // what it was made from, for showImage
         std::string looks;
         std::shared_ptr<const Image> picture;
         int left = 0, top = 0;
@@ -1076,6 +1130,7 @@ private:
     };
 
     PartShelf<Painter> painters_{"painter"};
+    std::map<std::string, std::shared_ptr<const Image>> given_; // for each [image] with 'shows'
     std::unique_ptr<Painter> painter_;
     std::string painterName_ = "letters";
     std::vector<Item> items_;

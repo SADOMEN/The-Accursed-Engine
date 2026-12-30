@@ -57,6 +57,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | What people of villages ask of the player | `engine/errands/src/errands_module.cpp` |
 | Buildings that are put up block by block | `engine/builders/src/builders_module.cpp` |
 | Growing older, and birthdays | `engine/birthdays/src/birthdays_module.cpp` |
+| The map | `engine/map/src/map_module.cpp` |
 | Moves of bosses, and rites | `engine/bosses/src/bosses_module.cpp` |
 | Day and night, and what is in the sky | `engine/day/src/day_module.cpp` |
 | Who lives in villages, what they say, and what they think of players | `engine/people/src/people_module.cpp`, `people_files.cpp` |
