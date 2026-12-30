@@ -40,7 +40,7 @@ struct Clip {
 // Between two poses: 0 is all from, and 1 is all to.
 [[nodiscard]] Pose mixed(const Pose& from, const Pose& to, double share);
 
-// The clips that come with the engine: stand, walk, jump, fall and wave.
+// The clips that come with the engine: stand, walk, jump, fall, wave, sit and ride.
 [[nodiscard]] const std::vector<Clip>& usualClips();
 
 } // namespace accursed

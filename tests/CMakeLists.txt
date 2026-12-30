@@ -213,3 +213,7 @@ add_test(NAME motion_tests COMMAND motion_tests)
 add_executable(belts_tests belts_tests.cpp)
 target_link_libraries(belts_tests PRIVATE accursed_game)
 add_test(NAME belts_tests COMMAND belts_tests)
+
+add_executable(vehicles_tests vehicles_tests.cpp)
+target_link_libraries(vehicles_tests PRIVATE accursed_game)
+add_test(NAME vehicles_tests COMMAND vehicles_tests)

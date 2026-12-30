@@ -131,6 +131,14 @@ public:
     virtual void zoomCamera(double steps) = 0;               // positive is closer, and past the closest is first person
     // The same for one player or NPC, on top of that. 1 is as usual. It lasts until the scene ends.
     virtual void setPaceOf(ObjectId object, double part) = 0;
+    // While this is on another part moves a player or NPC, such as someone who sits in a vehicle. It neither walks nor
+    // thinks. clip is how it looks then, or empty for what fits its speed. letGo happens when a player presses the key
+    // for using things. Nothing ends it, and so does the end of the scene.
+    struct Held {
+        std::string clip;
+        std::function<void()> letGo;
+    };
+    virtual void hold(ObjectId object, std::optional<Held> held) = 0;
     // Sends an NPC somewhere, until this is called again without an errand. It finds the way by itself.
     virtual void direct(ObjectId npc, const std::optional<Errand>& errand) = 0;
 

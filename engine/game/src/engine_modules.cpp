@@ -60,6 +60,7 @@
 #include "accursed/sky/sky.hpp"
 #include "accursed/weather/weather.hpp"
 #include "accursed/work/work.hpp"
+#include "accursed/vehicles/vehicles.hpp"
 #include "accursed/world/world_module.hpp"
 
 namespace accursed {
@@ -149,6 +150,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeWeather());
     kernel.add(makeDisasters());
     kernel.add(makeMotion());
+    kernel.add(makeVehicles());
     kernel.add(makeBelts());
     kernel.add(makeWorldMap());
     kernel.add(makeLog());

@@ -56,7 +56,7 @@ std::vector<std::string> namesIn(const std::string& text) {
 class CreaturesModule final : public Module, public Creatures, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-creatures", {0, 1}, {{"creatures", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"world building", {2, 6}}, {"commands", {1, 0}}, {"game parts", {1, 3}}}};
+        return {"AI_accursed-creatures", {0, 1}, {{"creatures", {1, 1}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"world building", {2, 6}}, {"commands", {1, 0}}, {"game parts", {1, 3}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -96,6 +96,7 @@ public:
         const std::vector<ObjectId> all = project_->everyone();
         return !all.empty() && appear(*found, all.front());
     }
+    void keep(const std::string& object) override { from_.erase(object); }
     std::size_t count(const std::string& name) const override {
         return static_cast<std::size_t>(std::count_if(from_.begin(), from_.end(), [&](const auto& one) { return one.second == name && project_ && project_->find(one.first); }));
     }

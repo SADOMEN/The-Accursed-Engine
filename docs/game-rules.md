@@ -798,6 +798,58 @@ A `[carriage]` goes along a line of `track` blocks that it touches, up, down or 
 - A saved game that was made on the way goes on from there.
 - Guests see everything move, and can send off a carriage up to 12 meters away.
 
+### Vehicles and animals to ride
+
+```
+[item boat]
+used up = no
+when used = launch boat
+
+[vehicle boat]
+item = boat
+moves = water
+speed = 6
+wide = 1.4
+seats = 0, -0.3, -0.2 | 0, -0.3, 0.7
+```
+
+A `[vehicle]` has the name of an `[object]` in the scene, which can have `starts = no`:
+
+```
+[object boat]
+model = vehicle/boat
+starts = no
+body = moving
+when used = ride
+when hit = pack up
+```
+
+The first one who gets on steers, with the keys for walking. Up and down go faster and slower, left and right turn, and the keys for jumping and sprinting go up and down. The key for using things gets off again. The front of the model is at negative z.
+
+| `[vehicle]` | What it does | When left out |
+| --- | --- | --- |
+| `moves` | `land`, `water`, `under water`, `plane`, `balloon` or `animal` | `land` |
+| `speed` | Meters each second at most | `8` |
+| `gains` | How much faster it gets in each second | `6` |
+| `turns` | Degrees each second | `90` |
+| `climbs` | Meters each second up and down, in the air and under water | `4` |
+| `jump` | How fast a jump of an animal starts | `9` |
+| `wide` | Meters that it takes up to each side, for walls and the ground. Wings can reach further | The size of its model |
+| `seats` | Where the feet of each rider are, from the middle of its underside, with a `|` between them | One in the middle |
+| `rider` | The animation of riders, such as `sit` or `ride` | `sit`, or `ride` on an animal |
+| `item` | What it is as an item, for `launch` and `pack up` | It cannot be taken along |
+| `fuel` | What it burns: seconds and items, such as `60 coal, 240 oil`. It is taken from the one who steers | It needs nothing |
+| `throws off` | For animals: how often a wild one throws its rider off, from 0 to 1 | `0` |
+| `when on`, `when tamed`, `when thrown` | Commands for the rider | Nothing |
+
+- `land` drives up steps of one block. `water` floats, and is slow on land. `under water` stays as deep as it is.
+- A `plane` needs about half of its speed to fly. Its power stays as it was set, and without power it comes down.
+- A `balloon` stays in the air while someone steers it, and sinks slowly without anyone.
+- An `animal` needs `controls = npc` in its `[object]`. After 3 seconds it throws its rider off, or becomes tame. A tame one waits where it was left, and never disappears.
+- Commands: `ride` gets on and off, `get off`, `launch <vehicle>` puts one where the player points, and `pack up` takes one along when nobody is in it.
+- `riding` is the name of what the player rides, or `None`. `ride speed` is in kilometers each hour, and `ride fuel` in seconds.
+- In a shared game everyone can steer and ride along. The host's computer moves all vehicles.
+
 ### Conveyors
 
 ```

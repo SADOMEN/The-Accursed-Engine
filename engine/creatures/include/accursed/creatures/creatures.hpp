@@ -29,6 +29,8 @@ public:
     // Lets the next one of a [spawns] appear now, whatever its 'every', 'most' and 'when' say. False
     // when no fitting place was found. Throws a ProjectError when there is no such [spawns] here.
     virtual bool spawn(const std::string& spawns) = 0;
+    // This one stays, however far away the players are, and no longer counts. Such as a tame one.
+    virtual void keep(const std::string& object) = 0;
     // How many of a [spawns] there are now.
     [[nodiscard]] virtual std::size_t count(const std::string& spawns) const = 0;
 };

@@ -131,7 +131,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 15}}},
+                {{"project", {1, 16}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 4}}}};
     }
 
@@ -381,6 +381,10 @@ public:
     void setPaceOf(ObjectId object, double part) override {
         if (part == 1) paces_.erase(object);
         else paces_[object] = std::max(part, 0.0);
+    }
+    void hold(ObjectId object, std::optional<Held> held) override {
+        if (held) held_[object] = std::move(*held);
+        else held_.erase(object);
     }
     std::string chosenBlock() const override {
         const BlockGrid* grid = builds() ? blocks_->find(current_) : nullptr;
@@ -1120,6 +1124,7 @@ private:
         falling_.clear();
         wasGone_.clear();
         paces_.clear();
+        held_.clear();
         errands_.clear();
         placedHere_.clear();
         running_ = build(data, name, again);
@@ -1251,6 +1256,10 @@ private:
 
     void use() {
         const Scene& scene = *world_->findScene(current_);
+        if (const auto held = held_.find(player()); held != held_.end() && held->second.letGo) {
+            const auto letGo = held->second.letGo; // it ends itself
+            return letGo();
+        }
         for (const auto& one : running_.players) {
             if (!scene.has(one.id)) continue;
             const ObjectId player = one.id;
@@ -1965,7 +1974,7 @@ private:
         const Vec3 walking{across * away.z + along * away.x, 0, along * away.z - across * away.x};
 
         for (const auto& player : running_.players) {
-            if (!scene.has(player.id)) continue;
+            if (!scene.has(player.id) || held_.contains(player.id)) continue;
             Vec3 velocity = physics_->body(current_, player.id).velocity;
             const double speed = player.speed * pace_ * stride_ * paceOf(player.id) * (sprints_ && input_->held("sprint") ? player.sprint : 1);
             velocity.x = (deep ? walking.x : across) * speed;
@@ -2090,7 +2099,7 @@ private:
         const Environment& environment = scene.environment();
         const bool deep = zIsHeight_ || (!environment.style && environment.space->limit(Vec3{0, 0, 1}).z == 1);
         for (auto& npc : running_.npcs) {
-            if (!scene.has(npc.id)) continue;
+            if (!scene.has(npc.id) || held_.contains(npc.id)) continue;
             const Body& body = physics_->body(current_, npc.id);
             if (body.kind != BodyKind::moving) continue;
             const Vec3 at = upright(scene.placement(npc.id).position);
@@ -2225,6 +2234,7 @@ private:
     void watch() {
         const Scene& scene = *world_->findScene(current_);
         for (const auto& npc : running_.npcs) {
+            if (held_.contains(npc.id)) continue;
             if (!scene.has(npc.id) || !npc.rigged) continue;
             const Vec3 eyes = eyesOf(npc);
             const Vec3 velocity = upright(physics_->body(current_, npc.id).velocity);
@@ -2249,6 +2259,7 @@ private:
     // Chooses the animation that fits what a player or NPC is doing.
     void animate(const Character& one) {
         if (!one.rigged || !world_->findScene(current_)->has(one.id)) return;
+        if (const auto held = held_.find(one.id); held != held_.end() && !held->second.clip.empty()) return animation_->play(current_, one.id, held->second.clip);
         const Vec3 velocity = upright(physics_->body(current_, one.id).velocity);
         const double along = std::hypot(velocity.x, velocity.z);
         const bool ground = physics_->onGround(current_, one.id);
@@ -2338,6 +2349,7 @@ private:
         return found == paces_.end() ? 1 : found->second;
     }
     std::map<ObjectId, Errand> errands_;      // of NPCs that somebody sent
+    std::map<ObjectId, Held> held_;           // those that another part moves
     std::map<ObjectId, double> paces_;        // of those that are not as fast as usual
     std::set<BlockPlace> placedHere_;         // ore and such that a player put there
     double stride_ = 1, leap_ = 1;            // on top of that, from attributes

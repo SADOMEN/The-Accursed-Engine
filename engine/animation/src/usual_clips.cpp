@@ -97,6 +97,19 @@ Clip fall() {
     return clip;
 }
 
+Clip sit(const char* name, double legs, double apart) {
+    Clip clip{.name = name, .length = 3};
+    both(clip, "left", "leg", {key(0, {legs, 0, -apart})});
+    both(clip, "right", "leg", {key(0, {legs, 0, apart})});
+    both(clip, "left", "arm", swing(3, {32, 0, -4}, {35, 0, -4}));
+    both(clip, "right", "arm", swing(3, {32, 0, 4}, {35, 0, 4}));
+    for (const std::string side : {"left", "right"}) {
+        clip.joints[side + " lower arm"] = {key(0, {25, 0, 0})};
+        clip.joints[side + " lower leg"] = {key(0, {-legs, 0, 0})};
+    }
+    return clip;
+}
+
 Clip wave() {
     Clip clip = stand();
     clip.name = "wave";
@@ -111,7 +124,7 @@ Clip wave() {
 } // namespace
 
 const std::vector<Clip>& usualClips() {
-    static const std::vector<Clip> clips{stand(), walk(), jump(), fall(), wave()};
+    static const std::vector<Clip> clips{stand(), walk(), jump(), fall(), wave(), sit("sit", 85, 4), sit("ride", 30, 28)};
     return clips;
 }
 
