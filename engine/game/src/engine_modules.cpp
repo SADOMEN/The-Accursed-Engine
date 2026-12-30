@@ -16,6 +16,7 @@
 #include "accursed/creatures/creatures.hpp"
 #include "accursed/day/day.hpp"
 #include "accursed/effects/effects.hpp"
+#include "accursed/errands/errands.hpp"
 #include "accursed/effects/sprites.hpp"
 #include "accursed/fluids/fluids.hpp"
 #include "accursed/gameplay/gameplay.hpp"
@@ -131,6 +132,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeFamilies());
     kernel.add(makeGraves());
     kernel.add(makeBosses());
+    kernel.add(makeErrands());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);

@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_errands STATIC src/errands_module.cpp src/errand_files.cpp)
+target_include_directories(accursed_errands PUBLIC include)
+target_link_libraries(accursed_errands PUBLIC accursed_project accursed_people PRIVATE accursed_building accursed_gameplay accursed_interface accursed_names)

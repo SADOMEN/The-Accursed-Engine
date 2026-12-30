@@ -827,7 +827,7 @@ constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, s
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 7}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 8}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -907,6 +907,7 @@ public:
     }
 
     const std::map<std::string, Structure>& structures() const override { return structures_; }
+    bool isStructure(const std::string& name) const override { return structures_.contains(name) || makers_.contains(name); }
 
     void build(const std::string& scene, const std::string& name, const BlockPlace& at) override {
         const auto found = structures_.find(name);

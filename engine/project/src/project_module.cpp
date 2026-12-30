@@ -517,7 +517,7 @@ private:
     }
     // Everything else in a saved game belongs to its player.
     static bool ofWorld(const std::string& group) {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts"};
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts", "towns", "families", "graves"};
         return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
     }
 

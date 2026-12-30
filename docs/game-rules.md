@@ -960,7 +960,65 @@ looks = skin: Green
 
 `infect` makes the villager who is used sick, and `{sick}` is `yes` or `no`.
 
-#### Rites and bosses
+#### Errands
+
+People of villages can ask the player for things. They need `[people]`, and this:
+
+```
+[errands]
+share = 0.3
+every = 1440
+
+[errand iron]
+title = Iron for the smith
+jobs = smith
+brings = 10 iron | 8 copper
+gives hearts = 6
+when done = add 60 coins
+asks = The forge is hot, and empty. Could you bring me <count> <what>?
+waits = A cold forge is a sad thing.
+thanks = That will ring nicely.
+
+[errand wolves]
+hunts = 4 wolf
+asks = Too many teeth around here. Hunt <count> of them?
+
+[errand map]
+visits = ruin | tower
+called = a ruin | an old tower
+asks = They say there is <what>, <where>. Does it still stand?
+
+[errand goat]
+finds = goat
+asks = My goat ran off, <where>.
+
+[errand letter]
+message = letter
+asks = Would you take this to <to>?
+```
+
+| `[errands]` | What it is | If left out |
+| --- | --- | --- |
+| `share` | How many of the grown-ups would like something, from 0 to 1 | 0.3 |
+| `every` | Seconds until somebody can have another wish | 1200 |
+| `most` | How much a player can promise at once | 5 |
+| `title` | The line in the menu for talking | Can I help you? |
+
+| `[errand]` | What it is |
+| --- | --- |
+| `brings` | Items. They are taken when the player hands them over. With a `\|` between several, one of them is picked |
+| `hunts` | Objects to beat. For this, their value needs `count beaten` in its `when least` |
+| `visits` | A structure, building, dungeon or village to go to, up to `furthest` (1500) blocks away |
+| `finds` | An object that is somewhere between `nearest` (60) and `furthest` (160) blocks away, and is found by going there |
+| `message` | Any word. The message goes to somebody else who lives there or in another village that is known |
+| `called` | What the player reads for each of these, when that is not their title |
+| `jobs`, `needs hearts`, `share` | Who asks for it, how many hearts it takes, and how often it is picked compared with others |
+| `gives hearts`, `cheers village`, `when done` | What the player gets, how much better everybody in the village feels, and commands |
+| `asks`, `waits`, `thanks` | What they say, with a `\|` between several. They can have `<count>`, `<what>`, `<where>` and `<to>` |
+
+Each errand has one of the first five. `errands` is a command that shows what the player promised, and `{errand}` in a text shows one of them with the way to it. Every player of a shared game has their own.
+
+### Rites and bosses
 
 A `[rite]` is something that players do at a block, when certain other blocks are around it. A `[boss]` is a creature with moves of its own, on top of its usual attack. The moves come in a shuffled order, and none comes again before all the others did.
 

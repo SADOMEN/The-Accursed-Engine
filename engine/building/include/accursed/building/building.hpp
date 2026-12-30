@@ -54,6 +54,8 @@ public:
     virtual ~WorldBuilding() = default;
     // Everything from the game's files.
     [[nodiscard]] virtual const std::map<std::string, Structure>& structures() const = 0;
+    // Whether something with this name can be in a pool: a drawn structure, a [building], a [dungeon] or a [village].
+    [[nodiscard]] virtual bool isStructure(const std::string& name) const = 0;
     // Puts one in a scene now. Throws a BlocksError when there is no such structure or world.
     virtual void build(const std::string& scene, const std::string& structure, const BlockPlace& at) = 0;
     // What is at a place without anything that was built by hand.

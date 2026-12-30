@@ -66,7 +66,7 @@ Image namePicture(const std::string& text, int height, Color color) {
 class NamesModule final : public Module, public Names, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-names", {0, 2}, {{"names", {1, 2}}}, {{"platform", {1, 0}}, {"commands", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 13}}, {"input", {1, 0}}, {"interface", {1, 0}}, {"network", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-names", {0, 2}, {{"names", {1, 3}}}, {{"platform", {1, 0}}, {"commands", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 13}}, {"input", {1, 0}}, {"interface", {1, 0}}, {"network", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -101,6 +101,11 @@ public:
     // ---- As a part of the game ----
 
     std::vector<std::string> sections() const override { return {"names"}; }
+    std::string titleOf(const std::string& object) const override {
+        const auto title = titles_.find(scene_ + "/" + object);
+        return interface_->translate(title == titles_.end() ? readable(object) : title->second);
+    }
+
     std::vector<std::string> objectSettings() const override { return {"title"}; }
 
     void load(const GameData& game) override {

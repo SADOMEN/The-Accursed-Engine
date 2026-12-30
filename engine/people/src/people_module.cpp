@@ -47,6 +47,7 @@ constexpr double forgetsGifts = 300;
 constexpr double calmsEvery = 30;       // seconds in which a mood gets one closer to the usual one
 constexpr double likedGift = 8, plainGift = 2, dislikedGift = 4; // hearts
 constexpr double leastHearts = -100, mostHearts = 200, mostMood = 100;
+constexpr double heartsAtOnce = 50; // that a guest can tell the host about
 constexpr int placesWithin = 700;       // blocks to a place that they tell about
 constexpr std::size_t lineLength = 46;  // letters in a line of the menu
 constexpr const char* menuName = "AI_people";
@@ -108,7 +109,7 @@ double away(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-people", {0, 1}, {{"people", {1, 2}}},
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 3}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"holding", {1, 0}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -178,7 +179,16 @@ public:
         return all;
     }
     double hearts(const std::string& person) const override { return heartsOf(person, me()); }
-    void addHearts(const std::string& person, double by) override { changeHearts(person, me(), by); }
+    void addHearts(const std::string& person, double by) override {
+        changeHearts(person, me(), by);
+        // The host knows best, so it hears of it as well.
+        for (const auto& [object, id] : objects_) {
+            if (guest() && id == person) return network_->send(channel, "likes;" + network_->nameThere(object) + ";" + textOf(std::clamp(by, -heartsAtOnce, heartsAtOnce)));
+        }
+    }
+    void reply(const std::string& text) override {
+        if (const Person* person = personOf(met_)) answer_ = filled(text, *person, me());
+    }
     const std::string& answer() const override { return answer_; }
     void addHeartsFor(const std::string& person, const std::string& player, double by) override { changeHearts(person, player, by); }
     double heartsFor(const std::string& person, const std::string& player) const override { return heartsOf(person, player); }
@@ -1249,7 +1259,7 @@ private:
     // ---- Between computers ----
     // The host tells: "is;object;person;mood;order;follows" and "said;object;hearts;present;item;text".
     // And "loud;text", "punished", and "likes;person;hearts" for those that a new guest knows from before.
-    // Guests ask: "talk;object;joke", and the same with the other words of 'decide'.
+    // Guests ask: "talk;object;joke", and the same with the other words of 'decide'. And "likes;object;5" when they did something for them.
 
     void tellAbout(const std::string& object, int to) {
         const auto id = objects_.find(object);
@@ -1263,6 +1273,7 @@ private:
         const ObjectId figure = network_->figure(number);
         // Not from the other side of the world.
         if (player.empty() || !placed || figure == 0 || !scene()->has(figure) || away(scene()->placement(figure).position, scene()->placement(placed->id).position) > talksWithin) return;
+        if (parts.front() == "likes") return changeHearts(objects_.at(object), player, std::clamp(numberIn(partOf(parts, 2)).value_or(0), -heartsAtOnce, heartsAtOnce));
         const Reply reply = decide(parts.front(), object, partOf(parts, 2), player);
         if (parts.front() == "offend") {
             if (!reply.said.empty()) network_->send(channel, "loud;" + reply.said, number);
@@ -1319,7 +1330,8 @@ private:
             if (const std::string line = one->about(*person); !line.empty()) menu.text = inLines(line) + "\n" + menu.text;
             for (const auto& choice : one->choices(*person)) {
                 menu.choices.push_back({choice.title, [this, whom, choice] {
-                    if (choice.can) ask(whom, choice.asks);
+                    if (choice.can && choice.here) choice.here();
+                    else if (choice.can) ask(whom, choice.asks);
                 }, false});
                 menu.choices.back().dim = !choice.can;
             }

@@ -1,6 +1,7 @@
 // Made by AI
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -51,6 +52,7 @@ public:
     struct Choice {
         std::string title, asks; // what 'asked' gets when it is chosen
         bool can = true;
+        std::function<void()> here = {}; // done on this computer, instead of asking the host
     };
     virtual ~TalkPart() = default;
     // Nothing when it is a gift like any other.
@@ -132,6 +134,8 @@ public:
     virtual void give(ObjectId object, const std::string& item) = 0;
     virtual void ask(ObjectId object, const std::string& order) = 0;
     [[nodiscard]] virtual const std::string& answer() const = 0;
+    // On this computer, whoever the player talks to says this. It can have <me>, <player> and so on.
+    virtual void reply(const std::string& text) = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makePeople();
