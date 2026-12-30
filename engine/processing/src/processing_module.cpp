@@ -67,6 +67,7 @@ struct Work {
     double due = 0;                        // when it is done, while busy
     unsigned age = 0;                      // another number when an older moment in the list does not count any more
     bool busy = false, asked = false;
+    double pace = 0;                       // of what drives it, or 0 when nothing does
     std::vector<int> nets;                 // of lines that carry things
     int power = 0;                         // the net it gets power from, or 0 when that is not known
 };
@@ -86,7 +87,7 @@ struct Net {
 class ProcessingModule final : public Module, public Processing, public WorkingStations, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 3}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
+        return {"AI_accursed-processing", {0, 1}, {{"processing", {1, 4}}}, {{"blocks", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 5}}, {"stations", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -120,6 +121,15 @@ public:
     }
 
     // ---- The contract ----
+
+    void setDriven(std::set<std::string> stations) override { driven_ = std::move(stations); }
+    void drive(const BlockPlace& at, double pace) override {
+        Work* work = workAt(at);
+        if (!work || work->pace == pace) return;
+        if (work->busy) halt(*work); // with the old pace, because that is how long it has worked
+        work->pace = pace;
+        ask(at, *work);
+    }
 
     WorkState state(const BlockPlace& at) const override {
         const auto found = works_.find(at);
@@ -418,7 +428,7 @@ public:
         }
         for (const auto& [at, work] : works_) {
             if (work.inside.empty() && work.orders.empty() && work.running.empty() && work.kept.empty() && work.last.empty()) continue;
-            std::string text = work.running + "|" + textOf(work.busy ? std::max(work.due - now_, 0.0) : work.left) + "|" + work.kept + "|" + work.last + "|";
+            std::string text = work.running + "|" + textOf(work.busy ? std::max(work.due - now_, 0.0) * paceOf(work) : work.left) + "|" + work.kept + "|" + work.last + "|";
             for (const auto& order : work.orders) text += order + ";";
             text += "|";
             for (const auto& [item, count] : work.inside) text += std::to_string(count) + " " + item + ";";
@@ -569,7 +579,7 @@ private:
     [[nodiscard]] double lengthOf(const Work& work) const { return gameplay_->recipes().at(work.running).seconds / kindOf(work).speed; }
     [[nodiscard]] double partOf(const Work& work) const {
         if (work.running.empty()) return 0;
-        const double left = work.busy ? work.due - now_ : work.left;
+        const double left = work.busy ? (work.due - now_) * paceOf(work) : work.left;
         return std::clamp(1 - left / lengthOf(work), 0.0, 1.0);
     }
     [[nodiscard]] Doer doer(const BlockPlace& at) const { return {scene_, project_ ? project_->player() : 0, 0, Vec3{static_cast<double>(at.x), at.y + 0.5, grid_->flat() ? 0.0 : at.z}}; }
@@ -907,7 +917,7 @@ private:
             Work& work = works_.at(at);
             work.power = number;
             const StationKind& kind = kindOf(work);
-            if (work.busy) net.uses += kind.power;
+            if (work.busy) net.uses += drawOf(work);
             if (!work.parts.empty() && (work.busy || alwaysGives(work))) net.gives += kind.givesPower;
         }
         return nets_[number] = std::move(net);
@@ -1044,6 +1054,17 @@ private:
 
     // ---- Work ----
 
+    [[nodiscard]] bool isDriven(const Work& work) const { return driven_.contains(work.station); }
+    // What it takes from the cables. One that is driven takes nothing.
+    [[nodiscard]] double drawOf(const Work& work) const { return isDriven(work) && work.pace > 0 ? 0 : kindOf(work).power; }
+    // One that works by itself too gets faster with it, and never slower.
+    [[nodiscard]] double paceOf(const Work& work) const { return !isDriven(work) ? 1 + work.pace : work.pace > 0 ? work.pace : 1; }
+    void waitToTurn(const BlockPlace& at, Work& work) {
+        // Without power it waits for that too, whichever comes first.
+        if (kindOf(work).power > 0) waitForPower(at, work);
+        work.waits = "turning";
+    }
+
     void ask(const BlockPlace& at, Work& work) {
         if (work.asked) return;
         work.asked = true;
@@ -1065,28 +1086,32 @@ private:
         if (kind.power > 0 || kind.givesPower > 0) (void)powerNet(at);
         if (work.busy) {
             const Net& net = nets_.contains(work.power) ? nets_.at(work.power) : nothing_;
-            if (kind.power > 0 && net.uses > net.gives) {
+            if (drawOf(work) > 0 && net.uses > net.gives) {
                 halt(work);
                 waitForPower(at, work);
             }
             return;
         }
         if (work.running.empty() && !next(at, work)) return;
-        if (kind.power > 0) {
+        if (isDriven(work) && work.pace <= 0 && kind.power <= 0) {
+            waitToTurn(at, work);
+            return;
+        }
+        if (drawOf(work) > 0) {
             const Net& net = nets_.at(work.power);
             if (net.uses + kind.power > net.gives) {
-                waitForPower(at, work);
+                isDriven(work) ? waitToTurn(at, work) : waitForPower(at, work);
                 return;
             }
         }
         work.busy = true;
         work.waits.clear();
-        work.due = now_ + work.left;
+        work.due = now_ + work.left / paceOf(work);
         ++work.age;
         ++working_;
         timed_.insert({work.due, ++order_, at, work.age});
         if (work.power != 0) {
-            nets_.at(work.power).uses += kind.power;
+            nets_.at(work.power).uses += drawOf(work);
             if (kind.givesPower > 0) {
                 nets_.at(work.power).gives += kind.givesPower;
                 morePower(work.power);
@@ -1146,7 +1171,7 @@ private:
 
     // It stands still in the middle of something, and can go on later.
     void halt(Work& work) {
-        work.left = std::max(work.due - now_, 0.0);
+        work.left = std::max(work.due - now_, 0.0) * paceOf(work);
         rest(work);
     }
     void rest(Work& work) {
@@ -1156,7 +1181,7 @@ private:
         const StationKind& kind = kindOf(work);
         const auto net = nets_.find(work.power);
         if (net == nets_.end()) return;
-        net->second.uses -= kind.power;
+        net->second.uses -= drawOf(work);
         if (kind.givesPower > 0) {
             net->second.gives -= kind.givesPower;
             // Those that have too little now find out one after the other, the last one first.
@@ -1164,8 +1189,8 @@ private:
                 double much = net->second.uses - net->second.gives;
                 for (auto at = net->second.works.rbegin(); at != net->second.works.rend() && much > 0; ++at) {
                     Work& other = works_.at(*at);
-                    if (!other.busy || kindOf(other).power <= 0) continue;
-                    much -= kindOf(other).power;
+                    if (!other.busy || drawOf(other) <= 0) continue;
+                    much -= drawOf(other);
                     ask(*at, other);
                 }
             }
@@ -1203,7 +1228,7 @@ private:
         // One that goes on with the same does not let go of its power in between.
         const bool goesOn = kindOf(work).givesPower > 0 && next(at, work);
         if (goesOn) {
-            work.due = now_ + work.left;
+            work.due = now_ + work.left / paceOf(work);
             timed_.insert({work.due, ++order_, at, ++work.age});
         } else {
             rest(work);
@@ -1257,6 +1282,7 @@ private:
         if (work.waits == "things") add(say("Waits for more to work with"));
         if (work.waits == "room") add(say("Waits until there is room"));
         if (work.waits == "power") add(say("Waits for power"));
+        if (work.waits == "turning") add(say(kind.power > 0 ? "Waits for something that turns it, or for power" : "Waits for something that turns it"));
         if (work.waits == "when") add(say("This does not work here now"));
         if (kind.power > 0 || kind.givesPower > 0) {
             const Net& net = powerNet(at);
@@ -1364,6 +1390,7 @@ private:
     Commands* commands_ = nullptr;
     Interface* interface_ = nullptr;
     Gameplay* gameplay_ = nullptr;
+    std::set<std::string> driven_;
     Stations* stations_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;

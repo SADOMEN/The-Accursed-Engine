@@ -250,7 +250,7 @@ BlockGrid::ChunkShape BlockGrid::chunkShape(const BlockPlace& at, bool onlyFront
                 const BlockTurn turn = own.turn(slot(x, y, z));
                 const std::uint32_t rules = rulesAt(place);
                 for (const auto& face : kinds_->faces(id)) {
-                    if (!isShown(face.rule, rules)) continue;
+                    if (!isShown(face.rule, rules) || (shownParts_ != PartsShown::all && face.turns != (shownParts_ == PartsShown::turning))) continue;
                     if (face.side >= 0 && (hidden >> turnedSide(face.side, turn) & 1) != 0) continue;
                     if (onlyFronts && !(apply(rotationOf(turn), cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0]))).z < 0)) continue;
                     Mesh& mesh = face.clear > 0 ? clear : solid;

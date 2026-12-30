@@ -428,8 +428,9 @@ One model can be many blocks: `colors = petal #FF0000, leaf #3A8A3A` in a `[bloc
 | `turn` | Turns the block before anyone does, in steps of 90 degrees, such as `0, 90, 0` | `0, 0, 0` |
 | `light`, `light reach`, `light strength` | Makes the block a lamp, as for objects | No light |
 | `counts as` | Other names that blocks can join it by | None |
-| `faces builder` | `yes` turns its front to whoever builds it, and `away` its back. The keys for turning come on top | `no` |
+| `faces builder` | `yes` turns its front to whoever builds it, and `away` its back. `touched` puts its back against the block that it is built on, such as for a shaft. The keys for turning come on top | `no` |
 | `joins` | Blocks that it connects to. See below | None |
+| `turns parts` | The starts of the names of parts of its model that turn, for a block with a `[turning]`. They may reach out of the block | None |
 | `part <name>` | When a part of its model is there. See below | Always |
 
 **Blocks that join.** A fence, a wall, a window pane, a stalactite or the corner of a stair changes with what is next to it. Make one model that has all parts, and say when each of them is there:

@@ -1,6 +1,7 @@
 # Made by AI
 add_library(accursed_blocks STATIC
     src/block_grid.cpp
+    src/block_group.cpp
     src/block_kinds.cpp
     src/block_turn.cpp
     src/blocks_module.cpp

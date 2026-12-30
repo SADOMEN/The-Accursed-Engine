@@ -122,6 +122,7 @@ BlockId BlockKinds::add(BlockKind kind) {
     for (std::size_t number = 0; number < kind.parts.size(); ++number) {
         const LookPart& piece = kind.parts[number];
         const int rule = number < kind.partRules.size() ? kind.partRules[number] : -1;
+        const bool turns = number < kind.turning.size() && kind.turning[number];
         const Mesh& mesh = piece.mesh ? *piece.mesh : boxMesh();
         const Rotation turned = rotation(piece.turn);
         Vec3 low{1e9, 1e9, 1e9}, high{-1e9, -1e9, -1e9};
@@ -152,12 +153,21 @@ BlockId BlockKinds::add(BlockKind kind) {
                 }
             }
             for (const auto id : corners) face.points.push_back(points.at(id));
-            face.side = sideOf(face.points);
+            face.turns = turns;
+            face.side = turns ? -1 : sideOf(face.points); // it moves, so it hides nothing
             if (face.side >= 0 && rule < 0) {
                 filled.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);
                 if (face.clear <= 0) covered.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);
             }
             known.faces.push_back(std::move(face));
+        }
+        if (turns) {
+            // Only what is inside of its own block is solid.
+            for (int d = 0; d < 3; ++d) {
+                const double lowest = d == 1 ? 0 : -0.5;
+                part(low, d) = std::clamp(part(low, d), lowest, lowest + 1);
+                part(high, d) = std::clamp(part(high, d), lowest, lowest + 1);
+            }
         }
         if (kind.solid && !points.empty()) known.boxes.push_back({times(plus(low, high), 0.5), minus(high, low), rule});
     }

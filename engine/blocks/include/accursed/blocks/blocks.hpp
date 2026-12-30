@@ -36,6 +36,8 @@ public:
     // Null when the scene has no blocks.
     [[nodiscard]] virtual const BlockGrid* find(const std::string& scene) const = 0;
     virtual void setBlock(const std::string& scene, const BlockPlace& place, BlockId block, BlockTurn turn = {}) = 0;
+    // Leaves out the parts that turn, for something else that draws them.
+    virtual void showParts(const std::string& scene, PartsShown parts) = 0;
     // What to draw around, usually the player.
     virtual void lookAt(const std::string& scene, Vec3 focus) = 0;
 

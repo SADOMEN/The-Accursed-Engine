@@ -71,7 +71,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 5}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 6}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -142,6 +142,13 @@ public:
             // Blocks that join in a row look further.
             if (joining(blocks, {place.x + step.x, place.y + step.y, place.z + step.z})) again(blocks, BlockGrid::chunkOf({place.x + step.x * joinReach, place.y + step.y * joinReach, place.z + step.z * joinReach}));
         }
+    }
+
+    void showParts(const std::string& scene, PartsShown parts) override {
+        BlockWorld& blocks = get(scene);
+        if (blocks.grid->shownParts() == parts) return;
+        blocks.grid->show(parts);
+        for (const auto& [chunk, object] : blocks.shown) again(blocks, chunk);
     }
 
     // Digging lets daylight in, all the way down.

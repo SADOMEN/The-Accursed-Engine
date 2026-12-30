@@ -95,6 +95,7 @@ struct BlockSounds {
     std::string tree;      // trunk or leaves, for a tree that comes down when nothing holds it up any more
     bool facesBuilder = false; // its front goes to whoever builds it
     bool facesAway = false;    // or its back does
+    bool facesTouched = false; // or its back goes to the block that it is put on, such as a shaft
 };
 
 // The [landscape] of a scene, made of blocks or tiles.

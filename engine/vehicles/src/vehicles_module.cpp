@@ -25,6 +25,7 @@
 #include "accursed/processing/processing.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/rendering/rendering.hpp"
+#include "accursed/rotation/rotation.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
@@ -103,7 +104,7 @@ class VehiclesModule final : public Module, public Vehicles, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-vehicles", {0, 1}, {{"vehicles", {1, 0}}},
-                {{"world", {1, 0}}, {"physics", {1, 4}}, {"processing", {1, 3}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"blocks", {1, 4}}, {"input", {1, 0}}, {"network", {1, 3}}, {"creatures", {1, 1}}, {"gameplay", {1, 4}}, {"commands", {1, 1}}, {"game parts", {1, 2}}}};
+                {{"world", {1, 0}}, {"physics", {1, 4}}, {"processing", {1, 3}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"rotation", {1, 0}}, {"blocks", {1, 4}}, {"input", {1, 0}}, {"network", {1, 3}}, {"creatures", {1, 1}}, {"gameplay", {1, 4}}, {"commands", {1, 1}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -112,6 +113,7 @@ public:
         processing_ = &kernel.get<Processing>();
         rendering_ = &kernel.get<Rendering>();
         rigging_ = &kernel.get<Rigging>();
+        rotation_ = &kernel.get<Rotation>();
         blocks_ = &kernel.get<Blocks>();
         input_ = &kernel.get<Input>();
         network_ = &kernel.get<Network>();
@@ -464,7 +466,7 @@ private:
             };
             isBlock(section.name);
             if (!helm) {
-                shipParts[section.name] = {within("lifts", 0, 0, 1000), within("wings", 0, 0, 1000), within("pushes", 0, 0, 1000)};
+                shipParts[section.name] = {within("lifts", 0, 0, 1000), within("wings", 0, 0, 1000), within("pushes", 0, 0, 1000), within("turning pushes", 0, 0, 1000)};
                 fields.finish();
                 continue;
             }
@@ -537,6 +539,7 @@ private:
                 ship.lifts += part->second.lifts;
                 ship.wings += part->second.wings;
                 ship.pushes += part->second.pushes;
+                if (part->second.turning > 0) ship.pushes += part->second.turning * std::abs(rotation_->speedAt(at)) / 64;
             }
             low = {std::min(low.x, at.x), std::min(low.y, at.y), std::min(low.z, at.z)};
             high = {std::max(high.x, at.x), std::max(high.y, at.y), std::max(high.z, at.z)};
@@ -1216,6 +1219,7 @@ private:
     Processing* processing_ = nullptr;
     Rendering* rendering_ = nullptr;
     Rigging* rigging_ = nullptr;
+    Rotation* rotation_ = nullptr;
     Blocks* blocks_ = nullptr;
     Input* input_ = nullptr;
     Network* network_ = nullptr;

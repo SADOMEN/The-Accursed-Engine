@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "accursed/blocks/block_grid.hpp"
+#include "accursed/blocks/block_group.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/world/geometry.hpp"
@@ -26,6 +27,7 @@ namespace accursed::ships {
 struct PartKind {
     double lifts = 0, wings = 0; // how many blocks it carries, always or only when the ship is fast
     double pushes = 0;
+    double turning = 0; // how much more it pushes when it turned at 64 turns a minute while the ship left
 };
 struct Piece {
     BlockPlace at; // from the middle of its lowest layer, with the front at -z
@@ -141,38 +143,11 @@ inline bool hits(const BlockGrid& grid, const std::vector<BlockPlace>& pieces, c
     return false;
 }
 
-class Nothing final : public Landscape {
-public:
-    int surface(int, int) const override { return -1000; }
-    void column(int, int, int, std::span<BlockId, chunkSize>) const override {}
-    int lowest() const override { return -1000; }
-    int highest() const override { return -1000; }
-};
 // All of it as one look, and its lamps.
 inline std::pair<Look, std::vector<Light>> lookOf(const BlockGrid& grid, const Ship& ship) {
-    BlockGrid own(std::shared_ptr<const BlockKinds>(std::shared_ptr<const BlockKinds>{}, &grid.kinds()), std::make_shared<Nothing>(), false);
-    std::set<BlockPlace> chunks;
-    for (const auto& piece : ship.pieces) {
-        own.set(piece.at, piece.block, piece.turn);
-        chunks.insert(BlockGrid::chunkOf(piece.at));
-    }
-    Look look{.parts = {}};
-    std::vector<Light> lights;
-    constexpr double wide = chunkSize;
-    for (const auto& chunk : chunks) {
-        const auto shape = own.chunkShape(chunk, false);
-        Vec3 from = own.chunkMiddle(chunk);
-        from.y -= 0.5; // the object is in the middle of the lowest layer
-        for (const auto& mesh : {shape.solid, shape.clear}) {
-            if (mesh) look.parts.push_back({.position = from, .size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = grid.kinds().picture()});
-        }
-        if (!grid.kinds().anyLight()) continue;
-        for (Light light : own.chunkLights(chunk)) {
-            light.position = geometry::plus(light.position, from);
-            lights.push_back(light);
-        }
-    }
-    return {std::move(look), std::move(lights)};
+    std::vector<BlockPiece> pieces;
+    for (const auto& piece : ship.pieces) pieces.push_back({piece.at, piece.block, piece.turn});
+    return lookOfBlocks(grid.kinds(), pieces, {0, 0.5, 0}); // the object is in the middle of the lowest layer
 }
 
 // "name,name;x y z turn number,..." with the number of a name.

@@ -798,6 +798,66 @@ A `[carriage]` goes along a line of `track` blocks that it touches, up, down or 
 - A saved game that was made on the way goes on from there.
 - Guests see everything move, and can send off a carriage up to 12 meters away.
 
+### Shafts and cogwheels
+
+```
+[block shaft]
+model = block/shaft
+turns parts = rod
+faces builder = touched
+
+[turning shaft]
+is = shaft
+
+[block water_wheel]
+
+[turning water_wheel]
+is = source
+driven by = water
+speed = 8
+strength = 24
+
+[block press]
+
+[station press]
+
+[turning press]
+is = user
+load = 2
+```
+
+A `[turning]` belongs to the block with the same name. Blocks whose ends touch turn together, and so do cogwheels side by side. Each net has a strength: the `speed` times the `strength` of everything that turns it. Each user takes its `load` times its own speed. When that is more than there is, all of it stops until there is less load. When two ways lead to the same part with other speeds, or something would go faster than 256 turns a minute, it is jammed.
+
+| `is` | What it does |
+|------|--------------|
+| `shaft` | Passes turning on to both of its ends |
+| `cogwheel`, `large cogwheel` | The same, and turns a cogwheel beside it the other way. A large one turns a small one across a corner twice as fast |
+| `gearbox` | Passes it on to the four sides around its axis |
+| `belt wheel` | Turns the next one in line with it, up to `reaches` blocks away |
+| `chain` | Turns others of its kind beside it, such as for conveyors |
+| `clutch`, `reverser` | Stops passing it on, or turns it around, with a signal. It is a `[machine]` too, with a `lit` block |
+| `source` | Turns others |
+| `sail` | Belongs to a windmill, in front of a source that is `driven by = wind` |
+| `user` | Takes a load. When it is a `[station]` too, that one works while it turns |
+| `drill` | Digs what is in front of it into a chest or station beside it |
+
+| `[turning]` | What it does | When left out |
+|-------------|--------------|---------------|
+| `around` | The way that it turns around: `front`, `side` or `up`, before the block is turned | `front` |
+| `load` | Strength that it takes for each turn a minute | 0 |
+| `driven by` | Of a source: `always`, `hand` (the command `crank`), `water`, `wind` or `station`, which works while the station with the same name does | `always` |
+| `speed`, `strength` | Of a source. For wind and water, the strength is for each sail, or for each place where water touches it | 16 and 1 |
+| `seconds` | How long one `crank` lasts | 3 |
+| `runs` | A recipe that its station keeps making by itself, such as to make power | None |
+| `least speed` | A user or drill does nothing below it | 1 |
+| `needed` | `no` for a station that also works without turning, and only gets faster with it | `yes` |
+| `digs`, `tool`, `tool level` | How fast a drill digs, at 64 turns a minute, and what with | 1, none and 0 |
+| `fells trees` | A drill takes the whole tree | `no` |
+
+A station that turns 64 times a minute works at its usual speed, and faster or slower with it. One that has `power` too works with either of them. `turns = yes` in a `[conveyor]` or a `[piston]` makes it need turning, and `turning pushes` in a `[ship]` is how much more it pushes when it turned 64 times a minute while the ship left.
+
+`{pointed turning}`, `{pointed turning load}`, `{pointed turning strength}` and `{pointed turning problem}` (`jammed` or `too much`) tell about the block that is pointed at.
+
 ### Vehicles and animals to ride
 
 ```

@@ -1502,7 +1502,7 @@ private:
             if (building != air && !part->canBuild(*place, grid.kinds().kind(building).name)) return;
         }
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-        bool facesBuilder = false, facesAway = false, paid = false;
+        bool facesBuilder = false, facesAway = false, facesTouched = false, paid = false;
         if (const auto made = sounds.find(grid.kinds().kind(building).name); made != sounds.end()) {
             if (const std::string& item = made->second.item; !item.empty() && building_ != "free") {
                 const Doer doer{current_, running_.players.front().id, 0};
@@ -1512,13 +1512,35 @@ private:
             }
             facesBuilder = made->second.facesBuilder;
             facesAway = made->second.facesAway;
+            facesTouched = made->second.facesTouched;
             if (!made->second.build.empty()) audio_->playAt(made->second.build, current_, middleOf(*place));
             // Digging it up again finds nothing new.
             if (!made->second.found.empty() || !made->second.bonus.empty() || !made->second.tree.empty()) placedHere_.insert(*place);
         }
-        blocks_->setBlock(current_, *place, building, turnToBuild(facesBuilder, facesAway, *place));
+        const auto touched = facesTouched ? turnOnto(*place) : std::nullopt;
+        blocks_->setBlock(current_, *place, building, touched ? *touched : turnToBuild(facesBuilder, facesAway, *place));
         lookAtCarried();
         if (paid && digger_) digger_->built(*place, sounds.at(grid.kinds().kind(building).name));
+    }
+
+    // Its back goes to the block that is pointed at. Beside another one of these it is turned the same, so that
+    // cogwheels touch each other.
+    [[nodiscard]] std::optional<BlockTurn> turnOnto(const BlockPlace& place) const {
+        const auto hit = pointed(false);
+        const BlockGrid& grid = *blocks_->find(current_);
+        if (!hit || hit->before != place || grid.flat()) return std::nullopt;
+        const Vec3 way{static_cast<double>(place.x - hit->block.x), static_cast<double>(place.y - hit->block.y), static_cast<double>(place.z - hit->block.z)};
+        const auto frontOf = [](BlockTurn turn) { return geometry::minus(turned({0, 0.5, -0.5}, turn), {0, 0.5, 0}); };
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        if (const BlockId block = grid.at(hit->block); block != air) {
+            const auto about = sounds.find(grid.kinds().kind(block).name);
+            const BlockTurn its = grid.turnAt(hit->block);
+            if (about != sounds.end() && about->second.facesTouched && std::abs(geometry::dot(frontOf(its), way)) < 0.1) return after(its, blockTurn_);
+        }
+        for (const Turn& turn : {Turn{0, 0, 0}, Turn{0, 90, 0}, Turn{0, 180, 0}, Turn{0, 270, 0}, Turn{90, 0, 0}, Turn{270, 0, 0}}) {
+            if (geometry::dot(frontOf(blockTurn(turn)), way) > 0.4) return after(blockTurn(turn), blockTurn_);
+        }
+        return std::nullopt;
     }
 
     // Its front goes to whoever builds it when it 'faces builder', or its back with 'away', and what the player turned it comes on top.

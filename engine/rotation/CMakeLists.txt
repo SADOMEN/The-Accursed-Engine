@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_rotation STATIC src/rotation_module.cpp)
+target_include_directories(accursed_rotation PUBLIC include)
+target_link_libraries(accursed_rotation PUBLIC accursed_blocks accursed_kernel PRIVATE accursed_commands accursed_gameplay accursed_network accursed_processing accursed_project accursed_rendering)

@@ -68,6 +68,7 @@ struct BlockKind {
     std::vector<std::string> countsAs; // names that others can join it by, such as "fence"
     std::vector<std::string> joins; // names of the blocks that it joins with, or what those count as. "solid" is every block with a whole side there
     std::vector<JoinRule> rules;
+    std::vector<bool> turning;  // for each part, whether it turns, such as a cogwheel. Can be left out
     std::vector<int> partRules; // for each part, the rule that has to be so for it to be there, or -1. Can be left out
 };
 [[nodiscard]] BlockKind plainBlock(const std::string& name, const Color& color);
@@ -92,6 +93,7 @@ public:
         int side = -1; // 0 to 5 when it lies against that side of the block, so a neighbour can hide it
         int rule = -1; // of BlockKind::rules, or -1 for always
         float clear = 0; // how much one sees through it, from 0 to 1
+        bool turns = false;
     };
     [[nodiscard]] const std::vector<Face>& faces(BlockId id) const { return kinds_.at(id - 1u).faces; }
     // Whether the block fills this whole side, after turning it. covers is only when one cannot see through it.
@@ -177,6 +179,9 @@ struct LandscapeSettings {
 // The lowest block is never the core, so that nobody falls out of a world with a molten one.
 [[nodiscard]] std::shared_ptr<const Landscape> makeLandscape(const LandscapeSettings& settings);
 
+// Which parts of blocks a grid draws. Something else can draw the ones that turn, because they move.
+enum class PartsShown { all, still, turning };
+
 // All the blocks of one world. It has no edges: each part is made when it is first needed.
 class BlockGrid {
 public:
@@ -198,6 +203,8 @@ public:
     [[nodiscard]] const BlockKinds& kinds() const { return *kinds_; }
     [[nodiscard]] const Landscape& landscape() const { return *landscape_; }
     [[nodiscard]] bool flat() const { return flat_; }
+    void show(PartsShown parts) { shownParts_ = parts; }
+    [[nodiscard]] PartsShown shownParts() const { return shownParts_; }
     [[nodiscard]] double daylightReach() const { return flat_ ? daylightReach_ : 0; }
     // The heights that can have blocks in them, including changes.
     [[nodiscard]] int lowest() const { return lowest_; }
@@ -244,6 +251,7 @@ private:
     std::shared_ptr<const Landscape> landscape_;
     bool flat_;
     double daylightReach_;
+    PartsShown shownParts_ = PartsShown::all;
     int lowest_, highest_;
     std::map<BlockPlace, Change> changes_;
     mutable std::unordered_map<BlockPlace, Chunk, Hash> chunks_;

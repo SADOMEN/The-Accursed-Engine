@@ -429,6 +429,10 @@ std::vector<std::string> namesIn(Fields& fields, const std::string& setting) {
     }
     return all;
 }
+// Which parts of a model turn. They can reach out of the block, such as a large cogwheel.
+bool startsWithOne(const std::string& name, const std::vector<std::string>& starts) {
+    return std::any_of(starts.begin(), starts.end(), [&](const std::string& start) { return name.starts_with(start); });
+}
 void readJoins(const Section& section, Fields& fields, const Model& model, BlockKind& kind) {
     kind.joins = namesIn(fields, "joins");
     if (kind.joins.empty()) return;
@@ -477,7 +481,11 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     BlockKind kind = plainBlock(section.name, fields.color("color", {0.55f, 0.57f, 0.62f}));
     if (const auto* setting = fields.find("model")) {
         const auto model = models.get(*setting);
-        const Bounds bounds = boundsOf(*model);
+        const auto turning = namesIn(fields, "turns parts");
+        Model still = *model;
+        std::erase_if(still.parts, [&](const auto& part) { return startsWithOne(part.name, turning); });
+        if (!turning.empty() && still.parts.size() == model->parts.size()) throw ProjectError(setting->file, setting->line, "The model has no part with a name that starts with what 'turns parts' says");
+        const Bounds bounds = still.parts.empty() ? Bounds{{0, 0, 0}, {0, 0, 0}} : boundsOf(still);
         constexpr double spare = 0.001;
         if (bounds.low.x < -0.5 - spare || bounds.low.y < -spare || bounds.low.z < -0.5 - spare || bounds.high.x > 0.5 + spare ||
             bounds.high.y > 1 + spare || bounds.high.z > 0.5 + spare) {
@@ -486,6 +494,19 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
         const Model painted = paint(section, fields, *model);
         kind.parts = lookOf(painted, {}).parts;
         kind.glow = lightsOf(*model, {});
+        if (!turning.empty()) {
+            // One part of the model can be several here.
+            kind.parts.clear();
+            for (const auto& part : painted.parts) {
+                Model one = painted;
+                one.parts = {part};
+                for (auto& piece : lookOf(one, {}).parts) {
+                    kind.parts.push_back(std::move(piece));
+                    kind.turning.push_back(startsWithOne(part.name, turning));
+                }
+            }
+        }
+        if (!turning.empty() && fields.find("joins")) throw ProjectError(setting->file, setting->line, "A block cannot have both 'joins' and 'turns parts'");
         readJoins(section, fields, painted, kind);
     } else if (const auto* colors = fields.find("colors")) throw ProjectError(colors->file, colors->line, "'colors' needs a 'model' with parts");
     readTransparency(fields, kind);
@@ -498,7 +519,8 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     made.hardness = fields.number("hardness", 0);
     made.tool = fields.text("tool", "");
     made.facesAway = fields.text("faces builder", "no") == "away";
-    made.facesBuilder = made.facesAway || fields.yes("faces builder", false);
+    made.facesTouched = fields.text("faces builder", "no") == "touched";
+    made.facesBuilder = made.facesAway || made.facesTouched || fields.yes("faces builder", false);
     made.toolLevel = static_cast<int>(fields.number("tool level", 0));
     made.tree = fields.text("tree", "");
     if (!made.tree.empty() && made.tree != "trunk" && made.tree != "leaves") throw ProjectError(section.file, section.line, "'tree' should be trunk or leaves");

@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,7 +21,7 @@ struct WorkState {
     double part = 0;                   // of that, from 0 to 1
     std::string kept;                  // the recipe it goes on with by itself, or empty
     std::size_t orders = 0;            // that still wait
-    std::string waits;                 // why it does not go on: "power", "things", "room", "when", "blocks" or empty
+    std::string waits;                 // why it does not go on: "power", "turning", "things", "room", "when", "blocks" or empty
     std::map<std::string, int> inside; // items by their name
 };
 
@@ -65,6 +66,10 @@ public:
     [[nodiscard]] virtual std::map<std::string, int> insideFor(const std::string& player, const BlockPlace& at) = 0;
     virtual int putFor(const std::string& player, const BlockPlace& at, const std::string& item, int count) = 0;
     virtual std::map<std::string, int> emptiedFor(const std::string& player, const BlockPlace& at) = 0;
+    // For stations that something else can move, such as a shaft that turns. These need no power then, and wait when
+    // they get neither. pace is how fast one works, or 0 when it stands still.
+    virtual void setDriven(std::set<std::string> stations) = 0;
+    virtual void drive(const BlockPlace& at, double pace) = 0;
     // The seconds that all stations together may use in each frame.
     virtual void setBudget(double seconds) = 0;
 };

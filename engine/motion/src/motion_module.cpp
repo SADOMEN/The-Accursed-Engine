@@ -18,6 +18,7 @@
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/rotation/rotation.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
@@ -27,6 +28,7 @@ namespace accursed {
 namespace {
 
 // ---- Numbers worth changing ----
+constexpr double usualTurns = 64;      // each minute, for a piston that is as fast as its speed says
 constexpr double staysFor = 0.1;       // seconds that the moving picture stays after the blocks are back, so that nothing blinks
 constexpr double standsOn = 0.12;      // meters above a block that still count as standing on it
 constexpr double guestsReach = 12;     // meters to a carriage that a guest sends off
@@ -46,6 +48,7 @@ struct PistonKind {
     int pushes = 12;
     bool pulls = false;
     double speed = 6;
+    bool turns = false; // only moves while something turns it
     std::string file;
     int line = 0;
 };
@@ -94,7 +97,7 @@ class MotionModule final : public Module, public Motion, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-motion", {0, 1}, {{"motion", {1, 0}}},
-                {{"world", {1, 0}}, {"rendering", {1, 7}}, {"physics", {1, 4}}, {"blocks", {1, 4}}, {"machines", {1, 1}}, {"network", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 2}}}};
+                {{"world", {1, 0}}, {"rendering", {1, 7}}, {"physics", {1, 4}}, {"blocks", {1, 4}}, {"machines", {1, 1}}, {"rotation", {1, 0}}, {"network", {1, 3}}, {"commands", {1, 1}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -103,6 +106,10 @@ public:
         physics_ = &kernel.get<Physics>();
         blocks_ = &kernel.get<Blocks>();
         machines_ = &kernel.get<Machines>();
+        rotation_ = &kernel.get<Rotation>();
+        spun_ = kernel.messages().subscribe<SpeedChanged>([this](const SpeedChanged& message) {
+            if (grid_ && !guest() && pistonOf_.contains(grid_->at(message.place))) look(message.place);
+        });
         network_ = &kernel.get<Network>();
         commands_ = &kernel.get<Commands>();
         parts_ = &kernel.get<GameParts>();
@@ -137,6 +144,7 @@ public:
     void stop() noexcept override {
         parts_->remove(*this);
         turned_.reset();
+        spun_.reset();
         changed_.reset();
         heard_.reset();
         pistons_.clear();
@@ -195,6 +203,8 @@ public:
                 PistonKind made{.block = section.name, .arm = fields.text("arm", ""), .file = section.file, .line = section.line};
                 made.pushes = static_cast<int>(within("pushes", made.pushes, 0, 200));
                 made.pulls = fields.yes("pulls", false);
+                made.turns = fields.yes("turns", false);
+                if (made.turns && std::none_of(game.others.begin(), game.others.end(), [&section = section](const OtherSection& one) { return one.section.kind == "turning" && one.section.name == section.name; })) wrong("'turns' needs a [turning " + section.name + "]");
                 made.speed = within("speed", made.speed, 0.5, 40);
                 if (made.arm.empty()) wrong("This needs an 'arm', the block that comes out of it");
                 needed(made.arm);
@@ -421,9 +431,11 @@ private:
         stuck_.erase(at);
         const bool wanted = machines_->on(at), out = isOut(at);
         if (wanted == out) return;
+        const double turning = kind.turns ? std::abs(rotation_->speedAt(at)) / usualTurns : 1;
+        if (turning <= 0) return; // it looks again when it turns
         const BlockPlace way = frontOf(at), next = sum(at, way);
         const BlockTurn turn = grid_->turnAt(at);
-        Group group{.at = at, .step = way, .speed = kind.speed, .piston = at};
+        Group group{.at = at, .step = way, .speed = std::clamp(kind.speed * turning, 0.2, 40.0), .piston = at};
         if (wanted) {
             std::vector<BlockPlace> pushed;
             for (BlockPlace place = next; !isFree(place); place = sum(place, way)) {
@@ -787,6 +799,7 @@ private:
     Physics* physics_ = nullptr;
     Blocks* blocks_ = nullptr;
     Machines* machines_ = nullptr;
+    Rotation* rotation_ = nullptr;
     Network* network_ = nullptr;
     Commands* commands_ = nullptr;
     GameParts* parts_ = nullptr;
@@ -809,7 +822,7 @@ private:
     std::map<BlockPlace, double> departs_; // carriages with a signal, and the seconds until they go
     std::map<int, std::deque<BlockPlace>> coming_; // for a guest: steps that the host already told
     bool setting_ = false;
-    Subscription turned_, changed_, heard_;
+    Subscription turned_, changed_, heard_, spun_;
 };
 
 } // namespace

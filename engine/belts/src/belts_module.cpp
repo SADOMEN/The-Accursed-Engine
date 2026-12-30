@@ -18,6 +18,7 @@
 #include "accursed/physics/physics.hpp"
 #include "accursed/processing/processing.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/rotation/rotation.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
@@ -32,6 +33,7 @@ constexpr double thingSize = 0.3;
 constexpr double seen = 48;            // meters from the player, for things and wires that are drawn
 constexpr double looksAgain = 0.5;     // seconds between two looks at who is close and which wires there are
 constexpr double wireThick = 0.07, wireSag = 0.06; // meters, and how far a wire hangs down for each meter of it
+constexpr double usualTurns = 64;      // each minute, for a conveyor that goes as fast as its speed says
 constexpr int wireParts = 8;
 constexpr std::size_t longest = 512;   // conveyors in one belt
 
@@ -44,6 +46,7 @@ struct ConveyorKind {
     std::string block;
     double speed = 2;
     bool needsSignal = false;
+    bool turns = false; // only runs while something turns it, and as fast as that does
     double high = 1; // meters from the bottom of the block to where things lie
 };
 struct Thing {
@@ -62,7 +65,7 @@ class BeltsModule final : public Module, public Belts, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-belts", {0, 1}, {{"belts", {1, 0}}},
-                {{"world", {1, 0}}, {"rendering", {1, 7}}, {"physics", {1, 4}}, {"blocks", {1, 3}}, {"machines", {1, 1}}, {"processing", {1, 3}}, {"network", {1, 3}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+                {{"world", {1, 0}}, {"rendering", {1, 7}}, {"physics", {1, 4}}, {"blocks", {1, 3}}, {"machines", {1, 1}}, {"processing", {1, 3}}, {"rotation", {1, 0}}, {"network", {1, 3}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -72,6 +75,7 @@ public:
         blocks_ = &kernel.get<Blocks>();
         machines_ = &kernel.get<Machines>();
         processing_ = &kernel.get<Processing>();
+        rotation_ = &kernel.get<Rotation>();
         network_ = &kernel.get<Network>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
@@ -119,6 +123,8 @@ public:
             ConveyorKind made{.block = section.name};
             made.speed = fields.number("speed", made.speed);
             made.needsSignal = fields.yes("needs signal", false);
+            made.turns = fields.yes("turns", false);
+            if (made.turns && std::none_of(game.others.begin(), game.others.end(), [&section = section](const OtherSection& one) { return one.section.kind == "turning" && one.section.name == section.name; })) wrong("'turns' needs a [turning " + section.name + "]");
             made.high = fields.number("high", made.high);
             fields.finish();
             if (!(made.speed > 0 && made.speed <= 20)) wrong("'speed' should be more than 0, and at most 20 meters each second");
@@ -234,9 +240,12 @@ private:
         return found == kindOf_.end() ? nullptr : found->second;
     }
     [[nodiscard]] BlockPlace wayOf(const BlockPlace& at) const { return ways[static_cast<std::size_t>(turnedSide(front, grid_->turnAt(at)))]; }
-    [[nodiscard]] bool runs(const BlockPlace& at) const {
+    [[nodiscard]] bool runs(const BlockPlace& at) const { return speedOf(at) > 0; }
+    // Meters each second now.
+    [[nodiscard]] double speedOf(const BlockPlace& at) const {
         const ConveyorKind* kind = kindAt(at);
-        return kind && (!kind->needsSignal || machines_->on(at));
+        if (!kind || (kind->needsSignal && !machines_->on(at))) return 0;
+        return kind->turns ? std::min(kind->speed * std::abs(rotation_->speedAt(at)) / usualTurns, 20.0) : kind->speed;
     }
 
     // Finds the belts again, after somebody built or took away a conveyor. What lies on them stays where it is.
@@ -301,7 +310,7 @@ private:
         double free = belt.length() + apart; // up to where the next thing can go
         for (auto thing = belt.things.begin(); thing != belt.things.end();) {
             const BlockPlace& under = belt.places[std::min(static_cast<std::size_t>(std::max(thing->at, 0.0)), belt.places.size() - 1)];
-            if (runs(under)) thing->at = std::max(thing->at, std::min({thing->at + kindAt(under)->speed * seconds, free - apart, belt.length()}));
+            if (runs(under)) thing->at = std::max(thing->at, std::min({thing->at + speedOf(under) * seconds, free - apart, belt.length()}));
             // In a circle, it goes on where the belt comes back to.
             if (const auto again = std::find(belt.places.begin(), belt.places.end(), end); thing->at >= belt.length() - 1e-6 && again != belt.places.end()) {
                 const double at = static_cast<double>(again - belt.places.begin());
@@ -397,7 +406,7 @@ private:
             const BlockPlace under = blockAt({placement.position.x, feet - 0.1, placement.position.z});
             const ConveyorKind* kind = kindAt(under);
             if (!kind || std::abs(under.y + kind->high - feet) > 0.12 || !runs(under)) return;
-            const Vec3 next = geometry::plus(placement.position, geometry::times(inWorld(wayOf(under)), kind->speed * seconds));
+            const Vec3 next = geometry::plus(placement.position, geometry::times(inWorld(wayOf(under)), speedOf(under) * seconds));
             const Vec3 half{size.x / 2 - 0.02, size.y / 2 - 0.05, size.z / 2 - 0.02};
             if (physics_->solidIn(scene_, geometry::minus(next, half), geometry::plus(next, half))) return;
             placement.position = next;
@@ -460,6 +469,7 @@ private:
     Blocks* blocks_ = nullptr;
     Machines* machines_ = nullptr;
     Processing* processing_ = nullptr;
+    Rotation* rotation_ = nullptr;
     Network* network_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;
