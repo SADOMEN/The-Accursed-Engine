@@ -241,15 +241,19 @@ private:
 
     void draw(Scene& scene, BlockWorld& blocks, const BlockPlace& chunk) {
         ObjectId& object = blocks.shown[chunk];
-        const auto mesh = blocks.grid->chunkMesh(chunk, blocks.grid->flat());
-        if (!mesh) {
+        const auto shape = blocks.grid->chunkShape(chunk, blocks.grid->flat());
+        if (!shape.solid && !shape.clear) {
             if (object != 0 && scene.has(object)) scene.remove(object);
             object = 0;
             return;
         }
         if (object == 0) object = scene.add({blocks.grid->chunkMiddle(chunk), {}});
         constexpr double wide = chunkSize;
-        rendering_->setLook(scene.name(), object, {.layer = layer, .parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = blocks.grid->kinds().picture()}}});
+        Look look{.layer = layer};
+        for (const auto& mesh : {shape.solid, shape.clear}) {
+            if (mesh) look.parts.push_back({.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = blocks.grid->kinds().picture()});
+        }
+        rendering_->setLook(scene.name(), object, std::move(look));
         if (blocks.grid->kinds().anyLight()) rendering_->setLights(scene.name(), object, blocks.grid->chunkLights(chunk));
     }
 

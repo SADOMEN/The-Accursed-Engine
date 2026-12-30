@@ -1696,11 +1696,15 @@ void Viewport::showIn(const SceneData& data) {
             for (int y = -1; y <= 1; ++y) {
                 for (int z = flat ? 0 : -landscapeShown; z <= (flat ? 0 : landscapeShown); ++z) {
                     const BlockPlace chunk{middle.x + x, middle.y + y, flat ? 0 : middle.z + z};
-                    const auto mesh = grid->chunkMesh(chunk, false);
-                    if (!mesh) continue;
+                    const auto shape = grid->chunkShape(chunk, false);
+                    if (!shape.solid && !shape.clear) continue;
                     constexpr double wide = chunkSize;
                     comparison_.push_back(scene().add({minus(grid->chunkMiddle(chunk), ground), {}}));
-                    rendering_.setLook(previewScene_, comparison_.back(), {.parts = {{.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = grid->kinds().picture()}}});
+                    Look look;
+                    for (const auto& mesh : {shape.solid, shape.clear}) {
+                        if (mesh) look.parts.push_back({.size = {wide, wide, wide}, .color = {1, 1, 1}, .mesh = mesh, .skin = grid->kinds().picture()});
+                    }
+                    rendering_.setLook(previewScene_, comparison_.back(), std::move(look));
                 }
             }
         }

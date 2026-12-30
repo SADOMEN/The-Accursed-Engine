@@ -31,6 +31,7 @@ struct ModelPart {
     Vec3 size{1, 1, 1};
     Turn turn;
     Color color{0.8f, 0.8f, 0.8f};
+    double transparency = 0; // how much one sees through it, from 0 to 100
     // Empty for a plain box. Its points go from -0.5 to 0.5, and size stretches them.
     std::shared_ptr<const Mesh> mesh;
     bool smooth = false; // looks round where faces meet at a wide angle. See smooth.hpp

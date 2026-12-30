@@ -332,7 +332,9 @@ private:
                 const std::size_t before = frame.boxes.size();
                 drawBox(frame, view, edges, toScreen, plus(from, apply(turn, part.position)), combine(turn, rotation(part.turn)),
                         part.size, part.color, part.mesh, part.light && !bright, part.skin);
-                if (part.cutout && frame.boxes.size() > before) frame.boxes.back().cutout = true;
+                if (frame.boxes.size() == before) continue;
+                frame.boxes.back().cutout = part.cutout;
+                frame.boxes.back().clear = part.clear;
             }
             for (std::size_t i = first; i < frame.boxes.size(); ++i) {
                 frame.boxes[i].onTop = look->onTop;
@@ -346,7 +348,11 @@ private:
                 if (speck.size > 0) drawBox(frame, view, edges, toScreen, minus(speck.position, view.eye), Rotation{}, {speck.size, speck.size, speck.size}, speck.color, nullptr, false);
             }
         }
-        std::stable_partition(frame.boxes.begin(), frame.boxes.end(), [](const Box& box) { return !box.onTop; });
+        const auto top = std::stable_partition(frame.boxes.begin(), frame.boxes.end(), [](const Box& box) { return !box.onTop; });
+        if (view.flat) return;
+        const auto clear = std::stable_partition(frame.boxes.begin(), top, [](const Box& box) { return !box.seeThrough(); });
+        const auto far = [](const Box& box) { return box.place[3] * box.place[3] + box.place[7] * box.place[7] + box.place[11] * box.place[11]; };
+        std::stable_sort(clear, top, [&](const Box& a, const Box& b) { return far(a) > far(b); });
     }
 
     // Looks at the point of interest from where the daylight comes, without perspective.

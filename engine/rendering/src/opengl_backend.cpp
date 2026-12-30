@@ -69,6 +69,7 @@ layout(location = 1) out vec3 outTint;
 layout(location = 2) out vec2 outInSkin; // less than 0 is no skin here
 layout(location = 3) out vec3 outPlace;
 layout(location = 4) out float outOpen; // how much daylight reaches it, or 2 for a face that is always bright
+layout(location = 5) out float outClear; // how much one sees through it
 void main() {
     vec3 position = cornerOfBox(gl_VertexID);
     gl_Position = toScreen * vec4(position, 1);
@@ -76,6 +77,7 @@ void main() {
     outTint = vec3(1);
     outInSkin = vec2(-1);
     outOpen = 1;
+    outClear = 0;
     outPlace = (place * vec4(position, 1)).xyz;
 }
 )";
@@ -87,6 +89,7 @@ layout(location = 1) in vec3 normal;
 layout(location = 2) in vec3 tint;
 layout(location = 3) in vec2 inSkin;
 layout(location = 4) in float open;
+layout(location = 5) in float clear;
 )";
 constexpr char meshVertices[] = R"(
 layout(location = 0) out vec3 outNormal;
@@ -94,12 +97,14 @@ layout(location = 1) out vec3 outTint;
 layout(location = 2) out vec2 outInSkin;
 layout(location = 3) out vec3 outPlace;
 layout(location = 4) out float outOpen;
+layout(location = 5) out float outClear;
 void main() {
     gl_Position = toScreen * vec4(position, 1);
     outNormal = mat3(turn) * normal;
     outTint = tint;
     outInSkin = inSkin;
     outOpen = open;
+    outClear = clear;
     outPlace = (place * vec4(position, 1)).xyz;
 }
 )";
@@ -110,6 +115,7 @@ layout(location = 1) in vec3 cornerTint;
 layout(location = 2) in vec2 inSkin;
 layout(location = 3) in vec3 cornerPlace;
 layout(location = 4) in float cornerOpen;
+layout(location = 5) in float cornerClear;
 layout(location = 0) out vec4 result;
 layout(binding = 0) uniform sampler2D skin;
 layout(binding = 1) uniform sampler2DShadow daylightSees; // how far the daylight gets
@@ -208,11 +214,12 @@ void main() {
     float amount = use.x > 0 && inSkin.x >= 0 ? painted.a : 0;
     if ((use.z & 1u) != 0 && inSkin.x >= 0) light = max(light, vec3(textureLod(glow, inSkin, 0).r));
     vec3 own = mix(color.rgb * cornerTint, painted.rgb, amount) * finish.rgb;
+    float solid = color.a * (1 - cornerClear);
     if (metal > 0 && !bright && towardsLight.w == 0) {
         // Metal shows the sky and the ground around it, in its own color.
         float up = reflect(normalize(cornerPlace), normal).y;
         float around = mix(0.65, 1.7, smoothstep(-0.4, 0.8, up));
-        result = vec4(own * light * mix(1, mix(0.7, around, shine), metal) + mirrored * shine * mix(vec3(1), own * 2, metal), 1);
+        result = vec4(own * light * mix(1, mix(0.7, around, shine), metal) + mirrored * shine * mix(vec3(1), own * 2, metal), solid);
         return;
     }
     result = vec4(own * light + mirrored * shine, 1);
@@ -381,7 +388,7 @@ public:
         glCreateVertexArrays(1, &noInputs_);
         glCreateVertexArrays(1, &meshInputs_);
         GLuint offset = 0;
-        for (const auto& [place, size] : {std::pair{0u, 3}, {1u, 3}, {2u, 3}, {3u, 2}, {4u, 1}}) {
+        for (const auto& [place, size] : {std::pair{0u, 3}, {1u, 3}, {2u, 3}, {3u, 2}, {4u, 1}, {5u, 1}}) {
             glEnableVertexArrayAttrib(meshInputs_, place);
             glVertexArrayAttribFormat(meshInputs_, place, size, GL_FLOAT, GL_FALSE, offset);
             glVertexArrayAttribBinding(meshInputs_, place, 0);
@@ -423,12 +430,20 @@ public:
         }
 
         const Image* skinNow = nullptr;
-        bool onTop = false, first = true, wasMesh = false;
+        bool onTop = false, first = true, wasMesh = false, mixes = false;
         for (const auto& box : frame.boxes) {
             if (box.hidden) continue;
             if (box.onTop && !onTop) {
                 nearerWins(false);
                 onTop = true;
+            }
+            if (mixes != box.seeThrough()) {
+                mixes = !mixes;
+                if (mixes) {
+                    glEnable(GL_BLEND);
+                    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                } else glDisable(GL_BLEND);
+                glDepthMask(mixes ? GL_FALSE : GL_TRUE); // so that it hides nothing
             }
             const Loaded* shape = box.mesh ? &load(box.mesh) : nullptr;
             if (first || wasMesh != (shape != nullptr)) {
@@ -438,7 +453,7 @@ public:
                 first = false;
             }
             const std::size_t lights = std::min(box.lights.size(), Frame::mostLightsOnBox);
-            BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1},
+            BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1 - box.clear},
                          {box.skin ? (box.cutout ? 2u : 1u) : 0u, static_cast<std::uint32_t>(lights), box.skin ? (box.skin->glow.empty() ? 0u : 1u) + (box.skin->surface.empty() ? 0u : 2u) + (box.skin->smooth ? 4u : 0u) + (shape && shape->round ? 8u : 0u) : shape && shape->round ? 8u : 0u, box.bright ? 1u : 0u}, {},
                          {box.tint.red, box.tint.green, box.tint.blue, box.shine}};
             std::copy_n(box.lights.begin(), lights, data.which);
@@ -456,6 +471,8 @@ public:
             glDrawArrays(GL_TRIANGLES, 0, shape ? shape->corners : 36);
         }
 
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
         if (!frame.screen.plain()) changeScreen(frame);
         if (!frame.pictures.empty()) drawPictures(frame);
 
@@ -474,7 +491,7 @@ public:
     }
 
 private:
-    using MeshCorner = std::array<float, 12>; // position, normal, color, place in the skin and daylight
+    using MeshCorner = std::array<float, 13>; // position, normal, color, place in the skin, daylight, and how clear it is
     struct Loaded {
         std::weak_ptr<const Mesh> mesh;
         GLuint buffer = 0;
@@ -633,7 +650,7 @@ private:
         std::vector<Caster> casters;
         for (const auto& box : frame.boxes) {
             const auto& m = box.place;
-            if (box.onTop || box.bright || box.cutout) continue;
+            if (box.onTop || box.bright || box.cutout || box.seeThrough()) continue;
             float size = 0;
             for (std::size_t i = 0; i < 12; ++i) size += i % 4 == 3 ? 0 : m[i] * m[i];
             casters.push_back({&box, {m[3], m[7], m[11]}, std::sqrt(size) / 2});
@@ -767,7 +784,8 @@ private:
                 corners.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z),
                                    static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z),
                                    tint.red, tint.green, tint.blue, at.x, at.y,
-                                   glows ? 2.0f : mesh->pointDaylight.empty() ? 1.0f : mesh->pointDaylight.at(face[i])});
+                                   glows ? 2.0f : mesh->pointDaylight.empty() ? 1.0f : mesh->pointDaylight.at(face[i]),
+                                   mesh->faceClear.empty() ? 0.0f : mesh->faceClear.at(f)});
             };
             for (std::size_t i = 2; i < face.size(); ++i) {
                 add(0);

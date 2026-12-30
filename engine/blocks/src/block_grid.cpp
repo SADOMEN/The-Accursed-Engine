@@ -122,6 +122,7 @@ std::uint32_t BlockGrid::rulesAt(const BlockPlace& place) const {
 
 int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const {
     int hidden = 0;
+    const BlockId id = own.blocks[slot(x, y, z)];
     for (int side = 0; side < 6; ++side) {
         const int way = side % 2 == 0 ? -1 : 1;
         const int nx = x + (side / 2 == 0 ? way : 0), ny = y + (side / 2 == 1 ? way : 0), nz = z + (side / 2 == 2 ? way : 0);
@@ -129,7 +130,8 @@ int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y,
         const BlockPlace there{at.x * chunkSize + nx, at.y * chunkSize + ny, at.z * chunkSize + nz};
         const BlockId other = here ? own.blocks[slot(nx, ny, nz)] : this->at(there);
         if (other == air) continue;
-        if (kinds_->covers(other, side ^ 1, here ? own.turn(slot(nx, ny, nz)) : turnAt(there))) hidden |= 1 << side;
+        const BlockTurn turn = here ? own.turn(slot(nx, ny, nz)) : turnAt(there);
+        if (kinds_->covers(other, side ^ 1, turn) || (kinds_->alike(id, other) && kinds_->fills(other, side ^ 1, turn))) hidden |= 1 << side;
     }
     return hidden;
 }
@@ -223,9 +225,9 @@ std::vector<Light> BlockGrid::chunkLights(const BlockPlace& at) const {
     return lights;
 }
 
-std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool onlyFronts) const {
+BlockGrid::ChunkShape BlockGrid::chunkShape(const BlockPlace& at, bool onlyFronts) const {
     const Chunk& own = chunk(at); // stays where it is, even if a neighbour is made
-    if (own.empty) return nullptr;
+    if (own.empty) return {};
     const Vec3 middle = chunkMiddle(at);
     const std::vector<float> daylight = daylightReach() > 0 ? daylightIn(at) : std::vector<float>{};
     // Blends between the middles of the four tiles around a place, so the ground gets darker smoothly.
@@ -236,7 +238,7 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
         const auto one = [&](std::size_t dx, std::size_t dy) { return daylight.at((row + dy) * (chunkSize + 2) + column + dx); };
         return (one(0, 0) * (1 - right) + one(1, 0) * right) * (1 - up) + (one(0, 1) * (1 - right) + one(1, 1) * right) * up;
     };
-    Mesh mesh;
+    Mesh solid, clear;
     for (int z = 0; z < (flat_ ? 1 : chunkSize); ++z) {
         for (int x = 0; x < chunkSize; ++x) {
             for (int y = 0; y < chunkSize; ++y) {
@@ -251,6 +253,8 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
                     if (!isShown(face.rule, rules)) continue;
                     if (face.side >= 0 && (hidden >> turnedSide(face.side, turn) & 1) != 0) continue;
                     if (onlyFronts && !(apply(rotationOf(turn), cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0]))).z < 0)) continue;
+                    Mesh& mesh = face.clear > 0 ? clear : solid;
+                    if (face.clear > 0) mesh.faceClear.push_back(face.clear);
                     Mesh::Face corners;
                     for (const auto& own_ : face.points) {
                         const Vec3 point = turned(own_, turn);
@@ -278,7 +282,8 @@ std::shared_ptr<const Mesh> BlockGrid::chunkMesh(const BlockPlace& at, bool only
             }
         }
     }
-    return mesh.faces.empty() ? nullptr : std::make_shared<const Mesh>(std::move(mesh));
+    const auto shared = [](Mesh& mesh) { return mesh.faces.empty() ? nullptr : std::make_shared<const Mesh>(std::move(mesh)); };
+    return {shared(solid), shared(clear)};
 }
 
 void BlockGrid::forget(const BlockPlace& near_, int further) {

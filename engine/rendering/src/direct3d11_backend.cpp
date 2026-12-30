@@ -66,6 +66,7 @@ struct Corner {
     float2 inSkin : TEXCOORD0; // less than 0 is no skin here
     float3 place : TEXCOORD1;
     float open : TEXCOORD2; // how much daylight reaches it, or 2 for a face that is always bright
+    float clear : TEXCOORD3; // how much one sees through it
 };
 
 static const float3 sides[6] = {
@@ -85,18 +86,20 @@ Corner vertexMain(uint id : SV_VertexID) {
     result.tint = 1;
     result.inSkin = -1;
     result.open = 1;
+    result.clear = 0;
     result.place = mul(place, float4(position, 1)).xyz;
     return result;
 }
 
 // The same, for a shape that was loaded.
-Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR, float2 inSkin : TEXCOORD, float open : DAYLIGHT) {
+Corner meshMain(float3 position : POSITION, float3 normal : NORMAL, float3 tint : COLOR, float2 inSkin : TEXCOORD, float open : DAYLIGHT, float clear : CLEAR) {
     Corner result;
     result.position = mul(toScreen, float4(position, 1));
     result.normal = mul((float3x3)turn, normal);
     result.tint = tint;
     result.inSkin = inSkin;
     result.open = open;
+    result.clear = clear;
     result.place = mul(place, float4(position, 1)).xyz;
     return result;
 }
@@ -192,13 +195,14 @@ float4 pixelMain(Corner corner, bool inFront : SV_IsFrontFace) : SV_Target {
     float glowing = glow.Sample(reading, corner.inSkin);
     if ((use.z & 1) && corner.inSkin.x >= 0) light = max(light, glowing);
     float3 own = lerp(color.rgb * corner.tint, painted.rgb, amount) * finish.rgb;
+    float solid = color.a * (1 - corner.clear);
     if (metal > 0 && !bright && towardsLight.w == 0) {
         // Metal shows the sky and the ground around it, in its own color.
         float up = reflect(normalize(corner.place), normal).y;
         float around = lerp(0.65, 1.7, smoothstep(-0.4, 0.8, up));
-        return float4(own * light * lerp(1, lerp(0.7, around, shine), metal) + mirrored * shine * lerp(1, own * 2, metal), 1);
+        return float4(own * light * lerp(1, lerp(0.7, around, shine), metal) + mirrored * shine * lerp(1, own * 2, metal), solid);
     }
-    return float4(own * light + mirrored * shine, 1);
+    return float4(own * light + mirrored * shine, solid);
 }
 )";
 
@@ -383,8 +387,9 @@ public:
             {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
             {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
             {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
-            {"DAYLIGHT", 0, DXGI_FORMAT_R32_FLOAT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0}};
-        check(device_->CreateInputLayout(inputs, 5, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
+            {"DAYLIGHT", 0, DXGI_FORMAT_R32_FLOAT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"CLEAR", 0, DXGI_FORMAT_R32_FLOAT, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+        check(device_->CreateInputLayout(inputs, 6, meshCode->GetBufferPointer(), meshCode->GetBufferSize(), &meshLayout_),
               "describing shapes");
 
         const CD3D11_BUFFER_DESC data(sizeof(BoxData), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC,
@@ -400,12 +405,23 @@ public:
         reading.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         check(device_->CreateSamplerState(&reading, &smooth_), "setting up skins");
 
+        CD3D11_BLEND_DESC mixing{CD3D11_DEFAULT{}};
+        auto& mix = mixing.RenderTarget[0];
+        mix.BlendEnable = TRUE;
+        mix.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        mix.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        mix.SrcBlendAlpha = D3D11_BLEND_ONE;
+        mix.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        check(device_->CreateBlendState(&mixing, &mixed_), "setting up mixing");
+
         CD3D11_RASTERIZER_DESC sides{CD3D11_DEFAULT{}};
         sides.CullMode = D3D11_CULL_NONE; // cameras may mirror the world, which would hide the wrong sides
         check(device_->CreateRasterizerState(&sides, &rasterizer_), "setting up drawing");
 
         CD3D11_DEPTH_STENCIL_DESC depth{CD3D11_DEFAULT{}};
         check(device_->CreateDepthStencilState(&depth, &nearerWins_), "setting up depth");
+        depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        check(device_->CreateDepthStencilState(&depth, &hidesNothing_), "setting up depth");
         depth.DepthEnable = FALSE;
         check(device_->CreateDepthStencilState(&depth, &laterWins_), "setting up layers");
     }
@@ -438,12 +454,17 @@ public:
 
         std::erase_if(skins_, [](const auto& entry) { return entry.second.image.expired(); });
         const Image* skinNow = nullptr;
-        bool onTop = false, first = true, wasMesh = false;
+        bool onTop = false, first = true, wasMesh = false, mixes = false;
         for (const auto& box : frame.boxes) {
             if (box.hidden) continue;
             if (box.onTop && !onTop) {
                 context_->OMSetDepthStencilState(laterWins_.Get(), 0);
                 onTop = true;
+            }
+            if (mixes != box.seeThrough()) {
+                mixes = !mixes;
+                context_->OMSetBlendState(mixes ? mixed_.Get() : nullptr, nullptr, 0xFFFFFFFF);
+                if (!frame.flat && !onTop) context_->OMSetDepthStencilState(mixes ? hidesNothing_.Get() : nearerWins_.Get(), 0);
             }
             const Loaded* shape = box.mesh ? &load(box.mesh) : nullptr;
             if (first || wasMesh != (shape != nullptr)) {
@@ -453,7 +474,7 @@ public:
                 first = false;
             }
             const std::size_t lights = std::min(box.lights.size(), Frame::mostLightsOnBox);
-            BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1},
+            BoxData data{box.toScreen, box.turn, box.place, {box.color.red, box.color.green, box.color.blue, 1 - box.clear},
                          {box.skin ? (box.cutout ? 2u : 1u) : 0u, static_cast<std::uint32_t>(lights), box.skin ? (box.skin->glow.empty() ? 0u : 1u) + (box.skin->surface.empty() ? 0u : 2u) + (box.skin->smooth ? 4u : 0u) + (shape && shape->round ? 8u : 0u) : shape && shape->round ? 8u : 0u, box.bright ? 1u : 0u}, {},
                          {box.tint.red, box.tint.green, box.tint.blue, box.shine}};
             std::copy_n(box.lights.begin(), lights, data.which);
@@ -477,6 +498,7 @@ public:
             context_->Draw(shape ? shape->corners : 36, 0);
         }
 
+        context_->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
         if (!frame.screen.plain()) changeScreen(frame);
         if (!frame.pictures.empty()) drawPictures(frame);
 
@@ -486,7 +508,7 @@ public:
     }
 
 private:
-    using MeshCorner = std::array<float, 12>; // position, normal, color, place in the skin and daylight
+    using MeshCorner = std::array<float, 13>; // position, normal, color, place in the skin, daylight, and how clear it is
     struct Loaded {
         std::weak_ptr<const Mesh> mesh;
         ComPtr<ID3D11Buffer> buffer;
@@ -504,14 +526,6 @@ private:
         const auto code = compile("vertexPicture", "vs_5_0", pictureShader), pixels = compile("pixelPicture", "ps_5_0", pictureShader);
         check(device_->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &pictureVertices_), "loading the picture shader");
         check(device_->CreatePixelShader(pixels->GetBufferPointer(), pixels->GetBufferSize(), nullptr, &picturePixels_), "loading the picture shader");
-        CD3D11_BLEND_DESC mixing{CD3D11_DEFAULT{}};
-        auto& mix = mixing.RenderTarget[0];
-        mix.BlendEnable = TRUE;
-        mix.SrcBlend = D3D11_BLEND_SRC_ALPHA;
-        mix.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-        mix.SrcBlendAlpha = D3D11_BLEND_ONE;
-        mix.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-        check(device_->CreateBlendState(&mixing, &mixed_), "setting up pictures");
         const CD3D11_BUFFER_DESC data(4 * sizeof(float), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
         check(device_->CreateBuffer(&data, nullptr, &pictureData_), "making the picture buffer");
     }
@@ -638,7 +652,7 @@ private:
         std::vector<Caster> casters;
         for (const auto& box : frame.boxes) {
             const auto& m = box.place;
-            if (box.onTop || box.bright || box.cutout) continue;
+            if (box.onTop || box.bright || box.cutout || box.seeThrough()) continue;
             float size = 0;
             for (std::size_t i = 0; i < 12; ++i) size += i % 4 == 3 ? 0 : m[i] * m[i];
             casters.push_back({&box, {m[3], m[7], m[11]}, std::sqrt(size) / 2});
@@ -786,7 +800,8 @@ private:
                 corners.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z),
                                    static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z),
                                    tint.red, tint.green, tint.blue, at.x, at.y,
-                                   glows ? 2.0f : mesh->pointDaylight.empty() ? 1.0f : mesh->pointDaylight.at(face[i])});
+                                   glows ? 2.0f : mesh->pointDaylight.empty() ? 1.0f : mesh->pointDaylight.at(face[i]),
+                                   mesh->faceClear.empty() ? 0.0f : mesh->faceClear.at(f)});
             };
             for (std::size_t i = 2; i < face.size(); ++i) {
                 add(0);
@@ -870,7 +885,7 @@ private:
     ComPtr<ID3D11PixelShader> pixelShader_;
     ComPtr<ID3D11Buffer> boxData_, frameData_;
     ComPtr<ID3D11RasterizerState> rasterizer_;
-    ComPtr<ID3D11DepthStencilState> nearerWins_, laterWins_;
+    ComPtr<ID3D11DepthStencilState> hidesNothing_, nearerWins_, laterWins_;
     int width_ = 0, height_ = 0;
 };
 

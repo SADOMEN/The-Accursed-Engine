@@ -176,6 +176,35 @@ int main() {
         CHECK(look(flat.rendering().capture(), false).pixels > 100);
     });
 
+    test("one sees through clear things, whichever comes first", [] {
+        for (const char* environment : {"2D", "3D"}) {
+            for (const bool clearFirst : {false, true}) {
+                Running engine({.environment = environment});
+                const auto middle = [&] {
+                    const Image image = engine.rendering().capture();
+                    const auto* pixel = &image.pixels[static_cast<std::size_t>(image.height / 2 * image.width + image.width / 2) * 4];
+                    return std::array<int, 3>{pixel[0], pixel[1], pixel[2]};
+                };
+                ObjectId behind = 0, front = 0;
+                const auto add = [&](bool clear) {
+                    ObjectId& id = clear ? front : behind;
+                    id = engine.scene().add(Placement{});
+                    engine.rendering().setLook("a", id, Look{.layer = clear ? 1 : 0, .parts = {{.color = clear ? green : red, .light = false, .clear = clear ? 0.5f : 0.0f}}});
+                };
+                add(clearFirst);
+                add(!clearFirst);
+                engine.rendering().lookAt({});
+                if (std::string(environment) == "3D") {
+                    const Vec3 towards = engine.rendering().sightAt(160, 120).direction;
+                    engine.scene().place(front, Placement{{-2 * towards.x, -2 * towards.y, -2 * towards.z}, {}});
+                    engine.scene().place(behind, Placement{{0, 0, 0}, {}});
+                }
+                const auto seen = middle();
+                CHECK(seen[0] > 30 && seen[0] < 200 && seen[1] > 100 && seen[2] < 10);
+            }
+        }
+    });
+
     test("removed objects and scenes disappear", [] {
         Running engine({.environment = "2D"});
         const auto id = engine.box({0, 0, 0}, red);

@@ -169,6 +169,8 @@ int main(int count, char** arguments) {
         CHECK(!back.parts[1].skin);
         CHECK(back.parts[2].skin && back.parts[2].skin->pixels == ball.pixels && back.parts[2].skin->smooth);
         CHECK_FAILS(static_cast<void>(parseModel("[part a]\nskin = 0, 0, 16", "a.txt")), "ending in .png");
+        CHECK_FAILS(static_cast<void>(parseModel("[part a]\ntransparency = 101", "a.txt")), "from 0 to 100");
+        CHECK(parseModel(writeModel(parseModel("[part a]\ntransparency = 35", "a.txt")), "a.txt").parts[0].transparency == 35);
         const Image small{8, 8, std::vector<std::uint8_t>(256)};
         CHECK_FAILS(static_cast<void>(parseModel("[part a]\nskin = 0, 0, 16", "a.txt", &small)), "does not fit in the picture, which is 8 x 8");
         CHECK_FAILS(static_cast<void>(parseModel("[part a]\nskin = 0, 0.5, 16", "a.txt", &small)), "three whole numbers");

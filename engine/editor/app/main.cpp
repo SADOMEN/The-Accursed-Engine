@@ -90,6 +90,7 @@ enum Id : int {
     idMenuSplit = 464, // plus the number of joints, up to mostSplit
     idColors = 500,  // the palette
     idMoreColors = 600,
+    idTransparency = 605, idTransparencyNumber,
     // Only in menus, or on keys.
     idMenuMove = 700, idMenuRotate, idMenuScale, idMenuDuplicate, idMenuAll, idMenuNone, idMenuBox, idMenuFrame, idMenuFrameAll, idPerspective,
     idRename, idMenuColor, idFillHere, idPickHere, idGridHere, idGridEvery, idBesideThis, idShowFile, idSettings, idDark, idPartCode, idSavedCode, idControls,
@@ -752,6 +753,12 @@ private:
         label("Color");
         for (int i = 0; i < static_cast<int>(palette.size()); ++i) control(L"BUTTON", "", BS_OWNERDRAW, idColors + i);
         button("More colors...", idMoreColors);
+        label("Transparency");
+        control(TRACKBAR_CLASSW, "", TBS_HORZ | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, idTransparency);
+        SendMessageW(item(idTransparency), TBM_SETRANGE, TRUE, MAKELPARAM(0, 100 / substanceStep));
+        SendMessageW(item(idTransparency), TBM_SETPAGESIZE, 0, 2);
+        SendMessageW(item(idTransparency), TBM_SETTHUMBLENGTH, static_cast<WPARAM>(MulDiv(18, static_cast<int>(GetDpiForWindow(window_)), 96)), 0);
+        control(L"STATIC", "", SS_RIGHT | SS_CENTERIMAGE | WS_GROUP, idTransparencyNumber);
 
         control(L"BUTTON", "Move", BS_AUTORADIOBUTTON | BS_PUSHLIKE | group, idMove);
         control(L"BUTTON", "Rotate", BS_AUTORADIOBUTTON | BS_PUSHLIKE, idRotate);
@@ -969,7 +976,7 @@ private:
         put(labels_["Type"], x, y, 44, row);
         put(item(idType), x + 48, y, across - 48, 300);
         y += row + 6;
-        const int below = 22 + 3 * (row + 4) + 4 + 22 + row + 8 + 3 * (22 + row + 2) + 20 + 22 + 3 * 28 + row + 12;
+        const int below = 22 + 3 * (row + 4) + 4 + 22 + row + 8 + 3 * (22 + row + 2) + 20 + 22 + 3 * 28 + row + 12 + row + 4;
         const int partsHeight = std::max(height - y - below, 60);
         put(labels_["Parts"], x, y, across, 20);
         // While painting it is less high, so there is room for the layers of paint and the sheet.
@@ -1128,6 +1135,10 @@ private:
             put(item(idColors + i), x + (i % 8) * (swatch + 4), y + (i / 8) * 28, swatch, 24);
         }
         put(item(idMoreColors), x, y + 3 * 28 + 2, across, row);
+        const int clearTop = y + 3 * 28 + 2 + row + 4;
+        put(labels_["Transparency"], x, clearTop + 3, 84, 20);
+        put(item(idTransparency), x + 84, clearTop, across - 84 - 28, row);
+        put(item(idTransparencyNumber), x + across - 28, clearTop, 28, row);
 
         // Middle: three rows of buttons, the picture, and a line of help.
         at = left;
@@ -1263,6 +1274,8 @@ private:
         show(labels_["Step"], shape || rig);
         for (int i = 0; i < static_cast<int>(palette.size()); ++i) show(item(idColors + i), shape || skin);
         show(item(idMoreColors), shape || skin);
+        for (const int id : {idTransparency, idTransparencyNumber}) show(item(id), shape || skin);
+        show(labels_["Transparency"], shape || skin);
         show(labels_["Color"], shape || skin);
         for (const int id : {idBrush, idErase, idFill, idPick, idPaintShape, idBrushSize, idStrength, idSoft, idBothSides, idGuides, idTogether, idDetail, idClearSkin, idSheet, idInsertGrid, idRemoveGrid, idGridWidth, idGridHeight,
                              idGlow, idGlowStrength, idGlowReach, idDarkness, idMaterial, idHeight, idPattern, idStamp, idLayers, idLayerNew, idLayerCopy, idLayerMerge, idLayerDelete,
@@ -2150,6 +2163,10 @@ private:
             enable(idNumbers + i, part);
         }
         for (const int id : {idPartName, idCopy, idMirror}) enable(id, part);
+        const auto* clearPart = part ? part : parts.size() == 1 ? &parts.front() : nullptr;
+        enable(idTransparency, clearPart);
+        if (!clearing_) SendMessageW(item(idTransparency), TBM_SETPOS, TRUE, clearPart ? std::lround(clearPart->transparency / substanceStep) : 0);
+        setText(idTransparencyNumber, clearPart ? number(clearPart->transparency) : "");
         const bool shaping = view_->editingShape(), chosen = view_->elementsSelected() > 0;
         enable(idDelete, shaping ? chosen : part && editor_.selection().size() < parts.size());
         enable(idEditShape, part || parts.size() == 1);
@@ -2903,6 +2920,24 @@ private:
         Model model = editor_.model();
         for (const auto i : editor_.selection()) model.parts.at(i).color = view_->paint;
         editor_.change(std::move(model));
+        view_->refresh();
+        showModel();
+    }
+
+    // Every selected part, while the slider moves. All of one drag is one step to undo.
+    void useTransparency(bool letGo) {
+        if (!view_ || (view_->busy() && !clearing_)) return;
+        if (!editor_.selectedPart() && editor_.model().parts.size() == 1) editor_.select(0); // no need to click the only one
+        if (!editor_.selectedPart()) return;
+        if (!clearing_) editor_.beginDrag();
+        clearing_ = true;
+        Model model = editor_.model();
+        for (const auto i : editor_.selection()) model.parts.at(i).transparency = static_cast<double>(SendMessageW(item(idTransparency), TBM_GETPOS, 0, 0)) * substanceStep;
+        editor_.drag(std::move(model));
+        if (letGo) {
+            editor_.endDrag();
+            clearing_ = false;
+        }
         view_->refresh();
         showModel();
     }
@@ -3714,6 +3749,7 @@ private:
         case WM_COMMAND: command(LOWORD(first), HIWORD(first)); return 0;
         case WM_HSCROLL:
             if (test_ && reinterpret_cast<HWND>(second) == item(idVolume)) useVolume(LOWORD(first) == TB_ENDTRACK);
+            if (reinterpret_cast<HWND>(second) == item(idTransparency)) useTransparency(LOWORD(first) == TB_ENDTRACK);
             for (const auto& [id, value] : {std::pair{idSoftness, &Substance::softness}, {idSpringsBack, &Substance::springsBack}, {idWobble, &Substance::wobble}}) {
                 if (!view_ || !view_->physicsShown() || reinterpret_cast<HWND>(second) != item(id)) continue;
                 const double chosen = static_cast<double>(SendMessageW(item(id), TBM_GETPOS, 0, 0)) * substanceStep;
@@ -3846,6 +3882,7 @@ private:
     std::vector<fs::path> stamps_;
     std::vector<std::string> shownLayers_;
     std::vector<std::string> shownParts_;
+    bool clearing_ = false; // the slider for transparency is being moved
     std::string shownTitle_, shownDoing_;
     bool shownShaping_ = false, shownEmpty_ = false;
     std::vector<const void*> shownSheet_;

@@ -483,6 +483,7 @@ Model parseModel(const std::string& text, const std::string& file, const Image* 
             if (setting && !(value >= least && value <= most)) throw ProjectError(setting->file, setting->line, "'" + key + "' should be from " + number(least) + " to " + number(most));
             return value;
         };
+        part.transparency = within("transparency", part.transparency, 0, 100);
         part.glowStrength = within("glow strength", part.glowStrength, 0, 100);
         part.glowReach = within("glow reach", part.glowReach, 0.1, Light::furthest);
         if (fields.find("joint")) part.joint = fields.vector("joint", {});
@@ -536,6 +537,7 @@ std::string writeModel(const Model& model) {
              << "size = " << numbers(part.size.x, part.size.y, part.size.z) << "\n";
         if (part.turn != Turn{}) text << "turn = " << numbers(part.turn.x, part.turn.y, part.turn.z) << "\n";
         text << "color = " << code(part.color) << "\n";
+        if (part.transparency != 0) text << "transparency = " << number(part.transparency) << "\n";
         if (part.skin) {
             text << "skin = 0, " << places.skin.top << ", " << detailOf(part) << "\n";
             writeBesides(text, "skin", places.skin);

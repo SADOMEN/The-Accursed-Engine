@@ -91,10 +91,14 @@ public:
         std::vector<Vec3> normals; // which way it looks at each point, or empty when it is flat
         int side = -1; // 0 to 5 when it lies against that side of the block, so a neighbour can hide it
         int rule = -1; // of BlockKind::rules, or -1 for always
+        float clear = 0; // how much one sees through it, from 0 to 1
     };
     [[nodiscard]] const std::vector<Face>& faces(BlockId id) const { return kinds_.at(id - 1u).faces; }
-    // Whether the block fills this whole side, after turning it.
+    // Whether the block fills this whole side, after turning it. covers is only when one cannot see through it.
+    [[nodiscard]] bool fills(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).filled >> sideBefore(side, turn) & 1) != 0; }
     [[nodiscard]] bool covers(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).covered >> sideBefore(side, turn) & 1) != 0; }
+    // Whether nothing is seen between two of these, such as two blocks of glass or of the same water.
+    [[nodiscard]] bool alike(BlockId a, BlockId b) const { return a == b || (!kind(a).fluid.empty() && kind(a).fluid == kind(b).fluid); }
     [[nodiscard]] const std::vector<SolidBox>& boxes(BlockId id) const { return kinds_.at(id - 1u).boxes; }
 
     // Whether a block joins with another one that lies at one of its sides, with these sides turned already.
@@ -111,7 +115,7 @@ private:
         BlockKind kind;
         std::vector<Face> faces;
         std::vector<SolidBox> boxes;
-        int covered = 0;
+        int covered = 0, filled = 0;
     };
     std::vector<Known> kinds_;
     bool anyLight_ = false;
@@ -205,7 +209,12 @@ public:
     // points from -0.5 to 0.5. Null when there is nothing to see. Flat cameras
     // only need the fronts.
     [[nodiscard]] Vec3 chunkMiddle(const BlockPlace& chunk) const;
-    [[nodiscard]] std::shared_ptr<const Mesh> chunkMesh(const BlockPlace& chunk, bool onlyFronts) const;
+    [[nodiscard]] std::shared_ptr<const Mesh> chunkMesh(const BlockPlace& chunk, bool onlyFronts) const { return chunkShape(chunk, onlyFronts).solid; }
+    // The same, with the faces that one can see through apart.
+    struct ChunkShape {
+        std::shared_ptr<const Mesh> solid, clear; // null when there are none
+    };
+    [[nodiscard]] ChunkShape chunkShape(const BlockPlace& chunk, bool onlyFronts) const;
     // The lights of the blocks in a chunk, compared with its middle. Buried blocks give none.
     [[nodiscard]] std::vector<Light> chunkLights(const BlockPlace& chunk) const;
     // Frees chunks further than this many chunks away. Changed ones are kept.

@@ -118,6 +118,7 @@ One unit is one meter, which is one block or tile. The full block is 1 x 1 x 1 m
 - **Copy**, **Mirror** and **Delete** work on every selected part. Mirror adds the same part on the other side, so you only need to make one arm.
 - Hold Shift and click to select several parts. The boxes on the right show the last one.
 - The boxes on the right take exact numbers. Turn is in degrees.
+- **Transparency**, below the colors, is how much one sees through the selected parts, from 0 to 100. It is for glass, ice and water, for example. Such parts cast no shadow, and between two blocks of the same kind one sees no sides.
 - Drag the background, or use the middle or right mouse button, to turn the view. Hold Shift to slide it instead. The wheel zooms.
 - **Grid** shows the floor. One square is one block. Red is left and right, blue is front and back, and green is up and down.
 

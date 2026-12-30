@@ -80,6 +80,9 @@ struct Box {
     Color tint;           // mixed with everything, also with the skin
     float shine = 0;      // how much it mirrors the lights, from 0 to 1
     bool cutout = false;  // clear pixels of the skin are holes, and it blocks no light
+    float clear = 0;      // how much one sees through it, from 0 to 1
+    // Mixed with what is behind it. It blocks no light either.
+    [[nodiscard]] bool seeThrough() const { return clear > 0 || (mesh && !mesh->faceClear.empty()); }
 };
 
 // How the finished picture is changed. As it is here, nothing happens. Flat pictures, such as text, stay the same.
@@ -117,7 +120,8 @@ struct Frame {
     int width = 0, height = 0;
     Color background;
     // In flat pictures all sides are equally bright, and later boxes cover earlier ones.
-    // Otherwise nearer boxes cover further ones, and boxes on top come last.
+    // Otherwise nearer boxes cover further ones. Those one can see through come after the others, the furthest one first,
+    // and boxes on top come last.
     bool flat = false;
     static constexpr std::size_t mostLights = 256, mostLightsOnBox = 64;
     static constexpr std::size_t lightsWithShadows = 8; // the first ones, because each is a lot of work

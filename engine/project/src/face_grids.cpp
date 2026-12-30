@@ -208,6 +208,7 @@ OnFace nearestOnFace(const Mesh& mesh, const Mesh::Face& face, const std::vector
 std::vector<LookPart> looksOf(const ModelPart& part, const Vec3& offset) {
     const auto shape = part.smooth ? smoothMesh(part.mesh, part.size) : part.mesh;
     LookPart look{minus(part.position, offset), part.turn, part.size, part.color, shape, true, part.skin};
+    look.clear = static_cast<float>(part.transparency / 100);
     if (!part.mesh || !part.grids || !part.gridSkin) {
         if (part.skin) look.mesh = skinMesh(shape);
         return {look};

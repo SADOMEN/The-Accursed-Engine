@@ -118,7 +118,7 @@ bool leavesNoHole(const std::vector<std::vector<Vec3>>& faces, int axis) {
 
 BlockId BlockKinds::add(BlockKind kind) {
     Known known;
-    std::array<double, 6> filled{};
+    std::array<double, 6> filled{}, covered{};
     for (std::size_t number = 0; number < kind.parts.size(); ++number) {
         const LookPart& piece = kind.parts[number];
         const int rule = number < kind.partRules.size() ? kind.partRules[number] : -1;
@@ -142,7 +142,7 @@ BlockId BlockKinds::add(BlockKind kind) {
         }
         for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
             const auto& corners = mesh.faces[f];
-            Face face{{}, piece.color, {}, {}, -1, rule};
+            Face face{{}, piece.color, {}, {}, -1, rule, piece.clear};
             if (!mesh.cornerNormals.empty()) {
                 for (const auto& n : mesh.cornerNormals.at(f)) face.normals.push_back(unit(apply(turned, {n.x / piece.size.x, n.y / piece.size.y, n.z / piece.size.z})));
             }
@@ -153,21 +153,28 @@ BlockId BlockKinds::add(BlockKind kind) {
             }
             for (const auto id : corners) face.points.push_back(points.at(id));
             face.side = sideOf(face.points);
-            if (face.side >= 0 && rule < 0) filled.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);
+            if (face.side >= 0 && rule < 0) {
+                filled.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);
+                if (face.clear <= 0) covered.at(static_cast<std::size_t>(face.side)) += areaOf(face.points);
+            }
             known.faces.push_back(std::move(face));
         }
         if (kind.solid && !points.empty()) known.boxes.push_back({times(plus(low, high), 0.5), minus(high, low), rule});
     }
-    for (int side = 0; side < 6; ++side) {
-        if (filled.at(static_cast<std::size_t>(side)) <= 1 - closeEnough) continue;
+    const auto whole = [&](int side, double area, bool clearToo) {
+        if (area <= 1 - closeEnough) return false;
         std::vector<std::vector<Vec3>> faces;
         for (const auto& face : known.faces) {
-            if (face.side == side && face.rule < 0) faces.push_back(face.points);
+            if (face.side == side && face.rule < 0 && (clearToo || face.clear <= 0)) faces.push_back(face.points);
         }
-        if (leavesNoHole(faces, side / 2)) known.covered |= 1 << side;
+        return leavesNoHole(faces, side / 2);
+    };
+    for (int side = 0; side < 6; ++side) {
+        if (whole(side, covered.at(static_cast<std::size_t>(side)), false)) known.covered |= 1 << side, known.filled |= 1 << side;
+        else if (whole(side, filled.at(static_cast<std::size_t>(side)), true)) known.filled |= 1 << side;
     }
     // A block that is full on every side is one solid box, however many parts it has.
-    if (kind.solid && known.covered == 63) known.boxes = {{{0, 0.5, 0}, {1, 1, 1}}};
+    if (kind.solid && known.filled == 63) known.boxes = {{{0, 0.5, 0}, {1, 1, 1}}};
     anyLight_ = anyLight_ || kind.light || !kind.glow.empty();
     known.kind = std::move(kind);
     kinds_.push_back(std::move(known));
@@ -179,7 +186,7 @@ bool BlockKinds::joins(BlockId id, BlockId other, int side, BlockTurn otherTurn)
     const auto& names = kind(id).joins;
     const std::string& name = kind(other).name;
     const auto& also = kind(other).countsAs;
-    return std::any_of(names.begin(), names.end(), [&](const std::string& one) { return one == name || std::find(also.begin(), also.end(), one) != also.end() || (one == "solid" && kind(other).solid && covers(other, side ^ 1, otherTurn)); });
+    return std::any_of(names.begin(), names.end(), [&](const std::string& one) { return one == name || std::find(also.begin(), also.end(), one) != also.end() || (one == "solid" && kind(other).solid && fills(other, side ^ 1, otherTurn)); });
 }
 
 JoinRule readJoinRule(const std::string& text) {

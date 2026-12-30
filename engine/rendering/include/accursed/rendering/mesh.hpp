@@ -36,6 +36,8 @@ struct Mesh {
     // Empty, or which way the surface looks at each corner of each face, for shapes that look round. A face
     // without any looks flat. Like faceNormal they belong to the shape before it is stretched.
     std::vector<std::vector<Vec3>> cornerNormals;
+    // Empty, or how much one sees through each face, from 0 to 1.
+    std::vector<float> faceClear;
 };
 
 // A box from -0.5 to 0.5.

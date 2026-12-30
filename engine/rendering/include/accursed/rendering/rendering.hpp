@@ -26,6 +26,7 @@ struct LookPart {
     bool light = true;                // false for one even colour, however it is turned
     std::shared_ptr<const Image> skin; // painted over the color. The mesh has to say where each corner is in it
     bool cutout = false;              // clear pixels of the skin are holes
+    float clear = 0;                  // how much one sees through it, from 0 to 1. Such things cast no shadow
 };
 
 // How an object is drawn: as one coloured box, or as several.

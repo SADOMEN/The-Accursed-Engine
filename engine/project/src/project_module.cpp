@@ -1680,7 +1680,7 @@ private:
         if (dug_ && grid && !grid->flat() && dug_->seconds > 0) {
             const BlockKinds& kinds = grid->kinds();
             bool whole = true;
-            for (int side = 0; side < 6; ++side) whole = whole && kinds.covers(dug_->block, side);
+            for (int side = 0; side < 6; ++side) whole = whole && kinds.fills(dug_->block, side);
             if (whole) lines = std::min(static_cast<int>(dug_->done / dug_->seconds * (crackLines.size() + 1)), static_cast<int>(crackLines.size()));
         }
         if (lines == 0) {

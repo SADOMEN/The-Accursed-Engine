@@ -364,6 +364,15 @@ void addTemplate(Templates& templates, const Section& section, Models& models, c
     }
 }
 
+// How much one sees through all of it, from 0 to 100. Without it, each part of the model has its own.
+void readTransparency(Fields& fields, BlockKind& kind) {
+    const auto* setting = fields.find("transparency");
+    if (!setting) return;
+    const double value = fields.number("transparency", 0);
+    if (!(value >= 0 && value <= 100)) throw ProjectError(setting->file, setting->line, "'transparency' should be from 0 to 100");
+    for (auto& part : kind.parts) part.clear = static_cast<float>(value / 100);
+}
+
 // A [fluid name] is a kind of block for each height it can have, from 1 to 8. What it does is up to
 // the part that takes care of fluids.
 void addFluid(BlockKinds& kinds, const Section& section, Models& models) {
@@ -371,6 +380,7 @@ void addFluid(BlockKinds& kinds, const Section& section, Models& models) {
     Fields fields(section);
     BlockKind full = plainBlock(section.name, fields.color("color", {0.2f, 0.4f, 0.8f}));
     if (const auto* setting = fields.find("model")) full.parts = lookOf(*models.get(*setting), {}).parts;
+    readTransparency(fields, full);
     full.solid = false;
     full.fluid = section.name;
     const auto light = readOwnLight(fields);
@@ -478,6 +488,7 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
         kind.glow = lightsOf(*model, {});
         readJoins(section, fields, painted, kind);
     } else if (const auto* colors = fields.find("colors")) throw ProjectError(colors->file, colors->line, "'colors' needs a 'model' with parts");
+    readTransparency(fields, kind);
     kind.solid = fields.yes("solid", true);
     kind.countsAs = namesIn(fields, "counts as");
     kind.light = readOwnLight(fields);

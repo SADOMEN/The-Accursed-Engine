@@ -213,6 +213,28 @@ int main(int count, char** arguments) {
         for (const auto& p : tiles.chunkMesh({-3, -1, 0}, true)->points) CHECK(std::abs(p.x) <= 0.5 && std::abs(p.y) <= 0.5);
     });
 
+    test("one sees through clear blocks, but no sides between two of the same", [] {
+        auto kinds = threeKinds();
+        BlockKind clear = plainBlock("glass", {1, 1, 1});
+        clear.parts[0].clear = 0.75f;
+        const BlockId glass = kinds->add(clear);
+        CHECK(!kinds->covers(glass, 2) && kinds->fills(glass, 2) && kinds->boxes(glass).size() == 1);
+        LandscapeSettings settings = shaped("level");
+        settings.caves = false;
+        BlockGrid grid(kinds, makeLandscape(settings), false);
+        const auto ground = grid.chunkMesh({0, -1, 0}, false)->faces.size();
+        grid.set({5, 0, 5}, glass);
+        CHECK(grid.chunkMesh({0, -1, 0}, false)->faces.size() == ground); // the grass below it is still there
+        CHECK(!grid.chunkShape({0, 0, 0}, false).solid);
+        const auto one = grid.chunkShape({0, 0, 0}, false).clear;
+        CHECK(one && one->faces.size() == 5 && one->faceClear.size() == 5 && one->faceClear[0] == 0.75f);
+        grid.set({6, 0, 5}, glass);
+        CHECK(grid.chunkShape({0, 0, 0}, false).clear->faces.size() == 8);
+        grid.set({7, 0, 5}, 1); // hides one side of the glass, and shows its own through it
+        const auto three = grid.chunkShape({0, 0, 0}, false);
+        CHECK(three.clear->faces.size() == 7 && three.solid && three.solid->faces.size() == 5);
+    });
+
     test("parts that overlap do not hide what is next to them, unless they cover all of it", [] {
         BlockKinds kinds;
         const auto low = [](double x, double wide, double deep) { return LookPart{.position = {x, 0.05, 0}, .size = {wide, 0.1, deep}, .color = {1, 1, 1}}; };
