@@ -16,6 +16,12 @@ namespace accursed {
 using LookPools = std::map<std::string, std::vector<std::string>>;
 
 // Everybody. One [people].
+struct Hiring {
+    std::string title = "Hire";
+    std::string needs, pays; // a condition, and commands
+    double lasts = 1200;     // seconds
+};
+
 struct PeopleKind {
     std::vector<std::string> objects;     // the first is for grown-ups, and the second, if any, for children
     std::vector<std::string> livesIn;     // kinds of villages and buildings
@@ -34,6 +40,12 @@ struct PeopleKind {
     std::map<std::string, std::string> knows; // kinds of places they tell about, such as "a crypt"
     std::vector<std::string> gives;       // commands of a friend for a present, now and then
     double givesEvery = 900;              // seconds, at least
+    // ---- Fighting, and being hired ----
+    std::string punishes;                 // commands for a player that somebody who fights has reached
+    double angryFor = 30;                 // seconds that they come after a player who hurt one of them
+    double offense = 12;                  // hearts that it costs
+    std::vector<std::string> hurt;        // what they say then
+    Hiring hiring;
     std::string file;
     int line = 0;
 };
@@ -53,6 +65,11 @@ struct PersonalKind {
     int most = 0;                         // in one place, or 0 for any number
     std::string trade;                    // commands
     std::string tradeTitle = "Trade";
+    Hiring hiring;                        // instead of that of [people], when it has 'hire pays'
+    std::string mainHand, offHand;        // the [held] that they carry
+    bool nights = false;                  // up at night
+    std::string fights;                   // commands for a creature that they hit
+    double fightsEvery = 1.2, fightsReach = 2.4, sees = 16; // seconds and meters
     std::string file;
     int line = 0;
 };

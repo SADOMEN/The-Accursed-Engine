@@ -12,6 +12,7 @@
 #include "accursed/building/building.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/gameplay/gameplay.hpp"
+#include "accursed/holding/holding.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/looks/looks.hpp"
@@ -36,6 +37,10 @@ constexpr double followsAt = 3;         // meters that stay between them
 constexpr double jumpsAfter = 28;       // meters after which somebody who follows is brought along
 constexpr double walksHome = 14;        // meters from home at which they go back
 constexpr double knocksFor = 8;         // seconds before the door at night until they are inside
+constexpr double looksForEnemies = 0.4;  // seconds between two looks of those who fight
+constexpr double fightPace = 1.8;       // times their usual speed, towards an enemy
+constexpr double leavesLeader = 14;     // meters from the player they follow at which they let an enemy go
+constexpr double heardWithin = 26;      // meters at which others see that one of them is hurt
 constexpr double boredBy = 0.12;        // less chance for each talk of the last minutes
 constexpr double forgetsTalks = 60;     // seconds for one of those
 constexpr double forgetsGifts = 300;
@@ -104,7 +109,7 @@ class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-people", {0, 1}, {{"people", {1, 1}}},
-                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"holding", {1, 0}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -115,6 +120,7 @@ public:
         interface_ = &kernel.get<Interface>();
         gameplay_ = &kernel.get<Gameplay>();
         looks_ = &kernel.get<Looks>();
+        holding_ = &kernel.get<Holding>();
         names_ = &kernel.get<Names>();
         network_ = &kernel.get<Network>();
         parts_ = &kernel.get<GameParts>();
@@ -129,6 +135,11 @@ public:
             }
         });
         commands_->add({"meet", "meet: talks with the villager that is used", [this](const std::string&, const Doer& doer) { meet(doer.object); }, [this](const std::string& rest) {
+            if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
+        }});
+        commands_->add({"offend", "offend: for 'when hit' of a villager. They like the player less, and those who fight come", [this](const std::string&, const Doer& doer) {
+            if (project_ && personOf(doer.object)) say("offend", doer.object, "");
+        }, [this](const std::string& rest) {
             if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
         }});
         commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
@@ -192,18 +203,35 @@ public:
         for (const auto& id : best->people) found.people.push_back(persons_.at(id));
         return found;
     }
-    void settleIn(const std::string& village, int number, const BlockPlace& bed) override {
+    void settleIn(const std::string& village, int number, const BlockPlace& bed, const std::string& job) override {
         const auto to = villages_.find(village);
         const std::string id = village + " " + std::to_string(number);
         if (to == villages_.end() || persons_.contains(id)) return;
         std::set<std::string> called;
         for (const auto& one : to->second.people) called.insert(persons_.at(one).first);
-        Person person = born(to->second.of, number, static_cast<std::size_t>(number), false, to->second.workplaces, to->second.taken, called);
+        Person person = born(to->second.of, number, static_cast<std::size_t>(number), false, to->second.workplaces, to->second.taken, called, job);
         person.home = bed;
         if (const auto kept = kept_.find(id); kept != kept_.end()) read(kept->second, person);
         to->second.people.push_back(id);
         persons_[id] = std::move(person);
     }
+    void moveOut(const std::string& village, int number) override {
+        const auto from = villages_.find(village);
+        const std::string id = village + " " + std::to_string(number);
+        if (from == villages_.end() || !persons_.contains(id)) return;
+        std::erase(from->second.people, id);
+        for (const auto& [object, who] : std::map(objects_)) {
+            if (who != id) continue;
+            const PlacedObject* placed = project_->find(object);
+            objects_.erase(object);
+            if (placed && !guest()) (void)commands_->run("disappear", {scene_, project_->player(), placed->id});
+        }
+        persons_.erase(id);
+        kept_.erase(id);
+        fighters_.erase(id);
+        asleep_.erase(id);
+    }
+    [[nodiscard]] bool isJob(const std::string& name) const override { return named(files_.jobs, name) != nullptr; }
     void cheer(const std::string& village, double by) override {
         const auto to = villages_.find(village);
         if (to == villages_.end() || guest()) return;
@@ -266,7 +294,20 @@ public:
             }
         };
         for (const auto& line : files_.people.gives) checked(line, files_.people.file, files_.people.line);
-        for (const auto& job : files_.jobs) checked(job.trade, job.file, job.line);
+        const auto checkHiring = [&](const Hiring& hiring, const std::string& file, int line) {
+            checked(hiring.pays, file, line);
+            if (!hiring.needs.empty()) checked("if " + hiring.needs + ": pause", file, line);
+        };
+        checked(files_.people.punishes, files_.people.file, files_.people.line);
+        checkHiring(files_.people.hiring, files_.people.file, files_.people.line);
+        for (const auto& job : files_.jobs) {
+            checked(job.trade, job.file, job.line);
+            checked(job.fights, job.file, job.line);
+            checkHiring(job.hiring, job.file, job.line);
+            for (const auto& held : {job.mainHand, job.offHand}) {
+                if (!held.empty() && !holding_->knows(held)) throw ProjectError(job.file, job.line, "There is no [held " + held + "]");
+            }
+        }
         const auto& items = gameplay_->items();
         for (const auto* kinds : {&files_.jobs, &files_.personalities, &files_.traits}) {
             for (const auto& one : *kinds) {
@@ -378,6 +419,8 @@ private:
         presents_.clear();
         lost_.clear();
         asleep_.clear();
+        fighters_.clear();
+        angry_.clear();
         told_.clear();
         answer_.clear();
         met_ = 0;
@@ -483,7 +526,7 @@ private:
         }
     }
 
-    [[nodiscard]] Person born(const Settlement& of, int number, std::size_t house, bool canBeChild, const std::map<std::string, int>& workplaces, std::map<std::string, int>& taken, std::set<std::string>& called) const {
+    [[nodiscard]] Person born(const Settlement& of, int number, std::size_t house, bool canBeChild, const std::map<std::string, int>& workplaces, std::map<std::string, int>& taken, std::set<std::string>& called, const std::string& job = "") const {
         const PeopleKind& kind = files_.people;
         Luck luck(of.seed + 7919u * static_cast<std::uint32_t>(number + 1)), family(of.seed + 104729u * static_cast<std::uint32_t>(house + 1));
         Person made{.id = keyOf(of) + " " + std::to_string(number)};
@@ -507,7 +550,7 @@ private:
         };
         made.personality = byShare(files_.personalities, [](const PersonalKind& one) { return one.share; });
         if (!child) {
-            made.job = byShare(files_.jobs, [&](const PersonalKind& one) {
+            made.job = !job.empty() ? job : byShare(files_.jobs, [&](const PersonalKind& one) {
                 if (one.most > 0 && taken[one.name] >= one.most) return 0.0;
                 if (one.places.empty()) return one.share;
                 int there = 0;
@@ -556,12 +599,14 @@ private:
 
     // ---- What changed about them, as text ----
 
-    [[nodiscard]] static std::string written(const Person& person) { return textOf(std::round(person.mood)) + ";" + person.order + ";" + person.follows; }
+    [[nodiscard]] static std::string written(const Person& person) { return textOf(std::round(person.mood)) + ";" + person.order + ";" + textOf(std::ceil(person.hired)) + ";" + person.follows; }
     static void read(const std::string& line, Person& person) {
-        const auto parts = split(line, ';', 3);
+        const auto parts = split(line, ';', 4);
         person.mood = std::clamp(numberIn(parts.front()).value_or(0), -mostMood, mostMood);
         person.order = partOf(parts, 1) == "stay" || partOf(parts, 1) == "follow" ? parts[1] : "";
-        person.follows = person.order == "follow" ? partOf(parts, 2) : "";
+        // Games from before anybody could be hired have the name there.
+        person.hired = parts.size() > 3 ? std::clamp(numberIn(parts[2]).value_or(0), 0.0, 1e6) : 0;
+        person.follows = person.order == "follow" || person.hired > 0 ? parts.back() : "";
     }
     [[nodiscard]] std::map<std::string, std::string> changes() const {
         if (guest()) return {};
@@ -661,6 +706,11 @@ private:
             const Person& person = found->second;
             if (const auto told = told_.find(id); told != told_.end()) read(told->second, found->second);
             looks_->dress(placed->id, person.looks);
+            if (const auto* job = named(files_.jobs, person.job)) {
+                std::string holds = job->mainHand.empty() ? "" : "main hand=" + job->mainHand;
+                if (!job->offHand.empty()) holds += (holds.empty() ? "" : ";") + ("off hand=" + job->offHand);
+                if (!holds.empty()) holding_->show(placed->id, holds);
+            }
             std::string title = person.first;
             if (const auto* job = named(files_.jobs, person.job)) title += ", " + interface_->translate(job->title);
             names_->setName(placed->id, title);
@@ -720,16 +770,91 @@ private:
         return true;
     }
 
+    [[nodiscard]] bool isUp(const Person& person) const {
+        const auto* job = named(files_.jobs, person.job);
+        return job && job->nights;
+    }
+
+    struct Fighter {
+        ObjectId enemy = 0;
+        std::string player; // whose figure that is
+        bool isPlayer = false;
+        double untilLook = 0, rests = 0;
+    };
+
+    // Who somebody goes after: a player who hurt one of the village, or else the nearest creature that comes after players.
+    [[nodiscard]] Fighter enemyOf(const std::string& id, const Vec3& at, double sees) const {
+        Fighter found;
+        for (const auto& [who, until] : angry_) {
+            const ObjectId figure = who.first == id.substr(0, id.rfind(' ')) && until > time_ ? playerNamed(who.second) : 0;
+            if (figure == 0 || !scene()->has(figure) || away(at, scene()->placement(figure).position) > sees * 1.5) continue;
+            found.enemy = figure;
+            found.player = who.second;
+            found.isPlayer = true;
+            return found;
+        }
+        for (const auto& one : project_->objects()) {
+            if (!one.data || !one.data->npc || one.data->chases <= 0 || objects_.contains(one.name) || !scene()->has(one.id)) continue;
+            const double far = away(at, scene()->placement(one.id).position);
+            if (far > sees) continue;
+            sees = far;
+            found.enemy = one.id;
+        }
+        return found;
+    }
+    // False when there is nothing to fight for them.
+    bool fight(const std::string& id, const Person& person, ObjectId object, const Vec3& at, double seconds) {
+        const auto* job = named(files_.jobs, person.job);
+        if (!job || job->fights.empty()) return false;
+        Fighter& now = fighters_[id];
+        now.rests -= seconds;
+        if ((now.untilLook -= seconds) <= 0) {
+            const double rests = now.rests;
+            now = enemyOf(id, at, job->sees);
+            now.rests = rests;
+            now.untilLook = looksForEnemies;
+        }
+        if (now.enemy == 0 || !scene()->has(now.enemy)) return false;
+        const Vec3 there = scene()->placement(now.enemy).position;
+        const double far = away(at, there);
+        if (const ObjectId leader = person.order == "follow" ? playerNamed(person.follows) : 0; leader != 0 && scene()->has(leader) && away(at, scene()->placement(leader).position) > leavesLeader) return false;
+        if (far > job->fightsReach) {
+            if (person.order == "stay") return false;
+            project_->direct(object, Errand{.goal = there, .speed = fightPace});
+            return true;
+        }
+        // Slowly enough to stay there, and to look at it.
+        project_->direct(object, Errand{.goal = there, .speed = 0.05});
+        if (now.rests > 0) return true;
+        now.rests = job->fightsEvery;
+        if (!now.isPlayer) (void)commands_->run(job->fights, {scene_, project_->player(), now.enemy});
+        else if (now.player == me()) {
+            if (!files_.people.punishes.empty()) (void)commands_->run(files_.people.punishes, {scene_, project_->player(), object});
+        } else {
+            for (const auto& one : network_->players()) {
+                if (one.name == now.player) network_->send(channel, "punished", one.number);
+            }
+        }
+        return true;
+    }
+
     void lead(double seconds) {
         const bool night = commands_->read("night", {}).value_or("no") == "yes";
-        for (const auto& [object, id] : objects_) {
+        for (const auto& [object, id] : std::map(objects_)) {
             const auto found = persons_.find(id);
             const PlacedObject* placed = project_->find(object);
             if (found == persons_.end() || !placed) continue;
-            const Person& person = found->second;
+            Person& person = found->second;
+            if (person.hired > 0 && (person.hired -= seconds) <= 0) {
+                person.hired = 0;
+                person.order.clear();
+                person.follows.clear();
+                tellAbout(object, 0);
+            }
             const Vec3 at = scene()->placement(placed->id).position;
+            if (fight(id, person, placed->id, at, seconds)) continue;
             if (person.order.empty()) {
-                if (sleeps(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, night, seconds)) continue;
+                if (sleeps(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, night && !isUp(person), seconds)) continue;
                 const Vec3 home = middleOf(person.home);
                 const double far = std::hypot(at.x - home.x, at.z - home.z);
                 // Their usual walks are around the place where they appeared, which is not far from their house.
@@ -874,14 +999,41 @@ private:
     }
 
     Reply asked(Person& person, const std::string& player, const std::string& order) {
-        const bool own = person.order != "follow" || person.follows == player;
+        const bool own = (person.order != "follow" && person.hired <= 0) || person.follows == player;
+        const auto* job = named(files_.jobs, person.job);
+        if (own && order == "hire" && person.age >= 18) {
+            person.hired = (job && !job->hiring.pays.empty() ? job->hiring : files_.people.hiring).lasts;
+            person.order = "follow";
+            person.follows = player;
+            return {.said = pick(files_.people.agrees), .takes = ""};
+        }
+        if (own && person.hired > 0) {
+            // They do what they are paid for, and going on as usual ends it.
+            person.order = order == "follow" || order == "stay" ? order : "";
+            if (person.order.empty()) person.hired = 0;
+            person.follows = person.hired > 0 ? player : "";
+            return {.said = pick(files_.people.agrees), .takes = ""};
+        }
         if (!own || (!order.empty() && (heartsOf(person.id, player) < files_.people.follows || (order == "follow" && person.age < 18)))) return {.said = pick(files_.people.refuses), .takes = ""};
         person.order = order == "follow" || order == "stay" ? order : "";
         person.follows = order == "follow" ? player : "";
         return {.said = pick(files_.people.agrees), .takes = ""};
     }
 
-    // what is "meet", "talk", "give" or "ask".
+    // Somebody of the village was hurt by a player.
+    Reply offended(Person& person, const std::string& player, ObjectId object) {
+        changeMood(person, -files_.people.offense);
+        changeHearts(person.id, player, -files_.people.offense);
+        const Vec3 at = scene()->placement(object).position;
+        for (const auto& [name, id] : objects_) {
+            const PlacedObject* placed = id == person.id ? nullptr : project_->find(name);
+            if (placed && persons_.contains(id) && away(at, scene()->placement(placed->id).position) <= heardWithin) changeHearts(id, player, -files_.people.offense / 3);
+        }
+        if (files_.people.angryFor > 0) angry_[{person.id.substr(0, person.id.rfind(' ')), player}] = time_ + files_.people.angryFor;
+        return {.said = pick(files_.people.hurt), .takes = ""};
+    }
+
+    // what is "meet", "talk", "give", "ask" or "offend".
     Reply decide(const std::string& what, const std::string& object, const std::string& about, const std::string& player) {
         const auto found = objects_.find(object);
         const auto person = found == objects_.end() ? persons_.end() : persons_.find(found->second);
@@ -891,6 +1043,7 @@ private:
         else if (const auto* way = named(files_.ways, about); what == "talk" && way) reply = talks(person->second, player, *way);
         else if (what == "give" && gameplay_->items().contains(about)) reply = takes(person->second, player, about);
         else if (what == "ask") reply = asked(person->second, player, about);
+        else if (const PlacedObject* placed = project_->find(object); what == "offend" && placed) reply = offended(person->second, player, placed->id);
         reply.said = filled(reply.said, person->second, player);
         tellAbout(object, 0);
         return reply;
@@ -900,7 +1053,9 @@ private:
         const std::string object = objectOf(id);
         if (object.empty()) return;
         if (guest()) return network_->send(channel, what + ";" + network_->nameThere(object) + ";" + about);
-        hear(decide(what, object, about, me()));
+        const Reply reply = decide(what, object, about, me());
+        if (what != "offend") return hear(reply);
+        if (!reply.said.empty()) interface_->say(reply.said);
     }
     void hear(const Reply& reply) {
         answer_ = reply.said;
@@ -910,7 +1065,7 @@ private:
 
     // ---- Between computers ----
     // The host tells: "is;object;person;mood;order;follows" and "said;object;hearts;present;item;text".
-    // And "likes;person;hearts" for those that a new guest knows from before.
+    // And "loud;text", "punished", and "likes;person;hearts" for those that a new guest knows from before.
     // Guests ask: "talk;object;joke", and the same with the other words of 'decide'.
 
     void tellAbout(const std::string& object, int to) {
@@ -926,16 +1081,24 @@ private:
         // Not from the other side of the world.
         if (player.empty() || !placed || figure == 0 || !scene()->has(figure) || away(scene()->placement(figure).position, scene()->placement(placed->id).position) > talksWithin) return;
         const Reply reply = decide(parts.front(), object, partOf(parts, 2), player);
+        if (parts.front() == "offend") {
+            if (!reply.said.empty()) network_->send(channel, "loud;" + reply.said, number);
+            return;
+        }
         network_->send(channel, "said;" + object + ";" + textOf(std::round(heartsOf(objects_.at(object), player))) + ";" + std::to_string(reply.present) + ";" + reply.takes + ";" + reply.said, number);
     }
     void fromHost(const std::string& text) {
-        const auto parts = split(text, ';', 6);
+        const auto parts = split(text, ';', text.starts_with("is;") ? 7 : 6);
         const std::string object = network_->nameHere(partOf(parts, 1));
         if (parts.front() == "is") {
             const std::string& id = parts.size() > 2 ? parts[2] : "";
             objects_[object] = id;
-            told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5);
+            told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5) + ";" + partOf(parts, 6);
             if (const auto person = persons_.find(id); person != persons_.end()) read(told_[id], person->second);
+        } else if (parts.front() == "loud") {
+            interface_->say(text.substr(5));
+        } else if (parts.front() == "punished") {
+            if (!files_.people.punishes.empty()) (void)commands_->run(files_.people.punishes, {scene_, project_->player(), 0});
         } else if (parts.front() == "likes") {
             hearts_[{partOf(parts, 1), me()}] = std::clamp(numberIn(partOf(parts, 2)).value_or(0), leastHearts, mostHearts);
         } else if (parts.front() == "said" && parts.size() == 6) {
@@ -984,6 +1147,17 @@ private:
             if (person->order != "follow") order("Follow me", "follow");
             if (person->order != "stay") order("Stay here", "stay");
             if (!person->order.empty()) order("Go on as usual", "");
+            const Hiring& hiring = job && !job->hiring.pays.empty() ? job->hiring : files_.people.hiring;
+            const std::string pays = hiring.pays, needs = hiring.needs;
+            if (!pays.empty() && person->hired <= 0 && (person->order != "follow" || person->follows == me())) {
+                const Doer doer{scene_, project_->player(), whom};
+                const bool can = needs.empty() || commands_->isSo(needs, doer);
+                menu.choices.push_back({translated(hiring.title), [this, whom, can, doer, pays] {
+                    if (!can) return;
+                    if (commands_->run(pays, doer)) ask(whom, "hire");
+                }, false});
+                menu.choices.back().dim = !can;
+            }
         }
         if (job && !job->trade.empty()) menu.choices.push_back({job->tradeTitle, [this, whom, trade = job->trade] { (void)commands_->run(trade, {scene_, project_->player(), whom}); }});
         menu.choices.push_back({"Goodbye", {}});
@@ -1009,6 +1183,7 @@ private:
     Interface* interface_ = nullptr;
     Gameplay* gameplay_ = nullptr;
     Looks* looks_ = nullptr;
+    Holding* holding_ = nullptr;
     Names* names_ = nullptr;
     Network* network_ = nullptr;
     GameParts* parts_ = nullptr;
@@ -1026,6 +1201,8 @@ private:
     std::map<std::pair<std::string, std::string>, double> hearts_; // of a person, for a player
     std::map<std::string, std::pair<double, double>> bored_, gifts_; // how many lately, and when
     std::map<std::string, double> presents_, lost_; // times
+    std::map<std::string, Fighter> fighters_;
+    std::map<std::pair<std::string, std::string>, double> angry_; // a village at a player, and until when
     std::map<std::string, double> asleep_; // seconds until they are inside, at night
     double time_ = 0, untilLook_ = 0, untilAppears_ = 0;
     ObjectId met_ = 0;     // who the menu is about

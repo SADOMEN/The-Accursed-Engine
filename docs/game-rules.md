@@ -820,6 +820,54 @@ A `[rank]` can ask for `hearts` of everybody together, `people`, `buildings`, `n
 
 `{village}`, `{rank}`, `{village treasury}` and `{village has inn}` (how many) can be used in texts and conditions.
 
+#### Guards, travelers and hiring
+
+A `[job]` can fight. Somebody with that job goes after the nearest creature that `chases` players, and after a player who hurts one of the village.
+
+```
+[people]
+punishes = add -10 health
+hurt = Ouch! | Guards!
+
+[job guard]
+holds main hand = iron sword
+holds off hand = iron shield
+fights = add -9 life to this
+fights every = 1.2
+sees = 20
+up at night = yes
+
+[job mercenary]
+share = 0
+fights = add -20 life to this
+hire title = Hire for 90 coins
+hire needs = coins >= 90
+hire pays = add -90 coins
+
+[towns]
+visitors = mercenary
+visitors need = inn
+```
+
+| `[job]` | What it does | Without it |
+| --- | --- | --- |
+| `fights` | Commands for the creature that they hit | They do not fight |
+| `fights every`, `fights reach`, `sees` | Seconds between two hits, and how many meters they hit and see | `1.2`, `2.4`, `16` |
+| `holds main hand`, `holds off hand` | The `[held]` that they carry | Nothing |
+| `up at night` | They do not go to bed | `no` |
+| `hire title`, `hire needs`, `hire pays`, `hire lasts` | A line in the menu, a condition, commands, and seconds. Whoever is hired comes along, also without being a friend. In `[people]`, these are for every job that has no `hire pays` | Nobody can be hired, `1200` seconds |
+
+| `[people]` | What it does | Without it |
+| --- | --- | --- |
+| `offense` | Hearts that it costs to hurt one of them. Others who see it lose a third of that | `12` |
+| `angry for` | Seconds that those who fight come after that player | `30` |
+| `punishes` | Commands for the player whom they reach | Nothing happens |
+| `hurt` | What somebody says who was hurt | Nothing |
+
+Write `when hit = offend` for the objects of `[people]`, so that hurting them counts.
+
+`visitors` of `[towns]` are jobs of travelers, who sleep in a building of the kind `visitors need`. `visitor chance` is how likely a new one is each day, and `visitor stays` for how many days. A job with `share = 0` is only for travelers. `{outlaw}` is `yes` where the village has made the player an outlaw, such as for `when = outlaw = yes` of `[spawns]`.
+
 ### Fighting
 
 These are settings of an `[object]`:

@@ -33,6 +33,7 @@ constexpr double looksAgainAfter = 2;    // seconds after something was built or
 constexpr double newcomerChance = 0.5;   // each day that there is a free bed
 constexpr long long mostDays = 7;        // that are counted when nobody was there for longer
 constexpr double angry = -40;            // the mood from which people pay no taxes
+constexpr int firstVisitor = 100000;     // and of the first visitor
 constexpr int firstNewcomer = 1000;      // the number of the first one, after those who always lived there
 constexpr const char* channel = "towns";
 constexpr const char* menuName = "AI_town";
@@ -100,10 +101,11 @@ public:
             if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
         }});
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
-            if (!files_.there || (name != "village" && name != "rank" && name != "village treasury" && !name.starts_with("village has "))) return std::nullopt;
+            if (!files_.there || (name != "village" && name != "rank" && name != "outlaw" && name != "village treasury" && !name.starts_with("village has "))) return std::nullopt;
             const Town* town = here();
             if (name == "village") return town ? titleOf(*town) : "none";
             if (name == "rank") return town && !rankOf(*town, me()).empty() ? rankOf(*town, me()) : "none";
+            if (name == "outlaw") return town && isOutlaw(*town, me()) ? "yes" : "no";
             if (name == "village treasury") return textOf(town ? std::floor(town->treasury) : 0);
             return std::to_string(town ? count(*town, name.substr(12)) : 0);
         });
@@ -178,6 +180,10 @@ public:
         const auto block = [&](const std::string& name, const std::string& file, int line) {
             if (!titles_.contains(name)) throw ProjectError(file, line, "There is no [block " + name + "]");
         };
+        for (const auto& name : settings.visitors) {
+            if (!people_->isJob(name)) throw ProjectError(settings.file, settings.line, "There is no [job " + name + "] for 'visitors'");
+        }
+        if (!settings.visitors.empty() && std::none_of(files_.housing.begin(), files_.housing.end(), [&](const HousingKind& one) { return one.name == settings.visitorsNeed; })) throw ProjectError(settings.file, settings.line, "There is no [housing " + settings.visitorsNeed + "] for 'visitors need'");
         for (const auto& name : settings.doors) block(name, settings.file, settings.line);
         for (const auto& name : settings.beds) block(name, settings.file, settings.line);
         for (const auto& [group, names] : settings.groups) {
@@ -292,8 +298,18 @@ private:
             read(made, one->first.substr(village.id.size() + 1), one->second);
             one = kept_.erase(one);
         }
-        for (const auto& [number, bed] : made.newcomers) people_->settleIn(made.id, number, bed);
+        settleAll(made);
         return made;
+    }
+    void settleAll(const Town& town) {
+        for (const auto& [number, bed] : town.newcomers) people_->settleIn(town.id, number, bed);
+        for (const auto& [number, one] : town.visitors) {
+            if (people_->isJob(one.job)) people_->settleIn(town.id, number, one.bed, one.job);
+        }
+    }
+    [[nodiscard]] static bool isVisitor(const Person& person) {
+        const auto number = numberIn(person.id.substr(person.id.rfind(' ') + 1));
+        return number && *number >= firstVisitor;
     }
     [[nodiscard]] std::string titleOf(const Town& town) const { return town.name.empty() ? interface_->translate("Village") : town.name; }
     [[nodiscard]] static int count(const Town& town, const std::string& kind) {
@@ -309,6 +325,7 @@ private:
         for (const auto& [player, rank] : town.ranks) all["rank/" + player] = rank;
         for (const auto& [law, choice] : town.laws) all["law/" + law] = std::to_string(choice);
         for (const auto& [number, bed] : town.newcomers) all["newcomer/" + std::to_string(number)] = written(bed);
+        for (const auto& [number, one] : town.visitors) all["visitor/" + std::to_string(number)] = written(one.bed) + "," + one.job + "," + std::to_string(one.until);
         for (const auto& one : town.buildings) {
             std::string line = one.kind + "," + (one.added ? "added" : "found") + "," + written(one.low) + " " + written(one.high);
             for (const auto& bed : one.beds) line += " " + written(bed);
@@ -327,7 +344,13 @@ private:
         else if (what == "newcomer") {
             const auto who = numberIn(about);
             const auto bed = numbers(value);
-            if (who && *who >= firstNewcomer && *who < 1e6 && bed && bed->size() == 3) town.newcomers[static_cast<int>(*who)] = {(*bed)[0], (*bed)[1], (*bed)[2]};
+            if (who && *who >= firstNewcomer && *who < firstVisitor && bed && bed->size() == 3) town.newcomers[static_cast<int>(*who)] = {(*bed)[0], (*bed)[1], (*bed)[2]};
+        } else if (what == "visitor") {
+            const auto who = numberIn(about);
+            const auto parts = split(value, ',', 3);
+            const auto bed = numbers(parts.front());
+            const auto until = numberIn(partOf(parts, 2));
+            if (who && *who >= firstVisitor && *who < 1e9 && bed && bed->size() == 3 && until && std::abs(*until) < 1e12) town.visitors[static_cast<int>(*who)] = {{(*bed)[0], (*bed)[1], (*bed)[2]}, partOf(parts, 1), static_cast<long long>(*until)};
         } else if (what == "building") {
             const auto start = numbers(about);
             const auto parts = split(value, ',', 3);
@@ -457,13 +480,16 @@ private:
         const long long now = today();
         if (town.day < 0 || town.day > now) town.day = now;
         if (town.day == now) return;
-        for (long long day = std::max(town.day, now - mostDays); day < now; ++day) countDay(village, town);
+        for (long long day = std::max(town.day, now - mostDays); day < now; ++day) {
+            countDay(village, town);
+            countVisitors(village, town, day + 1);
+        }
         town.day = now;
         tellAll(town, 0);
     }
     void countDay(const Village& village, Town& town) {
         double coins = 0, mood = 0, newcomers = 1;
-        const auto payers = std::count_if(village.people.begin(), village.people.end(), [](const Person& one) { return one.age >= 18 && one.mood > angry; });
+        const auto payers = std::count_if(village.people.begin(), village.people.end(), [](const Person& one) { return one.age >= 18 && one.mood > angry && !isVisitor(one); });
         for (const auto& law : files_.laws) {
             const auto& choice = choiceOf(town, law);
             coins += choice.coins * static_cast<double>(payers);
@@ -478,6 +504,30 @@ private:
         town.treasury = std::max(town.treasury + coins, 0.0);
         if (mood != 0) people_->cheer(town.id, mood);
         if (chance_(random_) < newcomerChance * newcomers) welcome(town);
+    }
+    // Travelers sleep in a building for that, and go on after some days. Those who are hired stay as long as that lasts.
+    void countVisitors(const Village& village, Town& town, long long day) {
+        const TownSettings& kind = files_.settings;
+        for (const auto& [number, one] : std::map(town.visitors)) {
+            const std::string id = town.id + " " + std::to_string(number);
+            const bool hired = std::any_of(village.people.begin(), village.people.end(), [&](const Person& who) { return who.id == id && who.hired > 0; });
+            if (one.until > day || hired) continue;
+            town.visitors.erase(number);
+            people_->moveOut(town.id, number);
+            if (network_->role() == NetworkRole::host) network_->send(channel, "gone;" + town.id + ";" + std::to_string(number));
+        }
+        if (kind.visitors.empty() || chance_(random_) >= kind.visitorChance) return;
+        for (const auto& building : town.buildings) {
+            if (building.kind != kind.visitorsNeed) continue;
+            for (const auto& bed : building.beds) {
+                if (std::any_of(town.visitors.begin(), town.visitors.end(), [&](const auto& other) { return other.second.bed == bed; })) continue;
+                const int number = std::max(firstVisitor + static_cast<int>(day % 100000000), town.visitors.empty() ? 0 : town.visitors.rbegin()->first + 1);
+                const std::string& job = kind.visitors[std::min(static_cast<std::size_t>(chance_(random_) * static_cast<double>(kind.visitors.size())), kind.visitors.size() - 1)];
+                town.visitors[number] = {bed, job, day + kind.visitorStays};
+                people_->settleIn(town.id, number, bed, job);
+                return;
+            }
+        }
     }
     // Somebody comes to live in a bed that nobody has yet, in a house that players added.
     void welcome(Town& town) {
@@ -640,9 +690,10 @@ private:
             const auto town = towns_.find(parts[1]);
             if (town == towns_.end()) return;
             read(town->second, parts[2], parts[3]);
-            if (parts[2].starts_with("newcomer/")) {
-                for (const auto& [number, bed] : town->second.newcomers) people_->settleIn(town->first, number, bed);
-            }
+            if (parts[2].starts_with("newcomer/") || parts[2].starts_with("visitor/")) settleAll(town->second);
+        } else if (parts.front() == "gone" && parts.size() == 3) {
+            const auto number = numberIn(parts[2]);
+            if (number && *number >= firstVisitor && *number < 1e9) people_->moveOut(parts[1], static_cast<int>(*number));
         } else if (parts.front() == "said") {
             answer(0, text.substr(5));
         } else if (parts.front() == "gets") {

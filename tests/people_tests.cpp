@@ -8,6 +8,7 @@
 
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/building/building.hpp"
+#include "accursed/creatures/creatures.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/looks/looks.hpp"
@@ -233,6 +234,74 @@ int main() {
         CHECK(people(host).who(object)->follows == "Ann" && people(guest).who(same)->order == "follow");
         const SaveData saved = host.project().save();
         CHECK(saved.contains("hearts") && saved.at("hearts").contains(person.id + "/Ann"));
+    });
+
+    test("those who fight go after monsters, and after a player who hurts one of them", [] {
+        TestFolder files;
+        std::string all = village + rules;
+        const std::string guard = "[job guard]\nmost = 1\n";
+        all.replace(all.find(guard), guard.size(), "[job guard]\nplaces = bed\nshare = 1000\nfights = add -5 life to this\nfights every = 0.5\nsees = 60\n");
+        all.replace(all.find("[people]\n"), 9, "[people]\npunishes = add -1 health\noffense = 9\nangry for = 20\nhurt = Ouch\nhire needs = coins >= 10\nhire pays = add -10 coins\nhire lasts = 6\n");
+        write(files).write("game.txt", "start = a\n[spawns wolves]\npool = wolf\nevery = 100000\nnearest = 3\nfurthest = 12\n[value life]\n[value health]\nstart = 100\n" + blocks + all)
+            .write("scenes/a.txt", scene + "[object wolf]\ncontrols = npc\nmodel = hero\nstarts = no\nspeed = 1\nchases = 3\nvalues = 20 life\n");
+        Playing game(files.folder);
+        game.run(3);
+        const auto [object, person] = grownUp(game);
+        CHECK(person.job == "guard");
+        beside(game, object);
+        CHECK(game.kernel.get<Creatures>().spawn("wolves"));
+        const auto wolf = [&]() -> std::string {
+            for (const auto& one : game.project().objects()) {
+                if (one.name.starts_with("wolf")) return one.name;
+            }
+            return "";
+        };
+        CHECK(!wolf().empty());
+        const Gameplay& gameplay = game.kernel.get<Gameplay>();
+        game.run(12);
+        CHECK(wolf().empty() || gameplay.value("life", wolf()) < 20);
+        CHECK(game.value("health") == "100");
+        if (!wolf().empty()) game.say("disappear " + wolf());
+        // Somebody is hurt.
+        beside(game, object);
+        CHECK(game.kernel.get<Commands>().run("offend", {"a", game.project().player(), object}));
+        CHECK(people(game).hearts(person.id) == -9);
+        game.run(12);
+        CHECK(gameplay.value("health") < 100);
+        game.run(15); // they calm down
+        const double then = gameplay.value("health");
+        game.run(5);
+        CHECK(gameplay.value("health") == then);
+    });
+
+    test("one who is paid comes along for a while, also without being a friend", [] {
+        TestFolder files;
+        std::string all = village + rules;
+        all.replace(all.find("[people]\n"), 9, "[people]\nhire needs = coins >= 10\nhire pays = add -10 coins\nhire lasts = 6\n");
+        write(files).write("game.txt", "start = a\n" + blocks + all);
+        Playing game(files.folder);
+        game.run(3);
+        const auto [object, person] = grownUp(game);
+        Interface& screen = game.kernel.get<Interface>();
+        const auto hire = [&, object = object] {
+            screen.closeAll();
+            CHECK(game.kernel.get<Commands>().run("meet", {"a", game.project().player(), object}));
+            const auto choices = screen.menu()->choices;
+            for (const auto& one : choices) {
+                if (one.text.starts_with("Hire") && one.chosen) one.chosen();
+            }
+            screen.closeAll();
+        };
+        beside(game, object);
+        hire();
+        CHECK(people(game).who(object)->hired == 0);
+        game.say("add 15 coins");
+        hire();
+        CHECK(game.value("coins") == "5" && people(game).who(object)->order == "follow" && people(game).who(object)->hired > 0);
+        const SaveData saved = game.project().save();
+        CHECK(saved.at("people").at(person.id).find("follow;6;") != std::string::npos);
+        game.run(7);
+        CHECK(people(game).who(object)->order.empty() && people(game).who(object)->hired == 0);
     });
 
     test("mistakes in the files are found", [] {

@@ -43,6 +43,11 @@ TownSettings readSettings(const Section& section) {
     made.takes = fields.text("treasury for", "");
     made.storage = fields.text("treasury needs", "");
     made.gives = fields.text("treasury gives", "");
+    made.visitors = parts(fields.text("visitors", ""), ',');
+    made.visitorsNeed = fields.text("visitors need", "");
+    if (!made.visitors.empty() && made.visitorsNeed.empty()) wrong(section, "Visitors need a kind of building to sleep in, such as: visitors need = inn");
+    made.visitorChance = within(section, fields, "visitor chance", made.visitorChance, 0, 1);
+    made.visitorStays = static_cast<int>(within(section, fields, "visitor stays", made.visitorStays, 1, 1000));
     fields.finish();
     return made;
 }

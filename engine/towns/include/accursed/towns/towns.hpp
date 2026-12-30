@@ -22,6 +22,13 @@ struct TownBuilding {
 };
 
 // What a village is like now.
+// Somebody who sleeps in the village for some days.
+struct TownVisitor {
+    BlockPlace bed;
+    std::string job;
+    long long until = 0;                       // the day on which they go on
+};
+
 struct Town {
     std::string id, name;
     BlockPlace middle;
@@ -29,6 +36,7 @@ struct Town {
     std::map<std::string, std::string> ranks;  // by the name of a player, with an empty one for who owns the world
     std::map<std::string, std::size_t> laws;   // which choice of each [law]
     std::map<int, BlockPlace> newcomers;       // by their number, with their bed
+    std::map<int, TownVisitor> visitors;
     double treasury = 0;
     long long day = -1;                        // the last one that was counted, or -1
 };

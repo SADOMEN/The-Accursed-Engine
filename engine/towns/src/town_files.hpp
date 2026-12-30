@@ -23,6 +23,10 @@ struct TownSettings {
     std::string takes;               // the [rank] from which players can empty the treasury
     std::string storage;             // the [housing] that it needs, or empty
     std::string gives;               // commands with <coins>
+    std::vector<std::string> visitors; // jobs of people who stay for some days
+    std::string visitorsNeed;        // the [housing] where they sleep
+    double visitorChance = 0.6;      // each day
+    int visitorStays = 2;            // days
     std::string file;
     int line = 0;
 };

@@ -73,6 +73,15 @@ private:
     Fields fields_;
 };
 
+Hiring hiringOf(Reading& from) {
+    Hiring made;
+    made.title = from.text("hire title", made.title);
+    made.needs = from.text("hire needs");
+    made.pays = from.text("hire pays");
+    made.lasts = from.number("hire lasts", made.lasts, 1, 1000000);
+    return made;
+}
+
 PeopleKind readEverybody(const Section& section) {
     Reading from(section);
     PeopleKind made{.file = section.file, .line = section.line};
@@ -117,6 +126,11 @@ PeopleKind readEverybody(const Section& section) {
     made.knows = from.pairs("knows");
     made.gives = from.lines("gives");
     made.givesEvery = from.number("gives every", made.givesEvery, 1, 1000000);
+    made.punishes = from.text("punishes");
+    made.angryFor = from.number("angry for", made.angryFor, 0, 100000);
+    made.offense = from.number("offense", made.offense, 0, 200);
+    made.hurt = from.lines("hurt");
+    made.hiring = hiringOf(from);
     from.finish();
     return made;
 }
@@ -146,6 +160,14 @@ PersonalKind readPersonal(const Section& section) {
         made.most = static_cast<int>(from.number("most", 0, 0, 100));
         made.trade = from.text("trade");
         made.tradeTitle = from.text("trade title", made.tradeTitle);
+        made.hiring = hiringOf(from);
+        made.mainHand = from.text("holds main hand");
+        made.offHand = from.text("holds off hand");
+        made.nights = from.yes("up at night", false);
+        made.fights = from.text("fights");
+        made.fightsEvery = from.number("fights every", made.fightsEvery, 0.1, 1000);
+        made.fightsReach = from.number("fights reach", made.fightsReach, 0.5, 60);
+        made.sees = from.number("sees", made.sees, 1, 100);
     }
     from.finish();
     return made;

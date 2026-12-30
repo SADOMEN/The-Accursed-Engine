@@ -70,7 +70,7 @@ constexpr double keepsEvery = 5;         // seconds between two times that a gue
 constexpr std::size_t mostKept = 200;    // guests that one world remembers
 constexpr std::size_t longestMine = 200 * 1024; // bytes
 constexpr std::size_t longestName = 24;  // bytes
-constexpr const char* protocol = "7";    // change this when messages change, so old and new do not mix
+constexpr const char* protocol = "8";    // change this when messages change, so old and new do not mix
 constexpr int hoursEvery = 40;            // how many times something is sent before the time of the day goes along
 
 using Lines = std::vector<std::string>;

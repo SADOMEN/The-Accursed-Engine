@@ -27,6 +27,7 @@ struct Person {
     // What can change.
     double mood = 0;    // from -100 to 100
     std::string order;  // empty, "stay" or "follow"
+    double hired = 0;    // seconds that they still work for that player
     std::string follows; // the name of the player, when that is the order. Empty is the one who owns the world
 };
 
@@ -60,7 +61,11 @@ public:
     [[nodiscard]] virtual std::optional<Village> villageAt(const Vec3& place, double within) = 0;
     // One more of the people, who comes from elsewhere and sleeps at this place. The same number is always the same
     // person. Whoever asks for it has to do so again when the game is loaded, and on each computer.
-    virtual void settleIn(const std::string& village, int number, const BlockPlace& bed) = 0;
+    // With a [job], they have that one.
+    virtual void settleIn(const std::string& village, int number, const BlockPlace& bed, const std::string& job = "") = 0;
+    // That person goes away again, on each computer that asks for it.
+    virtual void moveOut(const std::string& village, int number) = 0;
+    [[nodiscard]] virtual bool isJob(const std::string& name) const = 0;
     // Changes the mood of everybody there.
     virtual void cheer(const std::string& village, double by) = 0;
 

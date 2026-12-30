@@ -142,6 +142,7 @@ public:
         }
         for (auto& [spot, thing] : holder.things) put(object, spot, thing);
     }
+    bool knows(const std::string& held) const override { return kinds_.contains(held); }
     int shown() const override {
         std::size_t all = 0;
         for (const auto& [object, holder] : holders_) all += holder.things.size();

@@ -218,6 +218,38 @@ int main() {
         CHECK(people.size() == 6 && people.back().first == name);
     });
 
+    test("travelers stay in the inn for some days", [] {
+        TestFolder files;
+        std::string all = towns;
+        all.replace(all.find("[towns]\n"), 8, "[job scout]\nshare = 0\n[towns]\nvisitors = scout\nvisitors need = inn\nvisitor chance = 1\nvisitor stays = 2\n");
+        write(files, all);
+        SaveData kept;
+        {
+            Playing game(files.folder);
+            game.run(1);
+            const BlockPlace at = plot(game, town(game));
+            room(game, at);
+            furnish(game, at);
+            stand(game, at);
+            choose(game, 0, "Add the room");
+            game.say("sleep until 11");
+            game.run(1.5);
+            CHECK(town(game).visitors.size() == 1);
+            CHECK(living(game).size() == 7 && living(game).back().job == "scout"); // and a newcomer
+            kept = game.project().save();
+        }
+        Playing game(files.folder);
+        game.project().restore(kept);
+        game.run(1);
+        CHECK(town(game).visitors.size() == 1 && living(game).size() == 7);
+        const std::string first = living(game).back().id;
+        for (const char* hour : {"10", "9"}) {
+            game.say(std::string("sleep until ") + hour);
+            game.run(1.5);
+        }
+        CHECK(town(game).visitors.size() == 1 && living(game).size() == 7 && living(game).back().id != first);
+    });
+
     test("a guest sees the village as it is, adds buildings, and has a rank of their own", [] {
         TestFolder files;
         write(files, towns + "[network]\nport = " + std::to_string(49200 + std::chrono::steady_clock::now().time_since_epoch().count() / 1000 % 8000) + "\nreach = this computer\n");
