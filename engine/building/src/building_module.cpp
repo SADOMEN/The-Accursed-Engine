@@ -5,6 +5,7 @@
 #include "ground.hpp"
 #include "land.hpp"
 #include "makers.hpp"
+#include "volcano.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +38,12 @@ struct BiomeData {
     LandShape land;
     double pondShare = 0.2;
     int pondDepth = 1;
+    std::string file;
+    int line = 0;
+};
+struct VolcanoData {
+    VolcanoKind kind;
+    std::string biome, lava, wall;
     std::string file;
     int line = 0;
 };
@@ -186,8 +193,8 @@ public:
         BlockId block = air;
         double below = -2; // degrees
     };
-    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::shared_ptr<const Land> land, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, Ground ground, std::unique_ptr<const Caves> caves, Snow snow, int above)
-        : base_(std::move(base)), s_(settings), land_(std::move(land)), biomes_(land_->biomes()), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), ground_(std::move(ground)), caves_(std::move(caves)), snow_(snow), above_(above) {
+    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::shared_ptr<const Land> land, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, Ground ground, std::unique_ptr<const Caves> caves, std::shared_ptr<const Volcanoes> volcanoes, Snow snow, int above)
+        : base_(std::move(base)), s_(settings), land_(std::move(land)), biomes_(land_->biomes()), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), ground_(std::move(ground)), caves_(std::move(caves)), volcanoes_(std::move(volcanoes)), snow_(snow), above_(above) {
         turned_ = hasTurned(); // asked for every column, and there can be thousands of pieces
         ponds_ = std::any_of(biomes_.begin(), biomes_.end(), [](const Biome& biome) { return biome.pond != air; });
     }
@@ -286,6 +293,7 @@ public:
         }
         return all;
     }
+    [[nodiscard]] const Volcanoes& volcanoes() const { return *volcanoes_; }
     // Whether a structure has anything in this column.
     [[nodiscard]] bool built(int x, int z) const {
         bool found = false;
@@ -340,6 +348,7 @@ public:
             caves_->dig(x, z, lowY, blocks);
             caves_->dress(x, z, top, lowY, rock, blocks);
         }
+        if (!volcanoes_->empty() && lowY < top) fillCrater(x, z, top, lowY, blocks);
         grow(x, z, [&](const Growth::Piece& piece, int y) {
             if (y >= lowY && y < lowY + chunkSize) blocks[static_cast<std::size_t>(y - lowY)] = piece.block;
         });
@@ -347,6 +356,19 @@ public:
 
 private:
     [[nodiscard]] std::size_t biomeAt(int x, int z) const { return land_->biome(x, z); }
+
+    // The lake in a crater, with rock around it that no cave cuts into, and the way down from there to the core.
+    void fillCrater(int x, int z, int top, int lowY, std::span<BlockId, chunkSize> blocks) const {
+        const auto here = volcanoes_->at(x, z);
+        if (!here || !here->inCrater()) return;
+        const VolcanoKind& kind = *here->one.kind;
+        const int bottom = here->one.floor - kind.lavaDepth, low = lowest() + s_.coreDepth;
+        for (int y = std::max(lowY, low + 1); y < std::min(top, lowY + chunkSize); ++y) {
+            BlockId& block = blocks[static_cast<std::size_t>(y - lowY)];
+            if ((here->lake() && y >= bottom && y < here->one.floor) || (here->away <= kind.pipe && y < bottom)) block = kind.lava;
+            else if (y >= bottom - 2 || here->away <= kind.pipe + 2) block = kind.wall;
+        }
+    }
 
     // Only where it is not cold everywhere: cold biomes have the ground that they ask for.
     [[nodiscard]] bool isSnowy(int x, int z, int top, std::size_t biome) const {
@@ -489,6 +511,7 @@ private:
         if (x - ox > pool.reach || z - oz > pool.reach) return {};
         const auto there = [&](int ax, int az) { return chance(s_.seed, ax, az, what) < pool.chance; };
         if (!there(cx, cz) || !fits(pool.biomes, pool.on, ox, oz)) return {};
+        if (const auto fire = volcanoes_->at(ox, oz); fire && fire->away < fire->one.kind->radius + pool.reach) return {}; // no village on its side
         return {&pool.choices[Rotation(s_.seed, what + 1, pool.choices.size(), s_.flat).at(cx, cz, there)], ox, oz};
     }
     [[nodiscard]] std::string nameOf(const Growth& one, std::uint32_t what, int x, int z) const {
@@ -547,6 +570,7 @@ private:
                 if (ox < fromX - one.reach || ox > toX + one.reach || oz < fromZ - one.reach || oz > toZ + one.reach) continue;
                 if (std::abs(ox) <= freeStart + one.reach && std::abs(oz) <= freeStart + one.reach) continue;
                 if (!fits(one.biomes, one.on, ox, oz)) continue;
+                if (const auto fire = volcanoes_->at(ox, oz); fire && fire->inCrater()) continue;
                 if (caves_->anyOpen() && caves_->hollow(ox, surface(ox, oz) - 1, oz)) continue;
                 if (one.plant && (isPond(ox, oz) || !likes(one, ox, oz, rolled))) continue;
                 if (one.choices.empty()) {
@@ -632,6 +656,7 @@ private:
     std::vector<Pool> pools_;
     Ground ground_;
     std::unique_ptr<const Caves> caves_;
+    std::shared_ptr<const Volcanoes> volcanoes_;
     Snow snow_;
     int above_;
     bool turned_ = false, ponds_ = false;
@@ -827,7 +852,7 @@ constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, s
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 10}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 11}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -962,6 +987,13 @@ public:
         const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
         return built && built->grown() ? built->grown()->settlements(at, std::max(within, 0), kinds) : std::vector<Settlement>{};
     }
+    std::vector<Volcano> volcanoes(const std::string& scene, const BlockPlace& at, int within) const override {
+        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        std::vector<Volcano> all;
+        if (!built || !built->grown()) return all;
+        for (const auto& one : built->grown()->volcanoes().near(at.x, at.z, std::max(within, 0))) all.push_back({one.kind->name, {one.x, one.floor, one.z}, one.kind->crater, one.kind->radius, one.kind->warms});
+        return all;
+    }
     std::vector<std::pair<std::string, BlockPlace>> furniture(const std::string& scene, const Settlement& of, const std::vector<std::string>& blocks) const override {
         const BlockGrid& grid = gridOf(scene);
         const auto* built = dynamic_cast<const Built*>(&grid.landscape());
@@ -1043,7 +1075,7 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"variant", "building", "dungeon", "village", "room", "places", "rocks", "deposit", "ore", "hollow", "cave", "biome", "plant", "structure", "structures", "built"}; }
+    std::vector<std::string> sections() const override { return {"variant", "building", "dungeon", "village", "room", "places", "rocks", "deposit", "ore", "hollow", "cave", "biome", "volcano", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
     std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat", "start climate", "cave size", "cave height", "cave share", "snow", "snow below"}; }
 
@@ -1083,6 +1115,7 @@ public:
             }
         }
         std::vector<BiomeData> biomes;
+        std::vector<VolcanoData> volcanoes;
         std::vector<GrowthData> growths;
         std::map<std::string, Sizes> sizes;
         std::map<std::string, BuiltBlocks> built;
@@ -1159,6 +1192,8 @@ public:
                 if (section.name.empty()) throw ProjectError(section.file, section.line, "This needs a name, such as [biome desert]");
                 const std::string& climate = biomes.back().climate;
                 if (!climate.empty() && std::find(climateNames.begin(), climateNames.end(), climate) == climateNames.end()) throw ProjectError(section.file, section.line, "'climate' should be cold, cool, warm or hot");
+            } else if (section.kind == "volcano") {
+                volcanoes.push_back(readVolcano(section, scene));
             } else if (section.kind == "built") {
                 if (scene.empty()) throw ProjectError(section.file, section.line, "[built] belongs in a scene");
                 if (!built.emplace(scene, readBuilt(section)).second) throw ProjectError(section.file, section.line, "A scene can only have one [built]");
@@ -1175,6 +1210,7 @@ public:
         hollows_ = std::move(hollows);
         caves_ = std::move(caves);
         biomes_ = std::move(biomes);
+        volcanoes_ = std::move(volcanoes);
         growths_ = std::move(growths);
         sizes_ = std::move(sizes);
         built_ = std::move(built);
@@ -1515,6 +1551,36 @@ private:
         return made;
     }
 
+    static VolcanoData readVolcano(const Section& section, const std::string& scene) {
+        const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+        if (section.name.empty()) wrong("This needs a name, such as [volcano fire mountain]");
+        Fields fields(section);
+        VolcanoData made{.biome = fields.text("biome", ""), .lava = fields.text("lava", ""), .wall = fields.text("wall", ""), .file = section.file, .line = section.line};
+        VolcanoKind& one = made.kind;
+        one.name = section.name;
+        one.scene = scene;
+        const auto within = [&](const std::string& key, double usual, double low, double high, bool whole) {
+            const double number = fields.number(key, usual);
+            if (!(number >= low && number <= high) || (whole && number != std::floor(number))) wrong("'" + key + "' should be a " + (whole ? "whole " : "") + "number from " + textOf(low) + " to " + textOf(high));
+            return number;
+        };
+        one.every = within("every", one.every, 64, 100000, true);
+        one.chance = within("chance", one.chance, 0, 1, false);
+        one.radius = static_cast<int>(within("radius", one.radius, 16, 400, true));
+        one.height = static_cast<int>(within("height", one.height, 8, 300, true));
+        one.crater = static_cast<int>(within("crater", one.crater, 4, one.radius / 2, true));
+        one.depth = static_cast<int>(within("crater depth", one.depth, 2, one.height, true));
+        one.lavaDepth = static_cast<int>(within("lava depth", one.lavaDepth, 1, 30, true));
+        one.pipe = within("pipe", one.pipe, 0, one.crater * craterFlat, false);
+        one.heat = within("heat", one.heat, 0, 1000, false);
+        one.warms = within("warms", one.warms, 1, 5000, false);
+        one.since = static_cast<int>(within("since version", 0, 0, 1000000, true));
+        fields.finish();
+        if (made.lava.empty() || made.wall.empty()) wrong("This needs 'lava', the fluid in its crater, and 'wall', the block around that");
+        if (one.every < 2 * std::max<double>(one.warms, one.radius)) wrong("'every' should be at least twice as much as 'warms' and 'radius', because each volcano needs that much of the world");
+        return made;
+    }
+
     static HollowData readHollow(const Section& section, const std::string& scene) {
         const auto wrong = [&](const std::string& what) { throw ProjectError(section.file, section.line, what); };
         Fields fields(section);
@@ -1723,6 +1789,17 @@ private:
             if (!biomes.empty() && biomes.front().climate.has_value() != made.climate.has_value()) throw ProjectError(biome.file, biome.line, "Give every biome of this scene a climate, or none of them");
             biomes.push_back(std::move(made));
         }
+        std::vector<VolcanoKind> mountains;
+        for (const auto& data : volcanoes_) {
+            if (!here(data.kind.scene)) continue;
+            VolcanoKind& made = mountains.emplace_back(data.kind);
+            made.lava = block(data.lava, data.file, data.line);
+            made.wall = block(data.wall, data.file, data.line);
+            const auto biome = std::find_if(biomes.begin(), biomes.end(), [&](const Biome& one) { return one.name == data.biome; });
+            if (biome == biomes.end()) throw ProjectError(data.file, data.line, "'biome' should be the name of a [biome] of this scene, which the mountain is then");
+            made.biome = static_cast<std::size_t>(biome - biomes.begin());
+        }
+        const auto volcanoes = std::make_shared<const Volcanoes>(settings, std::move(mountains), base);
         for (std::size_t i = 0; i < climateNames.size() && !biomes.empty() && biomes.front().climate; ++i) {
             if (std::none_of(biomes.begin(), biomes.end(), [&](const Biome& biome) { return biome.climate == i; })) {
                 throw BlocksError("There is no biome with 'climate = " + climateNames[i] + "'. Hot and cold places need cool and warm ones between them, so each climate needs a biome");
@@ -1914,18 +1991,19 @@ private:
         }
         if (!caves.empty() && hollows.empty() && settings.caves) hollows.push_back({});
         if (!settings.caves) hollows.clear();
-        const bool shaped = std::any_of(biomes.begin(), biomes.end(), [](const Biome& biome) { return biome.land != LandShape{}; });
+        const bool shaped = !volcanoes->empty() || std::any_of(biomes.begin(), biomes.end(), [](const Biome& biome) { return biome.land != LandShape{}; });
         const auto climate = std::make_shared<Climate>(base, settings, size.climate, size.core);
         // Mountains belong to a biome then, so the climate only follows from where a place is.
         if (shaped) climate->useLevel();
         climate->startIn(size.start);
+        if (!volcanoes->empty()) climate->useWarmth([volcanoes](int x, int z) { return volcanoes->warmth(x, z); });
         climates_[settings.scene] = climate;
         const Grown::Snow snow{size.snow.empty() ? air : block(size.snow, "", 0), size.snowBelow};
         if (!biomes.empty() || !growths.empty() || !pools.empty() || !ground.empty() || !hollows.empty() || snow.block != air) {
-            const auto land = std::make_shared<const Land>(base, settings, std::move(biomes), size.biome, climate);
+            const auto land = std::make_shared<const Land>(base, settings, std::move(biomes), size.biome, climate, volcanoes);
             if (shaped) climate->useHeights([land](int x, int z) { return land->surface(x, z); });
             auto under = std::make_unique<const Caves>(settings, base->lowest(), std::move(hollows), std::move(caves), size.caves, [land](int x, int z) { return land->surface(x, z); }, [land](int x, int z) { return land->biome(x, z); });
-            base = std::make_shared<const Grown>(std::move(base), settings, land, climate, std::move(growths), std::move(pools), std::move(ground), std::move(under), snow, above);
+            base = std::make_shared<const Grown>(std::move(base), settings, land, climate, std::move(growths), std::move(pools), std::move(ground), std::move(under), volcanoes, snow, above);
         }
         const auto own = built_.find(settings.scene);
         if (own != built_.end()) {
@@ -1954,6 +2032,7 @@ private:
     std::vector<HollowData> hollows_;
     std::vector<CaveData> caves_;
     std::vector<BiomeData> biomes_;
+    std::vector<VolcanoData> volcanoes_;
     std::vector<GrowthData> growths_;
     std::map<std::string, Sizes> sizes_; // by scene
     std::map<std::string, std::shared_ptr<const Climate>> climates_; // by scene

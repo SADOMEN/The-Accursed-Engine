@@ -18,12 +18,14 @@
 
 #include "accursed/blocks/block_grid.hpp"
 #include "climate.hpp"
+#include "volcano.hpp"
 
 namespace accursed {
 
 // ---- Numbers worth changing ----
 constexpr int blendStep = 8;      // meters between the places where the biomes around are looked at
 constexpr int blendReach = 3;     // in those steps: how far one land goes over into the next
+constexpr double raggedFoot = 14; // meters that the foot of a volcano goes in and out
 constexpr double cliffPart = 0.3; // of a step: how much of it is the cliff, and not the level part
 
 // Smooth from 0 to 1, about 1 unit wide.
@@ -74,13 +76,17 @@ struct Biome {
 
 class Land {
 public:
-    Land(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate)
-        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)) {
+    Land(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::shared_ptr<const Volcanoes> volcanoes)
+        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), volcanoes_(std::move(volcanoes)) {
         zones_.resize(climateNames.size());
         for (std::size_t i = 0; i < biomes_.size(); ++i) {
             if (biomes_[i].climate) zones_[*biomes_[i].climate].push_back(i);
             shaped_ = shaped_ || biomes_[i].land != LandShape{};
             above_ = std::max(above_, static_cast<int>(std::ceil(biomes_[i].land.highest())));
+        }
+        if (!volcanoes_->empty()) {
+            shaped_ = true;
+            above_ += volcanoes_->highest() + 1;
         }
         inZones_ = !biomes_.empty() && biomes_.front().climate.has_value();
     }
@@ -140,7 +146,7 @@ private:
         for (int dx = 0; dx < Tile::wide; ++dx) {
             for (int dz = 0; dz < deep; ++dz) {
                 const std::size_t slot = Tile::slot(fromX + dx, fromZ + dz);
-                if (!biomes_.empty()) made->biomes[slot] = find(fromX + dx, fromZ + dz, known);
+                if (!biomes_.empty()) made->biomes[slot] = onVolcano(fromX + dx, fromZ + dz).value_or(find(fromX + dx, fromZ + dz, known));
                 if (!shaped_) made->tops[slot] = base_->surface(fromX + dx, fromZ + dz);
             }
         }
@@ -193,9 +199,16 @@ private:
                         if (part > 0) height += part * heightOf(biomes_[kinds[k]].land, usual, x, z);
                     }
                 }
+                height = volcanoes_->height(height, x, z);
                 tile.tops[Tile::slot(x, z)] = std::clamp(static_cast<int>(std::lround(height)), base_->lowest() + s_.coreDepth + s_.topsoil + 4, highest());
             }
         }
+    }
+    // The biome of the mountain, whatever would be there without it.
+    [[nodiscard]] std::optional<std::size_t> onVolcano(int x, int z) const {
+        const auto here = volcanoes_->at(x, z);
+        if (!here || here->away + raggedFoot * softly(s_.seed, 4501, x / 9.0, z / 9.0) > here->one.kind->radius) return std::nullopt;
+        return here->one.kind->biome;
     }
     [[nodiscard]] double heightOf(const LandShape& land, int usual, int x, int z) const {
         double height = s_.ground + land.height + (usual - s_.ground) * land.hills;
@@ -241,6 +254,7 @@ private:
     std::vector<Biome> biomes_;
     double biomeSize_;
     std::shared_ptr<const Climate> climate_;
+    std::shared_ptr<const Volcanoes> volcanoes_;
     std::vector<std::vector<std::size_t>> zones_; // the biomes of each climate
     bool inZones_ = false, shaped_ = false;
     int above_ = 0;

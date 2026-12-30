@@ -62,7 +62,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | Moves of bosses, and rites | `engine/bosses/src/bosses_module.cpp` |
 | Day and night, and what is in the sky | `engine/day/src/day_module.cpp` |
 | Weather and lightning | `engine/weather/src/weather_module.cpp` |
-| Earthquakes and tornadoes | `engine/disasters/src/disasters_module.cpp` |
+| Earthquakes and tornadoes, and eruptions | `engine/disasters/src/disasters_module.cpp` |
+| Volcanoes, and how they warm the land | `engine/building/src/volcano.hpp` |
 | Who lives in villages, what they say, and what they think of players | `engine/people/src/people_module.cpp`, `people_files.cpp` |
 | What players choose for their character, and how a body is dressed | `engine/looks/src/looks_module.cpp`, `dressing.cpp` |
 | Stations that work by themselves, power, and lines between them | `engine/processing/src/processing_module.cpp` |

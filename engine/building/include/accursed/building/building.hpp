@@ -47,6 +47,14 @@ struct Settlement {
     std::uint32_t seed = 0; // a number of its own, the same each time in the same world
 };
 
+// A mountain with lava in it.
+struct Volcano {
+    std::string kind;
+    BlockPlace middle;    // right above the lava in its crater
+    int crater = 0, radius = 0;
+    double warms = 0;     // meters from its middle that are warmer because of it
+};
+
 // One block of something that is not there yet.
 struct PlannedBlock {
     BlockPlace place;
@@ -86,6 +94,8 @@ public:
     [[nodiscard]] virtual std::map<std::string, double> oreNear(const std::string& scene, const BlockPlace& at, int reach, bool down) const = 0;
     // Those with their middle within so many blocks along x or z, the nearest first. Without kinds it is all of them.
     [[nodiscard]] virtual std::vector<Settlement> settlements(const std::string& scene, const BlockPlace& at, int within, const std::vector<std::string>& kinds) const = 0;
+    // Those with their middle within so many blocks, the nearest first.
+    [[nodiscard]] virtual std::vector<Volcano> volcanoes(const std::string& scene, const BlockPlace& at, int within) const = 0;
     // Where one of them has these blocks, as it was made.
     [[nodiscard]] virtual std::vector<std::pair<std::string, BlockPlace>> furniture(const std::string& scene, const Settlement& of, const std::vector<std::string>& blocks) const = 0;
     // In degrees Celsius: the climate at the surface, colder up high, and hot near the bottom.

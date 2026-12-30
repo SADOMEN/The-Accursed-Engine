@@ -1652,6 +1652,33 @@ every = 1
 do = add -10 health
 ```
 
+### Volcanoes
+
+A volcano is a mountain with a lake of lava in its crater. It makes the land around it warm, so a volcano in the cold has a ring of hot land around it, then warm, then cool land. Write it into a scene with a `[landscape]`:
+
+```
+[volcano fire mountain]
+biome = volcanic rock
+lava = lava
+wall = obsidian
+every = 2000
+warms = 560
+```
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `biome` | The `[biome]` that the mountain is | Needed |
+| `lava`, `wall` | The fluid in the crater, and the block that keeps it there | Needed |
+| `every`, `chance` | Each square of so many meters has one with this chance | `1600`, `0.6` |
+| `radius`, `height` | Of the mountain, in meters | `80`, `60` |
+| `crater`, `crater depth` | How far it is from its middle to its edge, and from there down to the lava | `12`, `9` |
+| `lava depth` | How deep the lake is | `5` |
+| `pipe` | Meters from the middle that are lava down to the core. `0` is none | `2` |
+| `heat`, `warms` | Degrees more in the middle, and how many meters away nothing is left of that. It gets no hotter than the hottest climate | `60`, `450` |
+| `since version` | The `version` of the `[landscape]` that has it. Saved worlds get none close to where somebody built or is | `0` |
+
+The world never starts next to one, and no village stands on its side. For eruptions, see [natural disasters](#natural-disasters).
+
 ### Caves
 
 A `[landscape]` has simple caves. With a `[hollow]`, or more of them, you choose the shapes yourself:
@@ -1880,7 +1907,7 @@ every = 1500
 when = wind >= 6
 ```
 
-An `earthquake` shakes the view and opens cracks in the ground. A `tornado` comes by near a player, takes flowers and grass with it, and throws around who gets close. Neither touches anything that was built, dug or made as a structure, and inside a house the tornado cannot reach anybody.
+An `earthquake` shakes the view and opens cracks in the ground. A `tornado` comes by near a player, takes flowers and grass with it, and throws around who gets close. An `eruption` (`kind = eruption`) needs a [volcano](#volcanoes) within 700 meters of a player. It throws glowing stones, and changes no blocks. Neither of the others touches anything that was built, dug or made as a structure, and inside a house the tornado cannot reach anybody.
 
 | Setting | What it does | Without it |
 | --- | --- | --- |
@@ -1889,10 +1916,12 @@ An `earthquake` shakes the view and opens cracks in the ground. A `tornado` come
 | `lasts` | Seconds | `12`, or `40` for a tornado |
 | `strength` | How much it shakes or pulls | `1` |
 | `cracks` | How many, for an earthquake | `3` |
-| `speed`, `color` | Of a tornado | `5`, dust |
+| `speed`, `color` | Of a tornado. An eruption has a `color` for its stones | `5`, dust |
 | `effect` | An `[effect]` around the player, or around the tornado | None |
 | `when near` | Commands, each second for a player who is close. An earthquake is close to everybody | None |
 | `when it starts`, `when it ends` | Commands | None |
+| `stones`, `stone effect` | For an `eruption`: how many glowing stones come out each second, and an `[effect]` where they land | `2`, none |
+| `stone hits`, `stone hits player` | Commands for a creature and for a player who is hit by one | None |
 
 `disaster quake` starts one, and `disaster` in a condition is the one that goes on now.
 

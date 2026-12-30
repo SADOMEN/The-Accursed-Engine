@@ -201,3 +201,7 @@ add_test(NAME fishing_tests COMMAND fishing_tests)
 add_executable(map_tests map_tests.cpp)
 target_link_libraries(map_tests PRIVATE accursed_game)
 add_test(NAME map_tests COMMAND map_tests)
+
+add_executable(volcano_tests volcano_tests.cpp)
+target_link_libraries(volcano_tests PRIVATE accursed_game)
+add_test(NAME volcano_tests COMMAND volcano_tests)

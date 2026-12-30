@@ -81,6 +81,9 @@ public:
     // The real heights, when they are not those of the landscape.
     void useHeights(std::function<int(int, int)> heights) { heights_ = std::move(heights); }
 
+    // Degrees more in some places, such as around volcanoes. It makes nothing hotter than the hottest climate.
+    void useWarmth(std::function<double(int, int)> warmth) { warmth_ = std::move(warmth); }
+
     // Moves the climate, always the same for the same seed, until the middle of the world has one of these.
     void startIn(const std::vector<std::size_t>& zones) {
         constexpr int tries = 500, around = 24;
@@ -96,13 +99,13 @@ public:
 
     // Which of climateNames the ground at a place has. Each covers about a quarter of a level world.
     [[nodiscard]] std::size_t zone(int x, int z) const {
-        const double part = (atHeight(x, level_ ? ground_ : land_->surface(x, z), z) - coldest) / (hottest - coldest);
+        const double part = (warmed(atHeight(x, level_ ? ground_ : land_->surface(x, z), z), x, z) - coldest) / (hottest - coldest);
         return static_cast<std::size_t>(std::clamp(static_cast<int>(std::floor(part * 4)), 0, 3));
     }
     // In degrees Celsius.
     [[nodiscard]] double temperature(const BlockPlace& at) const {
         const int top = heights_ ? heights_(at.x, at.z) : land_->surface(at.x, at.z), low = land_->lowest();
-        const double outside = atHeight(at.x, std::max(at.y, top), at.z);
+        const double outside = warmed(atHeight(at.x, std::max(at.y, top), at.z), at.x, at.z);
         if (at.y >= top || top <= low) return outside;
         // Most of the heat is close to the core, so that mines near the surface stay cool.
         const double deep = std::clamp(static_cast<double>(top - at.y) / (top - low), 0.0, 1.0);
@@ -110,6 +113,9 @@ public:
     }
 
 private:
+    [[nodiscard]] double warmed(double degrees, int x, int z) const {
+        return warmth_ && degrees < hottest ? std::min(degrees + warmth_(x, z), hottest) : degrees;
+    }
     [[nodiscard]] double atHeight(int x, int y, int z) const {
         return coldest + (hottest - coldest) * share(wave(seed_, x / size_ + shift_, flat_ ? 0 : z / size_)) - colderPerMeter * std::max(y - ground_, 0);
     }
@@ -151,6 +157,7 @@ private:
     bool flat_, level_ = false;
     double size_, core_, shift_ = 0;
     std::function<int(int, int)> heights_;
+    std::function<double(int, int)> warmth_;
 };
 
 } // namespace accursed

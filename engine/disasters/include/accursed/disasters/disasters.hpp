@@ -8,7 +8,7 @@
 
 namespace accursed {
 
-// The "disasters" contract: earthquakes and tornadoes now and then, with [disaster]. They never change anything
+// The "disasters" contract: earthquakes, tornadoes and eruptions now and then, with [disaster]. They never change anything
 // that was built, dug or made as a structure.
 class Disasters {
 public:
