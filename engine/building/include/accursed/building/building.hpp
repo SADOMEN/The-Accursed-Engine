@@ -41,7 +41,7 @@ struct Structure {
 [[nodiscard]] std::string structureText(const BuiltBlocks& blocks);
 
 // The "world building" contract. It adds biomes, plants and structures to every landscape, with
-// [biome], [plant], [structure], [structures] and the files in the folder structures.
+// [biome], [plant], [structure], [structures], [rocks], [deposit], [ore], [hollow], [cave] and the files in the folder structures.
 class WorldBuilding {
 public:
     virtual ~WorldBuilding() = default;
@@ -56,6 +56,10 @@ public:
     [[nodiscard]] virtual bool isBuilt(const std::string& scene, const BlockPlace& at, int reach) const = 0;
     // The name of the biome there, or empty when the scene has none.
     [[nodiscard]] virtual std::string biome(const std::string& scene, int x, int z) const = 0;
+    // The name of the [cave] that a place under the ground belongs to, or empty.
+    [[nodiscard]] virtual std::string cave(const std::string& scene, const BlockPlace& at) const = 0;
+    // Whether a place has this name: of its biome, its climate or its cave, or of a group that they are in.
+    [[nodiscard]] virtual bool isIn(const std::string& scene, const BlockPlace& at, const std::string& name) const = 0;
     // How much of the ground is ore that nobody dug up yet, from 0 to 1 for the name of each [ore] that is there.
     // Looks this many blocks around a place, or with down at everything below it.
     [[nodiscard]] virtual std::map<std::string, double> oreNear(const std::string& scene, const BlockPlace& at, int reach, bool down) const = 0;

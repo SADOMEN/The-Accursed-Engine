@@ -70,6 +70,7 @@ public:
 
     int lowest() const override { return s_.ground - s_.hills - s_.depth; }
     int highest() const override { return s_.ground + s_.hills; }
+    bool hollow(const BlockPlace& at, int top) const override { return cave(at.x, at.y, at.z, top); }
 
 private:
     // Tunnels follow the places where smooth noise is close to a half.

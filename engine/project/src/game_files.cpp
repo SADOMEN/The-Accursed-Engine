@@ -507,6 +507,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     scene.environment.lookup = optional("lookup");
     scene.camera = fields.text("camera", "");
     scene.background = fields.color("background", scene.background);
+    if (fields.find("cave background")) scene.caveBackground = fields.color("cave background", {});
     scene.daylight = readDaylight(fields);
     if (fields.find("gravity")) scene.gravity = fields.vector("gravity", {});
     scene.lookAt = fields.vector("look at", {});
@@ -574,7 +575,7 @@ std::string usualObjectSettings() {
 }
 
 std::string usualSceneSettings() {
-    return "environment, style, space, layout, regions, lookup, camera, background, daylight, daylight strength, daylight from, "
+    return "environment, style, space, layout, regions, lookup, camera, background, cave background, daylight, daylight strength, daylight from, "
            "shade, shadows, gravity, look at, fall limit, keeps";
 }
 

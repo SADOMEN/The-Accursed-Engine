@@ -106,6 +106,8 @@ public:
     // Nothing is made below lowest or above highest.
     [[nodiscard]] virtual int lowest() const = 0;
     [[nodiscard]] virtual int highest() const = 0;
+    // Whether there is a cave here, when the top of the ground is at this height. For landscapes that move the ground.
+    [[nodiscard]] virtual bool hollow(const BlockPlace& /*at*/, int /*top*/) const { return false; }
     // How the blocks of a column are turned, going up from lowY. Only asked when anyTurned.
     [[nodiscard]] virtual bool anyTurned() const { return false; }
     virtual void turns(int /*x*/, int /*z*/, int /*lowY*/, std::span<BlockTurn, chunkSize> /*turns*/) const {}

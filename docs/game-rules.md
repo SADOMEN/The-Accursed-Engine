@@ -718,7 +718,21 @@ change = log > birch log, leaves > birch leaves
 
 `birch` is then a structure like all others.
 
-`biome size` at the top of a scene is about how many meters a biome is wide.
+`biome size` at the top of a scene is about how many meters a biome is wide. A `[biome]` can also have:
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `height` | How many meters higher the land is than usual. Below 0 is lower | `0` |
+| `hills` | How much of the usual hills there is: `0` is flat, `2` is twice as high | `1` |
+| `bumps`, `bump width` | More hills on top of that, in meters | `0`, `24` |
+| `peaks`, `peak width` | Sharp mountains, in meters | `0`, `80` |
+| `steps` | Level parts with cliffs of this height between them | `0`, for none |
+| `pond`, `pond share`, `pond depth` | A fluid or block that lies in the ground here and there, how much of the land it covers, and how deep | None |
+| `groups` | Names for several biomes together, such as `forest, wet` | None |
+
+Land goes over from one biome to the next without a wall in between. Everywhere that a list of `biomes` is asked for, the name of a group or a climate works too.
+
+`snow = snow block` at the top of a scene covers the ground wherever it is colder than `snow below`, which is `-2` degrees when left out. That gives high mountains white tops.
 
 ### Climates
 
@@ -746,6 +760,62 @@ when = temperature > 60
 every = 1
 do = add -10 health
 ```
+
+### Caves
+
+A `[landscape]` has simple caves. With a `[hollow]`, or more of them, you choose the shapes yourself:
+
+```
+[hollow tunnels]
+wide = 5
+
+[hollow way in]
+shape = slopes
+
+[hollow gorge]
+shape = cracks
+share = 0.1
+```
+
+| `shape` | What it is |
+| --- | --- |
+| `tunnels` | Winding ways in all directions |
+| `halls` | Big rooms. They have a `tall` instead of a `wide` |
+| `cracks` | Deep and narrow valleys, open at the top |
+| `shafts` | Holes that go straight down |
+| `slopes` | Ways in from the surface that can be walked down and up again. Without them, players may fall into a cave and not get out |
+
+`size` is about how many meters it is from one to the next, `wide` how many meters it is across, and `share` how much of the world has them, from 0 to 1. `from` and `to` are how many meters below the surface they begin and end. None are open at the top close to the middle of the world, where players usually start.
+
+A `[cave]` is a biome under the ground. It says what the caves in its part of the world look like:
+
+```
+[cave lush cave]
+groups = green caves
+from = 0
+to = 60
+floor = moss
+grows = fern, glow flower
+grows chance = 0.2
+hangs = vine
+pond = water
+big = small tree
+```
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `from`, `to` | How many meters below the usual ground it can be | Everywhere |
+| `biomes` | Only below these biomes, groups or climates | Any |
+| `floor`, `walls`, `ceiling` | Blocks that take the place of bare rock. Ore stays | The rock |
+| `grows`, `grows chance` | Blocks that stand on the floor | None, `0.1` |
+| `hangs`, `hangs chance`, `hangs length` | Blocks that hang down, up to 7 long | None, `0.08`, `3` |
+| `pond`, `pond share` | A fluid or block that lies in the floor | None, `0.25` |
+| `big`, `big every`, `big chance` | Structures that stand on the floor | None, `10`, `0.5` |
+| `groups` | Names for several caves together | None |
+
+`cave size`, `cave height` and `cave share` at the top of a scene are how many meters a part is wide and tall, and how much of the underground has a `[cave]` at all. They are `80`, `40` and `0.75` when left out. The caves that fit a place take turns in a shuffled order.
+
+Creatures can have the name of a `[cave]` or its group in their `biomes`. `{cave}` is the name of the cave where the player is, or `none`. `cave background` is the [colour behind everything](making-a-game.md) for players below the ground.
 
 ### Ore
 
@@ -908,6 +978,8 @@ What you [build by hand](model-editor.md#building-by-hand) in the editor is in t
 ### Fluids
 
 There is a fixed amount of every fluid. It falls, spreads until it lies level, and is never made or lost.
+
+Everyone sinks slowly in a fluid, and walks slower. Holding the key for `jump` swims up, and out onto the side. Creatures swim by themselves.
 
 ```
 [fluid water]

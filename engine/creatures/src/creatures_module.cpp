@@ -55,7 +55,7 @@ std::vector<std::string> namesIn(const std::string& text) {
 class CreaturesModule final : public Module, public Creatures, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-creatures", {0, 1}, {{"creatures", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"world building", {2, 3}}, {"commands", {1, 0}}, {"game parts", {1, 3}}}};
+        return {"AI_accursed-creatures", {0, 1}, {{"creatures", {1, 0}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"world building", {2, 6}}, {"commands", {1, 0}}, {"game parts", {1, 3}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -136,7 +136,7 @@ public:
                 }
             }
             for (const auto& biome : made.biomes) {
-                if (std::none_of(game.others.begin(), game.others.end(), [&](const OtherSection& one) { return one.section.kind == "biome" && one.section.name == biome; })) wrong("There is no [biome " + biome + "]");
+                if (std::none_of(game.others.begin(), game.others.end(), [&](const OtherSection& one) { return isNamed(one.section, biome); })) wrong("There is no [biome " + biome + "], and no biome or cave has it in its 'groups'");
             }
             all.push_back(std::move(made));
         }
@@ -222,6 +222,16 @@ public:
     }
 
 private:
+    // Whether this is a biome or cave of that name, climate or group.
+    [[nodiscard]] static bool isNamed(const Section& section, const std::string& name) {
+        if (section.kind != "biome" && section.kind != "cave") return false;
+        if (section.name == name) return true;
+        return std::any_of(section.settings.begin(), section.settings.end(), [&](const Setting& one) {
+            if (one.key != "groups" && one.key != "climate") return false;
+            const auto names = namesIn(one.value);
+            return std::find(names.begin(), names.end(), name) != names.end();
+        });
+    }
     [[nodiscard]] bool here(const Spawns& one) const { return one.scene.empty() || one.scene == scene_; }
     double between(double low, double high) { return std::uniform_real_distribution<double>(low, high)(random_); }
 
@@ -256,9 +266,10 @@ private:
         for (int i = 0; i < tries; ++i) {
             const double angle = between(0, 2 * 3.14159265358979), away = between(one.nearest, one.furthest);
             const BlockPlace column = blockAt({around->x + std::cos(angle) * away, 0, grid->flat() ? 0 : around->z + std::sin(angle) * away});
-            if (!one.biomes.empty() && std::find(one.biomes.begin(), one.biomes.end(), building_->biome(scene_, column.x, column.z)) == one.biomes.end()) continue;
             const auto feet = one.caves ? inCave(*grid, column, *around, size) : onSurface(*grid, column, size);
             if (!feet) continue;
+            const BlockPlace stands{column.x, *feet, column.z};
+            if (!one.biomes.empty() && std::none_of(one.biomes.begin(), one.biomes.end(), [&](const std::string& biome) { return building_->isIn(scene_, stands, biome); })) continue;
             const Vec3 at{static_cast<double>(column.x), *feet + size.y / 2 + 0.01, static_cast<double>(column.z)};
             const ObjectId id = project_->make(name, &at);
             for (const auto& object : project_->objects()) {

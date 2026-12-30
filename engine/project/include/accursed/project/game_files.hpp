@@ -113,6 +113,7 @@ struct SceneData {
     EnvironmentChoice environment;
     std::string camera; // empty means the environment's own
     Color background{0.09f, 0.10f, 0.14f};
+    std::optional<Color> caveBackground; // the same, for who is below the ground of a landscape
     Daylight daylight; // shines everywhere
     std::optional<Vec3> gravity;
     Vec3 lookAt;            // only used when there is no player

@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -75,6 +76,11 @@ public:
     Climate(std::shared_ptr<const Landscape> land, const LandscapeSettings& settings, double size, double core)
         : land_(std::move(land)), seed_(settings.seed), ground_(settings.ground), flat_(settings.flat), size_(size), core_(core) {}
 
+    // Which climate a place has does not depend on its height then.
+    void useLevel() { level_ = true; }
+    // The real heights, when they are not those of the landscape.
+    void useHeights(std::function<int(int, int)> heights) { heights_ = std::move(heights); }
+
     // Moves the climate, always the same for the same seed, until the middle of the world has one of these.
     void startIn(const std::vector<std::size_t>& zones) {
         constexpr int tries = 500, around = 24;
@@ -90,12 +96,12 @@ public:
 
     // Which of climateNames the ground at a place has. Each covers about a quarter of a level world.
     [[nodiscard]] std::size_t zone(int x, int z) const {
-        const double part = (atHeight(x, land_->surface(x, z), z) - coldest) / (hottest - coldest);
+        const double part = (atHeight(x, level_ ? ground_ : land_->surface(x, z), z) - coldest) / (hottest - coldest);
         return static_cast<std::size_t>(std::clamp(static_cast<int>(std::floor(part * 4)), 0, 3));
     }
     // In degrees Celsius.
     [[nodiscard]] double temperature(const BlockPlace& at) const {
-        const int top = land_->surface(at.x, at.z), low = land_->lowest();
+        const int top = heights_ ? heights_(at.x, at.z) : land_->surface(at.x, at.z), low = land_->lowest();
         const double outside = atHeight(at.x, std::max(at.y, top), at.z);
         if (at.y >= top || top <= low) return outside;
         // Most of the heat is close to the core, so that mines near the surface stay cool.
@@ -142,8 +148,9 @@ private:
     std::shared_ptr<const Landscape> land_;
     std::uint32_t seed_;
     int ground_;
-    bool flat_;
+    bool flat_, level_ = false;
     double size_, core_, shift_ = 0;
+    std::function<int(int, int)> heights_;
 };
 
 } // namespace accursed

@@ -33,6 +33,9 @@ namespace accursed {
 
 namespace {
 
+constexpr double swimSpeed = 4, swimDrag = 0.65, sinkSpeed = 2; // meters per second up in a fluid, the part of walking that is left, and how fast one sinks at most
+constexpr double kneesBelow = 0.25;           // of how tall someone is, below their middle
+constexpr double caveBegins = 2, caveFades = 8; // meters below the ground: where the background of caves begins, and until it is all there is
 constexpr double secondsBetweenChecks = 0.5; // how often to look for saved files
 constexpr double hitReach = 3.5;             // meters from the player to the nearest side of what they can hit
 constexpr double cameraLine = 40;            // meters behind the player that are searched for walls
@@ -979,7 +982,16 @@ private:
     void look(const Vec3& focus, double furthest = std::numeric_limits<double>::infinity()) {
         cameraFurthest_ = std::min(furthest, cameraLine);
         rendering_->lookAt(focus, furthest);
-        if (blocks_->find(current_)) blocks_->lookAt(current_, focus);
+        if (!blocks_->find(current_)) return;
+        blocks_->lookAt(current_, focus);
+        // What is too far away to be drawn should not look like the sky in a cave.
+        const auto scene = game_.scenes.find(current_);
+        if (scene == game_.scenes.end() || !scene->second.caveBackground) return;
+        const BlockPlace at = blockAt(focus);
+        const double under = blocks_->find(current_)->landscape().surface(at.x, at.z) - focus.y;
+        const auto part = static_cast<float>(std::clamp((under - caveBegins) / caveFades, 0.0, 1.0));
+        const Color &out = scene->second.background, &in = *scene->second.caveBackground;
+        rendering_->setBackground({out.red + (in.red - out.red) * part, out.green + (in.green - out.green) * part, out.blue + (in.blue - out.blue) * part});
     }
 
     // What happens once, when a key goes down. Walking and jumping are in control().
@@ -1402,6 +1414,11 @@ private:
                 play(player.id, player.jumpSound);
             }
             const Vec3 position = scene.placement(player.id).position;
+            if (!zIsHeight && swims(position, physics_->body(current_, player.id).size.y, velocity)) {
+                velocity.x *= swimDrag;
+                velocity.z *= swimDrag;
+                if (input_->held("jump")) velocity.y = std::max(velocity.y, inFluid(position) ? swimSpeed : player.jump);
+            }
             if ((zIsHeight ? position.z : position.y) < fallLimit) {
                 scene.place(player.id, player.start);
                 velocity = {};
@@ -1416,6 +1433,29 @@ private:
             if (walksDeep) look(focus, std::min(cameraRoom(focus, first.id), cameraFurthest_ + cameraBack));
             else look(focus);
         }
+    }
+
+    [[nodiscard]] bool inFluid(const Vec3& at) const {
+        const BlockGrid* grid = blocks_->find(current_);
+        if (!grid) return false;
+        const BlockPlace place = blockAt(at);
+        const BlockId block = grid->at(place);
+        if (block == air) return false;
+        const BlockKind& kind = grid->kinds().kind(block);
+        return !kind.fluid.empty() && at.y < place.y + static_cast<double>(kind.amount) / mostFluid;
+    }
+    // Whether someone is in a fluid, up to the knees at least. They sink slowly in it.
+    [[nodiscard]] bool swims(const Vec3& middle, double tall, Vec3& velocity) const {
+        if (!inFluid({middle.x, middle.y - tall * kneesBelow, middle.z})) return false;
+        velocity.y = std::max(velocity.y, -sinkSpeed);
+        return true;
+    }
+
+    // The same for creatures, which keep their heads up by themselves.
+    bool floats(const Vec3& middle, double tall, Vec3& velocity) const {
+        if (zIsHeight_ || !swims(middle, tall, velocity)) return false;
+        if (inFluid(middle)) velocity.y = std::max(velocity.y, swimSpeed);
+        return true;
     }
 
     // Along the ground, with length 1.
@@ -1481,10 +1521,15 @@ private:
         const Environment& environment = scene.environment();
         const bool deep = zIsHeight_ || (!environment.style && environment.space->limit(Vec3{0, 0, 1}).z == 1);
         for (auto& npc : running_.npcs) {
-            if (!npc.mind || !scene.has(npc.id)) continue;
+            if (!scene.has(npc.id)) continue;
             const Body& body = physics_->body(current_, npc.id);
             if (body.kind != BodyKind::moving) continue;
             const Vec3 at = upright(scene.placement(npc.id).position);
+            if (!npc.mind) {
+                Vec3 floating = body.velocity;
+                if (floats(at, body.size.y, floating)) physics_->setVelocity(current_, npc.id, floating);
+                continue;
+            }
             if (at.y < game_.scenes.at(current_).fallLimit) {
                 toStart(npc);
                 npc.hunting = false;
@@ -1544,6 +1589,7 @@ private:
                     }
                 }
             }
+            floats(at, body.size.y, velocity);
             physics_->setVelocity(current_, npc.id, upright(velocity));
         }
     }

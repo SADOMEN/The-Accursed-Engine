@@ -2,12 +2,14 @@
 // How NPCs think and find their way, and what grows in landscapes.
 
 #include <array>
+#include <deque>
 #include <map>
 #include <set>
 
 #include "accursed/ai/ai.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/building/building.hpp"
+#include "accursed/rendering/rendering.hpp"
 #include "playing.hpp"
 
 using namespace accursed;
@@ -49,8 +51,191 @@ void startsWell() {
     });
 }
 
+// Land of its own for each biome, and what lies on it.
+void landOfBiomes() {
+    test("biomes have mountains, plains and steps, and go over into each other", [] {
+        TestFolder game;
+        game.write("game.txt", "[block stone]\n[block grass]\n[block snow]\n[block marsh]\n[fluid water]\n")
+            .write("scenes/a.txt", "environment = 3D\nbiome size = 60\nsnow = snow\nsnow below = 0\n[landscape]\nseed = 4\nhills = 12\nhill width = 60\ndepth = 20\nsurface = stone\nunder = stone\ndeep = stone\nview = 16\n"
+                "[biome alps]\nheight = 20\npeaks = 60\npeak width = 50\n[biome fen]\nsurface = marsh\nhills = 0\npond = water\npond share = 0.5\ngroups = wet, low\n[biome mesa]\nsurface = grass\nheight = 14\nsteps = 7\n"
+                "[plant reeds]\nblock = grass\nevery = 4\nbiomes = wet\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n");
+        Playing playing(game.folder);
+        playing.run(0.1);
+        const auto& building = playing.kernel.get<WorldBuilding>();
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const Landscape& land = grid.landscape();
+        const auto id = [&](const std::string& name) { return *grid.kinds().find(name); };
+        std::map<std::string, std::vector<int>> heights;
+        int steepest = 0, water = 0, reeds = 0, snow = 0;
+        for (int x = -300; x < 300; x += 3) {
+            for (int z = -300; z < 300; z += 3) {
+                const int top = land.surface(x, z);
+                heights[building.biome("a", x, z)].push_back(top);
+                steepest = std::max(steepest, std::abs(land.surface(x + 1, z) - top));
+                CHECK(top <= land.highest() && top > land.lowest());
+                const BlockId soil = building.natural("a", {x, top - 1, z});
+                CHECK(soil != air);
+                if (soil == id("snow")) {
+                    ++snow;
+                    CHECK(building.temperature("a", {x, top, z}) < 3);
+                }
+                if (building.natural("a", {x, top, z}) == id("grass")) {
+                    ++reeds;
+                    CHECK(building.isIn("a", {x, top, z}, "wet") && soil != id("water 8"));
+                }
+                if (soil != id("water 8")) continue;
+                ++water;
+                // It has ground on all sides, and does not run away.
+                for (const auto& [dx, dz] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) CHECK(building.natural("a", {x + dx, top - 1, z + dz}) != air);
+                CHECK(building.natural("a", {x, top - 2, z}) != air);
+            }
+        }
+        const auto middle = [&](const std::string& name) { auto all = heights[name]; std::nth_element(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(all.size() / 2), all.end()); return all[all.size() / 2]; };
+        CHECK(heights.size() == 3 && middle("alps") > 35 && std::abs(middle("fen")) < 8 && middle("mesa") > 8 && middle("mesa") < 22);
+        CHECK(steepest < 9 && water > 100 && reeds > 100);
+        CHECK(!building.isIn("a", {0, 5, 0}, "nowhere"));
+    });
+    test("caves have shapes, and parts of their own with a floor, ponds and things that hang", [] {
+        TestFolder game;
+        const std::string world = "environment = 3D\ncave size = 40\ncave height = 30\ncave share = 1\n[landscape]\nseed = 3\nhills = 4\ndepth = 80\nsurface = grass\nunder = dirt\ndeep = stone\ncore = lava\ncore depth = 3\nview = 16\n";
+        const std::string kinds = "[hollow tunnels]\nwide = 6\n[hollow big ones]\nshape = halls\nshare = 0.12\n[hollow gorge]\nshape = cracks\n[hollow holes]\nshape = shafts\nsize = 50\nshare = 0.8\n";
+        const std::string inside = "[cave wet]\nto = 45\nfloor = moss\nceiling = roots\npond = water\npond share = 0.5\nhangs = vine\nhangs chance = 0.4\ngroups = green\n[cave glowing]\nfrom = 45\nfloor = crystal\nwalls = crystal\ngrows = shard\ngrows chance = 0.3\nbig = pillar\nbig every = 6\nbig chance = 1\n";
+        game.write("game.txt", "[block grass]\n[block dirt]\n[block stone]\n[block lava]\n[block moss]\n[block roots]\n[block vine]\n[block crystal]\n[block shard]\n[block post]\n[fluid water]\n")
+            .write("structures/pillar.txt", "[blocks]\np = post\n[layer]\n1 = .p.\n2 = ppp\n3 = .p.\n[layer]\n1 = ...\n2 = .p.\n3 = ...\n")
+            .write("scenes/a.txt", world + kinds + inside + "[object hero]\ncontrols = player\nposition = 0, 0, 0\n");
+        Playing playing(game.folder);
+        playing.run(0.1);
+        const auto& building = playing.kernel.get<WorldBuilding>();
+        const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+        const Landscape& land = grid.landscape();
+        std::map<std::string, int> found;
+        int open = 0, all = 0, holes = 0, wrong = 0;
+        for (int cx = 3; cx < 9; ++cx) {
+            for (int cz = 3; cz < 9; ++cz) {
+                for (int i = 0; i < chunkSize * chunkSize; ++i) {
+                    const int x = cx * chunkSize + i / chunkSize, z = cz * chunkSize + i % chunkSize, top = land.surface(x, z);
+                    std::vector<BlockId> column;
+                    for (int y = land.lowest(); y < top; y += chunkSize) {
+                        std::array<BlockId, chunkSize> part{};
+                        land.column(x, z, y, part);
+                        column.insert(column.end(), part.begin(), part.end());
+                    }
+                    CHECK(column.front() != air);
+                    for (int n = 4; n < top - land.lowest(); ++n) {
+                        const BlockId block = column[static_cast<std::size_t>(n)], below = column[static_cast<std::size_t>(n - 1)];
+                        const std::string name = block == air ? "" : grid.kinds().kind(block).name;
+                        ++all;
+                        open += block == air;
+                        ++found[name];
+                        if (name == "water 8") wrong += below == air;
+                        // Moss is a floor, so there is never ground on it.
+                        if (name == "moss") wrong += column[static_cast<std::size_t>(n + 1)] == *grid.kinds().find("stone");
+                        const int y = land.lowest() + n;
+                        if (name == "moss" || name == "vine" || name == "shard") wrong += building.cave("a", {x, y, z}) != (name == "shard" ? "glowing" : "wet");
+                    }
+                    holes += column[static_cast<std::size_t>(top - 1 - land.lowest())] == air;
+                }
+            }
+        }
+        CHECK(wrong == 0);
+        CHECK(open > all / 40 && open < all / 3 && holes > 30);
+        for (const std::string name : {"moss", "roots", "vine", "crystal", "shard", "post", "water 8"}) CHECK(found[name] > 20);
+        CHECK(building.isIn("a", {200, -10, 200}, "green") || building.cave("a", {200, -10, 200}) == "glowing");
+        CHECK(building.cave("a", {200, 50, 200}).empty());
+        CHECK(building.isIn("a", {200, 50, 200}, "green") == false);
+        // The same place is the same, whichever part of it is asked for first.
+        for (int n = 0; n < 300; ++n) {
+            const BlockPlace at{60 + n % 50, land.lowest() + 5 + n % 70, 70 + n / 10};
+            CHECK(building.natural("a", at) == grid.at(at));
+        }
+    });
+}
+
+void waysIn() {
+    test("slopes go down from the surface, and can be walked", [] {
+        TestFolder game;
+        game.write("game.txt", "[block stone]\n").write("scenes/a.txt", "environment = 3D\n[landscape]\nseed = 5\nhills = 8\ndepth = 60\nsurface = stone\nunder = stone\ndeep = stone\nview = 16\n[hollow way in]\nshape = slopes\nsize = 80\nshare = 1\nto = 30\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n");
+        Playing playing(game.folder);
+        const auto& building = playing.kernel.get<WorldBuilding>();
+        const Landscape& land = playing.kernel.get<Blocks>().find("a")->landscape();
+        const auto open = [&](int x, int y, int z) { return y >= land.surface(x, z) || building.natural("a", {x, y, z}) == air; };
+        const auto stands = [&](int x, int y, int z) { return open(x, y, z) && open(x, y + 1, z) && !open(x, y - 1, z); };
+        // From everywhere on the surface where there is a way down, one step at a time.
+        std::set<BlockPlace> been;
+        std::deque<BlockPlace> next;
+        for (int x = 60; x < 380; ++x) {
+            for (int z = 60; z < 380; ++z) next.push_back({x, land.surface(x, z), z});
+        }
+        int deep = 0;
+        while (!next.empty()) {
+            const BlockPlace at = next.front();
+            next.pop_front();
+            deep += land.surface(at.x, at.z) - at.y > 22;
+            for (const auto& [dx, dz] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                for (const int dy : {0, -1, 1}) {
+                    const BlockPlace to{at.x + dx, at.y + dy, at.z + dz};
+                    if (to.y < land.surface(to.x, to.z) && stands(to.x, to.y, to.z) && been.insert(to).second) next.push_back(to);
+                }
+            }
+        }
+        CHECK(deep > 200);
+    });
+}
+
+void swimming() {
+    test("players and creatures swim in fluids, and get out of them again", [] {
+        TestFolder game;
+        // A pond of 5 x 5 and 3 deep, with rock around it.
+        std::string pond = "[blocks]\nw = water 8\n";
+        for (int y = 0; y < 3; ++y) pond += "[layer]\n1 = wwwww\n2 = wwwww\n3 = wwwww\n4 = wwwww\n5 = wwwww\n";
+        game.write("game.txt", "[block stone]\n[fluid water]\n").write("structures/pond.txt", pond).write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n")
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nhills = 0\ndepth = 20\nsurface = stone\nunder = stone\ndeep = stone\ncaves = no\nview = 32\n[structure pond]\nat = 0, 0, 0\nsink = 3\n[object hero]\ncontrols = player\nposition = 0, 1, 0\njump = 8\n"
+                "[object cow]\ncontrols = npc\nmodel = npc/a\nposition = 1, 1, 1\nspeed = 3\njump = 8\n");
+        Playing playing(game.folder);
+        playing.run(1);
+        const double sunk = playing.at("hero").y;
+        CHECK(sunk < 0 && sunk > -2.6); // it takes a while to get to the bottom
+        playing.run(2);
+        CHECK(playing.at("hero").y < -2);
+        CHECK(playing.at("cow").y > -1); // it floats
+        playing.key("space", true);
+        playing.run(1.5);
+        CHECK(playing.at("hero").y > -0.8);
+        playing.key("d", true);
+        playing.run(2.5);
+        playing.key("space", false);
+        playing.run(1);
+        playing.key("d", false);
+        CHECK(playing.at("hero").x > 3 && playing.at("hero").y > 0.3);
+    });
+}
+
+void darkCaves() {
+    test("far below the ground there is another background than the sky", [] {
+        TestFolder game;
+        game.write("game.txt", "[block stone]\n").write("scenes/a.txt", "environment = 3D\nbackground = #0000FF\ncave background = #00FF00\ngravity = 0, 0, 0\nfall limit = -1000\n[landscape]\nhills = 0\ndepth = 20\nsurface = stone\nunder = stone\ndeep = stone\ncaves = no\nview = 16\n[object hero]\ncontrols = player\nposition = 0, 6, 0\n");
+        Playing playing(game.folder, {}, true);
+        const auto corner = [&](double y) {
+            for (int i = 0; i < 20; ++i) {
+                auto place = playing.scene().placement(playing.project().player());
+                place.position.y = y;
+                playing.scene().place(playing.project().player(), place);
+                playing.run(1.0 / 60);
+            }
+            const Image picture = playing.kernel.get<Rendering>().capture();
+            return std::array<int, 3>{picture.pixels[0], picture.pixels[1], picture.pixels[2]};
+        };
+        CHECK(corner(30) == (std::array<int, 3>{0, 0, 255}));
+        CHECK(corner(-200) == (std::array<int, 3>{0, 255, 0}));
+    });
+}
+
 int main() {
     startsWell();
+    waysIn();
+    swimming();
+    darkCaves();
+    landOfBiomes();
     test("paths go around walls, up steps and never through gaps that are too small", [] {
         Kernel kernel;
         kernel.add(makeAi());

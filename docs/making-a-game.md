@@ -75,6 +75,7 @@ These go at the top of a scene file, before any `[object]`.
 | `environment` | `2D`, `2.5D` or `3D` | Must be there |
 | `style` | For 2.5D: `side-view-with-depth` or `angled-view` | `side-view-with-depth` |
 | `background` | The colour behind everything | Dark blue |
+| `cave background` | The same, for a player below the ground of a `[landscape]` | The same as `background` |
 | `daylight` | The color of the natural light, which shines everywhere. A dark color makes it night | White |
 | `daylight strength` | How bright the natural light is, from 0 to 100. `0.5` is half as bright | `1` |
 | `daylight from` | Which way it comes from. `-3, 2, 0` is a low sun on the left | High, from the side |
