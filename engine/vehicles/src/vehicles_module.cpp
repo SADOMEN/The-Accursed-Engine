@@ -6,8 +6,10 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -20,10 +22,13 @@
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
+#include "accursed/processing/processing.hpp"
 #include "accursed/project/project.hpp"
+#include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
+#include "ship.hpp"
 
 namespace accursed {
 
@@ -42,6 +47,11 @@ constexpr double bobs = 6;               // how quickly a boat comes up to the s
 constexpr double tellsEvery = 0.1;       // seconds
 constexpr double bucks = 3;              // seconds on a wild animal before it decides
 constexpr double hits = 1.5;             // meters each second slower than wanted, when something is in the way
+constexpr double shipBody = 0.2;         // meters. What a ship runs into is looked up block by block instead
+constexpr std::size_t mostShipText = 200 * 1024; // bytes
+constexpr double deepIn = 0.3;           // of its height that a ship is under water, but at most a meter
+constexpr std::size_t shipLine = 600;    // bytes about a ship in one message
+constexpr double heavy = 20;             // the push of a ship counts fully when it has far fewer blocks than this
 const std::string channel = "vehicles";
 
 enum class Moves { land, water, dives, flies, floats, walks };
@@ -62,6 +72,14 @@ struct VehicleKind {
     std::string file;
     int line = 0;
 };
+// The block that a ship is steered from.
+struct HelmKind {
+    std::string block, object, glue;
+    double speed = 30, turns = 45, gains = 4, climbs = 4;
+    std::size_t most = 600;
+    std::vector<Fuel> fuel;
+    std::string whenOn, tooHeavy;
+};
 struct Controls {
     double along = 0, across = 0, rise = 0;
     bool operator==(const Controls&) const = default;
@@ -75,18 +93,24 @@ struct Vehicle {
     double bucking = 0;                   // seconds on a wild one
     std::vector<int> riders;              // numbers of players, or -1. The first one steers
     Controls controls;
+    double low = 0;                       // meters from the object down to its underside
+    std::shared_ptr<const VehicleKind> own; // of a ship, because every one is different
+    ships::Ship ship;
+    std::vector<BlockPlace> outside;
 };
 
 class VehiclesModule final : public Module, public Vehicles, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-vehicles", {0, 1}, {{"vehicles", {1, 0}}},
-                {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"blocks", {1, 3}}, {"input", {1, 0}}, {"network", {1, 3}}, {"creatures", {1, 1}}, {"gameplay", {1, 4}}, {"commands", {1, 1}}, {"game parts", {1, 2}}}};
+                {{"world", {1, 0}}, {"physics", {1, 4}}, {"processing", {1, 3}}, {"rendering", {1, 7}}, {"rigging", {1, 0}}, {"blocks", {1, 4}}, {"input", {1, 0}}, {"network", {1, 3}}, {"creatures", {1, 1}}, {"gameplay", {1, 4}}, {"commands", {1, 1}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
         world_ = &kernel.get<World>();
         physics_ = &kernel.get<Physics>();
+        processing_ = &kernel.get<Processing>();
+        rendering_ = &kernel.get<Rendering>();
         rigging_ = &kernel.get<Rigging>();
         blocks_ = &kernel.get<Blocks>();
         input_ = &kernel.get<Input>();
@@ -113,8 +137,15 @@ public:
         commands_->add({"launch", "launch <vehicle>: puts it where the player points, for one of its item", [this](const std::string& rest, const Doer&) { launch(rest); }, [this](const std::string& rest) {
             if (std::none_of(kinds_.begin(), kinds_.end(), [&](const auto& one) { return one.object == rest; })) throw CommandError("There is no [vehicle " + rest + "]");
         }});
+        commands_->add({"cast off", "cast off: makes everything that is joined to the helm that is used one ship, and steers it", [this](const std::string&, const Doer& doer) {
+            if (!doer.at || !grid()) throw CommandError("This belongs to a block, in its 'when used'");
+            const BlockPlace at = blockAt(*doer.at);
+            if (guest()) tellHost("sail " + std::to_string(at.x) + " " + std::to_string(at.y) + " " + std::to_string(at.z));
+            else castOff(at, network_->number());
+        }, nothing});
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
-            if (kinds_.empty() || !name.starts_with("rid")) return std::nullopt;
+            if (name == "ship blocks" || name == "ship lift" || name == "ship wings") return textOf(std::round(tried_[name == "ship blocks" ? 0 : name == "ship lift" ? 1 : 2]));
+            if ((kinds_.empty() && helms_.empty()) || !name.starts_with("rid")) return std::nullopt;
             const auto found = vehicles_.find(own_);
             const Vehicle* on = found == vehicles_.end() ? nullptr : &found->second;
             if (name == "riding") return on ? on->kind->object : "None";
@@ -130,6 +161,7 @@ public:
         forget();
         project_ = nullptr;
         kinds_.clear();
+        helms_.clear();
     }
 
     // ---- The contract ----
@@ -151,12 +183,12 @@ public:
     void getOff() override {
         if (own_.empty()) return;
         if (guest()) tellHost("off");
-        else leaveAll(network_->number());
+        else stepOff(network_->number());
     }
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"vehicle"}; }
+    std::vector<std::string> sections() const override { return {"vehicle", "helm", "ship"}; }
 
     void load(const GameData& game) override {
         std::vector<VehicleKind> kinds;
@@ -224,6 +256,7 @@ public:
             kinds.push_back(std::move(made));
         }
         forget();
+        loadShips(game);
         kinds_ = std::move(kinds);
     }
 
@@ -240,6 +273,11 @@ public:
 
     void save(SaveData& to) const override {
         for (const auto& [name, one] : vehicles_) {
+            if (one.own) {
+                const Vec3 at = scene().placement(one.id).position;
+                to["ships"][name] = textOf(at.x) + " " + textOf(at.y) + " " + textOf(at.z) + " " + textOf(one.heading) + ";" + ships::cargoOf(one.ship) + ";" + ships::textOfShip(*grid(), one.ship);
+                continue;
+            }
             if (one.fuel > 0 || one.tame || one.kind->moves == Moves::walks) to["vehicles"][name] = textOf(one.fuel) + " " + (one.tame ? "tame" : "wild") + " " + textOf(one.heading);
         }
     }
@@ -247,6 +285,25 @@ public:
         letGo();
         vehicles_.clear();
         findAll();
+        // A ship that was on its way is put down where it was, as blocks.
+        if (const auto all = from.find("ships"); all != from.end() && grid() && !guest()) {
+            for (const auto& [name, text] : all->second) {
+                const auto line = text.find(';');
+                std::istringstream words(text.substr(0, line));
+                std::array<double, 4> numbers{};
+                for (double& number : numbers) {
+                    std::string word;
+                    words >> word;
+                    number = numberIn(word).value_or(0);
+                }
+                const auto next = line == std::string::npos ? line : text.find(';', line + 1);
+                if (next == std::string::npos) continue;
+                ships::Ship ship = ships::shipOf(*grid(), text.substr(next + 1));
+                ships::load(ship, text.substr(line + 1, next - line - 1));
+                (void)putDown(ship, {numbers[0], numbers[1], numbers[2]}, numbers[3], 60);
+                if (const auto* object = project_->find(name); object && scene().has(object->id)) scene().remove(object->id);
+            }
+        }
         const auto group = from.find("vehicles");
         if (group == from.end()) return;
         for (const auto& [name, text] : group->second) {
@@ -262,7 +319,7 @@ public:
     }
 
     void tick(double seconds) override {
-        if (!project_ || scene_.empty() || kinds_.empty()) return;
+        if (!project_ || scene_.empty() || (kinds_.empty() && helms_.empty())) return;
         if (project_->paused()) return;
         if (project_->objects().size() != known_ || (untilLook_ -= seconds) <= 0) {
             untilLook_ = 1;
@@ -274,6 +331,7 @@ public:
             return gone;
         });
         for (const auto& letter : std::exchange(letters_, {})) guest() ? fromHost(letter.text) : fromGuest(letter);
+        if (guest()) shipsArrive();
         steer();
         if (!guest()) {
             const auto players = network_->players();
@@ -285,6 +343,12 @@ public:
                 if (std::all_of(one.riders.begin(), one.riders.end(), [](int rider) { return rider < 0; })) one.controls = {};
             }
             for (auto& [name, one] : vehicles_) move(one, seconds);
+            // Nobody is on it any more, such as after its captain left the game.
+            for (const auto& [name, one] : vehicles_) {
+                if (!one.own || std::any_of(one.riders.begin(), one.riders.end(), [](int rider) { return rider >= 0; })) continue;
+                (void)dock(name);
+                break;
+            }
             buck(seconds);
             if (network_->role() == NetworkRole::host && (untilTell_ -= seconds) <= 0) {
                 untilTell_ = tellsEvery;
@@ -298,6 +362,7 @@ private:
     [[nodiscard]] bool guest() const { return network_->role() == NetworkRole::guest; }
     [[nodiscard]] Scene& scene() const { return *world_->findScene(scene_); }
     void tellHost(const std::string& text) const { network_->send(channel, text); }
+    [[nodiscard]] const BlockGrid* grid() const { return blocks_->find(scene_); }
 
     [[nodiscard]] std::string nameOf(ObjectId id) const {
         if (!project_ || id == 0) return "";
@@ -311,12 +376,13 @@ private:
         letGo();
         vehicles_.clear();
         letters_.clear();
+        coming_.clear();
         known_ = 0;
         sent_.clear();
     }
     // Objects come and go while the game runs, such as animals.
     void findAll() {
-        if (kinds_.empty() || !world_->findScene(scene_)) return;
+        if ((kinds_.empty() && helms_.empty()) || !world_->findScene(scene_)) return;
         known_ = project_->objects().size();
         for (const auto& object : project_->objects()) {
             if (vehicles_.contains(object.name) || !scene().has(object.id)) continue;
@@ -324,6 +390,7 @@ private:
             if (kind == kinds_.end()) continue;
             Vehicle made{.kind = &*kind, .id = object.id, .heading = scene().placement(object.id).turn.y, .riders = std::vector<int>(kind->seats.size(), -1)};
             Body body = physics_->body(scene_, object.id);
+            made.low = body.size.y / 2;
             if (kind->wide > 0) body.size.x = body.size.z = kind->wide;
             if (kind->moves != Moves::walks) {
                 body.passes = true; // nobody gets stuck under it, and it does not push its own riders
@@ -377,6 +444,268 @@ private:
         if (who == network_->number()) letGo();
     }
 
+    // ---- Ships ----
+
+    void loadShips(const GameData& game) {
+        std::map<std::string, ships::PartKind> shipParts;
+        std::vector<HelmKind> helms;
+        for (const auto& [scene, section] : game.others) {
+            const bool helm = section.kind == "helm";
+            if (!helm && section.kind != "ship") continue;
+            const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
+            const auto isBlock = [&](const std::string& name) {
+                if (std::none_of(game.scenes.begin(), game.scenes.end(), [&](const auto& one) { return one.second.landscape && one.second.landscape->kinds->find(name); })) wrong("There is no [block " + name + "]");
+            };
+            Fields fields(section);
+            const auto within = [&](const std::string& key, double usual, double low, double high) {
+                const double number = fields.number(key, usual);
+                if (!(number >= low && number <= high)) wrong("'" + key + "' should be from " + textOf(low) + " to " + textOf(high));
+                return number;
+            };
+            isBlock(section.name);
+            if (!helm) {
+                shipParts[section.name] = {within("lifts", 0, 0, 1000), within("wings", 0, 0, 1000), within("pushes", 0, 0, 1000)};
+                fields.finish();
+                continue;
+            }
+            HelmKind made{.block = section.name, .object = fields.text("object", ""), .glue = fields.text("glue", "")};
+            isBlock(made.glue);
+            const bool fits = std::any_of(game.scenes.begin(), game.scenes.end(), [&](const auto& one) {
+                return std::any_of(one.second.objects.begin(), one.second.objects.end(), [&](const ObjectData& object) { return object.name == made.object && !object.player && !object.npc && object.body && object.body->kind == BodyKind::moving; });
+            });
+            if (!fits) wrong("This needs an 'object' with 'body = moving' and 'starts = no', which the ship is while it moves");
+            made.speed = within("speed", made.speed, 0.5, 60);
+            made.turns = within("turns", made.turns, 5, 720);
+            made.gains = within("gains", made.gains, 0.2, 100);
+            made.climbs = within("climbs", made.climbs, 0, 40);
+            made.most = static_cast<std::size_t>(within("most", static_cast<double>(made.most), 2, 3000));
+            made.whenOn = fields.text("when on", "");
+            made.tooHeavy = fields.text("when too heavy", "");
+            std::istringstream fuels(fields.text("fuel", ""));
+            for (std::string one; std::getline(fuels, one, ',');) {
+                const auto [seconds, item] = firstWord(trimmed(one));
+                const auto many = numberIn(seconds);
+                if (!many || *many <= 0 || std::none_of(game.others.begin(), game.others.end(), [&item = item](const OtherSection& other) { return other.section.kind == "item" && other.section.name == item; })) wrong("'fuel' should be seconds and items, such as: fuel = 60 coal, 240 oil");
+                made.fuel.push_back({item, *many});
+            }
+            fields.finish();
+            for (const auto* line : {&made.whenOn, &made.tooHeavy}) {
+                try {
+                    if (!line->empty()) commands_->check(*line);
+                } catch (const CommandError& error) {
+                    wrong(error.what());
+                }
+            }
+            helms.push_back(std::move(made));
+        }
+        // What is in chests comes along. Fluids cannot be taken out, so stations with those stay where they are.
+        stays_.clear();
+        for (const auto& [scene, section] : game.others) {
+            if (section.kind != "station" || std::none_of(section.settings.begin(), section.settings.end(), [](const auto& one) { return one.key == "holds melted"; })) continue;
+            const auto block = std::find_if(section.settings.begin(), section.settings.end(), [](const auto& one) { return one.key == "block"; });
+            stays_.insert(block == section.settings.end() ? section.name : block->value);
+        }
+        helms_ = std::move(helms);
+        shipParts_ = std::move(shipParts);
+    }
+
+    // For the host.
+    void castOff(const BlockPlace& helm, int who) {
+        const BlockGrid& all = *grid();
+        const BlockId block = all.at(helm);
+        const auto kind = std::find_if(helms_.begin(), helms_.end(), [&](const auto& one) { return block != air && one.block == all.kinds().kind(block).name; });
+        const ObjectId person = who == network_->number() ? project_->player() : network_->figure(who);
+        if (kind == helms_.end() || person == 0 || !scene().has(person)) return;
+        const Vec3 way = geometry::minus(scene().placement(person).position, {static_cast<double>(helm.x), static_cast<double>(helm.y), static_cast<double>(helm.z)});
+        if (std::hypot(way.x, way.y, way.z) > reach) return;
+        std::set<BlockId> stays;
+        for (const auto& name : stays_) {
+            if (const auto one = all.kinds().find(name)) stays.insert(*one);
+        }
+        std::set<BlockId> joins;
+        if (const auto glue = all.kinds().find(kind->glue)) joins.insert(*glue);
+        for (const auto& [name, part] : shipParts_) {
+            if (const auto one = all.kinds().find(name)) joins.insert(*one);
+        }
+        const auto places = ships::partsOf(all, helm, joins, stays, kind->most);
+
+        ships::Ship ship;
+        BlockPlace low = helm, high = helm;
+        for (const auto& at : places.value_or(std::vector<BlockPlace>{})) {
+            const auto part = shipParts_.find(all.kinds().kind(all.at(at)).name);
+            if (part != shipParts_.end()) {
+                ship.lifts += part->second.lifts;
+                ship.wings += part->second.wings;
+                ship.pushes += part->second.pushes;
+            }
+            low = {std::min(low.x, at.x), std::min(low.y, at.y), std::min(low.z, at.z)};
+            high = {std::max(high.x, at.x), std::max(high.y, at.y), std::max(high.z, at.z)};
+        }
+        const double blocks = places ? static_cast<double>(places->size()) : static_cast<double>(kind->most) + 1;
+        const auto wet = [&] {
+            for (int x = low.x - 1; x <= high.x + 1; ++x) {
+                for (int z = low.z - 1; z <= high.z + 1; ++z) {
+                    const BlockId at = all.at({x, low.y, z});
+                    if (at != air && !all.kinds().kind(at).fluid.empty()) return true;
+                }
+            }
+            return false;
+        };
+        std::optional<Moves> moves;
+        if (places && ship.lifts >= blocks) moves = Moves::floats;
+        else if (places && ship.pushes > 0 && ship.lifts + ship.wings >= blocks) moves = Moves::flies;
+        else if (places && ship.pushes > 0 && wet()) moves = Moves::water;
+        tried_ = {blocks, ship.lifts, ship.wings};
+        if (!moves) {
+            if (who == network_->number()) run(kind->tooHeavy);
+            else network_->send(channel, "heavy " + kind->block + ";" + textOf(blocks) + " " + textOf(ship.lifts) + " " + textOf(ship.wings), who);
+            return;
+        }
+
+        // Its front is where the helm looks.
+        const Vec3 front = geometry::apply(rotationOf(all.turnAt(helm)), {0, 0, -1});
+        const double heading = std::abs(front.y) > 0.5 ? 0 : std::round(towards(front).across / 90) * 90;
+        const BlockPlace middle{(low.x + high.x) / 2, low.y, (low.z + high.z) / 2};
+        for (const auto& at : *places) ship.pieces.push_back({ships::around({at.x - middle.x, at.y - middle.y, at.z - middle.z}, -heading), all.at(at), after(all.turnAt(at), blockTurn(Turn{0, -heading, 0}))});
+        const auto seatOf = [&](const Vec3& feet) {
+            return geometry::apply(geometry::rotation({0, -heading, 0}), {feet.x - middle.x, feet.y - middle.y, feet.z - middle.z});
+        };
+        // Everybody who stands on it comes along, and stays where they are.
+        const std::set<BlockPlace> own(places->begin(), places->end());
+        const auto standsOnIt = [&](const Vec3& feet) {
+            for (const double x : {-0.25, 0.25}) {
+                for (const double z : {-0.25, 0.25}) {
+                    if (own.contains(blockAt({feet.x + x, feet.y - 0.3, feet.z + z}))) return true;
+                }
+            }
+            return false;
+        };
+        const auto feetOf = [&](ObjectId id) {
+            Vec3 feet = scene().placement(id).position;
+            const Vec3 size = physics_->hasBody(scene_, id) ? physics_->body(scene_, id).size : Vec3{0.5, 2, 0.5};
+            feet.y -= size.y / 2;
+            return feet;
+        };
+        std::vector<std::pair<int, Vec3>> people;
+        Vec3 captain = feetOf(person);
+        if (!standsOnIt(captain)) {
+            // Behind the helm, or on top of it.
+            const BlockPlace behind{helm.x - static_cast<int>(std::lround(front.x)), helm.y, helm.z - static_cast<int>(std::lround(front.z))};
+            const bool room = std::abs(front.y) < 0.5 && ships::isFree(all, behind) && ships::isFree(all, {behind.x, behind.y + 1, behind.z});
+            captain = room ? Vec3{static_cast<double>(behind.x), static_cast<double>(behind.y), static_cast<double>(behind.z)} : Vec3{static_cast<double>(helm.x), helm.y + 1.0, static_cast<double>(helm.z)};
+        }
+        people.emplace_back(who, seatOf(captain));
+        const auto others = network_->players();
+        for (const auto& player : others) {
+            const ObjectId id = player.number == network_->number() ? project_->player() : network_->figure(player.number);
+            if (player.number == who || id == 0 || !scene().has(id)) continue;
+            if (const Vec3 feet = feetOf(id); standsOnIt(feet)) people.emplace_back(player.number, seatOf(feet));
+        }
+
+        const Vec3 at{static_cast<double>(middle.x), middle.y + 0.5, static_cast<double>(middle.z)};
+        const ObjectId id = project_->make(kind->object, &at);
+        std::string name;
+        for (const auto& object : project_->objects()) {
+            if (object.id == id) name = object.name;
+        }
+        for (std::size_t i = 0; i < places->size(); ++i) {
+            ship.pieces[i].kept = processing_->state((*places)[i]).kept;
+            ship.pieces[i].inside = processing_->emptied((*places)[i]);
+        }
+        for (auto piece = places->rbegin(); piece != places->rend(); ++piece) blocks_->setBlock(scene_, *piece, air);
+        VehicleKind made{.object = kind->object, .moves = *moves, .speed = std::clamp(ship.pushes * heavy / (blocks + heavy), 0.01, kind->speed), .turns = kind->turns, .gains = kind->gains, .climbs = kind->climbs, .fuel = kind->fuel, .clip = "stand", .whenOn = kind->whenOn};
+        for (const auto& [number, seat] : people) made.seats.push_back(seat);
+        becomeShip(name, id, std::move(ship), std::move(made), heading);
+        for (std::size_t i = 0; i < people.size(); ++i) {
+            leaveAll(people[i].first);
+            vehicles_.at(name).riders[i] = people[i].first;
+        }
+        untilTell_ = 0;
+        if (std::any_of(people.begin(), people.end(), [&](const auto& one) { return one.first == network_->number(); })) sit(name);
+    }
+
+    void becomeShip(const std::string& name, ObjectId id, ships::Ship ship, VehicleKind kind, double heading) {
+        Vehicle made{.id = id, .heading = heading, .riders = std::vector<int>(kind.seats.size(), -1), .low = 0.5};
+        made.own = std::make_shared<const VehicleKind>(std::move(kind));
+        made.kind = made.own.get();
+        made.outside = ships::outsideOf(ship);
+        auto [look, lights] = ships::lookOf(*grid(), ship);
+        made.ship = std::move(ship);
+        rendering_->setLook(scene_, id, std::move(look));
+        rendering_->setLights(scene_, id, std::move(lights));
+        Body body = physics_->body(scene_, id);
+        body.size = {shipBody, shipBody, shipBody};
+        body.passes = true;
+        body.friction = body.gravity = 0;
+        physics_->setBody(scene_, id, body);
+        show(made);
+        vehicles_[name] = std::move(made);
+    }
+
+    // As blocks again, up to so many meters higher when there is no room. The place and the heading they got.
+    std::optional<std::pair<Vec3, double>> putDown(const ships::Ship& ship, const Vec3& from, double heading, int higher) {
+        const double quarter = std::round(heading / 90) * 90;
+        BlockPlace at{static_cast<int>(std::lround(from.x)), static_cast<int>(std::lround(from.y - 0.5)), static_cast<int>(std::lround(from.z))};
+        std::vector<BlockPlace> places;
+        for (const auto& piece : ship.pieces) places.push_back(ships::around(piece.at, quarter));
+        for (int up = 0; up <= higher; ++up, ++at.y) {
+            if (!std::all_of(places.begin(), places.end(), [&](const BlockPlace& place) { return ships::isFree(*grid(), ships::sum(at, place)); })) continue;
+            for (std::size_t i = 0; i < places.size(); ++i) blocks_->setBlock(scene_, ships::sum(at, places[i]), ship.pieces[i].block, after(ship.pieces[i].turn, blockTurn(Turn{0, quarter, 0})));
+            for (std::size_t i = 0; i < places.size(); ++i) {
+                const auto& piece = ship.pieces[i];
+                const BlockPlace there = ships::sum(at, places[i]);
+                for (const auto& [item, count] : piece.inside) {
+                    if (const int left = count - processing_->put(there, item, count); left > 0) (void)gameplay_->give(item, left);
+                }
+                if (!piece.kept.empty()) (void)processing_->keep(there, piece.kept);
+            }
+            for (const auto& place : ships::hullOf(ship)) {
+                const BlockPlace there = ships::sum(at, ships::around(place, quarter));
+                if (const BlockId block = grid()->at(there); block != air && !grid()->kinds().kind(block).fluid.empty()) blocks_->setBlock(scene_, there, air);
+            }
+            return std::pair{Vec3{static_cast<double>(at.x), at.y + 0.5, static_cast<double>(at.z)}, quarter};
+        }
+        return std::nullopt;
+    }
+    // False when there is no room for it here. Then everybody stays on it.
+    bool dock(const std::string& name) {
+        Vehicle& one = vehicles_.at(name);
+        const auto place = putDown(one.ship, scene().placement(one.id).position, one.heading, 3);
+        if (!place) return false;
+        const auto& [at, heading] = *place;
+        network_->role() == NetworkRole::host ? network_->send(channel, "docked " + name + ";" + textOf(at.x) + " " + textOf(at.y) + " " + textOf(at.z) + " " + textOf(heading)) : void();
+        const ObjectId id = one.id;
+        settle(name, at, heading);
+        vehicles_.erase(name);
+        sent_.erase(name);
+        if (scene().has(id)) scene().remove(id);
+        return true;
+    }
+    // Whoever is on it stands on its blocks now.
+    void settle(const std::string& name, const Vec3& at, double heading) {
+        Vehicle& one = vehicles_.at(name);
+        Placement placement = scene().placement(one.id);
+        placement.position = at;
+        scene().place(one.id, placement);
+        one.heading = heading;
+        one.up = one.lean = one.speed = 0;
+        physics_->setVelocity(scene_, one.id, {});
+        show(one);
+        if (own_ != name) return;
+        sitDown();
+        letGo();
+    }
+    // The one who steers a ship makes it stop. Others only leave their place.
+    void stepOff(int who) {
+        for (const auto& [name, one] : vehicles_) {
+            if (one.own && one.riders.front() == who) {
+                (void)dock(name);
+                return;
+            }
+        }
+        leaveAll(who);
+    }
+
     // For the player of this computer.
     void sit(const std::string& name) {
         if (own_ == name) return;
@@ -409,6 +738,18 @@ private:
         body.velocity = {};
         physics_->setBody(scene_, me, body);
         if (found == vehicles_.end() || !now->has(found->second.id)) return;
+        if (found->second.own) {
+            // Where they are on it, or on top of what is there.
+            Placement placement = now->placement(me);
+            for (double rise = 0.02; rise < 6; rise += 0.25) {
+                const Vec3 at = geometry::plus(placement.position, {0, rise, 0});
+                if (!isFree(at, body.size)) continue;
+                placement.position = at;
+                now->place(me, placement);
+                return;
+            }
+            return;
+        }
         // Next to it, where there is room: at its sides first, then behind and in front, and on top of it.
         const Vehicle& one = found->second;
         const Vec3 middle = now->placement(one.id).position, size = physics_->body(scene_, one.id).size;
@@ -447,7 +788,7 @@ private:
         if (rider == one.riders.end() || !scene().has(me)) return letGo();
         const Placement& vehicle = scene().placement(one.id);
         Vec3 seat = one.kind->seats[static_cast<std::size_t>(rider - one.riders.begin())];
-        seat.y -= physics_->body(scene_, one.id).size.y / 2;
+        seat.y -= one.low;
         const bool animal = one.kind->moves == Moves::walks;
         const Vec3 from = geometry::apply(geometry::rotation(animal ? Turn{0, one.heading, 0} : vehicle.turn), seat);
         Placement at = scene().placement(me);
@@ -512,9 +853,25 @@ private:
         Placement at = scene().placement(one.id);
         const Body& body = physics_->body(scene_, one.id);
         Vec3 velocity = body.velocity;
-        const bool ground = physics_->onGround(scene_, one.id);
-        const Vec3 feet{at.position.x, at.position.y - body.size.y / 2, at.position.z};
-        const auto surface = surfaceAt({feet.x, feet.y + 0.05, feet.z});
+        const bool ground = one.own ? ships::hits(*grid(), one.outside, geometry::minus(at.position, {0, 0.08, 0}), one.heading) : physics_->onGround(scene_, one.id);
+        const Vec3 feet{at.position.x, at.position.y - one.low, at.position.z};
+        auto surface = surfaceAt({feet.x, feet.y + 0.05, feet.z});
+        double deep = 0.3;
+        if (one.own) {
+            // Water that is only next to it counts too, because there is none inside.
+            int wide = 1, tall = 0;
+            for (const auto& piece : one.outside) {
+                wide = std::max({wide, std::abs(piece.x), std::abs(piece.z)});
+                tall = std::max(tall, piece.y);
+            }
+            deep = std::min(1.0, (tall + 1) * deepIn);
+            for (const double x : {-1.0, 0.0, 1.0}) {
+                for (const double z : {-1.0, 0.0, 1.0}) {
+                    const auto other = surfaceAt({feet.x + x * (wide + 1), feet.y + 0.05, feet.z + z * (wide + 1)});
+                    if (other && (!surface || *other > *surface)) surface = other;
+                }
+            }
+        }
         if (!ridden && ground && !surface && std::abs(one.speed) < 0.05 && std::abs(one.up) + std::abs(one.lean) < 0.1) {
             if (velocity.x != 0 || velocity.z != 0) physics_->setVelocity(scene_, one.id, {0, velocity.y, 0});
             one.speed = one.power = 0;
@@ -545,7 +902,9 @@ private:
         const double share = std::abs(one.speed) / kind.speed;
         const bool rolls = kind.moves == Moves::land || kind.moves == Moves::water || (kind.moves == Moves::flies);
         const double grip = rolls ? std::min(1.0, share * 4) * (one.speed < -0.01 ? -1 : 1) : 1;
+        const double headingBefore = one.heading;
         one.heading = std::remainder(one.heading - go.across * kind.turns * grip * seconds, 360);
+        if (one.own && one.heading != headingBefore && ships::hits(*grid(), one.outside, at.position, one.heading)) one.heading = headingBefore;
         const Vec3 way = ahead(one.heading);
         velocity.x = way.x * one.speed;
         velocity.z = way.z * one.speed;
@@ -563,7 +922,7 @@ private:
         case Moves::water:
             if (wet) {
                 gravity = 0;
-                velocity.y = std::clamp((*surface - 0.3 - feet.y) * bobs, -4.0, 4.0);
+                velocity.y = std::clamp((*surface - deep - feet.y) * bobs, -4.0, 4.0);
             }
             break;
         case Moves::dives:
@@ -588,15 +947,26 @@ private:
             break;
         }
         }
-        if (body.gravity != gravity && kind.moves != Moves::walks) {
+        if (body.gravity != gravity && kind.moves != Moves::walks && !one.own) {
             Body other = body;
             other.gravity = gravity;
             physics_->setBody(scene_, one.id, other);
         }
+        if (one.own) {
+            // Each way for itself, so that it slides along a wall.
+            if (gravity > 0) velocity.y = std::max(velocity.y - 25 * seconds, -20.0);
+            Vec3 next = at.position;
+            for (double Vec3::*side : {&Vec3::y, &Vec3::x, &Vec3::z}) {
+                Vec3 there = next;
+                there.*side += velocity.*side * seconds;
+                if (velocity.*side != 0 && ships::hits(*grid(), one.outside, there, one.heading)) velocity.*side = 0;
+                else next = there;
+            }
+        }
         physics_->setVelocity(scene_, one.id, velocity);
 
         const bool leans = kind.moves == Moves::water || kind.moves == Moves::dives || (kind.moves == Moves::flies && !ground);
-        const double most = kind.moves == Moves::flies ? 2 * tilts : tilts * 0.6;
+        const double most = one.own ? tilts * 0.3 : kind.moves == Moves::flies ? 2 * tilts : tilts * 0.6;
         one.up += (nose - one.up) * std::min(1.0, tiltSpeed * seconds);
         one.lean += ((leans ? -go.across * most * std::min(1.0, share * 1.5) : 0) - one.lean) * std::min(1.0, tiltSpeed * seconds);
         show(one);
@@ -686,7 +1056,13 @@ private:
             (void)board(rest, letter.from);
             return;
         }
-        if (what == "off") return leaveAll(letter.from);
+        if (what == "off") return stepOff(letter.from);
+        if (what == "sail") {
+            std::istringstream words(rest);
+            BlockPlace at;
+            if (grid() && words >> at.x >> at.y >> at.z) castOff(at, letter.from);
+            return;
+        }
         const auto one = std::find_if(vehicles_.begin(), vehicles_.end(), [&](const auto& each) { return each.second.riders.front() == letter.from; });
         if (one == vehicles_.end()) return;
         if (what == "drive") {
@@ -709,6 +1085,15 @@ private:
             for (const int rider : one.riders) text += std::to_string(rider) + " ";
             std::string& sent = sent_[name];
             if (sent == text) continue;
+            if (sent.empty() && one.own) {
+                std::string seats;
+                for (const auto& seat : one.kind->seats) seats += textOf(seat.x) + " " + textOf(seat.y) + " " + textOf(seat.z) + " ";
+                // In pieces, because one line cannot be long.
+                const std::string whole = one.kind->object + ";" + seats + ";" + ships::textOfShip(*grid(), one.ship);
+                for (std::size_t from = 0; from < whole.size(); from += shipLine) {
+                    network_->send(channel, "ship;" + name + ";" + (from == 0 ? "first" : "more") + ";" + (from + shipLine >= whole.size() ? "last" : "more") + ";" + whole.substr(from, shipLine));
+                }
+            }
             sent = text;
             network_->send(channel, text);
         }
@@ -719,6 +1104,31 @@ private:
         }
     }
     void fromHost(const std::string& text) {
+        if (text.starts_with("ship;")) return hearShip(text.substr(5));
+        if (text.starts_with("docked ") || text.starts_with("heavy ")) {
+            const bool docked = text.starts_with("docked ");
+            const auto line = text.find(';');
+            const std::string who = text.substr(docked ? 7 : 6, line - (docked ? 7 : 6));
+            std::istringstream words(text.substr(line == std::string::npos ? text.size() : line + 1));
+            std::array<double, 4> numbers{};
+            for (double& number : numbers) {
+                std::string word;
+                words >> word;
+                number = numberIn(word).value_or(0);
+            }
+            if (docked) {
+                const std::string own = network_->nameHere(who);
+                coming_.erase(who);
+                if (vehicles_.contains(own) && vehicles_.at(own).own) settle(own, {numbers[0], numbers[1], numbers[2]}, numbers[3]);
+                vehicles_.erase(own);
+                return;
+            }
+            tried_ = {numbers[0], numbers[1], numbers[2]};
+            for (const auto& helm : helms_) {
+                if (helm.block == who) run(helm.tooHeavy);
+            }
+            return;
+        }
         if (!text.starts_with("at;")) {
             const auto [what, name] = firstWord(text);
             const auto found = vehicles_.find(network_->nameHere(name));
@@ -733,7 +1143,10 @@ private:
         std::getline(parts, numbers, ';');
         std::getline(parts, riders);
         const auto found = vehicles_.find(network_->nameHere(name));
-        if (found == vehicles_.end()) return;
+        if (found == vehicles_.end()) {
+            if (const auto ship = coming_.find(name); ship != coming_.end()) ship->second.at = text;
+            return;
+        }
         Vehicle& one = found->second;
         std::istringstream words(numbers), seats(riders);
         for (double* to : {&one.heading, &one.up, &one.lean, &one.speed, &one.power, &one.fuel}) {
@@ -751,8 +1164,57 @@ private:
         else if (own_ == found->first) letGo();
     }
 
+    // "name;first or more;last or more;a part of it"
+    void hearShip(const std::string& text) {
+        std::istringstream parts(text);
+        std::string name, first, last, some;
+        std::getline(parts, name, ';');
+        std::getline(parts, first, ';');
+        std::getline(parts, last, ';');
+        std::getline(parts, some, '\0');
+        if (first == "first") coming_[name] = {};
+        const auto one = coming_.find(name);
+        if (one == coming_.end() || one->second.whole) return;
+        one->second.text += some;
+        one->second.whole = last == "last";
+        if (one->second.text.size() > mostShipText) coming_.erase(one);
+    }
+    // Its object can come a moment later than what the host tells about it.
+    void shipsArrive() {
+        for (auto one = coming_.begin(); one != coming_.end();) {
+            const std::string own = network_->nameHere(one->first);
+            const PlacedObject* placed = one->second.whole ? project_->find(own) : nullptr;
+            if (!placed || !grid() || !scene().has(placed->id)) {
+                ++one;
+                continue;
+            }
+            const Coming ship = one->second;
+            const std::string name = one->first;
+            one = coming_.erase(one);
+            if (!vehicles_.contains(own)) shipFromHost(name, ship.text);
+            if (!ship.at.empty()) fromHost(ship.at);
+        }
+    }
+    void shipFromHost(const std::string& name, const std::string& text) {
+        std::istringstream all(text);
+        std::string object, seats, blocks;
+        std::getline(all, object, ';');
+        std::getline(all, seats, ';');
+        std::getline(all, blocks);
+        const auto helm = std::find_if(helms_.begin(), helms_.end(), [&](const auto& one) { return one.object == object; });
+        const PlacedObject* placed = project_->find(network_->nameHere(name));
+        if (helm == helms_.end() || !placed || !grid() || !scene().has(placed->id) || vehicles_.contains(placed->name)) return;
+        VehicleKind made{.object = object, .moves = Moves::floats, .fuel = helm->fuel, .clip = "stand", .whenOn = helm->whenOn};
+        std::istringstream words(seats);
+        for (std::string x, y, z; words >> x >> y >> z && made.seats.size() < 64;) made.seats.push_back({numberIn(x).value_or(0), numberIn(y).value_or(0), numberIn(z).value_or(0)});
+        if (made.seats.empty()) return;
+        becomeShip(placed->name, placed->id, ships::shipOf(*grid(), blocks), std::move(made), 0);
+    }
+
     World* world_ = nullptr;
     Physics* physics_ = nullptr;
+    Processing* processing_ = nullptr;
+    Rendering* rendering_ = nullptr;
     Rigging* rigging_ = nullptr;
     Blocks* blocks_ = nullptr;
     Input* input_ = nullptr;
@@ -764,6 +1226,10 @@ private:
     Project* project_ = nullptr;
     std::string scene_;
     std::vector<VehicleKind> kinds_;
+    std::vector<HelmKind> helms_;
+    std::map<std::string, ships::PartKind> shipParts_; // by block
+    std::set<std::string> stays_;             // blocks of stations
+    std::array<double, 3> tried_{};           // blocks, lift and wings of the last ship that should start
     std::map<std::string, Vehicle> vehicles_; // by the name of the object
     std::size_t known_ = 0;                   // objects of the scene when they were looked for
     std::string own_;                         // that the player of this computer rides
@@ -772,6 +1238,11 @@ private:
     Controls said_;
     int saidAgain_ = 0;
     std::vector<ChannelHeard> letters_;
+    struct Coming {
+        std::string text, at; // all about the ship, and the last news of where it is
+        bool whole = false;
+    };
+    std::map<std::string, Coming> coming_;    // ships that a guest heard of, by the name that the host uses
     std::map<std::string, std::string> sent_; // what guests know
     std::size_t told_ = 0;
     double untilTell_ = 0, untilLook_ = 0;

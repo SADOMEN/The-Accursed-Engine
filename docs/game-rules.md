@@ -850,6 +850,48 @@ The first one who gets on steers, with the keys for walking. Up and down go fast
 - `riding` is the name of what the player rides, or `None`. `ride speed` is in kilometers each hour, and `ride fuel` in seconds.
 - In a shared game everyone can steer and ride along. The host's computer moves all vehicles.
 
+### Ships that players build
+
+```
+[block helm]
+when used = cast off
+
+[helm helm]
+object = ship
+glue = frame
+speed = 20
+fuel = 60 coal
+
+[ship balloon_bag]
+lifts = 8
+
+[ship propeller]
+pushes = 40
+```
+
+The block of a `[helm]` makes one ship of what is joined to it. The `[object]` is what the ship is while it moves, with `starts = no` and `body = moving`. Its look is made from the blocks.
+
+- What belongs to it: the helm, the blocks of `glue` and `[ship]` that are connected to it, and every block that someone put against one of those. What is below all of those is only what the ship stands on. The land itself never comes along.
+- Chests and other stations come along with what is in them. Stations with `holds melted` stay, because fluids cannot be taken out.
+- When all `lifts` together are as many as the blocks, it is an airship and flies like a balloon. With `wings` for what is missing and something that `pushes`, it is a plane. In water it needs only something that pushes, and is a boat. Otherwise it stays where it is, and `when too heavy` runs. `ship blocks`, `ship lift` and `ship wings` are the numbers of the last try.
+- Its front is where the front of the helm looks. More that pushes makes it faster, and more blocks make it slower.
+- Everyone who stands on it rides along. When the one who steers gets off, it turns to the nearest quarter and is blocks again. It goes up to 3 meters higher when there is no room, and keeps going when that is not enough.
+- A saved game puts down a ship that was on its way where it was.
+
+| `[helm]` | What it does | When left out |
+| --- | --- | --- |
+| `object`, `glue` | The object it becomes, and the block that joins others | Needed |
+| `speed`, `gains`, `turns`, `climbs` | As in `[vehicle]`. `speed` is the most that any ship reaches | `30`, `4`, `45`, `4` |
+| `most` | Blocks at most, up to 3000 | `600` |
+| `fuel`, `when on` | As in `[vehicle]` | Nothing |
+| `when too heavy` | Commands when it cannot leave | Nothing |
+
+| `[ship]` | What it does |
+| --- | --- |
+| `lifts` | How many blocks it carries |
+| `wings` | How many blocks it carries when the ship is fast |
+| `pushes` | How strongly it pushes |
+
 ### Conveyors
 
 ```

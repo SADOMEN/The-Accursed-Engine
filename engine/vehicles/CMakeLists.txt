@@ -1,4 +1,4 @@
 # Made by AI
 add_library(accursed_vehicles STATIC src/vehicles_module.cpp)
 target_include_directories(accursed_vehicles PUBLIC include)
-target_link_libraries(accursed_vehicles PUBLIC accursed_kernel PRIVATE accursed_blocks accursed_creatures accursed_gameplay accursed_input accursed_network accursed_physics accursed_project accursed_rigging)
+target_link_libraries(accursed_vehicles PUBLIC accursed_kernel PRIVATE accursed_blocks accursed_creatures accursed_gameplay accursed_input accursed_network accursed_physics accursed_processing accursed_project accursed_rendering accursed_rigging)
