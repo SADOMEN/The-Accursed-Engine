@@ -158,6 +158,25 @@ Skills that belong together can start at 10 and go to 100 with `start = 10` and 
 
 The perks of a skill are drawn as a tree. One that `needs` another stands above it, with a line between them. `place = 2, 1` puts one in a column and a row of your choice.
 
+#### Challenges
+
+A skill with a `limit` stops there until its `[challenge]` is won, and then goes on to `most`:
+
+```
+[skill mining]
+most = 200
+limit = 100
+growth after limit = 1.01
+
+[challenge one more swing]
+skill = mining
+text = Dig as fast as you can
+train = 700
+time = 600
+```
+
+This one is won when 700 training for mining comes together within 600 seconds. Instead of `train`, or on top of it, `wins when` can have a condition. `fails when` is a condition that ends it, `needs` is one that has to be so before it begins, and `when begins`, `when won` and `when lost` have commands. Whoever loses can try again. The challenge is in the menu of its skill. There are also the commands `begin challenge <name>` and `give up challenge`, and in texts and conditions `{challenge}` for how it stands, or `none`, `{challenge done}` in percent, and `{won one more swing}`.
+
 #### Levels that are earned
 
 Instead of `skill levels`, `[leveling]` can ask for experience. Levels are then also what points for perks are bought with:

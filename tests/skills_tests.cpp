@@ -162,11 +162,64 @@ int main() {
         CHECK(!playing.say("add -damage- life") && !playing.say("add -nothing life") && playing.value("life") == "100");
     });
 
+    test("a skill stops at its limit until a challenge is won, which has a time and can fail", [] {
+        TestFolder game;
+        const std::string more = "[value wins]\n[value losses]\n[value hurt]\n[skill delving]\nfirst = 10\ngrowth = 1\ngrowth after limit = 2\nlimit = 3\nmost = 6\n"
+                                 "[challenge deep]\ntitle = Deep down\nskill = delving\ntrain = 50\ntime = 5\nfails when = hurt >= 1\nwhen won = add 1 wins\nwhen lost = add 1 losses\n";
+        game.write("game.txt", more).write("scenes/a.txt", flatScene);
+        SaveData saved;
+        {
+            Playing playing(game.folder);
+            const auto& skills = playing.kernel.get<Skills>();
+            playing.say("train 15 delving; begin challenge deep");
+            CHECK(playing.value("delving") == "2" && skills.trying().empty() && playing.value("challenge") == "none");
+            playing.say("train 1000 delving");
+            CHECK(playing.value("delving") == "3" && skills.progress("delving") == 0);
+            // Too slow.
+            playing.say("begin challenge deep; train 20 delving");
+            CHECK(skills.trying() == "deep" && playing.value("challenge") == "Deep down: 20 / 50, 0:05" && playing.value("challenge done") == "40");
+            playing.run(5.2);
+            CHECK(skills.trying().empty() && playing.value("losses") == "1" && playing.value("delving") == "3");
+            // Hurt.
+            playing.say("begin challenge deep; add 1 hurt");
+            playing.run(0.1);
+            CHECK(skills.trying().empty() && playing.value("losses") == "2");
+            playing.say("set hurt to 0; begin challenge deep; give up challenge");
+            CHECK(playing.value("losses") == "3" && playing.value("won deep") == "no");
+            // From the menu, and in time.
+            playing.say("skills delving");
+            auto& screen = playing.kernel.get<Interface>();
+            const auto line = [&]() -> const MenuChoice* {
+                for (const auto& one : screen.menu()->choices) {
+                    if (one.text == "Challenge: Deep down") return &one;
+                }
+                return nullptr;
+            };
+            CHECK(line() && !line()->dim);
+            const auto chosen = line()->chosen;
+            chosen();
+            CHECK(!screen.menu() && skills.trying() == "deep");
+            playing.say("train 50 delving");
+            playing.run(0.1);
+            CHECK(playing.value("wins") == "1" && playing.value("won deep") == "yes" && skills.trying().empty());
+            playing.say("train 10 delving");
+            CHECK(playing.value("delving") == "4" && playing.say("train 20 delving") && playing.value("delving") == "5");
+            playing.say("skills delving");
+            CHECK(!line());
+            saved = playing.project().save();
+        }
+        Playing playing(game.folder);
+        playing.project().restore(saved);
+        playing.run(0.1);
+        playing.say("train 1000 delving");
+        CHECK(playing.value("won deep") == "yes" && playing.value("delving") == "6");
+    });
+
     test("mistakes in skills and perks say where they are", [] {
         TestFolder game;
         game.write("scenes/a.txt", flatScene);
         for (const auto& [text, problem] : {std::pair<std::string, std::string>{"[perk a]\nskill = b\n", "'skill' should be"}, {"[skill a]\n[perk b]\nskill = a\nneeds = c\n", "no other [perk c]"}, {"[skill a]\nmost = 5\n[perk b]\nskill = a\nlevel = 9\n", "never gets to level 9"},
-                                            {"[value a]\n[skill a]\n", "already a [value a]"}, {"[skill a]\ngrowth = 5\n", "from 1 to 2"}, {"[leveling]\n[leveling]\n", "only be one"}, {"[leveling]\nfirst = 5\nskill levels = 3\n", "leave out one"}, {"[skill a]\n[perk b]\nskill = a\nneeds = c\n[perk c]\nskill = a\nneeds = b\n", "needs this one first"}, {"[block b]\nwhen used = dance\n[skill a]\nwhen level = dance\n", "dance"}}) {
+                                            {"[value a]\n[skill a]\n", "already a [value a]"}, {"[challenge c]\nskill = b\ntrain = 1\n", "'skill' should be"}, {"[skill a]\n[challenge c]\nskill = a\n", "Say how it is won"}, {"[skill a]\n[challenge c]\nskill = a\nwins when = dance\n", "dance"}, {"[skill a]\ngrowth = 5\n", "from 1 to 2"}, {"[leveling]\n[leveling]\n", "only be one"}, {"[leveling]\nfirst = 5\nskill levels = 3\n", "leave out one"}, {"[skill a]\n[perk b]\nskill = a\nneeds = c\n[perk c]\nskill = a\nneeds = b\n", "needs this one first"}, {"[block b]\nwhen used = dance\n[skill a]\nwhen level = dance\n", "dance"}}) {
             game.write("game.txt", text);
             CHECK_FAILS(checkGame(game.folder), problem);
         }

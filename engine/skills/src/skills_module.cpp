@@ -26,6 +26,16 @@ struct SkillKind {
     int start = 1, most = 100;
     double first = 100;   // training for the first level
     double growth = 1.05; // how many times more each next level needs
+    int limit = 0;        // the level at which it stops until a [challenge] is won, or 0
+    double growthAfter = 1.05; // the same as growth, for the levels after that
+};
+// Something hard to do, once, for a skill that has come to its limit. Also just for its own sake.
+struct ChallengeKind {
+    std::string title, text, skill;
+    double train = 0;                // how much training for the skill has to come together
+    double time = 0;                 // seconds, or 0 for as long as it takes
+    std::string needs, wins, fails;  // conditions
+    std::string whenBegins, whenWon, whenLost; // commands
 };
 struct PerkKind {
     std::string title, text, skill, whenTaken; // commands
@@ -58,7 +68,7 @@ std::string titleOf(Fields& fields, const Section& section) {
 class SkillsModule final : public Module, public Skills, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-skills", {0, 1}, {{"skills", {1, 0}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
+        return {"AI_accursed-skills", {0, 1}, {{"skills", {1, 1}}}, {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -77,6 +87,8 @@ public:
         taken_.clear();
         gained_ = bought_ = 0;
         experience_ = 0;
+        won_.clear();
+        trying_.clear();
     }
 
     // ---- The contract ----
@@ -85,20 +97,22 @@ public:
     double progress(const std::string& skill) const override {
         const Skill one = now(skill);
         const SkillKind& kind = skillKind(skill);
-        return one.level >= kind.most ? 0 : std::clamp(one.trained / needed(kind, one.level), 0.0, 1.0);
+        return one.level >= mostNow(skill) ? 0 : std::clamp(one.trained / needed(kind, one.level), 0.0, 1.0);
     }
     void train(const std::string& skill, double amount) override {
         const SkillKind kind = skillKind(skill); // copies, because commands can change everything
         const LevelingKind leveling = kinds_.leveling;
         const int before = leveling.earned ? 0 : level();
         Skill one = now(skill);
-        const int from = one.level;
+        const int from = one.level, most = mostNow(skill);
+        if (const auto trying = kinds_.challenges.find(trying_); trying != kinds_.challenges.end() && trying->second.skill == skill) gathered_ += std::max(amount, 0.0);
         one.trained += std::max(amount, 0.0);
-        while (one.level < kind.most && one.trained >= needed(kind, one.level)) one.trained -= needed(kind, one.level++);
-        if (one.level >= kind.most) one.trained = 0;
+        while (one.level < most && one.trained >= needed(kind, one.level)) one.trained -= needed(kind, one.level++);
+        if (one.level >= most) one.trained = 0;
         skills_[skill] = one;
         const int more = leveling.earned ? 0 : level() - before;
         if (one.level > from) interface_->say(interface_->translate(kind.title) + " " + std::to_string(one.level));
+        if (one.level > from && one.level == most && most < kind.most && !challengeOf(skill).empty()) interface_->say(interface_->translate(kind.title) + ": " + interface_->translate("there is a challenge for you now"));
         for (int i = from; i < one.level && !kind.whenLevel.empty(); ++i) (void)commands_->run(kind.whenLevel, doer());
         if (more > 0) interface_->say(interface_->translate("You are now level") + " " + std::to_string(before + more));
         for (int i = 0; i < more && !leveling.whenLevel.empty(); ++i) (void)commands_->run(leveling.whenLevel, doer());
@@ -123,6 +137,22 @@ public:
         if (!kinds_.leveling.earned || levelsLeft() < kinds_.leveling.price) return false;
         ++bought_;
         return true;
+    }
+
+    bool won(const std::string& challenge) const override { return (void)challengeKind(challenge), won_.contains(challenge); }
+    std::string trying() const override { return trying_; }
+    bool begin(const std::string& challenge) override {
+        const ChallengeKind kind = challengeKind(challenge);
+        if (!project_ || !trying_.empty() || !notYet(challenge).empty()) return false;
+        trying_ = challenge;
+        gathered_ = 0;
+        left_ = kind.time;
+        interface_->say(interface_->translate("The challenge begins") + ": " + interface_->translate(kind.title));
+        if (!kind.whenBegins.empty()) (void)commands_->run(kind.whenBegins, doer());
+        return true;
+    }
+    void giveUp() override {
+        if (!trying_.empty()) end(false);
     }
 
     int level() const override {
@@ -156,13 +186,13 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"skill", "perk", "leveling"}; }
+    std::vector<std::string> sections() const override { return {"skill", "perk", "leveling", "challenge"}; }
 
     void load(const GameData& game) override {
         Kinds all;
         bool leveled = false;
         for (const auto& [scene, section] : game.others) {
-            if (section.kind != "skill" && section.kind != "perk" && section.kind != "leveling") continue;
+            if (section.kind != "skill" && section.kind != "perk" && section.kind != "leveling" && section.kind != "challenge") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
             Fields fields(section);
             const auto whole = [&](const std::string& key, int usual, int low, int high) {
@@ -197,12 +227,35 @@ public:
                 made.growth = fields.number("growth", made.growth);
                 if (!(made.first > 0)) wrong("'first' should be more than 0");
                 if (made.growth < 1 || made.growth > 2) wrong("'growth' should be from 1 to 2");
+                made.limit = whole("limit", 0, 0, made.most);
+                made.growthAfter = fields.number("growth after limit", made.growth);
+                if (made.growthAfter < 1 || made.growthAfter > 2) wrong("'growth after limit' should be from 1 to 2");
+                if (made.limit > 0 && made.limit < made.start) wrong("'limit' should not be less than 'start'");
                 all.lines.push_back({made.whenLevel, section});
                 // A skill is read by its name alone, just like values and items.
                 for (const auto& [elsewhere, other] : game.others) {
                     if ((other.kind == "value" || other.kind == "item") && other.name == section.name) wrong("There is already a [" + other.kind + " " + section.name + "]");
                 }
                 if (!all.skills.emplace(section.name, made).second) wrong("There are two of these named '" + section.name + "'");
+            } else if (section.kind == "challenge") {
+                ChallengeKind made{.title = titleOf(fields, section), .text = fields.text("text", ""), .skill = fields.text("skill", "")};
+                made.train = fields.number("train", 0);
+                made.time = fields.number("time", 0);
+                if (!(made.train >= 0 && made.train <= 1e9)) wrong("'train' should not be less than 0");
+                if (!(made.time >= 0 && made.time <= 1e6)) wrong("'time' is in seconds, and should not be less than 0");
+                made.needs = fields.text("needs", "");
+                made.wins = fields.text("wins when", "");
+                made.fails = fields.text("fails when", "");
+                if (made.train == 0 && made.wins.empty()) wrong("Say how it is won, with 'train' or 'wins when'");
+                made.whenBegins = fields.text("when begins", "");
+                made.whenWon = fields.text("when won", "");
+                made.whenLost = fields.text("when lost", "");
+                for (const auto& line : {made.whenBegins, made.whenWon, made.whenLost}) all.lines.push_back({line, section});
+                for (const auto& condition : {made.needs, made.wins, made.fails}) {
+                    if (!condition.empty()) all.lines.push_back({"if " + condition + ": pause", section});
+                }
+                if (!all.challenges.emplace(section.name, made).second) wrong("There are two of these named '" + section.name + "'");
+                all.places.emplace("challenge " + section.name, section);
             } else {
                 PerkKind made{.title = titleOf(fields, section), .text = fields.text("text", ""), .skill = fields.text("skill", ""), .whenTaken = fields.text("when taken", "")};
                 made.level = whole("level", 1, 0, 1000);
@@ -221,6 +274,10 @@ public:
                 all.places.emplace(section.name, section);
             }
             fields.finish();
+        }
+        for (const auto& [name, challenge] : all.challenges) {
+            const Section& at = all.places.at("challenge " + name);
+            if (!all.skills.contains(challenge.skill)) throw ProjectError(at.file, at.line, "'skill' should be the name of a [skill]");
         }
         for (const auto& [name, perk] : all.perks) {
             const Section& at = all.places.at(name);
@@ -245,6 +302,8 @@ public:
         // The files can change while the game runs.
         std::erase_if(taken_, [&](const auto& one) { return !kinds_.perks.contains(one.first); });
         std::erase_if(skills_, [&](const auto& one) { return !kinds_.skills.contains(one.first); });
+        std::erase_if(won_, [&](const auto& one) { return !kinds_.challenges.contains(one); });
+        if (!kinds_.challenges.contains(trying_)) trying_.clear();
     }
     void check(const GameData&) override {
         for (const auto& [line, section] : kinds_.lines) {
@@ -260,11 +319,24 @@ public:
         project_ = &project;
         scene_ = scene.name;
     }
-    void leave() override { scene_.clear(); }
+    void leave() override {
+        scene_.clear();
+        trying_.clear(); // whoever goes away in the middle can begin again
+    }
+    void tick(double seconds) override {
+        const auto found = kinds_.challenges.find(trying_);
+        if (found == kinds_.challenges.end() || !project_ || project_->paused()) return;
+        const ChallengeKind& kind = found->second;
+        left_ -= seconds;
+        if (!kind.fails.empty() && commands_->isSo(kind.fails, doer())) return end(false);
+        if (gathered_ >= kind.train && (kind.wins.empty() || commands_->isSo(kind.wins, doer()))) return end(true);
+        if (kind.time > 0 && left_ <= 0) end(false);
+    }
 
     void save(SaveData& to) const override {
         for (const auto& [name, one] : skills_) to["skills"][name] = std::to_string(one.level) + " " + textOf(one.trained);
         for (const auto& [name, rank] : taken_) to["perks"][name] = std::to_string(rank);
+        for (const auto& name : won_) to["challenges"][name] = "won";
         if (gained_ > 0 || experience_ > 0) to["leveling"] = {{"level", std::to_string(gained_)}, {"bought", std::to_string(bought_)}, {"experience", textOf(experience_)}};
     }
     void restore(const SaveData& from) override {
@@ -272,6 +344,13 @@ public:
         taken_.clear();
         gained_ = bought_ = 0;
         experience_ = 0;
+        won_.clear();
+        trying_.clear();
+        if (const auto found = from.find("challenges"); found != from.end()) {
+            for (const auto& [name, unused] : found->second) {
+                if (kinds_.challenges.contains(name)) won_.insert(name);
+            }
+        }
         if (const auto found = from.find("leveling"); found != from.end()) {
             const auto read = [&, &all = found->second](const std::string& name) { return all.contains(name) ? std::clamp(numberIn(all.at(name)).value_or(0), 0.0, 1e9) : 0.0; };
             gained_ = static_cast<int>(std::min(read("level"), static_cast<double>(mostLevels)));
@@ -300,7 +379,8 @@ private:
     struct Kinds {
         std::map<std::string, SkillKind> skills;
         std::map<std::string, PerkKind> perks;
-        std::map<std::string, Section> places; // of the perks
+        std::map<std::string, ChallengeKind> challenges;
+        std::map<std::string, Section> places; // of the perks and the challenges
         LevelingKind leveling;
         std::vector<std::pair<std::string, Section>> lines; // of commands, to check
     };
@@ -320,7 +400,91 @@ private:
         const auto found = skills_.find(name);
         return found == skills_.end() ? Skill{kind.start, 0} : found->second;
     }
-    static double needed(const SkillKind& kind, int level) { return kind.first * std::pow(kind.growth, level - kind.start); }
+    static double needed(const SkillKind& kind, int level) {
+        const int before = kind.limit > 0 ? std::min(level, kind.limit) : level;
+        return kind.first * std::pow(kind.growth, before - kind.start) * std::pow(kind.growthAfter, level - before);
+    }
+
+    // ---- Challenges ----
+
+    [[nodiscard]] const ChallengeKind& challengeKind(const std::string& name) const {
+        const auto found = kinds_.challenges.find(name);
+        if (found == kinds_.challenges.end()) throw CommandError("There is no [challenge " + name + "]");
+        return found->second;
+    }
+    // The next one for a skill, or empty.
+    [[nodiscard]] std::string challengeOf(const std::string& skill) const {
+        for (const auto& [name, kind] : kinds_.challenges) {
+            if (kind.skill == skill && !won_.contains(name)) return name;
+        }
+        return "";
+    }
+    // As far as a skill can go now. Without a challenge there is nothing that holds it back.
+    [[nodiscard]] int mostNow(const std::string& skill) const {
+        const SkillKind& kind = skillKind(skill);
+        return kind.limit > 0 && !challengeOf(skill).empty() ? kind.limit : kind.most;
+    }
+    // Why a challenge cannot begin, or empty.
+    [[nodiscard]] std::string notYet(const std::string& name) const {
+        const ChallengeKind& kind = challengeKind(name);
+        const int from = skillKind(kind.skill).limit;
+        if (won_.contains(name)) return "You have done this already";
+        if (level(kind.skill) < from) return interface_->translate(skillKind(kind.skill).title) + " " + std::to_string(level(kind.skill)) + " / " + std::to_string(from);
+        if (!kind.needs.empty() && !commands_->isSo(kind.needs, doer())) return "You are not ready for this yet";
+        return "";
+    }
+    void end(bool won) {
+        const std::string name = std::exchange(trying_, "");
+        const ChallengeKind kind = challengeKind(name);
+        if (won) won_.insert(name);
+        const int most = mostNow(kind.skill);
+        interface_->say(interface_->translate(kind.title) + ": " + interface_->translate(won ? "you did it!" : "not this time") + (won && most > level(kind.skill) ? " " + interface_->translate(skillKind(kind.skill).title) + " " + interface_->translate("can grow up to") + " " + std::to_string(most) : ""));
+        const std::string& line = won ? kind.whenWon : kind.whenLost;
+        if (!line.empty()) (void)commands_->run(line, doer());
+    }
+    // Such as "Night at the forge: 340 / 800, 2:31".
+    [[nodiscard]] std::string standOf() const {
+        const auto found = kinds_.challenges.find(trying_);
+        if (found == kinds_.challenges.end()) return "none";
+        const ChallengeKind& kind = found->second;
+        std::string text = interface_->translate(kind.title) + ":";
+        if (kind.train > 0) text += " " + textOf(std::floor(std::min(gathered_, kind.train))) + " / " + textOf(kind.train);
+        if (kind.time > 0) {
+            const int left = static_cast<int>(std::ceil(std::max(left_, 0.0)));
+            text += (kind.train > 0 ? ", " : " ") + std::to_string(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + std::to_string(left % 60);
+        }
+        return text;
+    }
+    // A line in the menu of a skill that has one.
+    void addChallenge(MenuData& menu, const std::string& skill) {
+        const std::string name = challengeOf(skill);
+        if (name.empty()) return;
+        const ChallengeKind& kind = kinds_.challenges.at(name);
+        const bool now = trying_ == name;
+        MenuChoice line{interface_->translate(now ? "Give up the challenge" : "Challenge") + ": " + interface_->translate(kind.title), [this, name, now] {
+            if (now) giveUp();
+            else if (begin(name)) interface_->closeAll();
+        }, false};
+        line.dim = !now && (!trying_.empty() || !notYet(name).empty());
+        line.details = [this, name] { return aboutChallenge(name); };
+        menu.choices.push_back(std::move(line));
+    }
+    [[nodiscard]] std::vector<MenuDetail> aboutChallenge(const std::string& name) const {
+        using Look = MenuDetail::Look;
+        const auto found = kinds_.challenges.find(name);
+        if (found == kinds_.challenges.end()) return {};
+        const ChallengeKind& kind = found->second;
+        const auto say = [this](const std::string& text) { return interface_->translate(text); };
+        std::vector<MenuDetail> all{{Look::title, say(kind.title)}};
+        if (!kind.text.empty()) all.push_back({Look::usual, say(kind.text)});
+        all.push_back({});
+        if (kind.train > 0) all.push_back({Look::usual, say("Training") + "   " + textOf(kind.train)});
+        if (kind.time > 0) all.push_back({Look::usual, say("Minutes") + "   " + textOf(std::round(kind.time / 6) / 10)});
+        if (const std::string why = notYet(name); !why.empty()) all.push_back({Look::bad, say(why)});
+        const SkillKind& skill = skillKind(kind.skill);
+        if (skill.limit > 0) all.push_back({Look::good, say(skill.title) + " " + say("can grow up to") + " " + std::to_string(skill.most) + " " + say("after this")});
+        return all;
+    }
     [[nodiscard]] Doer doer() const { return {scene_, project_ ? project_->player() : 0, 0}; }
 
     [[nodiscard]] double neededNext() const { return kinds_.leveling.first * std::pow(kinds_.leveling.growth, gained_); }
@@ -369,9 +533,20 @@ private:
         }, [this](const std::string& rest) {
             if (!rest.empty()) (void)skillKind(rest);
         }});
+        commands_->add({"begin challenge", "begin challenge <challenge>: starts a [challenge] of a skill", [this](const std::string& rest, const Doer&) {
+            if (begin(rest)) return;
+            interface_->say(interface_->translate(trying_.empty() ? notYet(rest) : "One challenge at a time"));
+        }, [this](const std::string& rest) { (void)challengeKind(rest); }});
+        commands_->add({"give up challenge", "give up challenge: ends the one that the player tries now", [this](const std::string&, const Doer&) { giveUp(); }, {}});
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
             if (kinds_.skills.contains(name)) return std::to_string(level(name));
             if (kinds_.skills.empty()) return std::nullopt;
+            if (name == "challenge") return standOf();
+            if (name == "challenge done") {
+                const auto trying = kinds_.challenges.find(trying_);
+                return textOf(trying == kinds_.challenges.end() || trying->second.train <= 0 ? 0 : std::floor(std::min(gathered_ / trying->second.train, 1.0) * 100));
+            }
+            if (name.starts_with("won ") && kinds_.challenges.contains(name.substr(4))) return won_.contains(name.substr(4)) ? "yes" : "no";
             if (name == "level") return std::to_string(level());
             if (name == "perk points") return std::to_string(points());
             if (name == "levels left") return std::to_string(levelsLeft());
@@ -422,7 +597,8 @@ private:
         std::vector<MenuDetail> all{{Look::title, say(found->second.title) + " " + std::to_string(level(skill))}};
         if (!found->second.text.empty()) all.push_back({Look::usual, say(found->second.text)});
         all.push_back({});
-        if (level(skill) < found->second.most) all.push_back({Look::usual, textOf(std::floor(progress(skill) * 100)) + "% " + say("on the way to") + " " + std::to_string(level(skill) + 1)});
+        if (level(skill) >= mostNow(skill) && level(skill) < found->second.most) all.push_back({Look::good, say("It can only grow after a challenge") + ": " + say(challengeKind(challengeOf(skill)).title)});
+        else if (level(skill) < found->second.most) all.push_back({Look::usual, textOf(std::floor(progress(skill) * 100)) + "% " + say("on the way to") + " " + std::to_string(level(skill) + 1)});
         int has = 0, most = 0, open = 0;
         for (const auto& [name, kind] : kinds_.perks) {
             if (kind.skill != skill) continue;
@@ -496,6 +672,7 @@ private:
             menu.choices.push_back(std::move(box));
         }
         addShop(menu);
+        addChallenge(menu, skill);
         menu.choices.push_back({interface_->translate("Back"), [this] { interface_->close(); }, false});
     }
     [[nodiscard]] std::vector<MenuDetail> aboutPerk(const std::string& name) const {
@@ -523,6 +700,9 @@ private:
     std::map<std::string, int> taken_;    // perks, and how often
     int gained_ = 0, bought_ = 0;         // levels from experience, and points that were paid for with them
     double experience_ = 0;               // since the last level
+    std::set<std::string> won_;           // challenges
+    std::string trying_;                  // the one that is going on, or empty
+    double gathered_ = 0, left_ = 0;      // training and seconds for it
     std::string scene_;
     Interface* interface_ = nullptr;
     Commands* commands_ = nullptr;

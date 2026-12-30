@@ -8,8 +8,8 @@
 
 namespace accursed {
 
-// The "skills" contract: skills that grow by being used, with [skill], and perks to pick with the
-// points that this gives, with [perk]. What a perk does is up to its commands.
+// The "skills" contract: skills that grow by being used, with [skill], perks to pick with the
+// points that this gives, with [perk], and hard things to do for more, with [challenge]. What a perk does is up to its commands.
 // These throw a CommandError for a skill or perk that the game does not have.
 class Skills {
 public:
@@ -32,6 +32,12 @@ public:
     [[nodiscard]] virtual bool canTake(const std::string& perk) const = 0;
     // False when it cannot be taken now.
     virtual bool take(const std::string& perk) = 0;
+
+    // A skill with a 'limit' stops there until its [challenge] is won. One goes on at a time.
+    [[nodiscard]] virtual bool won(const std::string& challenge) const = 0;
+    [[nodiscard]] virtual std::string trying() const = 0; // the name of that one, or empty
+    virtual bool begin(const std::string& challenge) = 0; // false when it cannot begin now
+    virtual void giveUp() = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makeSkills();
