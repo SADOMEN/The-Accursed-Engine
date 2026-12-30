@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_people STATIC src/people_module.cpp src/people_files.cpp)
+target_include_directories(accursed_people PUBLIC include)
+target_link_libraries(accursed_people PUBLIC accursed_project accursed_blocks PRIVATE accursed_building accursed_gameplay accursed_interface accursed_looks accursed_names accursed_network)

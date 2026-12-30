@@ -77,7 +77,7 @@ std::vector<std::string> listed(const std::string& text, char by = ',') {
 class LooksModule final : public Module, public Looks, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 0}}},
+        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 1}}},
                 {{"world", {1, 0}}, {"rendering", {1, 11}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 5}}}};
     }
 
@@ -141,8 +141,20 @@ public:
         dressPlayer();
     }
     void dress(ObjectId object, const std::string& looks) override {
-        const PlacedObject* player = project_ ? playerObject() : nullptr;
-        if (player) dressLike(project_->currentScene(), object, *player->data, read(looks));
+        if (!project_) return;
+        const PlacedObject* like = playerObject();
+        for (const auto& one : project_->objects()) {
+            if (one.id == object && one.data->rig && one.data->model && one.data->look) like = &one;
+        }
+        if (like) dressLike(project_->currentScene(), object, *like->data, read(looks));
+    }
+    std::vector<std::pair<std::string, std::vector<std::string>>> choices() const override {
+        std::vector<std::pair<std::string, std::vector<std::string>>> all;
+        for (const auto& kind : kinds_) {
+            all.push_back({kind.name, {}});
+            for (const auto& choice : kind.choices) all.back().second.push_back(choice.title);
+        }
+        return all;
     }
 
     // ---- As a part of the game ----

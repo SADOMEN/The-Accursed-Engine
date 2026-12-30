@@ -249,14 +249,42 @@ public:
         for (std::size_t i = 0; i < pools_.size(); ++i) {
             const std::uint32_t what = 900001 + 2 * static_cast<std::uint32_t>(i);
             const auto found = crossing(pools_[i], what, x, z);
-            if (!found.one || found.one->called.empty() || !madeAt(*found.one, what, found.x, found.z)->contains({x, z})) continue;
-            Dice dice(s_.seed, what + 600000, found.x, found.z);
-            std::string name = dice.oneOf(found.one->called);
-            if (found.one->after.empty()) return name;
-            const std::string after = dice.oneOf(found.one->after);
-            return after.starts_with('-') ? name + after.substr(1) : name + " " + after;
+            if (found.one && !found.one->called.empty() && madeAt(*found.one, what, found.x, found.z)->contains({x, z})) return nameOf(*found.one, what, found.x, found.z);
         }
         return "";
+    }
+    [[nodiscard]] std::vector<Settlement> settlements(const BlockPlace& at, int within, const std::vector<std::string>& kinds) const {
+        std::vector<Settlement> all;
+        const auto far = [&](const Settlement& one) { return std::max(std::abs(one.middle.x - at.x), std::abs(one.middle.z - at.z)); };
+        for (std::size_t i = 0; i < pools_.size(); ++i) {
+            const Pool& pool = pools_[i];
+            const std::uint32_t what = 900001 + 2 * static_cast<std::uint32_t>(i);
+            for (int cx = cellOf(at.x - within, pool.every); cx <= cellOf(at.x + within, pool.every); ++cx) {
+                for (int cz = s_.flat ? 0 : cellOf(at.z - within, pool.every); cz <= (s_.flat ? 0 : cellOf(at.z + within, pool.every)); ++cz) {
+                    const auto found = crossing(pool, what, cx * pool.every, cz * pool.every);
+                    if (!found.one || (!kinds.empty() && std::find(kinds.begin(), kinds.end(), found.one->name) == kinds.end())) continue;
+                    Settlement one{.kind = found.one->name, .name = found.one->called.empty() ? "" : nameOf(*found.one, what, found.x, found.z), .middle = {found.x, surface(found.x, found.z), found.z},
+                                   .seed = static_cast<std::uint32_t>(chance(s_.seed, found.x, found.z, what + 610000) * 4e9)};
+                    if (far(one) <= within) all.push_back(std::move(one));
+                }
+            }
+        }
+        std::stable_sort(all.begin(), all.end(), [&](const Settlement& a, const Settlement& b) { return far(a) < far(b); });
+        return all;
+    }
+    [[nodiscard]] std::vector<std::pair<BlockId, BlockPlace>> furniture(const Settlement& of, const std::vector<BlockId>& blocks) const {
+        std::vector<std::pair<BlockId, BlockPlace>> all;
+        for (std::size_t i = 0; i < pools_.size(); ++i) {
+            const std::uint32_t what = 900001 + 2 * static_cast<std::uint32_t>(i);
+            const auto found = crossing(pools_[i], what, of.middle.x, of.middle.z);
+            if (!found.one || !found.one->maker || found.one->name != of.kind || found.x != of.middle.x || found.z != of.middle.z) continue;
+            for (const auto& [column, pieces] : *madeAt(*found.one, what, found.x, found.z)) {
+                for (const auto& [y, one] : pieces) {
+                    if (std::find(blocks.begin(), blocks.end(), one.block) != blocks.end()) all.push_back({one.block, {column.first, y, column.second}});
+                }
+            }
+        }
+        return all;
     }
     // Whether a structure has anything in this column.
     [[nodiscard]] bool built(int x, int z) const {
@@ -462,6 +490,13 @@ private:
         const auto there = [&](int ax, int az) { return chance(s_.seed, ax, az, what) < pool.chance; };
         if (!there(cx, cz) || !fits(pool.biomes, pool.on, ox, oz)) return {};
         return {&pool.choices[Rotation(s_.seed, what + 1, pool.choices.size(), s_.flat).at(cx, cz, there)], ox, oz};
+    }
+    [[nodiscard]] std::string nameOf(const Growth& one, std::uint32_t what, int x, int z) const {
+        Dice dice(s_.seed, what + 600000, x, z);
+        std::string name = dice.oneOf(one.called);
+        if (one.after.empty()) return name;
+        const std::string after = dice.oneOf(one.after);
+        return after.starts_with('-') ? name + after.substr(1) : name + " " + after;
     }
     template <typename Set> void fromPool(const Pool& pool, std::uint32_t what, int x, int z, const Set& set) const {
         const auto found = crossing(pool, what, x, z);
@@ -791,7 +826,7 @@ constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, s
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 6}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 7}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -889,6 +924,23 @@ public:
     std::string biome(const std::string& scene, int x, int z) const override {
         const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
         return built ? built->biomeName(x, z) : "";
+    }
+
+    std::vector<Settlement> settlements(const std::string& scene, const BlockPlace& at, int within, const std::vector<std::string>& kinds) const override {
+        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        return built && built->grown() ? built->grown()->settlements(at, std::max(within, 0), kinds) : std::vector<Settlement>{};
+    }
+    std::vector<std::pair<std::string, BlockPlace>> furniture(const std::string& scene, const Settlement& of, const std::vector<std::string>& blocks) const override {
+        const BlockGrid& grid = gridOf(scene);
+        const auto* built = dynamic_cast<const Built*>(&grid.landscape());
+        std::vector<BlockId> wanted;
+        for (const auto& name : blocks) {
+            if (const auto id = grid.kinds().find(name); id && *id != air) wanted.push_back(*id);
+        }
+        std::vector<std::pair<std::string, BlockPlace>> all;
+        if (!built || !built->grown() || wanted.empty()) return all;
+        for (const auto& [block, place] : built->grown()->furniture(of, wanted)) all.push_back({grid.kinds().kind(block).name, place});
+        return all;
     }
 
     std::string cave(const std::string& scene, const BlockPlace& at) const override {

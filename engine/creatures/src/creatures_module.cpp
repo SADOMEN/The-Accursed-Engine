@@ -230,9 +230,10 @@ public:
         for (const auto& [object, name] : std::map(from_)) {
             const PlacedObject* there = project_->find(object);
             const auto spawns = std::find_if(spawns_.begin(), spawns_.end(), [&, &wantedName = name](const Spawns& one) { return one.name == wantedName; });
-            if (!there || spawns == spawns_.end()) continue;
+            if (!there) continue;
+            const double leaves = spawns == spawns_.end() ? Spawns{}.leaves : spawns->leaves; // its [spawns] can be gone from the files
             const Vec3 at = world_->findScene(scene_)->placement(there->id).position;
-            if (std::none_of(people.begin(), people.end(), [&](const Vec3& one) { return std::hypot(at.x - one.x, at.y - one.y, at.z - one.z) <= spawns->leaves; })) (void)commands_->run("disappear", {scene_, project_->player(), there->id});
+            if (std::none_of(people.begin(), people.end(), [&](const Vec3& one) { return std::hypot(at.x - one.x, at.y - one.y, at.z - one.z) <= leaves; })) (void)commands_->run("disappear", {scene_, project_->player(), there->id});
         }
     }
 

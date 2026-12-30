@@ -68,6 +68,16 @@ struct ChatSaid {
     std::string name, text;
 };
 
+// Something that another part of the game sent with Network::send. from is the number of a player.
+struct ChannelHeard {
+    std::string channel, text;
+    int from = 0;
+};
+// Sent on the host when somebody has just come into the scene and knows about its objects.
+struct GuestArrived {
+    int number = 0;
+};
+
 struct NetworkChanged {
     NetworkRole role = NetworkRole::alone;
 };
@@ -88,6 +98,15 @@ public:
     [[nodiscard]] virtual int number() const = 0; // of this computer, or 0
     // The object that stands for another player in this scene, or 0.
     [[nodiscard]] virtual ObjectId figure(int number) const = 0;
+
+    // For other parts of the game that have something to tell on another computer, in one line. They get it as
+    // ChannelHeard. A guest always tells the host, and the host tells one guest, or everyone in the scene with 0.
+    virtual void send(const std::string& channel, const std::string& text, int to = 0) = 0;
+
+    // Objects that were made while the scene runs can have another name on each computer. These tell what the
+    // host's object is called here, and what one from here is called there.
+    [[nodiscard]] virtual std::string nameHere(const std::string& hosts) const = 0;
+    [[nodiscard]] virtual std::string nameThere(const std::string& own) const = 0;
 
     // Opens one more window that joins at an address, on this computer. Without it, the menu
     // for playing together cannot offer that.

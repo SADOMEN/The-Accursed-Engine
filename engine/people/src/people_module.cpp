@@ -1,0 +1,941 @@
+// Made by AI
+#include "accursed/people/people.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <random>
+#include <set>
+#include <sstream>
+#include <utility>
+
+#include "accursed/building/building.hpp"
+#include "accursed/commands/commands.hpp"
+#include "accursed/gameplay/gameplay.hpp"
+#include "accursed/interface/interface.hpp"
+#include "accursed/kernel/kernel.hpp"
+#include "accursed/looks/looks.hpp"
+#include "accursed/names/names.hpp"
+#include "accursed/network/network.hpp"
+#include "accursed/project/project.hpp"
+#include "accursed/world/world_module.hpp"
+#include "people_files.hpp"
+
+namespace accursed {
+
+namespace {
+
+// ---- Numbers worth changing ----
+constexpr double looksEvery = 1;        // seconds between two looks for villages nearby
+constexpr double appearsEvery = 0.1;    // seconds between two of them
+constexpr double leavesAt = 1.6;        // times the reach at which they are gone again
+constexpr double returnsAfter = 600;    // seconds until somebody who was lost is back
+constexpr int villageEdge = 100;        // blocks from the middle of a village to its furthest house
+constexpr double talksWithin = 14;      // meters
+constexpr double followsAt = 3;         // meters that stay between them
+constexpr double jumpsAfter = 28;       // meters after which somebody who follows is brought along
+constexpr double walksHome = 14;        // meters from home at which they go back
+constexpr double boredBy = 0.12;        // less chance for each talk of the last minutes
+constexpr double forgetsTalks = 60;     // seconds for one of those
+constexpr double forgetsGifts = 300;
+constexpr double calmsEvery = 30;       // seconds in which a mood gets one closer to the usual one
+constexpr double likedGift = 8, plainGift = 2, dislikedGift = 4; // hearts
+constexpr double leastHearts = -100, mostHearts = 200, mostMood = 100;
+constexpr int placesWithin = 700;       // blocks to a place that they tell about
+constexpr std::size_t lineLength = 46;  // letters in a line of the menu
+constexpr const char* menuName = "AI_people";
+constexpr const char* channel = "people";
+
+// A row of numbers that is the same each time.
+class Luck {
+public:
+    explicit Luck(std::uint32_t seed) : random_(seed) {}
+    double roll() { return static_cast<double>(random_()) / 4294967296.0; } // the library's own ways differ between compilers
+    std::size_t below(std::size_t count) { return std::min(static_cast<std::size_t>(roll() * static_cast<double>(count)), count - 1); }
+    template <typename One> const One& oneOf(const std::vector<One>& all) { return all[below(all.size())]; }
+
+private:
+    std::mt19937 random_;
+};
+
+std::vector<std::string> split(const std::string& text, char between, std::size_t most = 1000) {
+    std::vector<std::string> all;
+    std::size_t from = 0;
+    while (all.size() + 1 < most) {
+        const auto at = text.find(between, from);
+        if (at == std::string::npos) break;
+        all.push_back(text.substr(from, at - from));
+        from = at + 1;
+    }
+    all.push_back(text.substr(from));
+    return all;
+}
+std::string partOf(const std::vector<std::string>& all, std::size_t i) { return i < all.size() ? all[i] : ""; }
+
+std::string replaced(std::string text, const std::string& what, const std::string& with) {
+    for (auto at = text.find(what); at != std::string::npos; at = text.find(what, at + with.size())) text.replace(at, what.size(), with);
+    return text;
+}
+
+// So that a long answer does not make the menu as wide as the window.
+std::string inLines(const std::string& text) {
+    std::string all;
+    std::size_t length = 0;
+    std::istringstream words(text);
+    for (std::string word; words >> word;) {
+        if (length > 0 && length + word.size() + 1 > lineLength) {
+            all += "\n";
+            length = 0;
+        } else if (length > 0) {
+            all += " ";
+            ++length;
+        }
+        all += word;
+        length += word.size();
+    }
+    return all;
+}
+
+Vec3 middleOf(const BlockPlace& at) { return {static_cast<double>(at.x), at.y + 0.5, static_cast<double>(at.z)}; }
+double away(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+
+class PeopleModule final : public Module, public People, public GamePart {
+public:
+    ModuleInfo info() const override {
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 0}}},
+                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+    }
+
+    void start(Kernel& kernel) override {
+        world_ = &kernel.get<World>();
+        blocks_ = &kernel.get<Blocks>();
+        building_ = &kernel.get<WorldBuilding>();
+        commands_ = &kernel.get<Commands>();
+        interface_ = &kernel.get<Interface>();
+        gameplay_ = &kernel.get<Gameplay>();
+        looks_ = &kernel.get<Looks>();
+        names_ = &kernel.get<Names>();
+        network_ = &kernel.get<Network>();
+        parts_ = &kernel.get<GameParts>();
+        parts_->add(*this);
+        heard_ = kernel.messages().subscribe<ChannelHeard>([this](const ChannelHeard& message) {
+            if (message.channel == channel && project_ && files_.there) guest() ? fromHost(message.text) : fromGuest(message.from, message.text);
+        });
+        arrived_ = kernel.messages().subscribe<GuestArrived>([this](const GuestArrived& guest) {
+            for (const auto& [object, id] : objects_) tellAbout(object, guest.number);
+        });
+        commands_->add({"meet", "meet: talks with the villager that is used", [this](const std::string&, const Doer& doer) { meet(doer.object); }, [this](const std::string& rest) {
+            if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
+        }});
+        commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
+            if (name != "person" && name != "job" && name != "hearts" && name != "personality") return std::nullopt;
+            const Person* person = personOf(doer.object);
+            if (!person) return std::nullopt;
+            if (name == "hearts") return textOf(std::round(hearts(person->id)));
+            const std::string about = name == "person" ? person->first : name == "job" ? person->job : person->personality;
+            return about.empty() ? "none" : about;
+        });
+        kernel.provide<People>(*this);
+    }
+
+    void stop() noexcept override {
+        heard_.reset();
+        arrived_.reset();
+        parts_->remove(*this);
+        files_ = {};
+        project_ = nullptr;
+        forget();
+    }
+
+    // ---- The contract ----
+
+    std::optional<Person> who(ObjectId object) const override {
+        const Person* found = personOf(object);
+        return found ? std::optional(*found) : std::nullopt;
+    }
+    std::vector<std::pair<ObjectId, Person>> here() const override {
+        std::vector<std::pair<ObjectId, Person>> all;
+        for (const auto& [object, id] : objects_) {
+            const PlacedObject* placed = project_ ? project_->find(object) : nullptr;
+            const auto person = persons_.find(id);
+            if (placed && person != persons_.end()) all.push_back({placed->id, person->second});
+        }
+        return all;
+    }
+    double hearts(const std::string& person) const override { return heartsOf(person, me()); }
+    void addHearts(const std::string& person, double by) override { changeHearts(person, me(), by); }
+    const std::string& answer() const override { return answer_; }
+
+    void talk(ObjectId object, const std::string& way) override { say("talk", object, way); }
+    void give(ObjectId object, const std::string& item) override {
+        if (gameplay_->count(item) > 0) say("give", object, item);
+    }
+    void ask(ObjectId object, const std::string& order) override { say("ask", object, order); }
+
+    void meet(ObjectId object) override {
+        const Person* person = personOf(object);
+        if (!person) return;
+        met_ = object;
+        answer_.clear();
+        say("meet", object, "");
+        MenuData menu{.title = person->first + (person->family.empty() ? "" : " " + person->family), .text = "", .choices = {}, .name = menuName};
+        menu.atSide = true;
+        menu.again = 0.25; // what the host of a shared game answers comes a little later
+        menu.refill = [this](MenuData& data) { fillMenu(data); };
+        interface_->open(std::move(menu));
+    }
+
+    // ---- As a part of the game ----
+
+    std::vector<std::string> sections() const override { return {"people", "job", "personality", "trait", "mood", "way"}; }
+
+    void load(const GameData& game) override {
+        PeopleFiles files = readPeople(game);
+        if (files.there) {
+            const auto all = looks_->choices();
+            const auto known = [&](const LookPools& pools, const std::string& file, int line) {
+                for (const auto& [look, titles] : pools) {
+                    const auto found = std::find_if(all.begin(), all.end(), [&wanted = look](const auto& one) { return one.first == wanted; });
+                    if (found == all.end()) throw ProjectError(file, line, "There is no [look " + look + "]");
+                    for (const auto& title : titles) {
+                        if (std::find(found->second.begin(), found->second.end(), title) == found->second.end()) throw ProjectError(file, line, "'" + look + "' has no choice named '" + title + "'");
+                    }
+                }
+            };
+            for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.old}) known(*pools, files.people.file, files.people.line);
+            for (const auto* kinds : {&files.jobs, &files.personalities, &files.traits}) {
+                for (const auto& one : *kinds) known(one.wears, one.file, one.line);
+            }
+        }
+        files_ = std::move(files);
+        persons_.clear();
+        villages_.clear();
+    }
+
+    void check(const GameData&) override {
+        if (!files_.there) return;
+        const auto checked = [&](const std::string& line, const std::string& file, int at) {
+            try {
+                if (!line.empty()) commands_->check(line);
+            } catch (const std::exception& problem) {
+                throw ProjectError(file, at, problem.what());
+            }
+        };
+        for (const auto& line : files_.people.gives) checked(line, files_.people.file, files_.people.line);
+        for (const auto& job : files_.jobs) checked(job.trade, job.file, job.line);
+        const auto& items = gameplay_->items();
+        for (const auto* kinds : {&files_.jobs, &files_.personalities, &files_.traits}) {
+            for (const auto& one : *kinds) {
+                for (const auto* list : {&one.likes, &one.dislikes}) {
+                    for (const auto& name : *list) {
+                        if (!items.contains(name)) throw ProjectError(one.file, one.line, "There is no [item " + name + "]");
+                    }
+                }
+            }
+        }
+    }
+
+    void enter(Project& project, const RunningScene& scene) override {
+        project_ = &project;
+        scene_ = scene.name;
+        forget();
+    }
+    void leave() override {
+        forget();
+        project_ = nullptr;
+        scene_.clear();
+    }
+    void removed(const PlacedObject& object) override { objects_.erase(object.name); }
+
+    // Only those who changed are kept, because the others are made again just the same.
+    void save(SaveData& to) const override {
+        for (const auto& [object, id] : objects_) {
+            if (!guest() && project_ && project_->find(object)) to["people here"][object] = id;
+        }
+        for (const auto& [id, line] : changes()) to["people"][id] = line;
+        if (guest()) return;
+        for (const auto& [who, count] : hearts_) to["hearts"][who.first + "/" + who.second] = textOf(std::round(count * 100) / 100);
+    }
+    void restore(const SaveData& from) override {
+        const auto group = [&](const std::string& name) {
+            const auto found = from.find(name);
+            return found == from.end() ? std::map<std::string, std::string>{} : found->second;
+        };
+        kept_ = group("people");
+        objects_ = group("people here");
+        dressed_.clear();
+        hearts_.clear();
+        for (const auto& [who, count] : group("hearts")) {
+            const auto parts = split(who, '/', 2);
+            hearts_[{parts.front(), partOf(parts, 1)}] = std::clamp(numberIn(count).value_or(0), leastHearts, mostHearts);
+        }
+    }
+
+    void tick(double seconds) override {
+        if (!files_.there || !project_ || scene_.empty() || !blocks_->find(scene_)) return;
+        dressAll();
+        if (project_->paused() || guest()) return;
+        const std::vector<Vec3> players = places();
+        if (players.empty()) return;
+        time_ += seconds;
+        if ((untilLook_ -= seconds) <= 0) {
+            untilLook_ = looksEvery;
+            findVillages(players);
+            sendAway(players);
+            for (auto& [id, person] : persons_) {
+                const double usual = usualMood(person), step = looksEvery / calmsEvery;
+                person.mood += std::clamp(usual - person.mood, -step, step);
+            }
+        }
+        if ((untilAppears_ -= seconds) <= 0) {
+            untilAppears_ = appearsEvery;
+            bringOne(players);
+        }
+        lead();
+    }
+
+private:
+    struct Village {
+        Settlement of;
+        std::vector<std::string> people;
+    };
+    struct Reply {
+        std::string said, takes; // and the item that they take
+        int present = -1;        // the number of a gift for the player
+    };
+
+    [[nodiscard]] bool guest() const { return network_->role() == NetworkRole::guest; }
+    // Hearts are for a name, and the one who owns the world has none.
+    [[nodiscard]] std::string me() const { return guest() ? nameOf(network_->number()) : ""; }
+    [[nodiscard]] std::string nameOf(int number) const {
+        for (const auto& one : network_->players()) {
+            if (one.number == number) return number == network_->number() && !guest() ? "" : one.name;
+        }
+        return "";
+    }
+    [[nodiscard]] ObjectId playerNamed(const std::string& name) const {
+        if (name == me()) return project_->player();
+        for (const auto& one : network_->players()) {
+            if (one.name == name && one.number != network_->number()) return network_->figure(one.number);
+        }
+        return 0;
+    }
+
+    void forget() {
+        villages_.clear();
+        persons_.clear();
+        objects_.clear();
+        dressed_.clear();
+        kept_.clear();
+        hearts_.clear();
+        bored_.clear();
+        gifts_.clear();
+        presents_.clear();
+        lost_.clear();
+        told_.clear();
+        answer_.clear();
+        met_ = 0;
+        untilLook_ = 0;
+    }
+
+    [[nodiscard]] const Scene* scene() const { return world_->findScene(scene_); }
+    [[nodiscard]] std::vector<Vec3> places() const {
+        std::vector<Vec3> all;
+        for (const ObjectId id : project_->everyone()) all.push_back(scene()->placement(id).position);
+        return all;
+    }
+    [[nodiscard]] static double nearest(const std::vector<Vec3>& players, const Vec3& at) {
+        double least = 1e9;
+        for (const auto& one : players) least = std::min(least, std::hypot(one.x - at.x, one.z - at.z));
+        return least;
+    }
+    [[nodiscard]] std::string objectOf(ObjectId id) const {
+        if (!project_ || id == 0) return "";
+        for (const auto& [name, person] : objects_) {
+            const PlacedObject* placed = project_->find(name);
+            if (placed && placed->id == id) return name;
+        }
+        return "";
+    }
+    [[nodiscard]] const Person* personOf(ObjectId object) const {
+        const auto found = objects_.find(objectOf(object));
+        const auto person = found == objects_.end() ? persons_.end() : persons_.find(found->second);
+        return person == persons_.end() ? nullptr : &person->second;
+    }
+
+    template <typename All> [[nodiscard]] static const typename All::value_type* named(const All& all, const std::string& name) {
+        const auto found = std::find_if(all.begin(), all.end(), [&](const auto& one) { return one.name == name; });
+        return found == all.end() ? nullptr : &*found;
+    }
+    // Everything that makes somebody who they are.
+    [[nodiscard]] std::vector<const PersonalKind*> kindsOf(const Person& person) const {
+        std::vector<const PersonalKind*> all;
+        if (const auto* job = named(files_.jobs, person.job)) all.push_back(job);
+        if (const auto* personality = named(files_.personalities, person.personality)) all.push_back(personality);
+        for (const auto& name : person.traits) {
+            if (const auto* trait = named(files_.traits, name)) all.push_back(trait);
+        }
+        return all;
+    }
+    [[nodiscard]] double usualMood(const Person& person) const {
+        double mood = 0;
+        for (const auto* one : kindsOf(person)) mood += one->mood;
+        return std::clamp(mood, -mostMood, mostMood);
+    }
+    [[nodiscard]] const PersonalKind* moodOf(const Person& person) const {
+        const PersonalKind* now = files_.moods.empty() ? nullptr : &files_.moods.front();
+        for (const auto& one : files_.moods) {
+            if (person.mood >= one.mood) now = &one;
+        }
+        return now;
+    }
+
+    // ---- Who lives where ----
+
+    void findVillages(const std::vector<Vec3>& players) {
+        for (const auto& player : players) {
+            for (const auto& one : building_->settlements(scene_, blockAt(player), static_cast<int>(files_.people.reach) + villageEdge, files_.people.livesIn)) settle(one);
+        }
+    }
+    static std::string keyOf(const Settlement& of) { return std::to_string(of.middle.x) + " " + std::to_string(of.middle.z); }
+
+    void settle(const Settlement& of) {
+        if (villages_.contains(keyOf(of))) return;
+        Village& village = villages_[keyOf(of)];
+        village.of = of;
+        const PeopleKind& kind = files_.people;
+        const auto beds = building_->furniture(scene_, of, kind.beds);
+        std::map<std::string, int> workplaces, taken;
+        std::vector<std::string> wanted;
+        for (const auto& job : files_.jobs) wanted.insert(wanted.end(), job.places.begin(), job.places.end());
+        for (const auto& [block, place] : building_->furniture(scene_, of, wanted)) ++workplaces[block];
+        // Beds that are close to each other are in the same house, and those who sleep there are a family.
+        std::vector<std::size_t> house(beds.size());
+        for (std::size_t i = 0; i < beds.size(); ++i) {
+            house[i] = i;
+            for (std::size_t j = 0; j < i; ++j) {
+                if (std::max(std::abs(beds[i].second.x - beds[j].second.x), std::abs(beds[i].second.z - beds[j].second.z)) <= 9) {
+                    house[i] = house[j];
+                    break;
+                }
+            }
+        }
+        std::set<std::size_t> grownUps; // houses with one
+        const auto least = kind.leastIn.find(of.kind);
+        const int count = std::clamp(static_cast<int>(std::lround(static_cast<double>(beds.size()) * kind.perBed)), least == kind.leastIn.end() ? kind.least : least->second, kind.most);
+        std::set<std::string> called;
+        for (int i = 0; i < count; ++i) {
+            // Beds from all over the place, so that no house is left out.
+            const std::size_t bed = beds.empty() ? 0 : static_cast<std::size_t>(i) * beds.size() / static_cast<std::size_t>(count);
+            const std::size_t home = beds.empty() ? static_cast<std::size_t>(i / 2) : house[bed];
+            Person person = born(of, i, home, grownUps.contains(home), workplaces, taken, called);
+            person.home = beds.empty() ? of.middle : beds[bed].second;
+            if (person.age >= 18) grownUps.insert(home);
+            if (const auto kept = kept_.find(person.id); kept != kept_.end()) read(kept->second, person);
+            village.people.push_back(person.id);
+            persons_[person.id] = std::move(person);
+        }
+    }
+
+    [[nodiscard]] Person born(const Settlement& of, int number, std::size_t house, bool canBeChild, const std::map<std::string, int>& workplaces, std::map<std::string, int>& taken, std::set<std::string>& called) const {
+        const PeopleKind& kind = files_.people;
+        Luck luck(of.seed + 7919u * static_cast<std::uint32_t>(number + 1)), family(of.seed + 104729u * static_cast<std::uint32_t>(house + 1));
+        Person made{.id = keyOf(of) + " " + std::to_string(number)};
+        made.woman = luck.roll() < 0.5;
+        // Two with the same name in one village would be confusing.
+        for (int i = 0; i < 6; ++i) {
+            made.first = luck.oneOf(made.woman ? kind.women : kind.men);
+            if (called.insert(made.first).second) break;
+        }
+        if (!kind.families.empty()) made.family = family.oneOf(kind.families);
+        const bool child = kind.objects.size() > 1 && canBeChild && luck.roll() < kind.children;
+        made.age = child ? 5 + static_cast<int>(luck.below(9)) : 18 + static_cast<int>(std::pow(luck.roll(), 1.4) * 60);
+        const auto byShare = [&](const std::vector<PersonalKind>& all, const auto& share) -> std::string {
+            double sum = 0;
+            for (const auto& one : all) sum += share(one);
+            double left = luck.roll() * sum;
+            for (const auto& one : all) {
+                if (const double part = share(one); part > 0 && (left -= part) < 0) return one.name;
+            }
+            return "";
+        };
+        made.personality = byShare(files_.personalities, [](const PersonalKind& one) { return one.share; });
+        if (!child) {
+            made.job = byShare(files_.jobs, [&](const PersonalKind& one) {
+                if (one.most > 0 && taken[one.name] >= one.most) return 0.0;
+                if (one.places.empty()) return one.share;
+                int there = 0;
+                for (const auto& block : one.places) there += workplaces.contains(block) ? workplaces.at(block) : 0;
+                return one.share * (there == 0 ? 0.25 : 1 + std::min(there, 4));
+            });
+            if (!made.job.empty()) ++taken[made.job];
+        }
+        if (luck.roll() < kind.traits) {
+            if (std::string trait = byShare(files_.traits, [](const PersonalKind& one) { return one.share; }); !trait.empty()) made.traits.push_back(std::move(trait));
+        }
+        made.looks = looksOf(made, luck);
+        made.mood = usualMood(made);
+        return made;
+    }
+
+    [[nodiscard]] std::string looksOf(const Person& person, Luck& luck) const {
+        const PeopleKind& kind = files_.people;
+        std::map<std::string, std::string> chosen;
+        for (auto [look, titles] : looks_->choices()) {
+            const std::string usual = titles.front();
+            for (const auto* never : {&kind.never, person.woman ? &kind.womenNever : &kind.menNever}) {
+                const auto found = never->find(look);
+                if (found == never->end()) continue;
+                std::erase_if(titles, [&](const std::string& title) { return title != usual && (found->second.empty() || std::find(found->second.begin(), found->second.end(), title) != found->second.end()); });
+            }
+            const double first = luck.roll();
+            const auto usually = kind.usually.find(look);
+            // With a number of its own the first one is as frequent as that, and otherwise as the rest.
+            const bool counted = usually != kind.usually.end() && titles.size() > 1;
+            const std::string title = counted ? titles[1 + luck.below(titles.size() - 1)] : luck.oneOf(titles);
+            chosen[look] = counted && first < usually->second ? usual : title;
+        }
+        const auto wear = [&](const LookPools& pools) {
+            for (const auto& [look, titles] : pools) {
+                if (!titles.empty()) chosen[look] = luck.oneOf(titles);
+            }
+        };
+        if (person.age < 16 && chosen.contains("beard")) chosen.erase("beard");
+        for (const auto* one : kindsOf(person)) wear(one->wears);
+        if (person.age > 60) wear(kind.old);
+        std::string line;
+        for (const auto& [look, title] : chosen) line += (line.empty() ? "" : ";") + look + "=" + title;
+        return line;
+    }
+
+    // ---- What changed about them, as text ----
+
+    [[nodiscard]] static std::string written(const Person& person) { return textOf(std::round(person.mood)) + ";" + person.order + ";" + person.follows; }
+    static void read(const std::string& line, Person& person) {
+        const auto parts = split(line, ';', 3);
+        person.mood = std::clamp(numberIn(parts.front()).value_or(0), -mostMood, mostMood);
+        person.order = partOf(parts, 1) == "stay" || partOf(parts, 1) == "follow" ? parts[1] : "";
+        person.follows = person.order == "follow" ? partOf(parts, 2) : "";
+    }
+    [[nodiscard]] std::map<std::string, std::string> changes() const {
+        if (guest()) return {};
+        std::map<std::string, std::string> all = kept_;
+        for (const auto& [id, person] : persons_) {
+            if (!person.order.empty() || std::abs(person.mood - usualMood(person)) >= 1) all[id] = written(person);
+            else all.erase(id);
+        }
+        return all;
+    }
+
+    // ---- Coming and going ----
+
+    void bringOne(const std::vector<Vec3>& players) {
+        std::set<std::string> there;
+        for (auto one = objects_.begin(); one != objects_.end();) {
+            if (project_->find(one->first)) there.insert((one++)->second);
+            else {
+                lost_[one->second] = time_ + returnsAfter;
+                one = objects_.erase(one);
+            }
+        }
+        const BlockGrid& grid = *blocks_->find(scene_);
+        for (const auto& [key, village] : villages_) {
+            for (const auto& id : village.people) {
+                if (there.contains(id)) continue;
+                const Person& person = persons_.at(id);
+                if (nearest(players, middleOf(person.home)) > files_.people.reach) continue;
+                if (const auto lost = lost_.find(id); lost != lost_.end() && lost->second > time_) continue;
+                const std::string& object = files_.people.objects[person.age < 18 && files_.people.objects.size() > 1 ? 1 : 0];
+                const auto feet = outside(grid, person);
+                if (!feet) {
+                    lost_[id] = time_ + 10; // tries again later
+                    continue;
+                }
+                const auto& all = project_->game().scenes.at(scene_).objects;
+                const auto data = std::find_if(all.begin(), all.end(), [&](const ObjectData& one) { return one.name == object; });
+                if (data == all.end()) return;
+                const double tall = data->body ? data->body->size.y : 1;
+                const Vec3 at{static_cast<double>(feet->x), feet->y + tall / 2 + 0.01, static_cast<double>(feet->z)};
+                const ObjectId made = project_->make(object, &at);
+                for (const auto& one : project_->objects()) {
+                    if (one.id == made) objects_[one.name] = id;
+                }
+                return;
+            }
+        }
+    }
+
+    // Before their house, under the open sky. The same place each time, as long as nobody builds there.
+    [[nodiscard]] static std::optional<BlockPlace> outside(const BlockGrid& grid, const Person& person) {
+        std::uint32_t seed = 17;
+        for (const char c : person.id) seed = seed * 31 + static_cast<unsigned char>(c);
+        Luck luck(seed);
+        for (int i = 0; i < 60; ++i) {
+            const double reach = 5 + i / 4.0, angle = luck.roll() * 6.28318, far = reach * (0.5 + 0.5 * luck.roll());
+            BlockPlace at = person.home;
+            at.x += static_cast<int>(std::lround(std::cos(angle) * far));
+            at.z += grid.flat() ? 0 : static_cast<int>(std::lround(std::sin(angle) * far));
+            at.y = grid.landscape().surface(at.x, at.z);
+            const BlockId below = grid.at({at.x, at.y - 1, at.z});
+            if (below == air || !grid.kinds().kind(below).solid) continue;
+            bool open = true;
+            for (int up = 0; up < 14 && open; ++up) open = grid.at({at.x, at.y + up, at.z}) == air;
+            if (open) return at;
+        }
+        return std::nullopt;
+    }
+
+    void sendAway(const std::vector<Vec3>& players) {
+        for (const auto& [object, id] : std::map(objects_)) {
+            const PlacedObject* placed = project_->find(object);
+            const auto person = persons_.find(id);
+            if (!placed) continue;
+            if (nearest(players, scene()->placement(placed->id).position) <= files_.people.reach * leavesAt) continue;
+            if (person != persons_.end() && person->second.order == "follow" && playerNamed(person->second.follows) != 0) continue;
+            objects_.erase(object); // so that they are not lost
+            (void)commands_->run("disappear", {scene_, project_->player(), placed->id});
+        }
+    }
+
+    // Gives those who just came their name and their face. On a guest their village can still be unknown.
+    void dressAll() {
+        for (auto one = objects_.begin(); one != objects_.end(); ++one) {
+            const auto& [object, id] = *one;
+            const PlacedObject* placed = project_->find(object);
+            if (!placed || dressed_.contains(placed->id)) continue;
+            if (!persons_.contains(id)) {
+                const auto parts = split(id, ' ');
+                const auto x = numberIn(parts.front()), z = numberIn(partOf(parts, 1));
+                if (!x || !z || std::abs(*x) > 1e6 || std::abs(*z) > 1e6) continue;
+                for (const auto& of : building_->settlements(scene_, {static_cast<int>(*x), 0, static_cast<int>(*z)}, 0, files_.people.livesIn)) settle(of);
+            }
+            dressed_.insert(placed->id);
+            const auto found = persons_.find(id);
+            if (found == persons_.end()) continue; // from an older version of the game
+            const Person& person = found->second;
+            if (const auto told = told_.find(id); told != told_.end()) read(told->second, found->second);
+            looks_->dress(placed->id, person.looks);
+            std::string title = person.first;
+            if (const auto* job = named(files_.jobs, person.job)) title += ", " + interface_->translate(job->title);
+            names_->setName(placed->id, title);
+            double pace = 1;
+            for (const auto* kind : kindsOf(person)) pace *= kind->pace;
+            if (pace != 1) project_->setPaceOf(placed->id, pace);
+            if (!guest()) tellAbout(object, 0);
+        }
+    }
+
+    // ---- Where they go ----
+
+    void lead() {
+        for (const auto& [object, id] : objects_) {
+            const auto found = persons_.find(id);
+            const PlacedObject* placed = project_->find(object);
+            if (found == persons_.end() || !placed) continue;
+            const Person& person = found->second;
+            const Vec3 at = scene()->placement(placed->id).position;
+            if (person.order.empty()) {
+                const Vec3 home = middleOf(person.home);
+                const double far = std::hypot(at.x - home.x, at.z - home.z);
+                // Their usual walks are around the place where they appeared, which is not far from their house.
+                if (far > walksHome * 3) project_->direct(placed->id, Errand{.goal = Vec3{home.x, at.y, home.z}});
+                else if (far < walksHome) project_->direct(placed->id, std::nullopt);
+                continue;
+            }
+            Errand errand;
+            if (const ObjectId leader = person.order == "follow" ? playerNamed(person.follows) : 0; leader != 0 && scene()->has(leader)) {
+                const Vec3 there = scene()->placement(leader).position;
+                const double far = away(at, there);
+                if (far > followsAt) errand = {.goal = there, .speed = std::clamp(far / 5, 1.0, 2.6)};
+                if (far > jumpsAfter) bringTo(placed->id, there);
+            }
+            project_->direct(placed->id, errand);
+        }
+    }
+    void bringTo(ObjectId id, const Vec3& leader) {
+        const BlockGrid& grid = *blocks_->find(scene_);
+        for (const auto& [dx, dz] : {std::pair{2, 0}, {-2, 0}, {0, 2}, {0, -2}}) {
+            const BlockPlace to = blockAt({leader.x + dx, leader.y - 0.3, leader.z + dz});
+            const BlockId below = grid.at({to.x, to.y - 1, to.z});
+            if (below == air || !grid.kinds().kind(below).solid || grid.at(to) != air || grid.at({to.x, to.y + 1, to.z}) != air) continue;
+            Scene* now = world_->findScene(scene_);
+            Placement place = now->placement(id);
+            place.position = {static_cast<double>(to.x), leader.y + 0.1, static_cast<double>(to.z)};
+            now->place(id, place);
+            return;
+        }
+    }
+
+    // ---- Talking, decided by the host ----
+
+    [[nodiscard]] double heartsOf(const std::string& person, const std::string& player) const {
+        const auto found = hearts_.find({person, player});
+        return found == hearts_.end() ? 0 : found->second;
+    }
+    void changeHearts(const std::string& person, const std::string& player, double by) {
+        double& now = hearts_[{person, player}];
+        now = std::clamp(now + by, leastHearts, mostHearts);
+        if (now == 0) hearts_.erase({person, player});
+    }
+    static void changeMood(Person& person, double by) { person.mood = std::clamp(person.mood + by, -mostMood, mostMood); }
+    // How often something happened lately. Each one is forgotten after a while.
+    double recently(std::map<std::string, std::pair<double, double>>& all, const std::string& what, double forgets, double more) {
+        auto& [count, when] = all[what];
+        count = std::max(count - (time_ - when) / forgets, 0.0);
+        when = time_;
+        return std::exchange(count, count + more);
+    }
+
+    std::string pick(const std::vector<std::string>& lines) { return lines.empty() ? "" : lines[std::uniform_int_distribution<std::size_t>(0, lines.size() - 1)(random_)]; }
+    double roll() { return std::uniform_real_distribution<double>(0, 1)(random_); }
+
+    [[nodiscard]] std::string filled(std::string text, const Person& person, const std::string& player) const {
+        const auto village = villages_.find(person.id.substr(0, person.id.rfind(' ')));
+        const auto* job = named(files_.jobs, person.job);
+        text = replaced(std::move(text), "<me>", person.first);
+        text = replaced(std::move(text), "<family>", person.family);
+        text = replaced(std::move(text), "<player>", player.empty() ? "friend" : player);
+        text = replaced(std::move(text), "<village>", village == villages_.end() || village->second.of.name.empty() ? "our village" : village->second.of.name);
+        return replaced(std::move(text), "<job>", job ? job->title : "child");
+    }
+
+    Reply meets(Person& person, const std::string& player) {
+        std::vector<std::string> lines = files_.people.greets;
+        for (const auto* one : kindsOf(person)) lines.insert(lines.end(), one->says.begin(), one->says.end());
+        if (const auto* mood = moodOf(person)) {
+            for (int i = 0; i < 2; ++i) lines.insert(lines.end(), mood->says.begin(), mood->says.end());
+        }
+        Reply reply{.said = pick(lines), .takes = ""};
+        // Friends have something for the player now and then.
+        if (const auto last = presents_.find(person.id + "/" + player); !files_.people.gives.empty() && heartsOf(person.id, player) >= files_.people.friends && (last == presents_.end() || time_ - last->second >= files_.people.givesEvery)) {
+            presents_[person.id + "/" + player] = time_;
+            reply.present = static_cast<int>(std::uniform_int_distribution<std::size_t>(0, files_.people.gives.size() - 1)(random_));
+        }
+        return reply;
+    }
+
+    Reply talks(Person& person, const std::string& player, const WayKind& way) {
+        const double now = heartsOf(person.id, player);
+        if (now < way.needs) return {.said = pick(way.bad), .takes = ""};
+        double chance = way.chance + now / 400 + person.mood / 400 - boredBy * recently(bored_, person.id + "/" + player, forgetsTalks, 1);
+        double wins = 1, loses = 1;
+        const auto fit = [&](const std::string& name) {
+            const auto found = way.fits.find(name);
+            if (found != way.fits.end()) chance += found->second;
+        };
+        for (const auto* one : kindsOf(person)) {
+            fit(one->name);
+            wins *= one->wins;
+            loses *= one->loses;
+        }
+        if (const auto* mood = moodOf(person)) fit(mood->name);
+        if (roll() >= std::clamp(chance, 0.02, 0.98)) {
+            changeHearts(person.id, player, -way.fails * loses);
+            changeMood(person, -way.mood);
+            return {.said = pick(way.bad), .takes = ""};
+        }
+        changeHearts(person.id, player, way.hearts * wins);
+        changeMood(person, way.mood);
+        const std::string place = way.tells ? placeNear(person) : "";
+        return {.said = place.empty() ? pick(way.good) : place, .takes = ""};
+    }
+
+    // "There is an old crypt to the north, some 240 steps from here."
+    std::string placeNear(const Person& person) {
+        std::vector<std::string> kinds;
+        for (const auto& [kind, title] : files_.people.knows) kinds.push_back(kind);
+        if (kinds.empty()) return "";
+        auto all = building_->settlements(scene_, person.home, placesWithin, kinds);
+        std::erase_if(all, [&](const Settlement& one) { return std::max(std::abs(one.middle.x - person.home.x), std::abs(one.middle.z - person.home.z)) < 60; });
+        if (all.size() > 8) all.resize(8);
+        if (all.empty()) return "";
+        const Settlement& one = all[std::uniform_int_distribution<std::size_t>(0, all.size() - 1)(random_)];
+        const double x = one.middle.x - person.home.x, z = one.middle.z - person.home.z;
+        static const std::vector<std::string> sides{"east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"};
+        const std::string side = sides[static_cast<std::size_t>(std::lround(std::atan2(z, x) / 0.7853981634) + 8) % 8];
+        return "There is " + files_.people.knows.at(one.kind) + (one.name.empty() ? "" : " named " + one.name) + " to the " + side + ", some " + std::to_string(static_cast<int>(std::lround(std::hypot(x, z) / 10)) * 10) + " steps from here.";
+    }
+
+    // Items can be liked by their own name, or by what they count as.
+    [[nodiscard]] bool isOneOf(const std::string& item, const std::vector<std::string>& names) const {
+        const auto kind = gameplay_->items().find(item);
+        if (kind == gameplay_->items().end()) return false;
+        return std::any_of(names.begin(), names.end(), [&](const std::string& name) { return name == item || std::find(kind->second.counts.begin(), kind->second.counts.end(), name) != kind->second.counts.end(); });
+    }
+    Reply takes(Person& person, const std::string& player, const std::string& item) {
+        double likes = 0;
+        for (const auto* one : kindsOf(person)) likes += (isOneOf(item, one->likes) ? 1 : 0) - (isOneOf(item, one->dislikes) ? 1 : 0);
+        if (likes < 0) {
+            changeHearts(person.id, player, -dislikedGift);
+            changeMood(person, -dislikedGift);
+            return {.said = pick(files_.people.declines), .takes = ""};
+        }
+        // The same thing again and again is worth less and less.
+        const double again = recently(gifts_, person.id + "/" + player + "/" + item, forgetsGifts, 1), worth = (likes > 0 ? likedGift : plainGift) / std::pow(2, again);
+        if (worth < 0.5) return {.said = pick(files_.people.declines), .takes = ""};
+        changeHearts(person.id, player, worth);
+        changeMood(person, worth);
+        return {.said = pick(files_.people.thanks), .takes = item};
+    }
+
+    Reply asked(Person& person, const std::string& player, const std::string& order) {
+        const bool own = person.order != "follow" || person.follows == player;
+        if (!own || (!order.empty() && (heartsOf(person.id, player) < files_.people.follows || (order == "follow" && person.age < 18)))) return {.said = pick(files_.people.refuses), .takes = ""};
+        person.order = order == "follow" || order == "stay" ? order : "";
+        person.follows = order == "follow" ? player : "";
+        return {.said = pick(files_.people.agrees), .takes = ""};
+    }
+
+    // what is "meet", "talk", "give" or "ask".
+    Reply decide(const std::string& what, const std::string& object, const std::string& about, const std::string& player) {
+        const auto found = objects_.find(object);
+        const auto person = found == objects_.end() ? persons_.end() : persons_.find(found->second);
+        if (person == persons_.end()) return {};
+        Reply reply;
+        if (what == "meet") reply = meets(person->second, player);
+        else if (const auto* way = named(files_.ways, about); what == "talk" && way) reply = talks(person->second, player, *way);
+        else if (what == "give" && gameplay_->items().contains(about)) reply = takes(person->second, player, about);
+        else if (what == "ask") reply = asked(person->second, player, about);
+        reply.said = filled(reply.said, person->second, player);
+        tellAbout(object, 0);
+        return reply;
+    }
+
+    void say(const std::string& what, ObjectId id, const std::string& about) {
+        const std::string object = objectOf(id);
+        if (object.empty()) return;
+        if (guest()) return network_->send(channel, what + ";" + network_->nameThere(object) + ";" + about);
+        hear(decide(what, object, about, me()));
+    }
+    void hear(const Reply& reply) {
+        answer_ = reply.said;
+        if (!reply.takes.empty()) (void)gameplay_->give(reply.takes, -1);
+        if (reply.present >= 0 && static_cast<std::size_t>(reply.present) < files_.people.gives.size()) (void)commands_->run(files_.people.gives[static_cast<std::size_t>(reply.present)], {scene_, project_->player(), met_});
+    }
+
+    // ---- Between computers ----
+    // The host tells: "is;object;person;mood;order;follows" and "said;object;hearts;present;item;text".
+    // Guests ask: "talk;object;joke", and the same with the other words of 'decide'.
+
+    void tellAbout(const std::string& object, int to) {
+        const auto id = objects_.find(object);
+        const auto person = id == objects_.end() ? persons_.end() : persons_.find(id->second);
+        if (network_->role() == NetworkRole::host && person != persons_.end()) network_->send(channel, "is;" + object + ";" + person->first + ";" + written(person->second), to);
+    }
+    void fromGuest(int number, const std::string& text) {
+        const auto parts = split(text, ';', 3);
+        const std::string object = partOf(parts, 1), player = nameOf(number);
+        const PlacedObject* placed = objects_.contains(object) ? project_->find(object) : nullptr;
+        const ObjectId figure = network_->figure(number);
+        // Not from the other side of the world.
+        if (player.empty() || !placed || figure == 0 || !scene()->has(figure) || away(scene()->placement(figure).position, scene()->placement(placed->id).position) > talksWithin) return;
+        const Reply reply = decide(parts.front(), object, partOf(parts, 2), player);
+        network_->send(channel, "said;" + object + ";" + textOf(std::round(heartsOf(objects_.at(object), player))) + ";" + std::to_string(reply.present) + ";" + reply.takes + ";" + reply.said, number);
+    }
+    void fromHost(const std::string& text) {
+        const auto parts = split(text, ';', 6);
+        const std::string object = network_->nameHere(partOf(parts, 1));
+        if (parts.front() == "is") {
+            const std::string& id = parts.size() > 2 ? parts[2] : "";
+            objects_[object] = id;
+            told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5);
+            if (const auto person = persons_.find(id); person != persons_.end()) read(told_[id], person->second);
+        } else if (parts.front() == "said" && parts.size() == 6) {
+            const auto person = objects_.find(object);
+            if (person == objects_.end()) return;
+            hearts_[{person->second, me()}] = std::clamp(numberIn(parts[2]).value_or(0), leastHearts, mostHearts);
+            const std::string& item = parts[4];
+            hear({.said = parts[5], .takes = gameplay_->items().contains(item) && gameplay_->count(item) > 0 ? item : "", .present = static_cast<int>(std::clamp(numberIn(parts[3]).value_or(-1), -1.0, 1000.0))});
+        }
+    }
+
+    // ---- The menu ----
+
+    void fillMenu(MenuData& menu) {
+        menu.choices.clear();
+        const Person* person = personOf(met_);
+        if (!person) {
+            menu.text = interface_->translate("They are gone");
+            menu.choices.push_back({"Goodbye", {}});
+            return;
+        }
+        const auto translated = [this](const std::string& text) { return interface_->translate(text); };
+        const auto *job = named(files_.jobs, person->job), *personality = named(files_.personalities, person->personality), *mood = moodOf(*person);
+        std::string about = (job ? translated(job->title) : translated(person->age < 18 ? "Child" : "Villager")) + ", " + std::to_string(person->age);
+        if (personality) about += ", " + translated(personality->title);
+        for (const auto& name : person->traits) {
+            if (const auto* trait = named(files_.traits, name)) about += ", " + translated(trait->title);
+        }
+        const double now = std::round(hearts(person->id));
+        menu.text = inLines(about) + "\n" + (mood ? translated("Feels") + " " + translated(mood->title) + "   " : "") + translated("Hearts") + " " + textOf(now) + (now >= files_.people.friends ? " (" + translated("friend") + ")" : "");
+        if (!answer_.empty()) menu.text += "\n\n" + inLines("\"" + answer_ + "\"");
+
+        const ObjectId whom = met_;
+        for (const auto& way : files_.ways) {
+            const bool can = now >= way.needs;
+            menu.choices.push_back({translated(way.title) + (can ? "" : " (" + textOf(way.needs) + " " + translated("hearts") + ")"), [this, whom, name = way.name, can] {
+                if (can) talk(whom, name);
+            }, false});
+            menu.choices.back().dim = !can;
+        }
+        menu.choices.push_back({"Give something", [this, whom] { openGifts(whom); }, false});
+        if (person->age >= 18) {
+            const auto order = [&](const std::string& title, const std::string& what) {
+                menu.choices.push_back({title, [this, whom, what] { ask(whom, what); }, false});
+            };
+            if (person->order != "follow") order("Follow me", "follow");
+            if (person->order != "stay") order("Stay here", "stay");
+            if (!person->order.empty()) order("Go on as usual", "");
+        }
+        if (job && !job->trade.empty()) menu.choices.push_back({job->tradeTitle, [this, whom, trade = job->trade] { (void)commands_->run(trade, {scene_, project_->player(), whom}); }});
+        menu.choices.push_back({"Goodbye", {}});
+    }
+
+    void openGifts(ObjectId whom) {
+        MenuData menu{.title = interface_->translate("Give something"), .text = "", .choices = {}, .name = menuName};
+        for (const auto& [name, kind] : gameplay_->items()) {
+            const int count = gameplay_->count(name);
+            if (count <= 0) continue;
+            menu.choices.push_back({interface_->translate(kind.title) + (count > 1 ? " (" + std::to_string(count) + ")" : ""), [this, whom, item = name] { give(whom, item); }});
+            menu.choices.back().path = kind.category;
+        }
+        if (menu.choices.empty()) menu.text = interface_->translate("You carry nothing");
+        menu.choices.push_back({"Back", {}});
+        interface_->open(std::move(menu));
+    }
+
+    World* world_ = nullptr;
+    Blocks* blocks_ = nullptr;
+    WorldBuilding* building_ = nullptr;
+    Commands* commands_ = nullptr;
+    Interface* interface_ = nullptr;
+    Gameplay* gameplay_ = nullptr;
+    Looks* looks_ = nullptr;
+    Names* names_ = nullptr;
+    Network* network_ = nullptr;
+    GameParts* parts_ = nullptr;
+    Project* project_ = nullptr;
+    Subscription heard_, arrived_;
+
+    PeopleFiles files_;
+    std::string scene_;
+    std::map<std::string, Village> villages_;       // by the place of their middle
+    std::map<std::string, Person> persons_;         // everybody of those
+    std::map<std::string, std::string> objects_;    // the name of an object, and who it is
+    std::set<ObjectId> dressed_;
+    std::map<std::string, std::string> kept_;       // from the saved game, also about villages that are far away
+    std::map<std::string, std::string> told_;       // the same from the host
+    std::map<std::pair<std::string, std::string>, double> hearts_; // of a person, for a player
+    std::map<std::string, std::pair<double, double>> bored_, gifts_; // how many lately, and when
+    std::map<std::string, double> presents_, lost_; // times
+    double time_ = 0, untilLook_ = 0, untilAppears_ = 0;
+    ObjectId met_ = 0;     // who the menu is about
+    std::string answer_;   // what they said last
+    std::mt19937 random_{std::random_device{}()};
+};
+
+} // namespace
+
+std::unique_ptr<Module> makePeople() { return std::make_unique<PeopleModule>(); }
+
+} // namespace accursed

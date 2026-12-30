@@ -3,6 +3,8 @@
 
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "accursed/kernel/module.hpp"
 #include "accursed/world/scene.hpp"
@@ -26,7 +28,10 @@ public:
     [[nodiscard]] virtual std::string chosen() const = 0;
     // What it does not know, such as from another version of the game, is left out.
     virtual void choose(const std::string& looks) = 0;
-    // Dresses something else that has the body of the player, such as somebody who plays along.
+    // Everything there is to choose from: the name of each [look], and its choices. The first one is the usual one.
+    [[nodiscard]] virtual std::vector<std::pair<std::string, std::vector<std::string>>> choices() const = 0;
+    // Dresses something else that has the body of the player, such as somebody who plays along. An object of the
+    // game with the same model keeps its own size, so it can be a child.
     virtual void dress(ObjectId object, const std::string& looks) = 0;
 };
 

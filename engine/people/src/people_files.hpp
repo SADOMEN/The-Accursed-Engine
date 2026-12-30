@@ -1,0 +1,81 @@
+// Made by AI
+#pragma once
+
+// What games write about their people.
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "accursed/project/game_files.hpp"
+#include "accursed/project/text_file.hpp"
+
+namespace accursed {
+
+// How somebody looks, such as "hat" with one of {"Wide hat", "Cap"}.
+using LookPools = std::map<std::string, std::vector<std::string>>;
+
+// Everybody. One [people].
+struct PeopleKind {
+    std::vector<std::string> objects;     // the first is for grown-ups, and the second, if any, for children
+    std::vector<std::string> livesIn;     // kinds of villages and buildings
+    std::map<std::string, int> leastIn;   // of those that have a number of their own
+    std::vector<std::string> beds;        // blocks
+    double perBed = 0.7;
+    int least = 4, most = 16;             // in one place
+    std::vector<std::string> women, men, families; // names
+    LookPools never, womenNever, menNever; // looks that they do not have. An empty list is all but the first choice
+    LookPools old;                        // looks of those over 60
+    std::map<std::string, double> usually; // how many have the first choice of a [look], such as no hat
+    double children = 0.15, traits = 0.25; // parts of all
+    double friends = 40, follows = 15;    // hearts for being a friend, and for following
+    double reach = 64;                    // meters from a player at which they are there
+    std::vector<std::string> greets, agrees, refuses, thanks, declines; // what they say
+    std::map<std::string, std::string> knows; // kinds of places they tell about, such as "a crypt"
+    std::vector<std::string> gives;       // commands of a friend for a present, now and then
+    double givesEvery = 900;              // seconds, at least
+    std::string file;
+    int line = 0;
+};
+
+// What a [job], [personality], [trait] and [mood] have in common.
+struct PersonalKind {
+    std::string name, title, text;
+    double share = 1;                     // how frequent it is next to the others
+    std::vector<std::string> likes, dislikes; // items, or names that they count as
+    std::vector<std::string> says;
+    LookPools wears;
+    double wins = 1, loses = 1;           // how much more or less hearts change when a talk goes well or badly
+    double pace = 1;                      // next to the usual one
+    double mood = 0;                      // the usual one, or for a [mood] the least that it begins at
+    // ---- Of a [job] ----
+    std::vector<std::string> places;      // blocks in the village that make it more likely
+    int most = 0;                         // in one place, or 0 for any number
+    std::string trade;                    // commands
+    std::string tradeTitle = "Trade";
+    std::string file;
+    int line = 0;
+};
+
+// One [way] to talk with somebody.
+struct WayKind {
+    std::string name, title;
+    double chance = 0.7, needs = -100;    // that it goes well, and the hearts it needs
+    double hearts = 2, fails = 2, mood = 2;
+    std::map<std::string, double> fits;   // by the name of a personality, trait or mood: more or less chance
+    std::vector<std::string> good, bad;   // what they say then
+    bool tells = false;                   // about a place nearby
+    std::string file;
+    int line = 0;
+};
+
+struct PeopleFiles {
+    bool there = false;
+    PeopleKind people;
+    std::vector<PersonalKind> jobs, personalities, traits, moods; // moods from the lowest one
+    std::vector<WayKind> ways;
+};
+
+[[nodiscard]] PeopleFiles readPeople(const GameData& game);
+
+} // namespace accursed

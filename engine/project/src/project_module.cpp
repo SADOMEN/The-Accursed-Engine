@@ -126,7 +126,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 13}}},
+                {{"project", {1, 14}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -363,6 +363,10 @@ public:
         stride_ = std::max(walking, 0.0);
         leap_ = std::max(jumping, 0.0);
     }
+    void direct(ObjectId npc, const std::optional<Errand>& errand) override {
+        if (errand) errands_[npc] = *errand;
+        else errands_.erase(npc);
+    }
     void setPaceOf(ObjectId object, double part) override {
         if (part == 1) paces_.erase(object);
         else paces_[object] = std::max(part, 0.0);
@@ -490,7 +494,7 @@ private:
     }
     // Everything else in a saved game belongs to its player.
     static bool ofWorld(const std::string& group) {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "land"};
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "land", "people", "people here", "hearts"};
         return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
     }
 
@@ -1087,6 +1091,7 @@ private:
         falling_.clear();
         wasGone_.clear();
         paces_.clear();
+        errands_.clear();
         placedHere_.clear();
         running_ = build(data, name, again);
         current_ = name;
@@ -2070,7 +2075,8 @@ private:
                 if (std::sqrt(geometry::dot(way, way)) < callReach) view.called = other.goal;
             }
 
-            const Thought thought = npc.mind->think(view);
+            const auto errand = errands_.find(npc.id);
+            const Thought thought = errand == errands_.end() ? npc.mind->think(view) : Thought{.goal = errand->second.goal, .speed = errand->second.speed};
             if (thought.hunting && !npc.hunting) play(npc.id, npc.chaseSound);
             npc.hunting = thought.hunting;
             npc.goal = thought.goal;
@@ -2280,6 +2286,7 @@ private:
         const auto found = paces_.find(object);
         return found == paces_.end() ? 1 : found->second;
     }
+    std::map<ObjectId, Errand> errands_;      // of NPCs that somebody sent
     std::map<ObjectId, double> paces_;        // of those that are not as fast as usual
     std::set<BlockPlace> placedHere_;         // ore and such that a player put there
     double stride_ = 1, leap_ = 1;            // on top of that, from attributes

@@ -21,6 +21,8 @@ class Names {
 public:
     virtual ~Names() = default;
     [[nodiscard]] virtual const ShownName& shown() const = 0; // now, or 0 and empty
+    // Gives an object of the current scene a name of its own, such as that of a villager. Empty for the usual one.
+    virtual void setName(ObjectId object, const std::string& name) = 0;
     // The key and the name above what the player can use now, such as "[X] Chest". Empty when there is nothing.
     [[nodiscard]] virtual const std::string& usable() const = 0;
 };

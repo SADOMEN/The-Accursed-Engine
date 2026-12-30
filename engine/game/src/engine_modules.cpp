@@ -34,6 +34,7 @@
 #include "accursed/saves/saves.hpp"
 #include "accursed/log/log.hpp"
 #include "accursed/holding/holding.hpp"
+#include "accursed/people/people.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/skills/skills.hpp"
 #include "accursed/food/food.hpp"
@@ -119,6 +120,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeLooks());
     kernel.add(makeNetwork());
     kernel.add(makeNames());
+    kernel.add(makePeople());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
     if (options.mods) options.mods(kernel);

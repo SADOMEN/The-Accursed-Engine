@@ -40,6 +40,13 @@ struct Structure {
 // Throws a BlocksError when they are too far apart, or are more kinds than there are letters.
 [[nodiscard]] std::string structureText(const BuiltBlocks& blocks);
 
+// A building, village or dungeon that the world made by itself.
+struct Settlement {
+    std::string kind, name; // such as "village", and what this one is called, or empty
+    BlockPlace middle;
+    std::uint32_t seed = 0; // a number of its own, the same each time in the same world
+};
+
 // The "world building" contract. It adds biomes, plants and structures to every landscape, with
 // [biome], [plant], [structure], [structures], [rocks], [deposit], [ore], [hollow], [cave] and the files in the folder structures.
 class WorldBuilding {
@@ -63,6 +70,10 @@ public:
     // How much of the ground is ore that nobody dug up yet, from 0 to 1 for the name of each [ore] that is there.
     // Looks this many blocks around a place, or with down at everything below it.
     [[nodiscard]] virtual std::map<std::string, double> oreNear(const std::string& scene, const BlockPlace& at, int reach, bool down) const = 0;
+    // Those with their middle within so many blocks along x or z, the nearest first. Without kinds it is all of them.
+    [[nodiscard]] virtual std::vector<Settlement> settlements(const std::string& scene, const BlockPlace& at, int within, const std::vector<std::string>& kinds) const = 0;
+    // Where one of them has these blocks, as it was made.
+    [[nodiscard]] virtual std::vector<std::pair<std::string, BlockPlace>> furniture(const std::string& scene, const Settlement& of, const std::vector<std::string>& blocks) const = 0;
     // In degrees Celsius: the climate at the surface, colder up high, and hot near the bottom.
     [[nodiscard]] virtual double temperature(const std::string& scene, const BlockPlace& at) const = 0;
 };

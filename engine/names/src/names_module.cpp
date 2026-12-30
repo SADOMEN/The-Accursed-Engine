@@ -66,7 +66,7 @@ Image namePicture(const std::string& text, int height, Color color) {
 class NamesModule final : public Module, public Names, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-names", {0, 2}, {{"names", {1, 1}}}, {{"platform", {1, 0}}, {"commands", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 13}}, {"input", {1, 0}}, {"interface", {1, 0}}, {"network", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-names", {0, 2}, {{"names", {1, 2}}}, {{"platform", {1, 0}}, {"commands", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 13}}, {"input", {1, 0}}, {"interface", {1, 0}}, {"network", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -93,6 +93,10 @@ public:
 
     const ShownName& shown() const override { return shown_; }
     const std::string& usable() const override { return usable_; }
+    void setName(ObjectId object, const std::string& name) override {
+        if (name.empty()) own_.erase(object);
+        else own_[object] = name;
+    }
 
     // ---- As a part of the game ----
 
@@ -127,6 +131,7 @@ public:
         hide();
     }
     void leave() override {
+        own_.clear();
         hide();
         project_ = nullptr;
     }
@@ -206,6 +211,7 @@ private:
         for (const auto& one : network_->players()) {
             if (network_->figure(one.number) == object) return one.name;
         }
+        if (const auto own = own_.find(object); own != own_.end()) return own->second;
         const PlacedObject* placed = placedAt(object);
         if (!placed) return "";
         if (const auto title = titles_.find(scene_ + "/" + placed->data->name); title != titles_.end()) return interface_->translate(title->second);
@@ -249,6 +255,7 @@ private:
         looks_ = 0;
     }
 
+    std::map<ObjectId, std::string> own_; // names that were given to one object
     Platform* platform_ = nullptr;
     World* world_ = nullptr;
     Physics* physics_ = nullptr;

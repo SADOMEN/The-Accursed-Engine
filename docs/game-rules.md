@@ -710,6 +710,68 @@ most = 6
 
 `spawn meadow` lets the next one appear right away.
 
+### People who live in villages
+
+With `[people]` in `game.txt`, villages and buildings have people of their own. Each has a name, an age, a face, a job, a personality and a home, and the same world always has the same ones. They appear when a player is near, and only what changed about them is saved.
+
+```
+[people]
+objects = villager, child
+live in = village, town 14
+beds = bed
+women = Ada, Maren
+men = Tom, Bran
+families = Reed, Oakes
+never = hat: Crown; skin: Blue
+usually = hat 0.7, beard 0.5
+greets = Welcome to <village>! | I am <me>.
+
+[job baker]
+title = Baker
+places = oven
+most = 2
+likes = grain, honey
+wears = hat: Cap; shirt color: White
+trade = crafting Baker
+says = The bread is done.
+
+[personality gloomy]
+mood = -30
+loses = 1.5
+
+[way joke]
+title = Tell a joke
+chance = 0.55
+hearts = 4
+fails = 3
+fits = gloomy -0.3, playful 0.3
+good = Ha!
+bad = I do not get it.
+```
+
+`objects` are NPCs with `starts = no`, the first for grown-ups and the second for children. To have the looks that players choose from, they need the model of the player. `when used = meet` opens the menu for talking. Things to say have a `|` between them, and can have `<me>`, `<family>`, `<player>`, `<village>` and `<job>` in them.
+
+| `[people]` | What it does | Without it |
+| --- | --- | --- |
+| `live in` | The names of villages and buildings. A number after one is the least that live there | Needed |
+| `beds` | The blocks that are beds. People live near one, and those who share a house share a family name | None |
+| `for each bed`, `least`, `most` | How many there are | `0.7`, `4`, `16` |
+| `never`, `women never`, `men never` | Looks they do not have. Without choices after the name, it is all but the first one | All looks |
+| `usually` | How many have the first choice of a look | As many as each other choice |
+| `old` | Looks of those over 60 | |
+| `children`, `traits` | How many are children, and how many have a trait | `0.15`, `0.25` |
+| `friends from`, `follow from` | The hearts of a friend, and of one who comes along or stays when asked | `40`, `15` |
+| `reach` | Meters from a player at which they are there | `64` |
+| `greets`, `agrees`, `refuses`, `thanks`, `declines` | What they say | Nothing |
+| `knows` | Places they tell about, such as `crypt: an old crypt` | None |
+| `gives`, `gives every` | Commands for a present from a friend, and the seconds between two | None, `900` |
+
+`[job]`, `[personality]` and `[trait]` can have `title`, `share` (how frequent it is), `likes` and `dislikes` (items or groups), `says`, `wears`, `mood`, `pace`, and `wins` and `loses`, which change how many hearts a good or a bad talk counts. A `[job]` also has `places`, the blocks in the village that make it more likely, `most` in one village, and `trade` with `trade title`. A `[mood]` has `from`, the mood at which it begins, from -100 to 100.
+
+A `[way]` of talking has a `chance`, the `hearts` it brings or takes when it `fails`, how much it changes the `mood`, the hearts it `needs`, and `fits` for those who like it more or less. With `tells of places = yes` they tell about a place nearby. Talking again and again bores them, and the same gift counts less each time.
+
+`{person}`, `{job}`, `{personality}` and `{hearts}` can be used in commands of the object that is used. When players share a world, each has hearts of their own.
+
 ### Fighting
 
 These are settings of an `[object]`:

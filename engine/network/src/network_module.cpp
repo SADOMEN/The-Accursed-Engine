@@ -56,6 +56,7 @@ constexpr double secondsBetween = 0.05;  // between two times that places are se
 constexpr double catchesUp = 12;         // how quickly things move to where they should be. Higher is less smooth
 constexpr std::size_t mostSaid = 8;      // lines of the chat to look back at
 constexpr std::size_t longestSaid = 500; // bytes of one chat message
+constexpr std::size_t longestPart = 900; // bytes of a line from another part of the game
 constexpr double apart = 1.5;            // meters between two players at the start
 constexpr double jumpsAfter = 3;         // meters it may be wrong before it is put right at once
 constexpr double guessesFor = 0.25;      // seconds that things keep moving without news
@@ -68,7 +69,7 @@ constexpr double keepsEvery = 5;         // seconds between two times that a gue
 constexpr std::size_t mostKept = 200;    // guests that one world remembers
 constexpr std::size_t longestMine = 200 * 1024; // bytes
 constexpr std::size_t longestName = 24;  // bytes
-constexpr const char* protocol = "5";    // change this when messages change, so old and new do not mix
+constexpr const char* protocol = "6";    // change this when messages change, so old and new do not mix
 
 using Lines = std::vector<std::string>;
 
@@ -148,7 +149,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-network", {0, 1}, {{"network", {1, 2}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
+        return {"AI_accursed-network", {0, 1}, {{"network", {1, 3}}}, {{"world", {1, 0}}, {"physics", {1, 4}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 1}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -240,6 +241,18 @@ public:
     }
 
     void setOpenWindow(OpenWindow open) override { openWindow_ = std::move(open); }
+
+    void send(const std::string& channel, const std::string& text, int to) override {
+        if (!connected()) return;
+        const Lines message{"part", scene_, channel, plain(text, longestPart)};
+        if (role_ == NetworkRole::guest || to == 0) return tell(message);
+        for (const auto& [connection, peer] : peers_) {
+            if (peer.number == to && peer.here) transport_->send(connection, joined(message));
+        }
+    }
+
+    std::string nameHere(const std::string& hosts) const override { return here(hosts); }
+    std::string nameThere(const std::string& own) const override { return there(own); }
 
     void host() override { hostFor(onlyHere_); }
     void hostFor(bool onlyHere) {
@@ -576,6 +589,8 @@ private:
         else if (kind == "at") {
             const auto line = split(part(message, 2), '|');
             others_.at(peer.number).where = whereIn(line);
+        } else if (kind == "part") {
+            messages_->publish(ChannelHeard{plain(part(message, 2)), plain(part(message, 3), longestPart), peer.number});
         } else if (kind == "store") {
             const BlockPlace at = placeIn(part(message, 2));
             const std::string& item = part(message, 3);
@@ -680,6 +695,8 @@ private:
             if (processing_) processing_->told(placeIn(part(message, 2)), thingsIn(part(message, 6)), part(message, 3), whole(numberOf(part(message, 4))), whole(numberOf(part(message, 5))));
         } else if (kind == "given") {
             for (const auto& [item, count] : thingsIn(part(message, 2))) (void)gameplay_->give(item, count);
+        } else if (kind == "part") {
+            messages_->publish(ChannelHeard{plain(part(message, 2)), plain(part(message, 3), longestPart), 1});
         } else if (kind == "attack") {
             attackedBy_.push_back(here(part(message, 2)));
         } else if (kind == "make") {
@@ -1040,6 +1057,7 @@ private:
             if (canShare(name, object)) transport_->send(connection, joined({"value", name, object, textOf(gameplay_->value(name, object))}));
         }
         transport_->send(connection, joined({"all", scene_}));
+        messages_->publish(GuestArrived{peer.number});
         sent_.clear(); // so that all places are sent again
     }
 

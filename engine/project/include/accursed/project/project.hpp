@@ -56,6 +56,12 @@ public:
     virtual void dug(const std::string& block, const BlockSounds& about) = 0;
 };
 
+// Where an NPC should go, instead of what it wants itself.
+struct Errand {
+    std::optional<Vec3> goal; // empty to stand still
+    double speed = 1;         // a part of its own speed
+};
+
 class Project {
 public:
     virtual ~Project() = default;
@@ -117,6 +123,8 @@ public:
     virtual void zoomCamera(double steps) = 0;               // positive is closer, and past the closest is first person
     // The same for one player or NPC, on top of that. 1 is as usual. It lasts until the scene ends.
     virtual void setPaceOf(ObjectId object, double part) = 0;
+    // Sends an NPC somewhere, until this is called again without an errand. It finds the way by itself.
+    virtual void direct(ObjectId npc, const std::optional<Errand>& errand) = 0;
 
     // The block that the player would build with, and the one that they dig up now. Empty for none.
     [[nodiscard]] virtual std::string chosenBlock() const = 0;
