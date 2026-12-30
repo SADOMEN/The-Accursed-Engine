@@ -130,6 +130,9 @@ public:
     [[nodiscard]] virtual std::string chosenBlock() const = 0;
     [[nodiscard]] virtual std::string diggingUp() const = 0;
 
+    // Another color behind everything above the ground, until the scene ends.
+    virtual void setSky(const Color& color) = 0;
+
     // Digs up a block as if the player did it, with all that it gives. False when there is nothing to dig.
     virtual bool digUp(const BlockPlace& place) = 0;
     // Decides how long players dig, instead of the hardness of each block alone. Null takes it away.

@@ -2,9 +2,11 @@
 // Villages with people who have names, faces and moods, who can be talked to, given things, and asked to come along.
 
 #include <chrono>
+#include <cmath>
 #include <set>
 #include <thread>
 
+#include "accursed/blocks/blocks.hpp"
 #include "accursed/building/building.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
@@ -244,6 +246,31 @@ int main() {
         refused("[way sing]\ngood = La\nbad = Oh\nfits = shy 1\n", "named 'shy'");
         refused("[way sing]\n", "'good' and 'bad'");
         refused("[people]\nobjects = villager\nlive in = oaks\nwomen = Ada\nmen = Tom\n", "only be one [people]");
+    });
+    test("at night people go to their beds, and in the morning they come out", [] {
+        TestFolder files;
+        write(files, "start = a\n", "[day]\nstarts = 12\n");
+        Playing game(files.folder);
+        game.run(2);
+        const auto away = [&](const std::pair<ObjectId, Person>& one) {
+            const Vec3 at = game.scene().placement(one.first).position;
+            return std::hypot(at.x - one.second.home.x, at.z - one.second.home.z);
+        };
+        CHECK(!people(game).here().empty());
+        game.say("sleep until 22");
+        game.run(45);
+        std::size_t inBed = 0;
+        for (const auto& one : people(game).here()) inBed += away(one) < 5;
+        CHECK(inBed == people(game).here().size());
+        game.say("sleep until 8");
+        game.run(1);
+        std::size_t out = 0;
+        for (const auto& one : people(game).here()) {
+            const Vec3 at = game.scene().placement(one.first).position;
+            const int ground = game.kernel.get<Blocks>().find("a")->landscape().surface(static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.z)));
+            out += at.y > ground && away(one) > 1;
+        }
+        CHECK(out == people(game).here().size());
     });
     return failures == 0 ? 0 : 1;
 }

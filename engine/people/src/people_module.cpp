@@ -35,6 +35,7 @@ constexpr double talksWithin = 14;      // meters
 constexpr double followsAt = 3;         // meters that stay between them
 constexpr double jumpsAfter = 28;       // meters after which somebody who follows is brought along
 constexpr double walksHome = 14;        // meters from home at which they go back
+constexpr double knocksFor = 8;         // seconds before the door at night until they are inside
 constexpr double boredBy = 0.12;        // less chance for each talk of the last minutes
 constexpr double forgetsTalks = 60;     // seconds for one of those
 constexpr double forgetsGifts = 300;
@@ -291,7 +292,7 @@ public:
             untilAppears_ = appearsEvery;
             bringOne(players);
         }
-        lead();
+        lead(seconds);
     }
 
 private:
@@ -332,6 +333,7 @@ private:
         gifts_.clear();
         presents_.clear();
         lost_.clear();
+        asleep_.clear();
         told_.clear();
         answer_.clear();
         met_ = 0;
@@ -627,7 +629,55 @@ private:
 
     // ---- Where they go ----
 
-    void lead() {
+    // Close to where the bed is, with room to stand.
+    [[nodiscard]] static std::optional<Vec3> inside(const BlockGrid& grid, const BlockPlace& bed, double tall) {
+        for (int reach = 1; reach <= 3; ++reach) {
+            for (int dx = -reach; dx <= reach; ++dx) {
+                for (int dz = -reach; dz <= reach; ++dz) {
+                    const BlockPlace at{bed.x + dx, bed.y, bed.z + dz};
+                    const BlockId below = grid.at({at.x, at.y - 1, at.z});
+                    if (std::max(std::abs(dx), std::abs(dz)) != reach || below == air || !grid.kinds().kind(below).solid) continue;
+                    if (grid.at(at) == air && grid.at({at.x, at.y + 1, at.z}) == air) return Vec3{static_cast<double>(at.x), at.y + tall / 2 + 0.02, static_cast<double>(at.z)};
+                }
+            }
+        }
+        return std::nullopt;
+    }
+    void putAt(ObjectId id, const Vec3& at) {
+        Scene* now = world_->findScene(scene_);
+        Placement place = now->placement(id);
+        place.position = at;
+        now->place(id, place);
+    }
+    // At night they go to their bed, and in the morning they come out again. Doors only open for players, so after
+    // some time before it they are on the other side. False when there is nowhere to go.
+    bool sleeps(const std::string& id, const Person& person, ObjectId object, const Vec3& at, double tall, bool night, double seconds) {
+        const auto in = asleep_.find(id);
+        if (!night) {
+            if (in == asleep_.end()) return false;
+            asleep_.erase(in);
+            const BlockGrid& grid = *blocks_->find(scene_);
+            if (const auto feet = outside(grid, person)) putAt(object, {static_cast<double>(feet->x), feet->y + tall / 2 + 0.02, static_cast<double>(feet->z)});
+            return false;
+        }
+        const Vec3 home = middleOf(person.home);
+        if (in != asleep_.end() && in->second <= 0) {
+            project_->direct(object, Errand{});
+            return true;
+        }
+        double& left = asleep_.try_emplace(id, knocksFor).first->second;
+        if (std::hypot(at.x - home.x, at.z - home.z) < walksHome) left -= seconds;
+        else left -= seconds / 5; // so that nobody walks all night
+        project_->direct(object, Errand{.goal = Vec3{home.x, at.y, home.z}});
+        if (left > 0) return true;
+        left = 0;
+        const auto place = inside(*blocks_->find(scene_), person.home, tall);
+        if (place) putAt(object, *place);
+        return true;
+    }
+
+    void lead(double seconds) {
+        const bool night = commands_->read("night", {}).value_or("no") == "yes";
         for (const auto& [object, id] : objects_) {
             const auto found = persons_.find(id);
             const PlacedObject* placed = project_->find(object);
@@ -635,6 +685,7 @@ private:
             const Person& person = found->second;
             const Vec3 at = scene()->placement(placed->id).position;
             if (person.order.empty()) {
+                if (sleeps(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, night, seconds)) continue;
                 const Vec3 home = middleOf(person.home);
                 const double far = std::hypot(at.x - home.x, at.z - home.z);
                 // Their usual walks are around the place where they appeared, which is not far from their house.
@@ -928,6 +979,7 @@ private:
     std::map<std::pair<std::string, std::string>, double> hearts_; // of a person, for a player
     std::map<std::string, std::pair<double, double>> bored_, gifts_; // how many lately, and when
     std::map<std::string, double> presents_, lost_; // times
+    std::map<std::string, double> asleep_; // seconds until they are inside, at night
     double time_ = 0, untilLook_ = 0, untilAppears_ = 0;
     ObjectId met_ = 0;     // who the menu is about
     std::string answer_;   // what they said last

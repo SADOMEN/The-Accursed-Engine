@@ -1240,6 +1240,31 @@ when found = gain experience 10
 
 `bonus` is a value. With 3 it gives up to 3 more. `when found` happens for each one it gave. Neither works for a block that a player put there.
 
+### Day and night
+
+With `[day]` in `game.txt`, or in one scene, the time goes on. The sun, the moon and the stars go over the sky, nights are dark, and deep in the ground it is always the same.
+
+```
+[day]
+length = 1440
+starts = 8
+night light = 0.5
+when morning = say The sun comes up
+```
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `length` | Seconds from one midnight to the next | `1200` |
+| `starts` | The hour at which a new world begins | `8` |
+| `night light` | How much of the daylight is left at night, from 0 to 1. A full moon gives more, and a new moon less | `0.25` |
+| `night color`, `dusk color` | The color of the light at night, and around sunrise and sunset | Blue, orange |
+| `night sky`, `dusk sky` | The same for the sky | Dark blue, orange |
+| `moon days` | Days from one new moon to the next | `8` |
+| `sun and stars` | Whether they are in the sky of a 3D scene | `yes` |
+| `when morning`, `when evening` | Commands at 6 and at 19 o'clock | None |
+
+`{time}`, `{hour}`, `{day number}`, `{night}` (`yes` or `no`), `{part of day}` (`morning`, `day`, `evening` or `night`) and `{moon}` (`new moon`, `waxing moon`, `full moon` or `waning moon`) can be used in texts and conditions, such as `when = night = yes` of a recipe or of `[spawns]`. `sleep until 7` goes on to the next time it is 7 o'clock, such as for a bed. People of villages go to bed at night. In a shared game, everybody has the time of the host.
+
 ### Structures on a grid
 
 `[structures]` rolls a chance at every crossing of a grid over the whole world, such as 0, 0 and 0, 200 and 200, 0. When there is one, it is the next from the `pool`, in a shuffled order where each gets its turn before any comes again. Name one twice to see it twice as often. The same seed gives the same structures, whichever way a player walks.

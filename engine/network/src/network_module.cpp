@@ -40,6 +40,7 @@
 #include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
 #include "accursed/physics/physics.hpp"
+#include "accursed/day/day.hpp"
 #include "accursed/processing/processing.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/project/save_data.hpp"
@@ -69,7 +70,8 @@ constexpr double keepsEvery = 5;         // seconds between two times that a gue
 constexpr std::size_t mostKept = 200;    // guests that one world remembers
 constexpr std::size_t longestMine = 200 * 1024; // bytes
 constexpr std::size_t longestName = 24;  // bytes
-constexpr const char* protocol = "6";    // change this when messages change, so old and new do not mix
+constexpr const char* protocol = "7";    // change this when messages change, so old and new do not mix
+constexpr int hoursEvery = 40;            // how many times something is sent before the time of the day goes along
 
 using Lines = std::vector<std::string>;
 
@@ -164,6 +166,7 @@ public:
         looks_ = kernel.find<Looks>();
         messages_ = &kernel.messages();
         processing_ = kernel.find<Processing>();
+        day_ = kernel.find<Day>();
         stores_ = messages_->subscribe<StoreAsked>([this](const StoreAsked& asked) {
             if (role_ == NetworkRole::guest) tell({"store", scene_, placeLine(asked.at), asked.item, std::to_string(asked.count)});
         });
@@ -205,6 +208,7 @@ public:
         attacks_.reset();
         stores_.reset();
         processing_ = nullptr;
+        day_ = nullptr;
         ends_.reset();
         characters_.clear();
         mine_.clear();
@@ -411,6 +415,10 @@ public:
         sinceSent_ += seconds;
         if (sinceSent_ < secondsBetween || scene_.empty()) return;
         sinceSent_ = 0;
+        if (role_ == NetworkRole::host && day_ && day_->here() && ++hoursLeft_ >= hoursEvery) {
+            hoursLeft_ = 0;
+            tell({"hours", textOf(day_->hours())});
+        }
         tellObjects();
         tellPlaces();
     }
@@ -664,7 +672,9 @@ private:
             if (const auto other = others_.find(whole(numberOf(part(message, 1)))); other != others_.end()) setHolds(other->second, part(message, 2));
         }
         else if (kind == "chat") heard(plain(part(message, 1)), plain(part(message, 2), longestSaid));
-        else if (kind == "value") {
+        else if (kind == "hours") {
+            if (day_) day_->setHours(numberOf(part(message, 1)));
+        } else if (kind == "value") {
             const std::string &name = part(message, 1), object = here(part(message, 2));
             if (canShare(name, object)) gameplay_->putValue(name, numberOf(part(message, 3)), object);
         } else if (part(message, 1) != scene_) return;
@@ -1330,6 +1340,7 @@ private:
     std::vector<std::string> attackedBy_; // objects, for a guest
     Subscription attacks_, ends_, stores_;
     Processing* processing_ = nullptr;
+    Day* day_ = nullptr;
 
     std::map<std::string, SaveData> characters_; // for the host: what each guest had, by name
     int tickets_ = 0;
@@ -1342,6 +1353,7 @@ private:
     int given_ = 0, ticket_ = 0;      // of what came last, and of what this player has now
     bool isNew_ = false, asks_ = false, placed_ = false;
     double sinceKept_ = 0;
+    int hoursLeft_ = 0;
 
     NetworkRole role_ = NetworkRole::alone;
     int number_ = 0, host_ = 0;

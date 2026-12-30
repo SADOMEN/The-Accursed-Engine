@@ -126,7 +126,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 14}}},
+                {{"project", {1, 15}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
@@ -380,6 +380,11 @@ public:
         return grid ? grid->kinds().kind(dug_->block).name : "";
     }
     bool digUp(const BlockPlace& place) override { return digOut(place, true); }
+    void setSky(const Color& color) override {
+        sky_ = color;
+        const auto scene = game_.scenes.find(current_);
+        if (scene != game_.scenes.end() && (!scene->second.caveBackground || !blocks_->find(current_))) rendering_->setBackground(color);
+    }
     void useDigger(Digger* digger) override {
         digger_ = digger;
         letGo();
@@ -494,7 +499,7 @@ private:
     }
     // Everything else in a saved game belongs to its player.
     static bool ofWorld(const std::string& group) {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "land", "people", "people here", "hearts"};
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts"};
         return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
     }
 
@@ -1075,6 +1080,7 @@ private:
             else world_->removeScene(current_);
         }
         current_.clear();
+        sky_.reset();
         sample_ = cracks_ = outline_ = 0;
         holds_ = false;
         dug_.reset();
@@ -1264,11 +1270,15 @@ private:
         blocks_->lookAt(current_, focus);
         // What is too far away to be drawn should not look like the sky in a cave.
         const auto scene = game_.scenes.find(current_);
-        if (scene == game_.scenes.end() || !scene->second.caveBackground) return;
+        if (scene == game_.scenes.end()) return;
+        if (!scene->second.caveBackground) {
+            if (sky_) rendering_->setBackground(*sky_);
+            return;
+        }
         const BlockPlace at = blockAt(focus);
         const double under = blocks_->find(current_)->landscape().surface(at.x, at.z) - focus.y;
         const auto part = static_cast<float>(std::clamp((under - caveBegins) / caveFades, 0.0, 1.0));
-        const Color &out = scene->second.background, &in = *scene->second.caveBackground;
+        const Color &out = sky_ ? *sky_ : scene->second.background, &in = *scene->second.caveBackground;
         rendering_->setBackground({out.red + (in.red - out.red) * part, out.green + (in.green - out.green) * part, out.blue + (in.blue - out.blue) * part});
     }
 
@@ -2327,6 +2337,7 @@ private:
     SaveData before_; // the game when its player left
     bool zIsHeight_ = false;
     std::optional<std::pair<double, double>> pointer_; // the mouse or the cross, once it has moved
+    std::optional<Color> sky_;                         // instead of the scene's own background
     std::optional<CameraOrbit> orbit_;                 // once the player has turned the camera or zoomed
     double downBefore_ = 0;                            // degrees, before first person
     double away_ = 0;                                  // meters that the camera goes to

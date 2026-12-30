@@ -13,6 +13,7 @@
 #include "accursed/console/console.hpp"
 #include "accursed/controls/controls.hpp"
 #include "accursed/creatures/creatures.hpp"
+#include "accursed/day/day.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/effects/sprites.hpp"
 #include "accursed/fluids/fluids.hpp"
@@ -104,6 +105,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeWorldBuilding());
     kernel.add(makeFluids());
     kernel.add(makeSky());
+    kernel.add(makeDay());
     kernel.add(makeCreatures());
     kernel.add(makeMachines());
     kernel.add(makeGameplay());
