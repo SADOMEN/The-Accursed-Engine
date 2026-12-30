@@ -17,6 +17,7 @@
 #include "accursed/controls/controls.hpp"
 #include "accursed/creatures/creatures.hpp"
 #include "accursed/day/day.hpp"
+#include "accursed/disasters/disasters.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/errands/errands.hpp"
 #include "accursed/effects/sprites.hpp"
@@ -55,6 +56,7 @@
 #include "accursed/families/families.hpp"
 #include "accursed/graves/graves.hpp"
 #include "accursed/sky/sky.hpp"
+#include "accursed/weather/weather.hpp"
 #include "accursed/work/work.hpp"
 #include "accursed/world/world_module.hpp"
 
@@ -142,6 +144,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeBuilders());
     kernel.add(makeLabor());
     kernel.add(makeBirthdays());
+    kernel.add(makeWeather());
+    kernel.add(makeDisasters());
     kernel.add(makeWorldMap());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());

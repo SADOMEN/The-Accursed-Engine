@@ -53,7 +53,7 @@ double smooth(double part) {
 class DayModule final : public Module, public Day, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-day", {0, 1}, {{"day", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}, {"blocks", {1, 3}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-day", {0, 1}, {{"day", {1, 1}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}, {"blocks", {1, 3}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -111,6 +111,10 @@ public:
     }
     double light() const override { return kind() ? lightAt(std::fmod(hours_, 24)) : 1; }
     bool here() const override { return kind() != nullptr; }
+    void setClouds(const Clouds& clouds) override {
+        clouds_ = clouds;
+        clouded_ = true;
+    }
 
     // ---- As a part of the game ----
 
@@ -173,13 +177,15 @@ public:
         // What is in the sky goes away with the scene.
         scene_.clear();
         data_ = nullptr;
+        clouds_ = {};
+        clouded_ = false;
         inSky_.clear();
     }
 
     void tick(double seconds) override {
         const DayKind* now = kind();
-        if (!now || !project_) return;
-        if (!project_->paused()) pass(seconds * 24 / now->length);
+        if (!project_ || (!now && !clouded_)) return;
+        if (now && !project_->paused()) pass(seconds * 24 / now->length);
         show();
     }
 
@@ -245,7 +251,7 @@ private:
 
     void show() {
         const DayKind* now = kind();
-        if (!now || !data_ || !project_) return;
+        if ((!now && !clouded_) || !data_ || !project_) return;
         Scene* scene = world_->findScene(scene_);
         const ObjectId player = project_->player();
         if (!scene) return;
@@ -259,6 +265,22 @@ private:
         }
         Daylight light = data_->daylight;
         const double full = light.strength;
+        // A flash is as bright as the day, also at night.
+        const auto behindClouds = [&](const Color& sky) {
+            light.strength = std::max(light.strength * (1 - clouds_.dark), full * 1.4 * clouds_.flash);
+            light.strength += (full - light.strength) * under;
+            light.color = mixed(light.color, {0.85f, 0.9f, 1.0f}, std::max(clouds_.cover * 0.5, clouds_.flash) * (1 - under));
+            rendering_->setDaylight(light);
+            const double day = now ? lightAt(hour) : 1;
+            const Color cloud = mixed(now ? now->nightSky : clouds_.color, clouds_.color, 0.15 + 0.85 * day);
+            const Color seen = mixed(mixed(sky, cloud, clouds_.cover), {0.9f, 0.93f, 1.0f}, clouds_.flash * 0.7);
+            project_->setSky(seen);
+            return seen;
+        };
+        if (!now) {
+            (void)behindClouds(data_->background);
+            return;
+        }
         // Around the full moon a night is brighter.
         const double night = now->night * (0.7 + 0.6 * (1 - std::abs(moon() * 2 - 1)));
         light.strength = full * (std::min(night, 1.0) + (1 - std::min(night, 1.0)) * day);
@@ -273,11 +295,8 @@ private:
             };
             light.from = day > 0.35 ? stepped(sunrise - 0.5, sunset + 0.5) : stepped(sunset - 0.5, sunrise + 24.5);
         }
-        light.strength += (full - light.strength) * under;
         light.color = mixed(light.color, data_->daylight.color, under);
-        rendering_->setDaylight(light);
-        const Color sky = mixed(mixed(now->nightSky, data_->background, day), now->duskSky, dusk * 0.6);
-        project_->setSky(sky);
+        const Color sky = behindClouds(mixed(mixed(now->nightSky, data_->background, day), now->duskSky, dusk * 0.6));
         if (now->sky && deep()) paint(*scene, at, sky, sun, moonAt, day, under);
     }
 
@@ -302,7 +321,7 @@ private:
             if (seen) rendering_->setLook(scene_, object, Look{.color = color, .size = {size, size, size}, .parts = {}, .glow = true});
             shown = seen;
         };
-        const bool above = under < 1;
+        const bool above = under < 1 && clouds_.cover < 0.5;
         place(0, sun, sunSize, mixed({1.0f, 0.55f, 0.3f}, {1.0f, 0.95f, 0.7f}, std::clamp(sun.y * 2.5, 0.0, 1.0)), above && sun.y > -0.15 && day > 0);
         const double lit = 1 - std::abs(moon() * 2 - 1); // 0 is a new moon
         place(1, moonAt, moonSize, mixed(mixed(sky, {0.5f, 0.55f, 0.65f}, 0.25), {0.93f, 0.95f, 1.0f}, lit), above && moonAt.y > -0.1 && day < 0.9);
@@ -324,6 +343,8 @@ private:
     const SceneData* data_ = nullptr;
     std::string scene_;
     std::map<std::string, DayKind> kinds_; // by scene, and "" for all others
+    Clouds clouds_;
+    bool clouded_ = false; // whether anybody set them in this scene
     double hours_ = 8;
     bool began_ = false;
     std::vector<std::pair<ObjectId, bool>> inSky_; // the sun, the moon and the stars, and whether each has a look

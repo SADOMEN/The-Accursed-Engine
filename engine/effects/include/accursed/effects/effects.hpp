@@ -23,6 +23,8 @@ struct EffectKind {
     double size = 0.1, endSize = 0; // meters
     Color color, endColor;
     Vec3 area;             // appear anywhere in a box of this size
+    double tall = 1;       // how many times as high as wide, such as 12 for rain
+    bool outside = false;  // only under the open sky, and gone where they reach a block. The wind takes them along
 };
 
 // The "effects" contract. Games use [effect], [material] and [screen], and the settings
@@ -37,6 +39,10 @@ public:
     virtual void burst(const std::string& effect, Vec3 at) = 0;
     // For as long as the object is there. An empty name ends it.
     virtual void attach(ObjectId object, const std::string& effect) = 0;
+    // Goes on around a place for this many seconds, such as rain around a player. Call it each frame.
+    virtual void around(const std::string& effect, Vec3 at, double seconds) = 0;
+    // In meters per second, for effects that are outside.
+    virtual void setWind(Vec3 wind) = 0;
     [[nodiscard]] virtual std::size_t count() const = 0; // of the bits flying around now
 
     // Slowly covers the picture with a color, from 0 for not at all to 1 for completely.

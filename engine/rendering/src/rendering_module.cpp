@@ -90,7 +90,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 13}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
+        return {"AI_accursed-rendering", {0, 1}, {{"rendering", {1, 14}}}, {{"platform", {1, 0}}, {"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -345,7 +345,7 @@ private:
         }
         if (specks_.first == scene.name()) {
             for (const auto& speck : specks_.second) {
-                if (speck.size > 0) drawBox(frame, view, edges, toScreen, minus(speck.position, view.eye), Rotation{}, {speck.size, speck.size, speck.size}, speck.color, nullptr, false);
+                if (speck.size > 0) drawBox(frame, view, edges, toScreen, minus(speck.position, view.eye), Rotation{}, {speck.size, speck.size * speck.tall, speck.size}, speck.color, nullptr, false);
             }
         }
         const auto top = std::stable_partition(frame.boxes.begin(), frame.boxes.end(), [](const Box& box) { return !box.onTop; });

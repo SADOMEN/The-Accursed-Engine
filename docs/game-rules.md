@@ -1472,7 +1472,7 @@ To translate a game, make `languages/dutch.txt` with lines such as `Coins: {coin
 | Section | Settings | Use it with |
 | --- | --- | --- |
 | `[material shiny]` | `color`, `shine` from 0 to 1, `glow` | `material = shiny` for an object |
-| `[effect sparks]` | `count` for one burst or `each second` for a stream, `life`, `speed`, `direction`, `spread`, `gravity`, `size`, `end size`, `color`, `end color`, `area` | `effect = sparks` for an object, or the command `effect sparks` |
+| `[effect sparks]` | `count` for one burst or `each second` for a stream, `life`, `speed`, `direction`, `spread`, `gravity`, `size`, `end size`, `color`, `end color`, `area`, `tall` for how many times as high as wide, and `outside = yes` for what only falls under the open sky, such as rain | `effect = sparks` for an object, or the command `effect sparks` |
 | `[screen]` | `brightness`, `contrast`, `colorful`, `dark edges`, `tint` | In the file of a scene, or in `game.txt` for all of them |
 
 `fade out 1`, `fade in 1` and `flash 0.3` are commands.
@@ -1814,6 +1814,87 @@ when morning = say The sun comes up
 | `when morning`, `when evening` | Commands at 6 and at 19 o'clock | None |
 
 `{time}`, `{hour}`, `{day number}`, `{night}` (`yes` or `no`), `{part of day}` (`morning`, `day`, `evening` or `night`) and `{moon}` (`new moon`, `waxing moon`, `full moon` or `waning moon`) can be used in texts and conditions, such as `when = night = yes` of a recipe or of `[spawns]`. `sleep until 7` goes on to the next time it is 7 o'clock, such as for a bed. People of villages go to bed at night. In a shared game, everybody has the time of the host.
+
+### Weather
+
+The world has one weather after the other, and each place shows what fits it:
+
+```
+[weather clear]
+turns = 5
+lasts = 400
+
+[weather rain]
+turns = 3
+lasts = 240
+above = 0
+otherwise = snow
+effect = drops
+clouds = #7C8894
+cloudy = 0.9
+dark = 0.3
+plants grow = 1.5
+
+[weather snow]
+turns = 0
+below = 0
+effect = flakes
+covers = snow cover
+```
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `title` | Its name for players | The name |
+| `turns` | How often it comes before all have had their turns and the next round starts. With `0` it never comes by itself | `1` |
+| `lasts` | Seconds, a bit more or less each time | `300` |
+| `where` | Climates, biomes or their groups, such as `cool, warm` | Everywhere |
+| `above`, `below` | Degrees that it needs | Any |
+| `otherwise` | Where it does not fit, the first of these that does is there instead | Nothing |
+| `effect` | An `[effect]` with `each second`, around the player. Use `outside = yes`, so that roofs keep it off | None |
+| `clouds`, `cloudy` | A color, and how much of the sky has it, from 0 to 1 | `0` |
+| `dark` | How much of the daylight is gone, from 0 to 1 | `0` |
+| `wind` | Meters per second. It takes along effects that are outside | `0` |
+| `warmer` | Degrees that `temperature` has more above the ground. It can be below 0 | `0` |
+| `plants grow` | How many times as fast, near players | `1` |
+| `covers` | A block that comes to lie on the ground, and goes away again. Never where somebody built | None |
+| `cover every`, `cover stays` | Seconds from one to the next, and until one is gone | `0.5`, `240` |
+| `lightning every` | Seconds between two, around each player. It strikes what is high, and breaks nothing | `0` for none |
+| `strike` | An `[effect]` where it strikes | None |
+| `when struck`, `strike hits`, `strike hits player` | Commands: at the place, for each creature close to it, and for a player close to it | None |
+| `when it starts`, `when it ends` | Commands, where the player is | None |
+
+`weather rain` starts one, `weather rain 60` for so many seconds, and `lightning` strikes near where it is done. Conditions and texts can use `weather`, `weather title`, `wind` and `outside`, such as `when = weather = rain and outside = yes` in a `[rule]`. When people play together, the host decides.
+
+### Natural disasters
+
+```
+[disaster quake]
+kind = earthquake
+every = 6000
+cracks = 3
+when it starts = say The ground shakes!
+
+[disaster whirl]
+kind = tornado
+every = 1500
+when = wind >= 6
+```
+
+An `earthquake` shakes the view and opens cracks in the ground. A `tornado` comes by near a player, takes flowers and grass with it, and throws around who gets close. Neither touches anything that was built, dug or made as a structure, and inside a house the tornado cannot reach anybody.
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `every` | About how many seconds there are between two. With `0` it never comes by itself | `3600` |
+| `when` | A condition for that | Always |
+| `lasts` | Seconds | `12`, or `40` for a tornado |
+| `strength` | How much it shakes or pulls | `1` |
+| `cracks` | How many, for an earthquake | `3` |
+| `speed`, `color` | Of a tornado | `5`, dust |
+| `effect` | An `[effect]` around the player, or around the tornado | None |
+| `when near` | Commands, each second for a player who is close. An earthquake is close to everybody | None |
+| `when it starts`, `when it ends` | Commands | None |
+
+`disaster quake` starts one, and `disaster` in a condition is the one that goes on now.
 
 ### Structures on a grid
 

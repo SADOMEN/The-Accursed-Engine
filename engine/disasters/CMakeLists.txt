@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_disasters STATIC src/disasters_module.cpp)
+target_include_directories(accursed_disasters PUBLIC include)
+target_link_libraries(accursed_disasters PUBLIC accursed_building accursed_effects accursed_network)

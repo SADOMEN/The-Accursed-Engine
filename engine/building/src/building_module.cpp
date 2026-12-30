@@ -827,7 +827,7 @@ constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, s
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 9}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 10}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -879,7 +879,7 @@ public:
             for (const ObjectId id : {ObjectId{0}, doer.object, doer.player}) {
                 if (id == 0 ? !doer.at : !scene || !scene->has(id)) continue;
                 const BlockPlace at = blockAt(id == 0 ? *doer.at : scene->placement(id).position);
-                if (name == "temperature") return std::to_string(std::lround(temperature(scene_, at)));
+                if (name == "temperature") return std::to_string(std::lround(temperature(scene_, at) + (at.y >= gridOf(scene_).landscape().surface(at.x, at.z) - 1 ? warmer_ : 0)));
                 std::string there = biome(scene_, at.x, at.z);
                 if (name == "inside") {
                     const auto* built = dynamic_cast<const Built*>(&gridOf(scene_).landscape());
@@ -1039,6 +1039,7 @@ public:
         if (found == climates_.end()) throw BlocksError("This scene has no climate");
         return found->second->temperature(at);
     }
+    void setWarmer(double degrees) override { warmer_ = degrees; }
 
     // ---- As a part of the game ----
 
@@ -1959,6 +1960,7 @@ private:
     std::map<std::string, BuiltBlocks> built_; // by scene
     std::vector<std::weak_ptr<Built>> worlds_;
     std::string scene_;
+    double warmer_ = 0; // see setWarmer
     World* world_ = nullptr;
     Blocks* blocks_ = nullptr;
     Assets* assets_ = nullptr;

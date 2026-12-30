@@ -53,6 +53,7 @@ struct Speck {
     Vec3 position;
     double size = 0.1;
     Color color;
+    double tall = 1; // how many times as high as it is wide, such as for a raindrop
 };
 
 // A lamp, a torch or anything else that shines. It shines in every direction, unless towards is set.

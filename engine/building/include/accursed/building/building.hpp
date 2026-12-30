@@ -90,6 +90,8 @@ public:
     [[nodiscard]] virtual std::vector<std::pair<std::string, BlockPlace>> furniture(const std::string& scene, const Settlement& of, const std::vector<std::string>& blocks) const = 0;
     // In degrees Celsius: the climate at the surface, colder up high, and hot near the bottom.
     [[nodiscard]] virtual double temperature(const std::string& scene, const BlockPlace& at) const = 0;
+    // How much warmer it feels above the ground for now, such as in a heat wave. Only the value 'temperature' has it.
+    virtual void setWarmer(double degrees) = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makeWorldBuilding();

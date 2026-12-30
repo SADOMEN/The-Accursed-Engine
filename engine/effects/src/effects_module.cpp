@@ -9,6 +9,7 @@
 #include <random>
 #include <utility>
 
+#include "accursed/blocks/blocks.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/project/project.hpp"
@@ -22,6 +23,8 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr std::size_t mostBits = 2000; // flying around at the same time. New ones wait
 constexpr double usualFade = 1;        // seconds
+constexpr int roofsUpTo = 40;          // blocks above a bit that is outside where something can be over it
+constexpr double roofsFor = 1;         // seconds until roofs are looked for again
 
 struct Bit {
     const EffectKind* kind = nullptr;
@@ -38,11 +41,12 @@ struct Source {
 class EffectsModule final : public Module, public Effects, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-effects", {0, 1}, {{"effects", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 9}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-effects", {0, 1}, {{"effects", {1, 1}}}, {{"world", {1, 0}}, {"rendering", {1, 14}}, {"blocks", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
         world_ = &kernel.get<World>();
+        blocks_ = &kernel.get<Blocks>();
         rendering_ = &kernel.get<Rendering>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
@@ -100,6 +104,14 @@ public:
             sources_[object] = {effect};
         }
     }
+
+    void around(const std::string& effect, Vec3 at, double seconds) override {
+        const EffectKind& kind = this->kind(effect);
+        double& waiting = waiting_[effect];
+        waiting += (kind.each > 0 ? kind.each : kind.count / kind.life) * seconds;
+        for (; waiting >= 1; --waiting) add(kind, at);
+    }
+    void setWind(Vec3 wind) override { wind_ = wind; }
 
     std::size_t count() const override { return bits_.size(); }
 
@@ -168,6 +180,9 @@ public:
         scene_.clear();
         bits_.clear();
         sources_.clear();
+        waiting_.clear();
+        roofs_.clear();
+        wind_ = {};
     }
 
     void tick(double seconds) override {
@@ -178,6 +193,10 @@ public:
         rendering_->setScreen(now);
 
         if (!project_ || project_->paused()) return;
+        if ((roofsLeft_ -= seconds) <= 0) {
+            roofs_.clear();
+            roofsLeft_ = roofsFor;
+        }
         const Scene& scene = *world_->findScene(scene_);
         std::erase_if(sources_, [&](const auto& source) { return !scene.has(source.first); });
         for (auto& [id, source] : sources_) {
@@ -189,7 +208,7 @@ public:
             bit.age += seconds;
             (zIsHeight_ ? bit.velocity.z : bit.velocity.y) -= bit.kind->gravity * seconds;
             bit.position = geometry::plus(bit.position, geometry::times(bit.velocity, seconds));
-            return bit.age >= bit.kind->life;
+            return bit.age >= bit.kind->life || (bit.kind->outside && !open(bit.position));
         });
         std::vector<Speck> specks;
         specks.reserve(bits_.size());
@@ -197,7 +216,7 @@ public:
             const double part = bit.age / bit.kind->life;
             const auto blend = [&](float from, float to) { return static_cast<float>(from + (to - from) * part); };
             const Color &a = bit.kind->color, &b = bit.kind->endColor;
-            specks.push_back({bit.position, bit.kind->size + (bit.kind->endSize - bit.kind->size) * part, {blend(a.red, b.red), blend(a.green, b.green), blend(a.blue, b.blue)}});
+            specks.push_back({bit.position, bit.kind->size + (bit.kind->endSize - bit.kind->size) * part, {blend(a.red, b.red), blend(a.green, b.green), blend(a.blue, b.blue)}, bit.kind->tall});
         }
         rendering_->setSpecks(scene_, std::move(specks));
     }
@@ -220,7 +239,27 @@ private:
         const auto upright = [&](const Vec3& v) { return zIsHeight_ ? geometry::swapUp(v) : v; };
         const Vec3 way = geometry::plus(geometry::times(ahead, along), geometry::plus(geometry::times(side, out * std::cos(round)), geometry::times(other, out * std::sin(round))));
         const Vec3 off{chance(-0.5, 0.5) * kind.area.x, chance(-0.5, 0.5) * kind.area.y, chance(-0.5, 0.5) * kind.area.z};
-        bits_.push_back({&kind, geometry::plus(at, upright(off)), geometry::times(upright(way), kind.speed * chance(0.6, 1)), 0});
+        Vec3 from = geometry::plus(at, upright(off)), velocity = geometry::times(upright(way), kind.speed * chance(0.6, 1));
+        if (kind.outside) {
+            if (!open(from)) return;
+            velocity = geometry::plus(velocity, wind_);
+        }
+        bits_.push_back({&kind, from, velocity, 0});
+    }
+
+    // Whether no block is at a place or above it. Without blocks everything is outside.
+    [[nodiscard]] bool open(const Vec3& at) {
+        const BlockGrid* grid = blocks_->find(scene_);
+        if (!grid) return true;
+        const BlockPlace place = blockAt(at);
+        const auto [found, fresh] = roofs_.try_emplace({place.x, place.z}, 0);
+        if (fresh) {
+            const int ground = grid->landscape().surface(place.x, place.z), top = std::max(place.y, ground) + roofsUpTo;
+            int y = top;
+            while (y > ground - roofsUpTo && grid->at({place.x, y, place.z}) == air) --y;
+            found->second = y + 1;
+        }
+        return at.y >= found->second;
     }
 
     static void demand(const Section& section, bool fine, const std::string& what) {
@@ -243,6 +282,8 @@ private:
         kind.color = fields.color("color", kind.color);
         kind.endColor = fields.color("end color", kind.color);
         kind.area = fields.vector("area", kind.area);
+        kind.tall = fields.number("tall", kind.tall);
+        kind.outside = fields.yes("outside", kind.outside);
         fields.finish();
         demand(section, count >= 1 && count <= static_cast<double>(mostBits), "'count' should be from 1 to " + std::to_string(mostBits));
         demand(section, kind.each >= 0 && kind.each <= static_cast<double>(mostBits), "'each second' should be from 0 to " + std::to_string(mostBits));
@@ -250,6 +291,7 @@ private:
         demand(section, kind.speed >= 0 && kind.speed <= 1000, "'speed' should be from 0 to 1000");
         demand(section, kind.spread >= 0 && kind.spread <= 360, "'spread' should be from 0 to 360 degrees");
         demand(section, kind.size >= 0 && kind.endSize >= 0 && kind.size <= 100 && kind.endSize <= 100, "'size' and 'end size' should be from 0 to 100 meters");
+        demand(section, kind.tall > 0 && kind.tall <= 100, "'tall' should be more than 0 and up to 100");
         demand(section, geometry::dot(kind.direction, kind.direction) > 1e-12, "'direction' cannot be 0, 0, 0");
         kind.count = static_cast<int>(count);
         return kind;
@@ -285,12 +327,17 @@ private:
     ScreenLook screen_;
     std::vector<Bit> bits_;
     std::map<ObjectId, Source> sources_;
+    std::map<std::string, double> waiting_;         // the same as Source::waiting, for effects around a place
+    std::map<std::pair<int, int>, int> roofs_;      // the lowest free height above everything, for a moment
+    double roofsLeft_ = 0;
+    Vec3 wind_;
     std::string scene_;
     bool zIsHeight_ = false;
     double faded_ = 0, goal_ = 0, rate_ = 0; // rate is for each second
     Color fading_{0, 0, 0};
     std::minstd_rand random_{11}; // the same every time, so a game can be tested
     World* world_ = nullptr;
+    Blocks* blocks_ = nullptr;
     Rendering* rendering_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;

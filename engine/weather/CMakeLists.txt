@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_weather STATIC src/weather_module.cpp)
+target_include_directories(accursed_weather PUBLIC include)
+target_link_libraries(accursed_weather PUBLIC accursed_building accursed_day accursed_effects accursed_growing accursed_network)
