@@ -8,6 +8,7 @@
 #include <tuple>
 #include <utility>
 
+#include "accursed/blocks/block_grid.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/project/skin.hpp"
 
@@ -225,6 +226,26 @@ void useStyles(std::vector<Section>& sections) {
             if (!style.whenMade.empty()) set("when made", style.whenMade);
             made.push_back(std::move(recipe));
         }
+    }
+    sections.insert(sections.end(), std::make_move_iterator(made.begin()), std::make_move_iterator(made.end()));
+}
+
+void useGrown(std::vector<Section>& sections) {
+    std::vector<Section> made;
+    for (auto& section : sections) {
+        if (section.kind != "block") continue;
+        const auto found = std::find_if(section.settings.begin(), section.settings.end(), [](const Setting& one) { return one.key == "grown"; });
+        if (found == section.settings.end()) continue;
+        if (found->value != "round") throw ProjectError(found->file, found->line, "'grown' can only be round");
+        Setting round{"round", "yes", found->file, found->line};
+        section.settings.erase(found);
+        Section grown = section;
+        grown.name += BlockKinds::grownName;
+        const auto counts = std::find_if(grown.settings.begin(), grown.settings.end(), [](const Setting& one) { return one.key == "counts as"; });
+        if (counts == grown.settings.end()) grown.settings.push_back({"counts as", section.name, round.file, round.line});
+        else counts->value += ", " + section.name;
+        grown.settings.push_back(std::move(round));
+        made.push_back(std::move(grown));
     }
     sections.insert(sections.end(), std::make_move_iterator(made.begin()), std::make_move_iterator(made.end()));
 }

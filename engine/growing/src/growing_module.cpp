@@ -385,7 +385,7 @@ private:
             for (const auto& [place, block] : building_->structures().at(kind.becomes).blocks) {
                 const BlockPlace there{at.x + place.x, at.y + place.y, at.z + place.z};
                 const auto id = block.block.empty() ? std::nullopt : grid->kinds().find(block.block);
-                if (id && grid->at(there) == air) blocks_->setBlock(scene_, there, *id, block.turn);
+                if (id && grid->at(there) == air) blocks_->setBlock(scene_, there, grid->flat() ? *id : grid->kinds().asGrown(*id), block.turn);
             }
         }
         if (!kind.whenGrown.empty()) (void)commands_->run(kind.whenGrown, {scene_, project_->player(), 0, Vec3{static_cast<double>(at.x), at.y + 0.5, static_cast<double>(at.z)}});

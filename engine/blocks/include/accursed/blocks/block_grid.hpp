@@ -72,6 +72,7 @@ struct BlockKind {
     bool solid = true;
     std::optional<Light> light; // shines from the middle, and then the block itself is always bright
     std::vector<Light> glow;    // from glowing pixels in its skin, placed like the parts
+    bool round = false;         // a trunk or a branch: it is round along the others like it that it touches
     std::string fluid;          // the fluid this is some of, or empty
     int amount = 0;             // of that fluid, up to mostFluid
     std::vector<std::string> countsAs; // names that others can join it by, such as "fence"
@@ -112,6 +113,20 @@ public:
     // Whether the block fills this whole side, after turning it. covers is only when one cannot see through it.
     [[nodiscard]] bool fills(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).filled >> sideBefore(side, turn) & 1) != 0; }
     [[nodiscard]] bool covers(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).covered >> sideBefore(side, turn) & 1) != 0; }
+    // What a tree has of this when it grows by itself: the round one, where there is one. Its name ends with grownName.
+    static constexpr const char* grownName = "_grown";
+    [[nodiscard]] BlockId asGrown(BlockId id) const { return id == air ? air : find(kind(id).name + grownName).value_or(id); }
+    // One of the pieces that round ones are drawn with: a side of a trunk, the end of one, or a branch to one that only
+    // touches at a corner. Its points are around the middle of its block.
+    struct RoundPiece {
+        int axis = 1;                           // the way it goes along: 0 for x, 1 for y and 2 for z
+        int beside = 0;                         // others like it next to it: one bit for each side
+        bool endsLow = false, endsHigh = false; // whether one sees its ends
+        double low = -0.5, high = 0.5;          // where these are, from the middle
+        auto operator<=>(const RoundPiece&) const = default;
+    };
+    [[nodiscard]] std::vector<Face> roundFaces(BlockId id, const RoundPiece& piece) const;
+    [[nodiscard]] std::vector<Face> branchFaces(BlockId id, const Vec3& way, bool begins) const;
     // Whether panels can be made of it: it is solid, and fills its place from side to side.
     [[nodiscard]] bool isWhole(BlockId id) const { return id != air && kinds_.at(id - 1u).kind.solid && kinds_.at(id - 1u).filled == 63; }
     // How a panel of it looks against one side, when there are others too, one bit for each side. The corners belong to
@@ -310,6 +325,9 @@ private:
     // Which sides of a block in this chunk are hidden behind a neighbour, one bit for each.
     [[nodiscard]] int hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const;
 
+    [[nodiscard]] bool isRound(const BlockPlace& place) const;
+    [[nodiscard]] int axisOf(const BlockPlace& place) const; // of a round one
+    void showRound(const BlockPlace& place, BlockId id, const std::function<void(const BlockKinds::Face& face)>& show) const;
     void showPanels(const BlockPlace& place, const Panels& panels, const std::function<void(const BlockKinds::Face& face, BlockId of)>& show) const;
 
     std::shared_ptr<const BlockKinds> kinds_;
@@ -321,6 +339,8 @@ private:
     std::map<BlockPlace, Change> changes_;
     std::map<BlockPlace, Panels> panelChanges_;
     mutable std::map<std::tuple<BlockId, int, int>, std::vector<BlockKinds::Face>> panelFaces_; // cut before
+    mutable std::map<std::pair<BlockId, BlockKinds::RoundPiece>, std::vector<BlockKinds::Face>> roundFaces_;
+    mutable std::map<std::pair<BlockId, int>, std::vector<BlockKinds::Face>> branchFaces_;
     mutable std::unordered_map<BlockPlace, Chunk, Hash> chunks_;
 };
 

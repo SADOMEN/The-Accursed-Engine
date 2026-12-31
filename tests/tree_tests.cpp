@@ -66,6 +66,38 @@ int main() {
         CHECK(forest.count(forest.log) == 0 && forest.count(forest.leaves) == 0);
         CHECK(forest.has("log") == 5 && forest.has("leaf") == 49);
     });
+    test("trees that grow have round trunks, and logs that players place do not", [] {
+        TestFolder game;
+        std::string own = rules;
+        own.replace(own.find("tree = trunk"), 12, "tree = trunk\ngrown = round");
+        game.write("game.txt", own + "[block sapling]\n[growing sapling]\nbecomes = tree\nseconds = 1\n");
+        game.write("structures/tree.txt", "[blocks]\nw = log\nl = leaves\n[layer]\n1 = w\n[layer]\n1 = w\n[layer]\n1 = w\n[layer]\n1 = w\n[layer]\n1 = l\n");
+        game.write("scenes/a.txt", land("[plant trees]\npool = tree\nevery = 12\n[structures huts]\npool = tree\nevery = 40\nchance = 1\n"));
+        Forest forest(game);
+        const BlockGrid& grid = *forest.blocks().find("a");
+        const BlockId grown = grid.kinds().asGrown(forest.log);
+        CHECK(grown != forest.log && grid.kinds().kind(grown).round && !grid.kinds().kind(forest.log).round && grid.kinds().asGrown(forest.leaves) == forest.leaves);
+        // Those of the land are round, and those that are a part of a building are not.
+        int round = 0, square = 0;
+        for (int x = -30; x < 30; ++x) {
+            for (int z = -30; z < 30; ++z) {
+                round += grid.at({x, forest.ground, z}) == grown;
+                square += grid.at({x, forest.ground, z}) == forest.log;
+            }
+        }
+        CHECK(round > 5 && square >= 1);
+        // A sapling gets a round one.
+        BlockPlace free{4, forest.ground, 4};
+        while (grid.at(free) != air || grid.at({free.x, free.y + 1, free.z}) != air) ++free.x;
+        forest.blocks().setBlock("a", free, *grid.kinds().find("sapling"));
+        forest.run(4);
+        for (int y = 0; y < 4; ++y) CHECK(grid.at({free.x, free.y + y, free.z}) == grown);
+        // It comes down as others do, and gives the usual logs, which build square ones.
+        CHECK(forest.project().digUp(free));
+        forest.run(3);
+        CHECK(grid.at({free.x, free.y + 3, free.z}) == air && forest.has("log") == 4);
+        CHECK(forest.say("build with log") && forest.value("next block") == "log");
+    });
     test("the tree next to it stays, and what stands below the cut", [] {
         TestFolder game;
         game.write("game.txt", rules).write("scenes/a.txt", land());

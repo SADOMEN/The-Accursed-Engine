@@ -1846,6 +1846,8 @@ tree = trunk
 tree = leaves
 ```
 
+With `grown = round`, trees that a `[plant]` puts in the land or that grow from a sapling have round trunks of that block, in 3D. Those next to each other join: one above another is a column, two by two are one thick trunk, and one to the side is a branch. What players build with the same item, and the logs of buildings, stay square. The round one is a block of its own, named `log_grown` here, which gives the same item. A `[block]` with `round = yes` is always round, which also suits pipes and columns.
+
 ### Hands, clothes and jewelry
 
 A `[slot]` is a place for something that a player holds or wears. `[gear]` says which items go there, and what they do for as long as they are worn:

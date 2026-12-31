@@ -2219,10 +2219,12 @@ private:
             made.habits = data.habits;
             made.biomes = biomesOf(data.biomes, data);
             int tall = 1;
+            // Trees have round trunks, where there are any.
+            const auto own = [&](BlockId id) { return data.plant && !settings.flat ? kinds.asGrown(id) : id; };
             const auto shape = [&](Growth& one, const std::string& name) {
                 const Structure& structure = structures_.at(name);
                 for (const auto& [place, piece] : structure.blocks) {
-                    if (!settings.flat || place.z == 0) one.columns[{place.x, place.z}].push_back({place.y, block(piece.block, data.file, data.line), piece.turn});
+                    if (!settings.flat || place.z == 0) one.columns[{place.x, place.z}].push_back({place.y, own(block(piece.block, data.file, data.line)), piece.turn});
                 }
                 one.reach = structure.reach;
                 tall = std::max(tall, structure.highest + 1);

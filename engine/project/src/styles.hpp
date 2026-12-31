@@ -26,6 +26,8 @@ namespace accursed {
 // Takes every [substance] and [style] out, and puts in the [block], [item] and [recipe] of each two that go
 // together. One with such a name that is there already stays as it is.
 void useStyles(std::vector<Section>& sections);
+// Makes the round block of each [block] with 'grown = round', which trees have of it when they grow by themselves.
+void useGrown(std::vector<Section>& sections);
 
 // How each block looks, for others that are made of it.
 struct BlockLooks {

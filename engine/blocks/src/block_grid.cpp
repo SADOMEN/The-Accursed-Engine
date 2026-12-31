@@ -352,6 +352,59 @@ void BlockGrid::showPanels(const BlockPlace& place, const Panels& panels, const 
     }
 }
 
+bool BlockGrid::isRound(const BlockPlace& place) const {
+    const BlockId id = at(place);
+    return id != air && kinds_->kind(id).round;
+}
+
+int BlockGrid::axisOf(const BlockPlace& place) const {
+    for (const int axis : {1, 0, 2}) {
+        if (isRound(placeBeside(place, 2 * axis)) || isRound(placeBeside(place, 2 * axis + 1))) return axis;
+    }
+    return 1;
+}
+
+void BlockGrid::showRound(const BlockPlace& place, BlockId id, const std::function<void(const BlockKinds::Face& face)>& show) const {
+    BlockKinds::RoundPiece piece{.axis = axisOf(place)};
+    bool touches = false;
+    for (int side = 0; side < 6; ++side) {
+        const BlockPlace next = placeBeside(place, side);
+        const bool one = isRound(next);
+        touches = touches || one;
+        if (side / 2 != piece.axis) {
+            if (one && axisOf(next) == piece.axis) piece.beside |= 1 << side;
+            continue;
+        }
+        const bool upper = side % 2 != 0;
+        // Into the middle of one that goes another way.
+        if (one && axisOf(next) != piece.axis) (upper ? piece.high : piece.low) *= 2;
+        else if (const BlockId other = at(next); !one && (other == air || !kinds_->covers(other, side ^ 1, turnAt(next)))) (upper ? piece.endsHigh : piece.endsLow) = true;
+    }
+    // Those that only touch at an edge or a corner, with nothing between them that they both touch.
+    std::vector<int> branches;
+    for (int number = 0; number < 27; ++number) {
+        const int x = number % 3 - 1, y = number / 3 % 3 - 1, z = number / 9 - 1;
+        if (std::abs(x) + std::abs(y) + std::abs(z) < 2 || !isRound({place.x + x, place.y + y, place.z + z})) continue;
+        bool joined = false;
+        for (int part_ = 1; part_ < 7 && !joined; ++part_) {
+            const BlockPlace between{(part_ & 1) != 0 ? x : 0, (part_ & 2) != 0 ? y : 0, (part_ & 4) != 0 ? z : 0};
+            if (between == BlockPlace{} || between == BlockPlace{x, y, z}) continue;
+            joined = isRound({place.x + between.x, place.y + between.y, place.z + between.z});
+        }
+        if (!joined) branches.push_back(number);
+    }
+    if (touches || branches.empty()) {
+        const auto [found, isNew] = roundFaces_.try_emplace({id, piece});
+        if (isNew) found->second = kinds_->roundFaces(id, piece);
+        for (const auto& face : found->second) show(face);
+    }
+    for (const int number : branches) {
+        const auto [found, isNew] = branchFaces_.try_emplace({id, number});
+        if (isNew) found->second = kinds_->branchFaces(id, {(number % 3 - 1) / 2.0, (number / 3 % 3 - 1) / 2.0, (number / 9 - 1) / 2.0}, true);
+        for (const auto& face : found->second) show(face);
+    }
+}
+
 BlockGrid::ChunkShape BlockGrid::chunkShape(const BlockPlace& at, bool onlyFronts) const {
     const Chunk& own = chunk(at); // stays where it is, even if a neighbour is made
     if (own.empty) return {};
@@ -402,6 +455,10 @@ BlockGrid::ChunkShape BlockGrid::chunkShape(const BlockPlace& at, bool onlyFront
                     showPanels(place, panels->second, [&](const BlockKinds::Face& face, BlockId of) { show(face, of, {}); });
                 }
                 if (id == air) continue;
+                if (!flat_ && kinds_->kind(id).round && shownParts_ != PartsShown::turning) {
+                    showRound(place, id, [&](const BlockKinds::Face& face) { show(face, id, {}); });
+                    continue;
+                }
                 const int hidden = hiddenSides(own, at, x, y, z);
                 if (hidden == 63) continue;
                 const BlockTurn turn = own.turn(slot(x, y, z));

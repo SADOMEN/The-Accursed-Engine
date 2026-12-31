@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -192,6 +193,7 @@ BlockId BlockKinds::add(BlockKind kind) {
     }
     // A block that is full on every side is one solid box, however many parts it has.
     if (kind.solid && known.filled == 63) known.boxes = {{{0, 0.5, 0}, {1, 1, 1}}};
+    if (kind.round) known.covered = known.filled = 0; // one sees past its corners
     anyLight_ = anyLight_ || kind.light || !kind.glow.empty();
     known.kind = std::move(kind);
     kinds_.push_back(std::move(known));
@@ -255,6 +257,142 @@ std::vector<BlockKinds::Face> BlockKinds::panelFaces(BlockId id, int side, int o
         const double edge = part(whole.side % 2 == 0 ? low : high, across);
         for (auto& point : face.points) part(point, across) = edge;
         face.side = sideOf(face.points);
+        made.push_back(std::move(face));
+    }
+    return made;
+}
+
+namespace {
+
+// The piece of the picture at a point of a side, for a face with four corners.
+PicturePoint skinAt(const BlockKinds::Face& face, const Vec3& at) {
+    const auto share = [&](const Vec3& along) { return static_cast<float>(dot(minus(at, face.points[0]), along) / dot(along, along)); };
+    const float u = share(minus(face.points[1], face.points[0])), v = share(minus(face.points[3], face.points[0]));
+    const PicturePoint &a = face.skin[0], &b = face.skin[1], &d = face.skin[3];
+    return {a.x + (b.x - a.x) * u + (d.x - a.x) * v, a.y + (b.y - a.y) * u + (d.y - a.y) * v};
+}
+
+// Turns what goes up so that it goes along another axis, around the middle of the block.
+Vec3 along(int axis, const Vec3& p) { return axis == 1 ? p : axis == 0 ? Vec3{p.y, p.z, p.x} : Vec3{p.z, p.x, p.y}; }
+
+} // namespace
+
+std::vector<BlockKinds::Face> BlockKinds::roundFaces(BlockId id, const RoundPiece& piece) const {
+    // First as if it goes up, with the sides as they are then.
+    const auto isBeside = [&](int side) {
+        const Vec3 way = along(piece.axis, side == 0 ? Vec3{-1, 0, 0} : side == 1 ? Vec3{1, 0, 0} : side == 4 ? Vec3{0, 0, -1} : Vec3{0, 0, 1});
+        const int real = way.x != 0 ? (way.x < 0 ? 0 : 1) : way.y != 0 ? (way.y < 0 ? 2 : 3) : way.z < 0 ? 4 : 5;
+        return (piece.beside >> real & 1) != 0;
+    };
+    const std::array<bool, 4> next{isBeside(1), isBeside(5), isBeside(0), isBeside(4)}; // +x, +z, -x, -z
+    const int count = next[0] + next[1] + next[2] + next[3];
+    struct Corner {
+        double x = 0, z = 0, angle = 0; // the angle is where it looks, when it is a part of an arc
+        bool arc = false;
+        double radius = 0;
+    };
+    std::vector<Corner> outline;
+    constexpr double quarter = std::numbers::pi / 2;
+    for (std::size_t i = 0; i < 4; ++i) {
+        // Between this side and the one after it.
+        const double x = i == 0 || i == 3 ? 1 : -1, z = i <= 1 ? 1 : -1;
+        if (next[i] || next[(i + 1) % 4]) {
+            outline.push_back({x / 2, z / 2});
+            continue;
+        }
+        // Four trunks next to each other are one thick one.
+        const double radius = count == 2 && next[(i + 2) % 4] && next[(i + 3) % 4] ? 1 : 0.5;
+        const int steps = radius > 0.5 ? 6 : 4;
+        for (int step = 0; step <= steps; ++step) {
+            const double angle = (static_cast<double>(i) + static_cast<double>(step) / steps) * quarter;
+            outline.push_back({x * (0.5 - radius) + radius * std::cos(angle), z * (0.5 - radius) + radius * std::sin(angle), angle, true, radius});
+        }
+    }
+    std::vector<Face> made;
+    const auto finish = [&](Face face, const Vec3& out) {
+        if (dot(cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0])), out) < 0) {
+            std::reverse(face.points.begin(), face.points.end());
+            std::reverse(face.skin.begin(), face.skin.end());
+            std::reverse(face.normals.begin(), face.normals.end());
+        }
+        for (auto& point : face.points) point = plus(along(piece.axis, point), {0, 0.5, 0});
+        for (auto& normal : face.normals) normal = along(piece.axis, normal);
+        face.side = -1;
+        made.push_back(std::move(face));
+    };
+    const std::array<int, 4> sides{1, 5, 0, 4};
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const Corner &a = outline[i], &b = outline[(i + 1) % outline.size()];
+        if (std::hypot(a.x - b.x, a.z - b.z) < closeEnough) continue;
+        const Vec3 out{(b.z - a.z), 0, -(b.x - a.x)};
+        std::size_t to = std::abs(out.x) >= std::abs(out.z) ? (out.x > 0 ? 0 : 2) : out.z > 0 ? 1 : 3;
+        const bool curved = a.arc && b.arc && std::abs(a.angle - b.angle) < 1;
+        if (curved) to = static_cast<std::size_t>(std::floor((a.angle + b.angle) / 2 / quarter + 0.5)) % 4;
+        else if (next[to]) continue; // it goes on there
+        const double facing = static_cast<double>(to) * quarter;
+        // How far from the middle of that side, as if the curve were bent open.
+        const auto across = [&](const Corner& one) {
+            const bool onX = to % 2 == 0;
+            if (!curved) return onX ? one.z : one.x;
+            const double off = std::remainder(one.angle - facing, 4 * quarter), way = off * (to == 0 || to == 3 ? 1 : -1);
+            const double bent = (0.5 - one.radius) + one.radius * std::abs(off) / (quarter / 2);
+            const bool upper = (curved && std::abs(off) < closeEnough) ? std::remainder((&one == &a ? b : a).angle - facing, 4 * quarter) * (to == 0 || to == 3 ? 1 : -1) > 0 : way > 0;
+            return upper ? bent : -bent;
+        };
+        const double ua = across(a), ub = across(b);
+        for (const Face& whole : faces(id)) {
+            if (whole.side != sides[to] || whole.rule >= 0 || whole.points.size() != 4) continue;
+            Face face{.color = whole.color, .clear = whole.clear};
+            for (const auto& [corner, u, y] : {std::tuple{&a, ua, piece.low}, {&b, ub, piece.low}, {&b, ub, piece.high}, {&a, ua, piece.high}}) {
+                face.points.push_back({corner->x, y, corner->z});
+                const Vec3 flat = to % 2 == 0 ? Vec3{to == 0 ? 0.5 : -0.5, std::clamp(y, -0.5, 0.5) + 0.5, u} : Vec3{u, std::clamp(y, -0.5, 0.5) + 0.5, to == 1 ? 0.5 : -0.5};
+                if (!whole.skin.empty()) face.skin.push_back(skinAt(whole, flat));
+                face.normals.push_back(curved ? Vec3{std::cos(corner->angle), 0, std::sin(corner->angle)} : Vec3{std::cos(facing), 0, std::sin(facing)});
+            }
+            finish(std::move(face), out);
+        }
+    }
+    for (const bool upper : {false, true}) {
+        if (!(upper ? piece.endsHigh : piece.endsLow)) continue;
+        for (const Face& whole : faces(id)) {
+            if (whole.side != (upper ? 3 : 2) || whole.rule >= 0 || whole.points.size() != 4) continue;
+            Face face{.color = whole.color, .clear = whole.clear};
+            for (std::size_t i = 0; i < outline.size(); ++i) {
+                const Corner &one = outline[i], &before = outline[(i + outline.size() - 1) % outline.size()];
+                if (std::hypot(one.x - before.x, one.z - before.z) < closeEnough) continue;
+                face.points.push_back({one.x, upper ? piece.high : piece.low, one.z});
+                if (!whole.skin.empty()) face.skin.push_back(skinAt(whole, {one.x, upper ? 1.0 : 0.0, one.z}));
+            }
+            finish(std::move(face), {0, upper ? 1.0 : -1.0, 0});
+        }
+    }
+    return made;
+}
+
+std::vector<BlockKinds::Face> BlockKinds::branchFaces(BlockId id, const Vec3& way, bool begins) const {
+    constexpr int around = 8;
+    constexpr double radius = 0.36;
+    const double length = std::sqrt(dot(way, way));
+    const Vec3 up = times(way, 1 / length), first = unit(std::abs(up.y) < 0.9 ? cross(up, {0, 1, 0}) : Vec3{1, 0, 0}), second = cross(up, first);
+    // A little further than its middle, so that a bend has no hole.
+    const double low = begins ? -radius / 2 : 0, high = length + 0.02;
+    std::vector<Face> made;
+    const auto bark = std::find_if(faces(id).begin(), faces(id).end(), [](const Face& face) { return face.side == 1 && face.rule < 0 && face.points.size() == 4; });
+    if (bark == faces(id).end()) return made;
+    const auto out = [&](int i) { return plus(times(first, std::cos(i * 2 * std::numbers::pi / around)), times(second, std::sin(i * 2 * std::numbers::pi / around))); };
+    for (int i = 0; i < around; ++i) {
+        Face face{.color = bark->color, .clear = bark->clear};
+        for (const auto& [corner, far] : {std::pair{0, low}, {1, low}, {1, high}, {0, high}}) {
+            const Vec3 normal = out(i + corner);
+            face.points.push_back(plus(plus(times(normal, radius), times(up, far)), {0, 0.5, 0}));
+            face.normals.push_back(normal);
+            if (!bark->skin.empty()) face.skin.push_back(skinAt(*bark, {0.5, far == low ? 0.0 : 1.0, (i % 2 + corner) / 2.0 - 0.5}));
+        }
+        if (dot(cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0])), out(i)) < 0) {
+            std::reverse(face.points.begin(), face.points.end());
+            std::reverse(face.skin.begin(), face.skin.end());
+            std::reverse(face.normals.begin(), face.normals.end());
+        }
         made.push_back(std::move(face));
     }
     return made;

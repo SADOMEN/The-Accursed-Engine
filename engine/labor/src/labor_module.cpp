@@ -581,7 +581,10 @@ private:
             for (const auto& task : files_.tasks) {
                 if (task.work != Work::gather) continue;
                 for (const auto& name : task.at) {
-                    if (const auto id = grid.kinds().find(name)) wanted_.push_back(*id);
+                    if (const auto id = grid.kinds().find(name)) {
+                        wanted_.push_back(*id);
+                        if (const BlockId grown = grid.kinds().asGrown(*id); grown != *id) wanted_.push_back(grown);
+                    }
                 }
             }
             std::sort(wanted_.begin(), wanted_.end());

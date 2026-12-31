@@ -325,6 +325,58 @@ int main(int count, char** arguments) {
         CHECK(side && (side->block == BlockPlace{-4, 2, 0}) && (side->before == BlockPlace{-3, 2, 0}));
     });
 
+    test("trunks are round along the others that they touch", [] {
+        auto kinds = threeKinds();
+        BlockKind trunk = plainBlock("trunk", {1, 1, 0});
+        trunk.round = true;
+        const BlockId id = kinds->add(trunk);
+        CHECK(!kinds->fills(id, 0) && !kinds->isWhole(id) && kinds->boxes(id).size() == 1);
+        BlockGrid grid(kinds, makeLandscape(shaped("level", -10)), false);
+        const auto mesh = [&] { return grid.chunkMesh({0, 0, 0}, false); };
+        // How far the points of the drawing are from a line that goes up.
+        const auto furthest = [&](double x, double z) {
+            double far = 0;
+            const auto all = mesh();
+            for (const auto& p : all->points) far = std::max(far, std::hypot(p.x * chunkSize + 7.5 - x, p.z * chunkSize + 7.5 - z));
+            return far;
+        };
+        // Faces look outwards, and what is drawn is closed: seen from its middle, everything looks away.
+        const auto outwards = [&](const Vec3& middle) {
+            const auto all = mesh();
+            return std::all_of(all->faces.begin(), all->faces.end(), [&](const Mesh::Face& face) {
+                const Vec3 a = all->points[face[0]], b = all->points[face[1]], c = all->points[face[2]];
+                const Vec3 out = geometry::cross(geometry::minus(b, a), geometry::minus(c, a));
+                const Vec3 at{a.x * chunkSize + 7.5 - middle.x, a.y * chunkSize + 8 - middle.y, a.z * chunkSize + 7.5 - middle.z};
+                return geometry::dot(out, at) > 0;
+            });
+        };
+        grid.set({5, 5, 5}, id);
+        CHECK(mesh()->faces.size() == 16 + 2 && std::abs(furthest(5, 5) - 0.5) < 1e-6 && outwards({5, 5.5, 5}));
+        grid.set({5, 6, 5}, id);
+        CHECK(mesh()->faces.size() == 32 + 2 && std::abs(furthest(5, 5) - 0.5) < 1e-6);
+        // Two by two are one thick trunk.
+        for (const auto& [x, z] : {std::pair{6, 5}, {5, 6}, {6, 6}}) {
+            for (const int y : {5, 6}) grid.set({x, y, z}, id);
+        }
+        CHECK(std::abs(furthest(5.5, 5.5) - 1) < 1e-6 && mesh()->faces.size() == 8 * 6 + 8 && outwards({5.5, 6, 5.5}));
+        // A branch goes on into the middle of the trunk, which stays round there.
+        for (const auto& [x, z] : {std::pair{6, 5}, {5, 6}, {6, 6}}) {
+            for (const int y : {5, 6}) grid.set({x, y, z}, air);
+        }
+        grid.set({6, 6, 5}, id);
+        CHECK(mesh()->faces.size() == 32 + 2 + 16 + 1 && std::abs(furthest(5, 5) - std::hypot(1.5, 0.5)) < 1e-6);
+        grid.set({6, 6, 5}, air);
+        // One that only touches at an edge gets a branch to it.
+        grid.set({6, 7, 5}, id);
+        CHECK(mesh()->faces.size() == 32 + 2 + 8 + 8);
+        // What is next to it is not hidden.
+        BlockGrid ground(kinds, makeLandscape(shaped("level", -10)), false);
+        ground.set({5, 5, 5}, 1);
+        const std::size_t before = ground.chunkMesh({0, 0, 0}, false)->faces.size();
+        ground.set({5, 6, 5}, id);
+        CHECK(ground.chunkMesh({0, 0, 0}, false)->faces.size() == before + 16 + 1); // its lower end is not seen
+    });
+
     test("thin walls stand at the sides of a place, and leave room in the middle", [] {
         BlockGrid grid(threeKinds(), makeLandscape(shaped("level", -10)), false);
         const BlockPlace at{0, 5, 0};

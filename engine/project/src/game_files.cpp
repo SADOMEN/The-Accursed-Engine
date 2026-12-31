@@ -522,6 +522,7 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     } else if (const auto* colors = fields.find("colors")) throw ProjectError(colors->file, colors->line, "'colors' needs a 'model' with parts");
     readTransparency(fields, kind);
     kind.solid = fields.yes("solid", true);
+    kind.round = fields.yes("round", false);
     kind.countsAs = namesIn(fields, "counts as");
     // What it is made of, for whatever has to choose between materials: 'substance = rock granite', 'style = bricks'.
     std::tie(kind.materialGroup, kind.material) = firstWord(fields.text("substance", ""));
@@ -858,6 +859,7 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
     addTo(sections, assets, "game");
     useStyles(sections);
+    useGrown(sections);
 
     GameData game;
     game.folder = folder;

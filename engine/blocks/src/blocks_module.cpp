@@ -149,7 +149,11 @@ public:
     void setBlock(const std::string& scene, const BlockPlace& place, BlockId block, BlockTurn turn) override {
         BlockWorld& blocks = get(scene);
         if (block > blocks.grid->kinds().count()) throw BlocksError("There is no block number " + std::to_string(block));
+        const auto isRound = [&](BlockId id) { return id != air && blocks.grid->kinds().kind(id).round; };
+        const bool round = isRound(block) || isRound(blocks.grid->at(place));
         blocks.grid->set(place, block, turn);
+        // The way a trunk goes shows in those around it, also at its corners.
+        for (int i = 0; round && i < 27; ++i) again(blocks, BlockGrid::chunkOf({place.x + (i % 3 - 1) * 2, place.y + (i / 3 % 3 - 1) * 2, place.z + (i / 9 - 1) * 2}));
         messages_->publish(BlockChanged{scene, place, block, turn});
         daylightChanged(blocks, place);
         // The chunks next to it may now show or hide a side.
