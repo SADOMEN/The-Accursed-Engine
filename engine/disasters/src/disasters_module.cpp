@@ -224,7 +224,7 @@ public:
         else blow(kind, seconds);
         const Scene& scene = *world_->findScene(scene_);
         const ObjectId player = project_->player();
-        if (scene.has(player)) {
+        if (scene.has(player) && project_->areaAt(scene.placement(player).position).region == 0) {
             const Vec3 feet = scene.placement(player).position;
             const Vec3 gap = geometry::minus(feet, at_);
             if (!kind.effect.empty() && (kind.kind != Kind::eruption || std::hypot(gap.x, gap.z) < effectSeen)) effects_->around(kind.effect, kind.kind == Kind::earthquake ? feet : at_, seconds);
@@ -256,7 +256,8 @@ private:
         const Scene& scene = *world_->findScene(scene_);
         std::vector<Vec3> all;
         for (const ObjectId id : project_->everyone()) {
-            if (scene.has(id)) all.push_back(scene.placement(id).position);
+            // Not for who is in another dimension.
+            if (scene.has(id) && project_->areaAt(scene.placement(id).position).region == 0) all.push_back(scene.placement(id).position);
         }
         if (all.empty()) return std::nullopt;
         return all[std::min(static_cast<std::size_t>(between(0, 1) * static_cast<double>(all.size())), all.size() - 1)];

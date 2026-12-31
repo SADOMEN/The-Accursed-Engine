@@ -36,6 +36,7 @@ struct DayKind {
     bool sky = true;
     Color nightColor{0.55f, 0.65f, 1.0f}, nightSky{0.02f, 0.03f, 0.08f};
     Color duskColor{1.0f, 0.62f, 0.38f}, duskSky{0.93f, 0.52f, 0.36f};
+    std::optional<double> always; // the hour that it seems to be all the time
     std::string morning, evening; // commands
     std::string file;
     int line = 0;
@@ -135,6 +136,7 @@ public:
             made.length = within("length", made.length, 10, 86400);
             made.starts = within("starts", made.starts, 0, 23.99);
             made.night = within("night light", made.night, 0, 1);
+            if (fields.find("always")) made.always = within("always", 12, 0, 23.99);
             made.moonDays = within("moon days", made.moonDays, 1, 1000);
             made.sky = fields.yes("sun and stars", made.sky);
             made.nightColor = fields.color("night color", made.nightColor);
@@ -250,12 +252,26 @@ private:
     [[nodiscard]] bool deep() const { return data_->environment.environment.starts_with("3") || data_->environment.environment.starts_with("2.5"); }
 
     void show() {
-        const DayKind* now = kind();
-        if ((!now && !clouded_) || !data_ || !project_) return;
+        if (!data_ || !project_) return;
         Scene* scene = world_->findScene(scene_);
         const ObjectId player = project_->player();
         if (!scene) return;
-        const double hour = std::fmod(hours_, 24), day = lightAt(hour), dusk = duskAt(hour);
+        // Another dimension has its own light, and can have a [day] of its own.
+        const SceneData& area = scene->has(player) ? project_->areaAt(scene->placement(player).position) : *data_;
+        const DayKind* now = kind();
+        if (area.region != 0) {
+            const auto own = kinds_.find(area.name);
+            now = own == kinds_.end() ? nullptr : &own->second;
+        }
+        const bool moved = std::exchange(region_, area.region) != area.region;
+        if (!now && !clouded_ && !moved && area.region == 0) return;
+        if ((!now || !now->sky) && !inSky_.empty()) {
+            for (const auto& [object, shown] : inSky_) {
+                if (scene->has(object)) scene->remove(object);
+            }
+            inSky_.clear();
+        }
+        const double hour = now && now->always ? *now->always : std::fmod(hours_, 24), day = lightAt(hour), dusk = duskAt(hour);
         // Deep in the ground it is always the same time.
         double under = 0;
         const Vec3 at = scene->has(player) ? scene->placement(player).position : Vec3{};
@@ -263,7 +279,7 @@ private:
             const BlockPlace place = blockAt(at);
             under = std::clamp((grid->landscape().surface(place.x, place.z) - at.y - caveBegins) / caveFades, 0.0, 1.0);
         }
-        Daylight light = data_->daylight;
+        Daylight light = area.daylight;
         const double full = light.strength;
         // A flash is as bright as the day, also at night.
         const auto behindClouds = [&](const Color& sky) {
@@ -278,13 +294,13 @@ private:
             return seen;
         };
         if (!now) {
-            (void)behindClouds(data_->background);
+            (void)behindClouds(area.background); // no sun and no stars
             return;
         }
         // Around the full moon a night is brighter.
         const double night = now->night * (0.7 + 0.6 * (1 - std::abs(moon() * 2 - 1)));
         light.strength = full * (std::min(night, 1.0) + (1 - std::min(night, 1.0)) * day);
-        light.color = mixed(mixed(now->nightColor, data_->daylight.color, day), now->duskColor, dusk * 0.55);
+        light.color = mixed(mixed(now->nightColor, area.daylight.color, day), now->duskColor, dusk * 0.55);
         const Vec3 sun = along(hour, sunrise - 0.5, sunset + 0.5), moonAt = along(hour, sunset - 0.5, sunrise + 24.5);
         if (deep()) {
             const auto stepped = [&](double rises, double sets) {
@@ -295,8 +311,8 @@ private:
             };
             light.from = day > 0.35 ? stepped(sunrise - 0.5, sunset + 0.5) : stepped(sunset - 0.5, sunrise + 24.5);
         }
-        light.color = mixed(light.color, data_->daylight.color, under);
-        const Color sky = behindClouds(mixed(mixed(now->nightSky, data_->background, day), now->duskSky, dusk * 0.6));
+        light.color = mixed(light.color, area.daylight.color, under);
+        const Color sky = behindClouds(mixed(mixed(now->nightSky, area.background, day), now->duskSky, dusk * 0.6));
         if (now->sky && deep()) paint(*scene, at, sky, sun, moonAt, day, under);
     }
 
@@ -345,6 +361,7 @@ private:
     std::map<std::string, DayKind> kinds_; // by scene, and "" for all others
     Clouds clouds_;
     bool clouded_ = false; // whether anybody set them in this scene
+    int region_ = 0; // the dimension that the player was in
     double hours_ = 8;
     bool began_ = false;
     std::vector<std::pair<ObjectId, bool>> inSky_; // the sun, the moon and the stars, and whether each has a look

@@ -1017,7 +1017,7 @@ most = 6
 | `nearest`, `furthest` | Meters from the player to where they appear | `24` and `48` |
 | `leaves` | They go away when the player is this far from them | Twice `furthest`, and at least `96` |
 | `biomes`, `when` | Only there, and only when that is so, such as `temperature > 100` where the player is | Everywhere, always |
-| `where` | `surface` or `caves` | `surface` |
+| `where` | `surface`, `caves`, or `water` for lakes and seas of any fluid | `surface` |
 
 `spawn meadow` lets the next one appear right away.
 
@@ -2151,6 +2151,59 @@ An `earthquake` shakes the view and opens cracks in the ground. A `tornado` come
 | `stone hits`, `stone hits player` | Commands for a creature and for a player who is hit by one | None |
 
 `disaster quake` starts one, and `disaster` in a condition is the one that goes on now.
+
+### Other dimensions
+
+A dimension is a scene of its own that belongs to the main scene. It has its own land, biomes, plants, ores, structures, creatures and light. Friends can be in different dimensions at once, and everything goes on in all of them where somebody is.
+
+`scenes/moon.txt`:
+
+```
+environment = 3D
+region of = overworld
+region = 1
+title = The Moon
+background = #020206
+temperature = -60
+pull = 0.17
+
+[landscape]
+surface = moon dust
+deep = moon rock
+
+[day]
+always = 9
+```
+
+| At the top of the scene | What it does | If you leave it out |
+|---|---|---|
+| `region of` | The main scene | It is no dimension |
+| `region` | A number from 1 to 1000, another one for each dimension. Do not change it later: what players built belongs to the number | Needed |
+| `title` | Its name for players | The name of the scene |
+| `scale` | Meters in the main scene for each meter here. With `8`, a walk of 100 meters here is 800 meters at home | `1` |
+| `pull` | How much of the usual gravity there is | `1` |
+| `temperature` | Degrees Celsius everywhere above the ground, instead of climates | Climates |
+
+| In its `[landscape]` | What it does | If you leave it out |
+|---|---|---|
+| `roof` | Closes the world with a ceiling this many meters above the ground | None |
+| `roof light` | A block that is in some places of the ceiling, such as one that glows | None |
+| `islands` | Islands about this wide in a sky without a bottom | Land everywhere |
+| `sea`, `sea level` | A fluid that fills everything below this height | None, `0` |
+
+- `[object]`s belong in the main scene. `[spawns]` in the file of a dimension use them, and make them appear only there.
+- `[day]` with `always` keeps it at one hour there, from 0 to 24. Without `[day]` there is no sun, and the `background` and `daylight` of the scene stay as they are.
+- There is no weather, and nothing falls from the sky.
+- Make a new world when you add `roof`, `islands` or `sea` to a dimension where somebody built already.
+
+The command `travel moon` brings the player to the matching place there, and home when they are there already. `travel moon with moon gate` also puts a block there to come back with, or uses one that stands within 24 blocks:
+
+```
+[block moon gate]
+when used = travel moon with moon gate
+```
+
+Conditions and texts can use `dimension`, the name of the scene where the player is, and `dimension title`.
 
 ### Structures on a grid
 

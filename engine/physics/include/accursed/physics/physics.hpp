@@ -95,6 +95,8 @@ public:
     [[nodiscard]] virtual std::vector<ObjectId> bodiesIn(const std::string& scene, const Vec3& low, const Vec3& high) const = 0;
 
     virtual void setGravity(const std::string& scene, Vec3 gravity) = 0;
+    // How strong gravity is at a place, as a part of that. Null is the same everywhere.
+    virtual void setPull(const std::string& scene, std::function<double(const Vec3&)> pull) = 0;
     // Moving bodies land on it and bump into it. Null takes it away.
     virtual void setTerrain(const std::string& scene, std::shared_ptr<const Terrain> terrain) = 0;
     virtual void setPaused(const std::string& scene, bool paused) = 0;

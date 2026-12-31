@@ -126,6 +126,12 @@ struct SceneData {
     double fallLimit = -30; // players below this start again
     std::optional<LandscapeData> landscape;
     std::vector<ObjectData> objects;
+    // Another dimension of a scene: it is not played by itself, but far away in that one. See LandscapeSettings::region.
+    std::string regionOf;
+    int region = 0;
+    double scale = 1; // how many meters in that scene one meter here is, for who travels
+    double pull = 1;  // gravity, as a part of what it is in that scene
+    std::string title; // for players, or empty
     bool keeps = false;          // whether it is as the player left it when they come back
     std::vector<Setting> others; // settings for parts of the game
 };

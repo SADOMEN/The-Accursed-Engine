@@ -668,6 +668,52 @@ private:
     mutable std::map<std::tuple<std::uint32_t, int, int>, std::shared_ptr<const Made>> made_;
 };
 
+// A roof of rock over the ground, islands in the air, or a sea.
+class Shaped final : public Landscape {
+public:
+    Shaped(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings) : base_(std::move(base)), s_(settings), middle_(settings.region * LandscapeSettings::regionWidth) {}
+
+    [[nodiscard]] const Landscape& base() const { return *base_; }
+    int surface(int x, int z) const override { return thick(x, z) == 0 ? lowest() : base_->surface(x, z); }
+    int lowest() const override { return base_->lowest(); }
+    int highest() const override { return std::max({base_->highest(), s_.roof > 0 ? s_.ground + s_.roof + roofBumps + roofThick : base_->highest(), s_.sea != air ? s_.seaLevel : base_->lowest()}); }
+    bool anyTurned() const override { return base_->anyTurned(); }
+    void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override { base_->turns(x, z, lowY, turns); }
+    void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override {
+        const int thickness = thick(x, z);
+        if (thickness == 0) return;
+        base_->column(x, z, lowY, blocks);
+        const int top = base_->surface(x, z), under = s_.roof > 0 ? roofAt(x, z) : 0, end = highest();
+        const bool lit = s_.roof > 0 && s_.roofLight != air && softly(s_.seed, 3907, x / 5.0, z / 5.0) > 0.86;
+        for (int i = 0; i < chunkSize; ++i) {
+            const int y = lowY + i;
+            BlockId& block = blocks[static_cast<std::size_t>(i)];
+            if (y < top - thickness) block = air;
+            else if (s_.roof > 0 && y >= under && y < end) block = lit && y < under + 2 ? s_.roofLight : s_.deep;
+            else if (s_.sea != air && block == air && y >= top && y < s_.seaLevel) block = s_.sea;
+        }
+    }
+
+private:
+    // How many blocks of an island there are below the ground here, or 0 beside it. The first one is always in the middle.
+    [[nodiscard]] int thick(int x, int z) const {
+        if (s_.islands == 0) return std::numeric_limits<int>::max() / 2;
+        const double wide = s_.islands, far_ = std::hypot(x - middle_, z) / wide;
+        const double here = softly(s_.seed, 3901, x / wide, z / wide) * 0.8 + softly(s_.seed, 3902, x / wide * 4, z / wide * 4) * 0.2;
+        const double land = std::max(here - 0.55, 0.35 - far_ * 0.7);
+        return land <= 0 ? 0 : 1 + static_cast<int>(land * wide * 0.7 + softly(s_.seed, 3903, x / 5.0, z / 5.0) * std::min(land * 30, 5.0));
+    }
+    [[nodiscard]] int roofAt(int x, int z) const {
+        const double hangs = std::max(softly(s_.seed, 3906, x / 4.0, z / 4.0) - 0.7, 0.0) * 30; // rocks that point down
+        return s_.ground + s_.roof + static_cast<int>(softly(s_.seed, 3905, x / 40.0, z / 40.0) * roofBumps - hangs);
+    }
+
+    static constexpr int roofBumps = 14, roofThick = 6; // blocks
+    std::shared_ptr<const Landscape> base_;
+    LandscapeSettings s_;
+    int middle_;
+};
+
 // On top of everything else, what was built by hand. It can change while the world is there.
 class Built final : public Landscape {
 public:
@@ -675,26 +721,29 @@ public:
         BlockId block = air;
         BlockTurn turn;
     };
-    Built(std::shared_ptr<const Landscape> base, std::string scene, bool flat) : base_(std::move(base)), scene_(std::move(scene)), flat_(flat) {}
+    Built(std::shared_ptr<const Landscape> base, std::string scene, bool flat) : base_(std::move(base)), scene_(std::move(scene)), flat_(flat) {
+        const auto* shaped = dynamic_cast<const Shaped*>(base_.get());
+        grown_ = dynamic_cast<const Grown*>(shaped ? &shaped->base() : base_.get());
+    }
 
     [[nodiscard]] const std::string& scene() const { return scene_; }
     [[nodiscard]] const BuiltBlocks& blocks() const { return blocks_; }
     [[nodiscard]] std::string insideOf(const BlockPlace& at) const {
-        const auto* grown = dynamic_cast<const Grown*>(base_.get());
+        const Grown* grown = grown_;
         return grown ? grown->insideOf(at) : "";
     }
-    [[nodiscard]] const Grown* grown() const { return dynamic_cast<const Grown*>(base_.get()); }
+    [[nodiscard]] const Grown* grown() const { return grown_; }
     [[nodiscard]] std::string biomeName(int x, int z) const {
-        const auto* grown = dynamic_cast<const Grown*>(base_.get());
+        const Grown* grown = grown_;
         return grown ? grown->biomeName(x, z) : "";
     }
     [[nodiscard]] const Ground* ground() const {
-        const auto* grown = dynamic_cast<const Grown*>(base_.get());
+        const Grown* grown = grown_;
         return grown ? &grown->ground() : nullptr;
     }
     [[nodiscard]] bool built(int x, int z) const {
         if (columns_.contains({x, z})) return true;
-        const auto* grown = dynamic_cast<const Grown*>(base_.get());
+        const Grown* grown = grown_;
         return grown && grown->built(x, z);
     }
     void use(const BuiltBlocks& blocks, const BlockKinds& kinds) {
@@ -751,6 +800,7 @@ private:
     }
 
     std::shared_ptr<const Landscape> base_;
+    const Grown* grown_ = nullptr; // or null when nothing grows
     std::string scene_;
     bool flat_;
     BuiltBlocks blocks_;
@@ -766,7 +816,7 @@ std::optional<std::vector<int>> wholeNumbers(const std::string& text) {
         int value = 0;
         if (word.back() == ',') word.pop_back();
         const auto read = std::from_chars(word.data(), word.data() + word.size(), value);
-        if (read.ec != std::errc{} || read.ptr != word.data() + word.size() || std::abs(value) > 1000000) return std::nullopt;
+        if (read.ec != std::errc{} || read.ptr != word.data() + word.size() || std::abs(value) > 2000000000) return std::nullopt;
         all.push_back(value);
     }
     return all;
@@ -839,6 +889,7 @@ Structure readStructure(const std::vector<Section>& sections, const std::string&
 
 struct Sizes {
     double biome = 96, climate = 768; // in meters
+    std::optional<double> warmth;     // the same everywhere above the ground, instead of climates
     double core = 1200;               // degrees Celsius at the bottom of the world
     std::vector<std::size_t> start;   // climates that the middle of the world can have, or empty for any
     CaveSizes caves;
@@ -852,7 +903,7 @@ constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, s
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 11}}}, {{"world", {1, 0}}, {"blocks", {1, 4}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 12}}}, {{"world", {1, 0}}, {"blocks", {1, 7}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -907,10 +958,10 @@ public:
                 if (name == "temperature") return std::to_string(std::lround(temperature(scene_, at) + (at.y >= gridOf(scene_).landscape().surface(at.x, at.z) - 1 ? warmer_ : 0)));
                 std::string there = biome(scene_, at.x, at.z);
                 if (name == "inside") {
-                    const auto* built = dynamic_cast<const Built*>(&gridOf(scene_).landscape());
+                    const Built* built = builtAt(scene_, at.x);
                     there = built ? built->insideOf(at) : "";
                 } else if (name == "place name") {
-                    const auto* built = dynamic_cast<const Built*>(&gridOf(scene_).landscape());
+                    const Built* built = builtAt(scene_, at.x);
                     there = built && built->grown() ? built->grown()->placeName(at.x, at.z) : "";
                 } else if (name == "cave") there = cave(scene_, at);
                 return there.empty() ? "none" : there;
@@ -974,21 +1025,21 @@ public:
 
     BlockId natural(const std::string& scene, const BlockPlace& at) const override {
         const BlockGrid& grid = gridOf(scene);
-        if (const auto* built = dynamic_cast<const Built*>(&grid.landscape())) return built->natural(at).block;
+        if (const Built* built = builtAt(scene, at.x)) return built->natural(at).block;
         return grid.at(at);
     }
 
     std::string biome(const std::string& scene, int x, int z) const override {
-        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        const Built* built = builtAt(scene, x);
         return built ? built->biomeName(x, z) : "";
     }
 
     std::vector<Settlement> settlements(const std::string& scene, const BlockPlace& at, int within, const std::vector<std::string>& kinds) const override {
-        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        const Built* built = builtAt(scene, at.x);
         return built && built->grown() ? built->grown()->settlements(at, std::max(within, 0), kinds) : std::vector<Settlement>{};
     }
     std::vector<Volcano> volcanoes(const std::string& scene, const BlockPlace& at, int within) const override {
-        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        const Built* built = builtAt(scene, at.x);
         std::vector<Volcano> all;
         if (!built || !built->grown()) return all;
         for (const auto& one : built->grown()->volcanoes().near(at.x, at.z, std::max(within, 0))) all.push_back({one.kind->name, {one.x, one.floor, one.z}, one.kind->crater, one.kind->radius, one.kind->warms});
@@ -996,7 +1047,7 @@ public:
     }
     std::vector<std::pair<std::string, BlockPlace>> furniture(const std::string& scene, const Settlement& of, const std::vector<std::string>& blocks) const override {
         const BlockGrid& grid = gridOf(scene);
-        const auto* built = dynamic_cast<const Built*>(&grid.landscape());
+        const Built* built = builtAt(scene, of.middle.x);
         std::vector<BlockId> wanted;
         for (const auto& name : blocks) {
             if (const auto id = grid.kinds().find(name); id && *id != air) wanted.push_back(*id);
@@ -1008,13 +1059,13 @@ public:
     }
 
     std::string cave(const std::string& scene, const BlockPlace& at) const override {
-        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        const Built* built = builtAt(scene, at.x);
         const Cave* found = built && built->grown() ? built->grown()->caveAt(at) : nullptr;
         return found ? found->name : "";
     }
 
     bool isIn(const std::string& scene, const BlockPlace& at, const std::string& name) const override {
-        const auto* built = dynamic_cast<const Built*>(&gridOf(scene).landscape());
+        const Built* built = builtAt(scene, at.x);
         return built && built->grown() && built->grown()->isIn(at, name);
     }
 
@@ -1025,7 +1076,7 @@ public:
         for (auto one = changes.lower_bound({at.x - reach, std::numeric_limits<int>::min(), 0}); one != changes.end() && one->first.x <= at.x + reach; ++one) {
             if (std::abs(one->first.z - at.z) <= reach) return true;
         }
-        const auto* built = dynamic_cast<const Built*>(&grid.landscape());
+        const Built* built = builtAt(scene, at.x);
         for (int x = at.x - reach; built && x <= at.x + reach; ++x) {
             for (int z = grid.flat() ? 0 : at.z - reach; z <= (grid.flat() ? 0 : at.z + reach); ++z) {
                 if (built->built(x, z)) return true;
@@ -1036,7 +1087,7 @@ public:
 
     std::map<std::string, double> oreNear(const std::string& scene, const BlockPlace& at, int reach, bool down) const override {
         const BlockGrid& grid = gridOf(scene);
-        const auto* built = dynamic_cast<const Built*>(&grid.landscape());
+        const Built* built = builtAt(scene, at.x);
         const Ground* ground = built ? built->ground() : nullptr;
         std::map<std::string, double> found;
         if (!ground || ground->ores().empty()) return found;
@@ -1066,8 +1117,8 @@ public:
     }
 
     double temperature(const std::string& scene, const BlockPlace& at) const override {
-        (void)gridOf(scene);
-        const auto found = climates_.find(scene);
+        const Built* built = builtAt(scene, at.x);
+        const auto found = climates_.find(built ? built->scene() : scene);
         if (found == climates_.end()) throw BlocksError("This scene has no climate");
         return found->second->temperature(at);
     }
@@ -1077,7 +1128,7 @@ public:
 
     std::vector<std::string> sections() const override { return {"variant", "building", "dungeon", "village", "room", "places", "rocks", "deposit", "ore", "hollow", "cave", "biome", "volcano", "plant", "structure", "structures", "built"}; }
     std::vector<std::string> quickSections() const override { return {"built"}; }
-    std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "core heat", "start climate", "cave size", "cave height", "cave share", "snow", "snow below"}; }
+    std::vector<std::string> sceneSettings() const override { return {"biome size", "climate size", "temperature", "core heat", "start climate", "cave size", "cave height", "cave share", "snow", "snow below"}; }
 
     void load(const GameData& game) override {
         std::map<std::string, Structure> structures;
@@ -1176,6 +1227,8 @@ public:
                 if (climate == climateNames.end()) throw ProjectError(scene.file, 1, "'start climate' should be some of cold, cool, warm and hot");
                 size.start.push_back(static_cast<std::size_t>(climate - climateNames.begin()));
             }
+            if (fields.find("temperature")) size.warmth = fields.number("temperature", 0);
+            if (size.warmth && (*size.warmth < -273 || *size.warmth > 5000)) throw ProjectError(scene.file, 1, "'temperature' should be from -273 to 5000 degrees");
             size.core = fields.number("core heat", size.core);
             if (size.core < -273 || size.core > 10000) throw ProjectError(scene.file, 1, "'core heat' should be from -273 to 10000 degrees");
             size.caves.size = fields.number("cave size", size.caves.size);
@@ -1273,6 +1326,8 @@ private:
         throw BlocksError("This scene has no [landscape] to build in");
     }
 
+    // What makes the world there, which can be another dimension.
+    [[nodiscard]] const Built* builtAt(const std::string& scene, int x) const { return dynamic_cast<const Built*>(&gridOf(scene).landscape().part(x)); }
     [[nodiscard]] BlockPlace placeOf(const Doer& doer) const {
         if (doer.at) return blockAt(*doer.at);
         const Scene* scene = world_->findScene(scene_);
@@ -1326,7 +1381,7 @@ private:
         for (const auto& each : worlds_) {
             const auto world = each.lock();
             const BlockGrid* grid = blocks_->find(world->scene());
-            if (!grid || &grid->landscape() != world.get()) continue;
+            if (!grid || &grid->landscape().part(0) != world.get()) continue;
             const BuiltBlocks before = world->blocks();
             const auto found = built_.find(world->scene());
             const BuiltBlocks now = found == built_.end() ? BuiltBlocks{} : found->second;
@@ -1995,6 +2050,7 @@ private:
         const auto climate = std::make_shared<Climate>(base, settings, size.climate, size.core);
         // Mountains belong to a biome then, so the climate only follows from where a place is.
         if (shaped) climate->useLevel();
+        if (size.warmth) climate->useOnly(*size.warmth);
         climate->startIn(size.start);
         if (!volcanoes->empty()) climate->useWarmth([volcanoes](int x, int z) { return volcanoes->warmth(x, z); });
         climates_[settings.scene] = climate;
@@ -2011,6 +2067,7 @@ private:
                 if (!one.block.empty() && !kinds.find(one.block)) throw BlocksError("Something is built with '" + one.block + "', and there is no such block or tile");
             }
         }
+        if (settings.roof > 0 || settings.islands > 0 || settings.sea != air) base = std::make_shared<const Shaped>(std::move(base), settings);
         const auto made = std::make_shared<Built>(std::move(base), settings.scene, settings.flat);
         made->use(own == built_.end() ? BuiltBlocks{} : own->second, kinds);
         worlds_.push_back(made);

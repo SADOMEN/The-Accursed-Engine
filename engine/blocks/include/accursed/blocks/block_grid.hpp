@@ -5,6 +5,7 @@
 // is 1 x 1 meters. A 2D world is a grid that is one block deep.
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -145,6 +146,8 @@ public:
     // How the blocks of a column are turned, going up from lowY. Only asked when anyTurned.
     [[nodiscard]] virtual bool anyTurned() const { return false; }
     virtual void turns(int /*x*/, int /*z*/, int /*lowY*/, std::span<BlockTurn, chunkSize> /*turns*/) const {}
+    // The landscape that makes this place, when there are others far away, such as other dimensions.
+    [[nodiscard]] virtual const Landscape& part(int /*x*/) const { return *this; }
 };
 
 // Settings for the landscapes that come with the engine.
@@ -166,6 +169,18 @@ struct LandscapeSettings {
     // Counts up when a game changes what grows. Parts of a saved world where players were keep what they had.
     int version = 1;
     static constexpr int partSize = 48; // meters
+    // Other dimensions are far away in the same world, so that players can be in several of them at once. Number 0 is
+    // the world itself, around x = 0, and each other one is this many blocks further along x.
+    static constexpr int regionWidth = 1000000;
+    [[nodiscard]] static int regionAt(double x) { return static_cast<int>(std::floor(x / regionWidth + 0.5)); }
+    int region = 0;
+    std::vector<LandscapeSettings> regions; // only of the world itself
+    // For a [landscape] below a roof of rock, or of islands in the air. Something else makes them.
+    int roof = 0;       // blocks from the usual height of the ground to the roof, or 0 for none
+    BlockId roofLight = air; // some places of the roof are made of this
+    int islands = 0;    // how wide the islands are, or 0 for solid ground
+    BlockId sea = air;  // fills everything below seaLevel that is open to the sky
+    int seaLevel = 0;
     std::shared_ptr<const std::map<std::pair<int, int>, int>> older; // the version of such parts, or null
     [[nodiscard]] int versionAt(int x, int z) const {
         if (!older) return version;
@@ -178,6 +193,9 @@ struct LandscapeSettings {
 // "hills" or "level". Null for any other shape.
 // The lowest block is never the core, so that nobody falls out of a world with a molten one.
 [[nodiscard]] std::shared_ptr<const Landscape> makeLandscape(const LandscapeSettings& settings);
+// One landscape out of several, by the number of their region. There has to be one with number 0, which is also what
+// every other place has.
+[[nodiscard]] std::shared_ptr<const Landscape> makeRegions(std::map<int, std::shared_ptr<const Landscape>> regions);
 
 // Which parts of blocks a grid draws. Something else can draw the ones that turn, because they move.
 enum class PartsShown { all, still, turning };

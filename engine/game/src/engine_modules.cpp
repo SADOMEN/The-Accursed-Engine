@@ -19,6 +19,7 @@
 #include "accursed/day/day.hpp"
 #include "accursed/belts/belts.hpp"
 #include "accursed/disasters/disasters.hpp"
+#include "accursed/travel/travel.hpp"
 #include "accursed/motion/motion.hpp"
 #include "accursed/rotation/rotation.hpp"
 #include "accursed/effects/effects.hpp"
@@ -150,6 +151,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeBirthdays());
     kernel.add(makeWeather());
     kernel.add(makeDisasters());
+    kernel.add(makeTravel());
     kernel.add(makeRotation());
     kernel.add(makeMotion());
     kernel.add(makeVehicles());

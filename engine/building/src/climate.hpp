@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,6 +79,8 @@ public:
 
     // Which climate a place has does not depend on its height then.
     void useLevel() { level_ = true; }
+    // The same everywhere above the ground, and no colder up high.
+    void useOnly(double degrees) { only_ = degrees; }
     // The real heights, when they are not those of the landscape.
     void useHeights(std::function<int(int, int)> heights) { heights_ = std::move(heights); }
 
@@ -105,7 +108,7 @@ public:
     // In degrees Celsius.
     [[nodiscard]] double temperature(const BlockPlace& at) const {
         const int top = heights_ ? heights_(at.x, at.z) : land_->surface(at.x, at.z), low = land_->lowest();
-        const double outside = warmed(atHeight(at.x, std::max(at.y, top), at.z), at.x, at.z);
+        const double outside = only_ ? *only_ : warmed(atHeight(at.x, std::max(at.y, top), at.z), at.x, at.z);
         if (at.y >= top || top <= low) return outside;
         // Most of the heat is close to the core, so that mines near the surface stay cool.
         const double deep = std::clamp(static_cast<double>(top - at.y) / (top - low), 0.0, 1.0);
@@ -155,6 +158,7 @@ private:
     std::uint32_t seed_;
     int ground_;
     bool flat_, level_ = false;
+    std::optional<double> only_;
     double size_, core_, shift_ = 0;
     std::function<int(int, int)> heights_;
     std::function<double(int, int)> warmth_;

@@ -38,6 +38,7 @@ using Pair = std::pair<ObjectId, ObjectId>;
 struct SceneBodies {
     explicit SceneBodies(const PhysicsRules& given) : rules(given), grid(given.collides) {}
     PhysicsRules rules;
+    std::function<double(const Vec3&)> pull; // a part of the gravity, or empty
     std::map<ObjectId, Moving> bodies; // in order, so the result is the same every time
     std::vector<Moving*> movers;       // those that can move, also in order
     std::vector<Pair> touching;        // sorted
@@ -71,7 +72,7 @@ public:
     }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-physics", {0, 1}, {{"physics", {1, 6}}}, {{"world", {1, 0}}}};
+        return {"AI_accursed-physics", {0, 1}, {{"physics", {1, 7}}}, {{"world", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -244,6 +245,7 @@ public:
         if (!isNumber(gravity)) throw PhysicsError("Gravity is not a number");
         bodiesOf(scene).rules.gravity = gravity;
     }
+    void setPull(const std::string& scene, std::function<double(const Vec3&)> pull) override { bodiesOf(scene).pull = std::move(pull); }
 
     void setTerrain(const std::string& scene, std::shared_ptr<const Terrain> terrain) override {
         bodiesOf(scene).terrain = std::move(terrain);
@@ -374,11 +376,12 @@ private:
         Body& body = moving.body;
         const PhysicsRules& rules = state.rules;
         const bool wasOnGround = std::exchange(moving.onGround, false);
+        const double heavy = state.pull ? body.gravity * state.pull(moving.at) : body.gravity;
 
         // Everything it could meet during this step, so it only has to be looked up once.
         Vec3 from = moving.at, to = moving.at;
         for (std::size_t i = 0; i < 3; ++i) {
-            const double furthest = rules.moves.at(i) ? std::min(std::abs(part(body.velocity, i)) + std::abs(part(rules.gravity, i) * body.gravity) * stepSeconds, fastest) * stepSeconds : 0;
+            const double furthest = rules.moves.at(i) ? std::min(std::abs(part(body.velocity, i)) + std::abs(part(rules.gravity, i) * heavy) * stepSeconds, fastest) * stepSeconds : 0;
             const double wide = part(body.size, i) / 2 + furthest + 2 * touchGap;
             part(from, i) -= wide;
             part(to, i) += wide;
@@ -391,7 +394,7 @@ private:
                 speed = 0;
                 continue;
             }
-            const double pull = part(rules.gravity, direction) * body.gravity;
+            const double pull = part(rules.gravity, direction) * heavy;
             speed += pull * stepSeconds;
             // Friction works along the ground, not in the direction things fall.
             if (wasOnGround && pull == 0) {

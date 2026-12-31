@@ -71,7 +71,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 6}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 7}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -110,9 +110,18 @@ public:
         LandscapeSettings settings = given;
         settings.flat = environment.space->limit(Vec3{0, 0, 1}).z == 0;
         const auto maker = shapes_.find(settings.shape);
-        auto landscape = maker != shapes_.end() ? maker->second(settings) : makeLandscape(settings);
-        if (!landscape) throw BlocksError("There is no landscape shape named '" + settings.shape + "'");
-        for (const auto& [own, add] : layers_) landscape = add(landscape, settings, *kinds);
+        const auto made_ = [&](const LandscapeSettings& one) {
+            auto land = maker != shapes_.end() && one.shape == settings.shape ? maker->second(one) : shapes_.contains(one.shape) ? shapes_.at(one.shape)(one) : makeLandscape(one);
+            if (!land) throw BlocksError("There is no landscape shape named '" + one.shape + "'");
+            for (const auto& [own, add] : layers_) land = add(land, one, *kinds);
+            return land;
+        };
+        auto landscape = made_(settings);
+        if (!settings.regions.empty()) {
+            std::map<int, std::shared_ptr<const Landscape>> all{{0, landscape}};
+            for (const auto& one : settings.regions) all[one.region] = made_(one);
+            landscape = makeRegions(std::move(all));
+        }
 
         BlockWorld made;
         made.grid = std::make_shared<BlockGrid>(std::move(kinds), landscape, settings.flat, settings.daylightReach);

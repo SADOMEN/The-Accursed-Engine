@@ -131,7 +131,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 16}}},
+                {{"project", {1, 17}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 4}}}};
     }
 
@@ -246,6 +246,7 @@ public:
     }
 
     const std::string& currentScene() const override { return current_; }
+    const SceneData& areaAt(const Vec3& at) const override { return areaOf(game_.scenes.at(current_), at); }
     const std::string& problem() const override { return problem_; }
 
     void goTo(const std::string& scene) override {
@@ -967,6 +968,15 @@ private:
         }
     }
 
+    [[nodiscard]] const SceneData& areaOf(const SceneData& scene, const Vec3& at) const {
+        if (!scene.landscape || scene.landscape->settings.regions.empty()) return scene;
+        const int number = LandscapeSettings::regionAt(at.x);
+        for (const auto& one : scene.landscape->settings.regions) {
+            if (one.region == number) return game_.scenes.at(one.scene);
+        }
+        return scene;
+    }
+
     // Whether two versions of a scene only differ in their objects, light and camera.
     bool sameGround(const GameData& a, const GameData& b, const std::string& name) const {
         std::set<std::string> quick;
@@ -983,7 +993,9 @@ private:
         const auto sections = [&](const GameData& game) {
             std::string text;
             for (const auto& [scene, section] : game.others) {
-                if ((scene.empty() || scene == name) && !quick.contains(section.kind)) text += "[" + section.kind + " " + section.name + "]\n" + settings(section.settings);
+                const auto other = game.scenes.find(scene);
+                const bool region = other != game.scenes.end() && other->second.regionOf == name;
+                if ((scene.empty() || scene == name || region) && !quick.contains(section.kind)) text += "[" + section.kind + " " + section.name + "]\n" + settings(section.settings);
             }
             return text;
         };
@@ -1022,6 +1034,16 @@ private:
                 LandscapeSettings settings = data.landscape->settings;
                 settings.seed += seed_.value_or(0); // so that every scene still has one of its own
                 settings.older = olderParts(name, settings);
+                for (auto& region : settings.regions) {
+                    region.seed += seed_.value_or(0);
+                    region.older = settings.older;
+                }
+                if (std::any_of(game_.scenes.begin(), game_.scenes.end(), [&](const auto& one) { return one.second.regionOf == name && one.second.pull != 1; })) {
+                    physics_->setPull(name, [this, name](const Vec3& at) {
+                        const auto whole = game_.scenes.find(name);
+                        return whole == game_.scenes.end() ? 1.0 : areaOf(whole->second, at).pull;
+                    });
+                }
                 blocks_->addWorld(name, data.landscape->kinds, settings, data.landscape->view);
                 landscape = &blocks_->find(name)->landscape();
             } catch (const std::exception& error) {
@@ -1302,16 +1324,16 @@ private:
         if (!blocks_->find(current_)) return;
         blocks_->lookAt(current_, focus);
         // What is too far away to be drawn should not look like the sky in a cave.
-        const auto scene = game_.scenes.find(current_);
-        if (scene == game_.scenes.end()) return;
-        if (!scene->second.caveBackground) {
-            if (sky_) rendering_->setBackground(*sky_);
+        if (!game_.scenes.contains(current_)) return;
+        const SceneData& area = areaAt(focus);
+        if (!area.caveBackground) {
+            rendering_->setBackground(sky_ ? *sky_ : area.background);
             return;
         }
         const BlockPlace at = blockAt(focus);
         const double under = blocks_->find(current_)->landscape().surface(at.x, at.z) - focus.y;
         const auto part = static_cast<float>(std::clamp((under - caveBegins) / caveFades, 0.0, 1.0));
-        const Color &out = sky_ ? *sky_ : scene->second.background, &in = *scene->second.caveBackground;
+        const Color &out = sky_ ? *sky_ : area.background, &in = *area.caveBackground;
         rendering_->setBackground({out.red + (in.red - out.red) * part, out.green + (in.green - out.green) * part, out.blue + (in.blue - out.blue) * part});
     }
 
@@ -1980,7 +2002,6 @@ private:
         zIsHeight_ = zIsHeight;
         const double across = between("walk left", "walk right");
         const double along = between("walk down", "walk up");
-        const double fallLimit = game_.scenes.at(current_).fallLimit;
         // In 3D, up walks away from the camera, whichever way it looks.
         if (absent_) {
             for (const auto& player : running_.players) {
@@ -2012,7 +2033,7 @@ private:
                 velocity.z *= swimDrag;
                 if (input_->held("jump")) velocity.y = std::max(velocity.y, inFluid(position) ? swimSpeed : player.jump);
             }
-            if ((zIsHeight ? position.z : position.y) < fallLimit) {
+            if ((zIsHeight ? position.z : position.y) < areaAt(position).fallLimit) {
                 scene.place(player.id, player.start);
                 velocity = {};
             }
@@ -2130,7 +2151,7 @@ private:
                 if (floats(at, body.size.y, floating)) physics_->setVelocity(current_, npc.id, floating);
                 continue;
             }
-            if (at.y < game_.scenes.at(current_).fallLimit) {
+            if (at.y < areaAt(at).fallLimit) {
                 toStart(npc);
                 npc.hunting = false;
                 continue;

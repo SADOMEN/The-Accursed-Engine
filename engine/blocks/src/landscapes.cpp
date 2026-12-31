@@ -87,7 +87,41 @@ private:
     LandscapeSettings s_;
 };
 
+class ManyLands final : public Landscape {
+public:
+    explicit ManyLands(std::map<int, std::shared_ptr<const Landscape>> all) : all_(std::move(all)), first_(all_.at(0).get()) {
+        for (const auto& [number, one] : all_) {
+            lowest_ = std::min(lowest_, one->lowest());
+            highest_ = std::max(highest_, one->highest());
+            turned_ = turned_ || one->anyTurned();
+        }
+    }
+    const Landscape& part(int x) const override {
+        const int number = LandscapeSettings::regionAt(x);
+        if (number == 0) return *first_;
+        const auto found = all_.find(number);
+        return found == all_.end() ? *first_ : *found->second;
+    }
+    int surface(int x, int z) const override { return part(x).surface(x, z); }
+    void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override { part(x).column(x, z, lowY, blocks); }
+    int lowest() const override { return lowest_; }
+    int highest() const override { return highest_; }
+    bool hollow(const BlockPlace& at, int top) const override { return part(at.x).hollow(at, top); }
+    bool anyTurned() const override { return turned_; }
+    void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override {
+        if (const Landscape& one = part(x); one.anyTurned()) one.turns(x, z, lowY, turns);
+    }
+
+private:
+    std::map<int, std::shared_ptr<const Landscape>> all_;
+    const Landscape* first_;
+    int lowest_ = std::numeric_limits<int>::max(), highest_ = std::numeric_limits<int>::min();
+    bool turned_ = false;
+};
+
 } // namespace
+
+std::shared_ptr<const Landscape> makeRegions(std::map<int, std::shared_ptr<const Landscape>> regions) { return std::make_shared<const ManyLands>(std::move(regions)); }
 
 std::shared_ptr<const Landscape> makeLandscape(const LandscapeSettings& settings) {
     if (settings.shape == "hills") return std::make_shared<const Hills>(settings);

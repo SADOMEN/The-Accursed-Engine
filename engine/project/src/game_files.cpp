@@ -569,6 +569,11 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
     s.core = block("core", s.deep);
     s.coreDepth = whole("core depth", s.coreDepth, 0, 256);
     s.version = whole("version", s.version, 1, 1000000);
+    s.roof = whole("roof", s.roof, 0, 200);
+    s.roofLight = block("roof light", air);
+    s.islands = whole("islands", s.islands, 0, 1000);
+    s.sea = block("sea", air);
+    s.seaLevel = whole("sea level", s.ground, -1000, 1000);
     data.view = whole("view", static_cast<int>(data.view), 16, 256);
     data.buildCarried = lowercase(fields.text("build", "")) == "carried";
     if (!data.buildCarried) data.build = fields.yes("build", data.build);
@@ -606,6 +611,15 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
     const bool hasFallLimit = fields.find("fall limit") != nullptr;
     scene.fallLimit = fields.number("fall limit", scene.fallLimit);
     scene.keeps = fields.yes("keeps", false);
+    scene.title = fields.text("title", "");
+    scene.regionOf = fields.text("region of", "");
+    if (!scene.regionOf.empty()) {
+        const double number = fields.number("region", 0);
+        if (number < 1 || number > 1000 || number != std::floor(number)) throw ProjectError(top.file, 1, "'region' should be a whole number from 1 to 1000, another one for each scene, and always the same for this one");
+        scene.region = static_cast<int>(number);
+        scene.scale = numberWithin(fields, "scale", 1, 0.01, 100);
+        scene.pull = numberWithin(fields, "pull", 1, 0.02, 10);
+    }
     scene.others = fields.others();
 
     for (const auto& section : sections) {
@@ -882,6 +896,23 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
 
     for (const auto& scene : scenes) {
         game.scenes.emplace(scene.name, readScene(scene.sections, scene.name, templates, kinds, kindSounds, models, sounds, game.others));
+    }
+    for (auto& [name, scene] : game.scenes) {
+        if (scene.regionOf.empty()) continue;
+        const auto whole = game.scenes.find(scene.regionOf);
+        const auto wrong = [&file = scene.file](const std::string& what) { throw ProjectError(file, 1, what); };
+        if (whole == game.scenes.end() || !whole->second.regionOf.empty() || !whole->second.landscape) wrong("'region of' should be the name of a scene with a [landscape]");
+        if (!scene.landscape) wrong("A region needs a [landscape] of its own");
+        if (!scene.objects.empty()) wrong("Objects of a region belong in the scene that it is a region of");
+        LandscapeSettings& settings = whole->second.landscape->settings;
+        for (const auto& other : settings.regions) {
+            if (other.region == scene.region) wrong("The scene '" + other.scene + "' is region " + std::to_string(scene.region) + " already");
+        }
+        LandscapeSettings region = scene.landscape->settings;
+        region.region = scene.region;
+        region.version = settings.version;
+        settings.regions.push_back(std::move(region));
+        scene.objects = whole->second.objects; // whatever is there can be here too
     }
     game.sounds = std::move(sounds.all);
     game.clips = loadClips(assets);

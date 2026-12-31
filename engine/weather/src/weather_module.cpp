@@ -156,6 +156,8 @@ public:
 
     std::string at(const BlockPlace& place) const override {
         if (front_.empty()) return "";
+        // Other dimensions have no weather.
+        if (project_ && project_->areaAt({static_cast<double>(place.x), 0, static_cast<double>(place.z)}).region != 0) return "";
         const WeatherKind& kind = kinds_.at(front_);
         if (fits(kind, place)) return front_;
         for (const auto& name : kind.otherwise) {

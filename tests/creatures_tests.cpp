@@ -89,6 +89,21 @@ int main() {
         }
     });
 
+    test("some live in water", [] {
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n");
+        game.write("game.txt", blocks + "[fluid water]\n").write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = stone\nunder = stone\nground = -10\nhills = 0\nsea = water\nsea level = 0\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n" + creature("eel") + creature("hare") + "[spawns wet]\npool = eel\nwhere = water\nevery = 0.1\nmost = 3\nnearest = 5\nfurthest = 20\n[spawns dry]\npool = hare\nevery = 0.1\nnearest = 5\nfurthest = 20\n");
+        Playing playing(game.folder);
+        playing.run(1.5);
+        auto all = counted(playing);
+        CHECK(all["eel"] == 3 && all["hare"] == 0);
+        for (const auto& object : playing.project().objects()) {
+            if (object.data->name != "eel") continue;
+            const double y = playing.scene().placement(object.id).position.y;
+            CHECK(y > -9 && y < 2);
+        }
+    });
+
     test("those left behind leave, and are forgotten", [] {
         TestFolder game;
         game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n");
@@ -168,7 +183,7 @@ int main() {
         CHECK(refused("[spawns a]\n", "pool = hare, wolf"));
         CHECK(refused("[spawns a]\npool = bear\n", "no [object bear]"));
         CHECK(refused("[spawns a]\npool = hero\n", "is a player"));
-        CHECK(refused("[spawns a]\npool = hare\nwhere = sky\n", "surface or caves"));
+        CHECK(refused("[spawns a]\npool = hare\nwhere = sky\n", "surface, caves or water"));
         CHECK(refused("[spawns a]\npool = hare\nbiomes = sea\n", "no [biome sea]"));
         CHECK(refused("[spawns a]\npool = hare\nwhen = moon ~ 3\n", "a.txt"));
         CHECK(refused(creature("wolf", "attack = bite\n"), "bite"));

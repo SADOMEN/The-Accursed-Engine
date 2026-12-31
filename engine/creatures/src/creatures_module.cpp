@@ -31,7 +31,7 @@ struct Spawns {
     std::vector<std::string> pool, biomes;
     double every = 10, nearest = 24, furthest = 48, leaves = 96;
     int most = 6;
-    bool caves = false;
+    bool caves = false, water = false;
     std::string when;
     std::string file;
     int line = 0;
@@ -91,7 +91,7 @@ public:
     }
 
     bool spawn(const std::string& name) override {
-        const auto found = std::find_if(spawns_.begin(), spawns_.end(), [&](const Spawns& one) { return one.name == name && here(one); });
+        const auto found = std::find_if(spawns_.begin(), spawns_.end(), [&](const Spawns& one) { return one.name == name; });
         if (found == spawns_.end() || !project_) throw ProjectError("There is no [spawns " + name + "] in this scene");
         const std::vector<ObjectId> all = project_->everyone();
         return !all.empty() && appear(*found, all.front());
@@ -130,9 +130,10 @@ public:
             if (most < 1 || most > 200 || most != std::floor(most)) wrong("'most' should be a whole number from 1 to 200");
             if (made.nearest < 0 || made.furthest < made.nearest || made.furthest > 500) wrong("'nearest' and 'furthest' should go from 0 to 500 meters");
             if (made.leaves < made.furthest) wrong("'leaves' should not be less than 'furthest'");
-            if (where != "surface" && where != "caves") wrong("'where' should be surface or caves");
+            if (where != "surface" && where != "caves" && where != "water") wrong("'where' should be surface, caves or water");
             made.most = static_cast<int>(most);
             made.caves = where == "caves";
+            made.water = where == "water";
             made.left = made.every;
             for (const auto& [name, data] : game.scenes) {
                 if (!scene.empty() && scene != name) continue;
@@ -215,10 +216,11 @@ public:
         attack(seconds);
         if (!blocks_->find(scene_)) return;
         for (auto& one : spawns_) {
-            if (!here(one) || (one.left -= seconds) > 0) continue;
+            if ((one.left -= seconds) > 0) continue;
             one.left = one.every * between(0.7, 1.3);
             // Around each player in turn, and as many for each.
-            const std::vector<ObjectId> all = project_->everyone();
+            std::vector<ObjectId> all = project_->everyone();
+            std::erase_if(all, [&](ObjectId id) { return !here(one, id); });
             if (all.empty()) continue;
             const ObjectId whose = all[++turn_ % all.size()];
             one.left /= static_cast<double>(all.size());
@@ -249,7 +251,11 @@ private:
             return std::find(names.begin(), names.end(), name) != names.end();
         });
     }
-    [[nodiscard]] bool here(const Spawns& one) const { return one.scene.empty() || one.scene == scene_; }
+    // Whether it is for the dimension that a player is in.
+    [[nodiscard]] bool here(const Spawns& one, ObjectId player) const {
+        const Scene* scene = world_->findScene(scene_);
+        return one.scene.empty() || (scene && scene->has(player) && project_->areaAt(scene->placement(player).position).name == one.scene);
+    }
     double between(double low, double high) { return std::uniform_real_distribution<double>(low, high)(random_); }
 
     [[nodiscard]] std::vector<Vec3> places() const {
@@ -283,7 +289,7 @@ private:
         for (int i = 0; i < tries; ++i) {
             const double angle = between(0, 2 * 3.14159265358979), away = between(one.nearest, one.furthest);
             const BlockPlace column = blockAt({around->x + std::cos(angle) * away, 0, grid->flat() ? 0 : around->z + std::sin(angle) * away});
-            const auto feet = one.caves ? inCave(*grid, column, *around, size) : onSurface(*grid, column, size);
+            const auto feet = one.caves ? inCave(*grid, column, *around, size) : one.water ? inWater(*grid, column, size) : onSurface(*grid, column, size);
             if (!feet) continue;
             const BlockPlace stands{column.x, *feet, column.z};
             if (!one.biomes.empty() && std::none_of(one.biomes.begin(), one.biomes.end(), [&](const std::string& biome) { return building_->isIn(scene_, stands, biome); })) continue;
@@ -315,6 +321,20 @@ private:
     [[nodiscard]] static std::optional<int> onSurface(const BlockGrid& grid, BlockPlace at, const Vec3& size) {
         at.y = grid.landscape().surface(at.x, at.z);
         return fits(grid, at, size) ? std::optional(at.y) : std::nullopt;
+    }
+    // Right under the top of a lake or sea of any fluid that is deep enough.
+    [[nodiscard]] static std::optional<int> inWater(const BlockGrid& grid, BlockPlace at, const Vec3& size) {
+        const auto wet = [&](int y) {
+            const BlockId block = grid.at({at.x, y, at.z});
+            return block != air && !grid.kinds().kind(block).fluid.empty();
+        };
+        int top = grid.landscape().surface(at.x, at.z);
+        while (wet(top)) ++top;
+        const int tall = std::max(static_cast<int>(std::ceil(size.y)), 1);
+        for (int down = 1; down <= tall; ++down) {
+            if (!wet(top - down)) return std::nullopt;
+        }
+        return top - tall;
     }
     [[nodiscard]] static std::optional<int> inCave(const BlockGrid& grid, BlockPlace at, const Vec3& around, const Vec3& size) {
         const int top = grid.landscape().surface(at.x, at.z) - static_cast<int>(std::ceil(size.y)) - 1, middle = static_cast<int>(std::floor(around.y));

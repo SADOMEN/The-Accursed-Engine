@@ -71,6 +71,8 @@ public:
     virtual ~Project() = default;
 
     [[nodiscard]] virtual const std::string& currentScene() const = 0;
+    // The scene that a place in the current one belongs to: the current one, or another dimension of it.
+    [[nodiscard]] virtual const SceneData& areaAt(const Vec3& at) const = 0;
     // Starts a scene, at the next update.
     virtual void goTo(const std::string& scene) = 0;
     // The mistake in the latest saved files, or empty. The last good version keeps playing.

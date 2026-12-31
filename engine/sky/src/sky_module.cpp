@@ -248,6 +248,7 @@ private:
         const BlockGrid* grid = blocks_->find(scene_);
         if (!scene || !grid || player == 0 || !scene->has(player)) return false;
         const Vec3 around = scene->placement(player).position;
+        if (project_->areaAt(around).region != 0) return false; // other dimensions have none
         for (int i = 0; i < tries; ++i) {
             const double angle = between(0, 2 * 3.14159265358979), away = between(shower.nearest, shower.furthest);
             BlockPlace at = blockAt({around.x + std::cos(angle) * away, 0, grid->flat() ? 0 : around.z + std::sin(angle) * away});
