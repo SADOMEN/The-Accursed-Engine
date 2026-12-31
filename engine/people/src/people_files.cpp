@@ -177,12 +177,18 @@ PersonalKind readPersonal(const Section& section) {
     if (section.kind == "job") {
         made.places = from.list("places");
         made.most = static_cast<int>(from.number("most", 0, 0, 100));
+        made.least = static_cast<int>(from.number("least", 0, 0, 100));
+        made.leastSince = static_cast<int>(from.number("least since version", 0, 0, 1000000));
         made.trade = from.text("trade");
         made.tradeTitle = from.text("trade title", made.tradeTitle);
         made.hiring = hiringOf(from);
         made.mainHand = from.text("holds main hand");
         made.offHand = from.text("holds off hand");
         made.equips = from.looks("equips");
+        made.races = from.list("races");
+        made.notRaces = from.list("not for");
+        made.since = static_cast<int>(from.number("since version", 0, 0, 1000000));
+        made.ray = from.text("fights ray");
         made.nights = from.yes("up at night", false);
         made.fights = from.text("fights");
         made.fightsEvery = from.number("fights every", made.fightsEvery, 0.1, 1000);

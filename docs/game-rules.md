@@ -1244,6 +1244,10 @@ visitors need = inn
 | `fights every`, `fights reach`, `sees` | Seconds between two hits, and how many meters they hit and see | `1.2`, `2.4`, `16` |
 | `holds main hand`, `holds off hand` | The `[held]` that they carry | Nothing |
 | `up at night` | They do not go to bed | `no` |
+| `fights ray` | A `[school]`, for a ray that shows from them to whoever they hit, such as for a wizard with a large `fights reach` | none |
+| `races`, `not for` | Of these a village only gives the `[job]` to the ones in `races`, and never to those in `not for` | everybody |
+| `least` | The first grown-ups of a village get this job until there are so many of them | `0` |
+| `since version`, `least since version` | The `[landscape]` version from which on there is this job, or the `least` of it, so that villages of older worlds stay as they are | `0` |
 | `hire title`, `hire needs`, `hire pays`, `hire lasts` | A line in the menu, a condition, commands, and seconds. Whoever is hired comes along, also without being a friend. In `[people]`, these are for every job that has no `hire pays` | Nobody can be hired, `1200` seconds |
 
 | `[people]` | What it does | Without it |

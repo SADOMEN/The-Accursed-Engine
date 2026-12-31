@@ -10,10 +10,12 @@
 
 namespace accursed {
 
-// Sent on the computer that moves the creatures, when one attacks anybody.
+// Sent on the computer that moves the creatures, when one attacks anybody. One with a ray is sent on all computers.
 struct ObjectAttacks {
     std::string object;
-    bool far = false; // from further away than a hand reaches
+    bool far = false;     // from further away than a hand reaches
+    ObjectId target = 0;  // who, when a ray should show between them
+    std::string ray = {}; // the [school] that it looks like, or empty for none
 };
 // Sent when an object attacks the figure of someone who plays on another computer.
 struct OtherAttacked {

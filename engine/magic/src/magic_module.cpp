@@ -15,6 +15,7 @@
 #include "accursed/audio/audio.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/commands/commands.hpp"
+#include "accursed/creatures/creatures.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/input/input.hpp"
@@ -107,6 +108,13 @@ public:
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         messages_ = &kernel.messages();
+        rays_ = kernel.messages().subscribe<ObjectAttacks>([this](const ObjectAttacks& attack) {
+            const PlacedObject* by = !attack.ray.empty() && here() ? project_->find(attack.object) : nullptr;
+            if (!by || !scene().has(by->id) || !scene().has(attack.target) || !files_.schools.contains(attack.ray)) return;
+            Vec3 from = scene().placement(by->id).position;
+            from.y += physics_->body(scene_, by->id).size.y * 0.2;
+            line(from, scene().placement(attack.target).position, files_.schools.at(attack.ray).color);
+        });
         changes_ = kernel.messages().subscribe<ValueChanged>([this](const ValueChanged& change) { onValue(change); });
         addCommands();
         kernel.provide<Magic>(*this);
@@ -115,6 +123,7 @@ public:
     void stop() noexcept override {
         parts_->remove(*this);
         changes_.reset();
+        rays_.reset();
         forgetScene();
         forgetPlayer();
         files_ = {};
@@ -1717,7 +1726,7 @@ private:
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;
     MessageBus* messages_ = nullptr;
-    Subscription changes_;
+    Subscription changes_, rays_;
 };
 
 } // namespace

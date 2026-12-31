@@ -64,10 +64,13 @@ struct PersonalKind {
     // ---- Of a [job] ----
     std::vector<std::string> places;      // blocks in the village that make it more likely
     int most = 0;                         // in one place, or 0 for any number
+    int least = 0, leastSince = 0;        // the first grown-ups of a village get it until there are so many, in land from that version on
     std::string trade;                    // commands
     std::string tradeTitle = "Trade";
     Hiring hiring;                        // instead of that of [people], when it has 'hire pays'
     std::string mainHand, offHand;        // the [held] that they carry
+    std::vector<std::string> races, notRaces; // only for these, or not for these. Empty for everybody
+    std::string ray;                      // the [school] of the ray that shows when they fight from afar
     LookPools equips;                     // what they wear for it, each a [worn] or nothing
     bool nights = false;                  // up at night. A race with this sleeps by day
     std::string fights;                   // commands for a creature that they hit
@@ -75,7 +78,7 @@ struct PersonalKind {
     std::string object;                   // for its grown-ups, instead of the first of [people]
     bool shown = true;                    // in what one reads about them
     double villages = 0;                  // how many villages are only theirs, from 0 to 1. Those get no others
-    int since = 0;                        // the version of the land from which on that is so
+    int since = 0;                        // the version of the land from which on that is so. Also of a [job]
     // ---- Of an [age] ----
     int from = 0;                         // years
     double stops = 0;                     // how many stop working then

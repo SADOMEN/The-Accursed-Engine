@@ -11,6 +11,7 @@
 
 #include "accursed/building/building.hpp"
 #include "accursed/commands/commands.hpp"
+#include "accursed/creatures/creatures.hpp"
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/holding/holding.hpp"
 #include "accursed/interface/interface.hpp"
@@ -36,6 +37,7 @@ constexpr double talksWithin = 14;      // meters
 constexpr double followsAt = 3;         // meters that stay between them
 constexpr double jumpsAfter = 28;       // meters after which somebody who follows is brought along
 constexpr double walksHome = 14;        // meters from home at which they go back
+constexpr double byHand = 4;            // meters: who fights from further away does not swing a weapon
 constexpr double knocksFor = 8;         // seconds before the door at night until they are inside
 constexpr double looksForEnemies = 0.4;  // seconds between two looks of those who fight
 constexpr double fightPace = 1.8;       // times their usual speed, towards an enemy
@@ -106,6 +108,8 @@ std::string inLines(const std::string& text) {
 Vec3 middleOf(const BlockPlace& at) { return {static_cast<double>(at.x), at.y + 0.5, static_cast<double>(at.z)}; }
 double away(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
 
+bool isIn(const std::string& name, const std::vector<std::string>& all) { return std::find(all.begin(), all.end(), name) != all.end(); }
+
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
@@ -126,6 +130,7 @@ public:
         network_ = &kernel.get<Network>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
+        messages_ = &kernel.messages();
         heard_ = kernel.messages().subscribe<ChannelHeard>([this](const ChannelHeard& message) {
             if (message.channel == channel && project_ && files_.there) guest() ? fromHost(message.text) : fromGuest(message.from, message.text);
         });
@@ -432,7 +437,7 @@ public:
         villages_.clear();
     }
 
-    void check(const GameData&) override {
+    void check(const GameData& game) override {
         if (!files_.there) return;
         const auto checked = [&](const std::string& line, const std::string& file, int at) {
             try {
@@ -465,6 +470,12 @@ public:
         const auto& items = gameplay_->items();
         for (const auto* kinds : {&files_.jobs, &files_.personalities, &files_.traits, &files_.races, &files_.ages}) {
             for (const auto& one : *kinds) {
+                for (const auto* list : {&one.races, &one.notRaces}) {
+                    for (const auto& race : *list) {
+                        if (!named(files_.races, race)) throw ProjectError(one.file, one.line, "There is no [race " + race + "]");
+                    }
+                }
+                if (!one.ray.empty() && std::none_of(game.others.begin(), game.others.end(), [&](const auto& other) { return other.section.kind == "school" && other.section.name == one.ray; })) throw ProjectError(one.file, one.line, "There is no [school " + one.ray + "]");
                 for (const auto& [place, things] : one.equips) {
                     for (const auto& thing : things) {
                         if (thing != "nothing" && !looks_->knowsWorn(thing)) throw ProjectError(one.file, one.line, "There is no [worn " + thing + "]");
@@ -800,8 +811,10 @@ private:
         };
         made.personality = byShare(files_.personalities, [](const PersonalKind& one) { return one.share; });
         if (!child) {
-            made.job = !job.empty() ? job : byShare(files_.jobs, [&](const PersonalKind& one) {
-                if (one.most > 0 && taken[one.name] >= one.most) return 0.0;
+            const auto can = [&](const PersonalKind& one) { return of.version >= one.since && (one.races.empty() || isIn(made.race, one.races)) && !isIn(made.race, one.notRaces); };
+            const auto needed = std::find_if(files_.jobs.begin(), files_.jobs.end(), [&](const PersonalKind& one) { return taken[one.name] < one.least && of.version >= one.leastSince && can(one); });
+            made.job = !job.empty() ? job : needed != files_.jobs.end() ? needed->name : byShare(files_.jobs, [&](const PersonalKind& one) {
+                if ((one.most > 0 && taken[one.name] >= one.most) || !can(one)) return 0.0;
                 if (one.places.empty()) return one.share;
                 int there = 0;
                 for (const auto& block : one.places) there += workplaces.contains(block) ? workplaces.at(block) : 0;
@@ -1178,6 +1191,12 @@ private:
         project_->direct(object, Errand{.goal = there, .speed = 0.05});
         if (now.rests > 0) return true;
         now.rests = job->fightsEvery;
+        if (const std::string name = objectOf(object); !name.empty()) {
+            messages_->publish(ObjectAttacks{name, job->fightsReach > byHand, now.enemy, job->ray});
+            // Guests see the ray too, and the movement comes by itself.
+            const auto enemy = std::find_if(project_->objects().begin(), project_->objects().end(), [&](const PlacedObject& one) { return one.id == now.enemy; });
+            if (!job->ray.empty() && network_->role() == NetworkRole::host && enemy != project_->objects().end()) network_->send(channel, "ray;" + name + ";" + job->ray + ";" + enemy->name);
+        }
         if (!now.isPlayer) (void)commands_->run(job->fights, {scene_, project_->player(), now.enemy});
         else if (now.player == me()) {
             if (!files_.people.punishes.empty()) (void)commands_->run(files_.people.punishes, {scene_, project_->player(), object});
@@ -1464,7 +1483,9 @@ private:
     void fromHost(const std::string& text) {
         const auto parts = split(text, ';', text.starts_with("is;") ? 8 : 6);
         const std::string object = network_->nameHere(partOf(parts, 1));
-        if (parts.front() == "is") {
+        if (parts.front() == "ray") {
+            if (const PlacedObject* enemy = project_ ? project_->find(network_->nameHere(partOf(parts, 3))) : nullptr) messages_->publish(ObjectAttacks{object, true, enemy->id, partOf(parts, 2)});
+        } else if (parts.front() == "is") {
             const std::string& id = parts.size() > 2 ? parts[2] : "";
             objects_[object] = id;
             told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5) + ";" + partOf(parts, 6) + ";" + partOf(parts, 7);
@@ -1574,6 +1595,7 @@ private:
     Network* network_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;
+    MessageBus* messages_ = nullptr;
     Subscription heard_, arrived_;
 
     PeopleFiles files_;
