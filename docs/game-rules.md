@@ -1595,9 +1595,44 @@ shown when = boss != none
 | `object`, `title` | Which creature it is, and its name on the screen | The name of the section |
 | `moves`, `every` | Commands with <code>&#124;</code> between them, and the seconds between two | It has to be there, `6` |
 | `rages below` | The part of its life at which it gets angry | `0`, never |
+| `shown when` | A condition for the creature, such as `lair awake = yes`. Until then nobody sees its name and life, and it has no moves | Always |
 | `when raging`, `rage moves`, `rage every` | Commands when that begins, more moves, and the seconds between two then | None, none, half of `every` |
 
 `blink` puts the creature somewhere else close to the player. `{boss}` is the title of the nearest one, or `none`, and `{boss life}` is its life in percent.
+
+### Dragons and others who sleep in a lair
+
+A `[lair]` puts a large creature into structures of the world. It sleeps there until somebody comes close or hits it, fights on foot, in the air and with its breath, and goes back to sleep when nobody is left:
+
+```
+[lair ice dragon]
+object = ice dragon
+in = ice cave
+breath = add -15 health; afflict numb to player for 3
+breath effect = ice breath
+flies like = dragon flies
+```
+
+The creature is an `[object]` with `controls = npc` and `starts = no`. Its `attack` is used on foot, and also when it dives, with the `attack reach` that it has. With `chases when = lair awake = yes` it stays asleep until it is woken.
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `object` | Which creature | The name of the section |
+| `in` | Structures from `[structures]`, each with one of them | Needed |
+| `sleeps at` | Blocks from the middle of the lowest layer of the structure: to the side, up, and to the back | `0, 1, 0` |
+| `wakes` | How close somebody has to come, in meters | `14` |
+| `guards` | How far from its place it still goes after somebody | `55` |
+| `there` | How close to a player it has to be to be there at all | `80` |
+| `returns after` | Seconds until there is another one, after it was slain. `0` for never | `3600` |
+| `flies`, `fly speed` | How many meters above the others it flies, and how many times as fast as it walks. With `flies = 0` it stays on foot | `9`, `2` |
+| `on foot`, `in the air` | Seconds that it fights in each way, a bit more or less each time | `9`, `14` |
+| `breath`, `breath every`, `breath reach` | Commands for a player who is hit, the seconds between two, and how far it goes. It goes where the player was when it started, so moving away helps, and it does not go through walls | None, `3`, `24` |
+| `breath effect`, `breath ends` | An `[effect]` along its way, and commands at the place where it ends | None |
+| `breath hurts` | How much life it takes from other creatures | `0` |
+| `when it wakes`, `when slain` | Commands | None |
+| `sleeps like`, `stands like`, `walks like`, `flies like` | Clips from the `animations` folder of the game | The usual ones |
+
+`{lair awake}` is `yes` for a creature that is not asleep. Saved games keep which lairs are empty, and for how long.
 
 ### Fighting
 
@@ -2065,6 +2100,7 @@ at = 9, 0, 12
 | `chance` | From 0 to 1, how often one is really there | `1` |
 | `biomes`, `on` | Only in these biomes, or only on this block | Everywhere |
 | `sink` | How many meters it goes into the ground | `0` |
+| `since version` | The `version` of the `[landscape]` that has it. Saved worlds get none where somebody was | `0` |
 | `at` | One, at this place. The height is measured from the ground, unless `on ground = no` | |
 
 These are for plants, so that a forest looks like one instead of like a field of trees:
@@ -2169,6 +2205,28 @@ warms = 560
 | `since version` | The `version` of the `[landscape]` that has it. Saved worlds get none close to where somebody built or is | `0` |
 
 The world never starts next to one, and no village stands on its side. For eruptions, see [natural disasters](#natural-disasters).
+
+### Rare parts of the land
+
+A `[rare]` is a round piece of land, far from the next one, with a biome that is nowhere else:
+
+```
+[rare storm lands]
+every = 2200
+chance = 0.6
+radius = 190
+height = 20
+```
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `biome` | The `[biome]` that is only there | The name of the section |
+| `every`, `chance` | Meters from one place that can have it to the next, and how many of those do | `2400`, `0.5` |
+| `radius` | Meters from the middle to its edge, which goes in and out a bit | `150` |
+| `height`, `crags` | How many meters higher the middle is, and how high the rocks on it are | `0`, `0` |
+| `since version` | The `version` of the `[landscape]` that has it | `0` |
+
+Structures and weather can name its biome. With `always in`, a `[weather]` never ends there.
 
 ### Oceans, islands, lakes and rivers
 
@@ -2418,6 +2476,7 @@ covers = snow cover
 | `turns` | How often it comes before all have had their turns and the next round starts. With `0` it never comes by itself | `1` |
 | `lasts` | Seconds, a bit more or less each time | `300` |
 | `where` | Climates, biomes or their groups, such as `cool, warm` | Everywhere |
+| `always in` | Biomes where it is always this weather, whatever comes elsewhere | None |
 | `above`, `below` | Degrees that it needs | Any |
 | `otherwise` | Where it does not fit, the first of these that does is there instead | Nothing |
 | `effect` | An `[effect]` with `each second`, around the player. Use `outside = yes`, so that roofs keep it off | None |
@@ -2532,7 +2591,7 @@ every = 200
 chance = 0.5
 ```
 
-`biomes`, `on` and `sink` work here too. The structures have to be smaller than the grid. There can be one at 0, 0, so let players start somewhere else.
+`biomes`, `on`, `sink` and `since version` work here too. With `height`, such as `height = -140`, the lowest layer is at that height, deep below the ground or high above it. The structures have to be smaller than the grid. There can be one at 0, 0, so let players start somewhere else.
 
 A structure is a drawing in letters. `[blocks]` says what each letter is. `[layer]` is a piece seen from above, from the lowest one up. `[wall]` is a piece seen from the front, from the nearest one back. `.` is nothing, and `_` makes a hole. A turned block is written as `s = stairs turned 0, 90, 0`.
 

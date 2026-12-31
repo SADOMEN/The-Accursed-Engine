@@ -19,6 +19,8 @@
 
 #include "accursed/blocks/block_grid.hpp"
 #include "climate.hpp"
+#include "rares.hpp"
+#include "softly.hpp"
 #include "volcano.hpp"
 #include "waters.hpp"
 
@@ -31,18 +33,6 @@ constexpr double raggedFoot = 14; // meters that the foot of a volcano goes in a
 constexpr int waterRoom = 24;     // blocks that the land around water can always go up
 constexpr double cliffPart = 0.3; // of a step: how much of it is the cliff, and not the level part
 
-// Smooth from 0 to 1, about 1 unit wide.
-inline double softly(std::uint32_t seed, std::uint32_t what, double x, double z) {
-    const int ix = static_cast<int>(std::floor(x)), iz = static_cast<int>(std::floor(z));
-    const auto ease = [](double t) { return t * t * (3 - 2 * t); };
-    const double tx = ease(x - ix), tz = ease(z - iz);
-    const auto along = [&](int dz) {
-        const double a = chance(seed, ix, iz + dz, what), b = chance(seed, ix + 1, iz + dz, what);
-        return a + (b - a) * tx;
-    };
-    const double front = along(0);
-    return tz == 0 ? front : front + (along(1) - front) * tz;
-}
 // Above this height of softly is about this share of a world.
 inline double softlyAbove(double share) {
     static const auto measured = [] {
@@ -75,13 +65,13 @@ struct Biome {
     double pondShare = 0.2;
     int pondDepth = 1;
     std::vector<std::string> groups;
-    bool ofWater = false;               // it is only there with an [ocean] or [river]
+    bool ofWater = false;               // it is only there with an [ocean], [river] or [rare]
 };
 
 class Land {
 public:
-    Land(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::shared_ptr<const Volcanoes> volcanoes, std::shared_ptr<const Waters> waters)
-        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), volcanoes_(std::move(volcanoes)), waters_(std::move(waters)) {
+    Land(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::shared_ptr<const Volcanoes> volcanoes, std::shared_ptr<const Rares> rares, std::shared_ptr<const Waters> waters)
+        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), volcanoes_(std::move(volcanoes)), rares_(std::move(rares)), waters_(std::move(waters)) {
         zones_.resize(climateNames.size());
         for (std::size_t i = 0; i < biomes_.size(); ++i) {
             if (biomes_[i].climate && !biomes_[i].ofWater) zones_[*biomes_[i].climate].push_back(i);
@@ -92,6 +82,10 @@ public:
         if (!volcanoes_->empty()) {
             shaped_ = true;
             above_ += volcanoes_->highest() + 1;
+        }
+        if (!rares_->empty()) {
+            shaped_ = true;
+            above_ += static_cast<int>(std::ceil(rares_->highest()));
         }
         if (!waters_->empty()) {
             shaped_ = true;
@@ -163,7 +157,7 @@ private:
         for (int dx = 0; dx < Tile::wide; ++dx) {
             for (int dz = 0; dz < deep; ++dz) {
                 const std::size_t slot = Tile::slot(fromX + dx, fromZ + dz);
-                made->biomes[slot] = onVolcano(fromX + dx, fromZ + dz).value_or(find(fromX + dx, fromZ + dz, known, dry_, zones_, 0));
+                made->biomes[slot] = onTop(fromX + dx, fromZ + dz).value_or(find(fromX + dx, fromZ + dz, known, dry_, zones_, 0));
                 if (!shaped_) made->tops[slot] = base_->surface(fromX + dx, fromZ + dz);
             }
         }
@@ -227,7 +221,7 @@ private:
         for (int dx = 0; dx < Tile::wide; ++dx) {
             for (int dz = 0; dz < deep; ++dz) {
                 const int x = fromX + dx, z = fromZ + dz;
-                double height = heights[Tile::slot(x, z)];
+                double height = rares_->height(heights[Tile::slot(x, z)], x, z);
                 Waters::Into in{};
                 if (square) {
                     in = waters_->in(*square, dx, dz);
@@ -288,6 +282,12 @@ private:
         if (!here || here->away + raggedFoot * softly(s_.seed, 4501, x / 9.0, z / 9.0) > here->one.kind->radius) return std::nullopt;
         return here->one.kind->biome;
     }
+    // The one of a volcano, or of a rare part of the land.
+    [[nodiscard]] std::optional<std::size_t> onTop(int x, int z) const {
+        if (const auto fire = onVolcano(x, z)) return fire;
+        const auto rare = rares_->empty() ? std::nullopt : rares_->at(x, z);
+        return rare ? std::optional(rare->kind->biome) : std::nullopt;
+    }
     [[nodiscard]] double heightOf(const LandShape& land, int usual, int x, int z) const {
         double height = s_.ground + land.height + (usual - s_.ground) * land.hills;
         if (land.bumps != 0) height += land.bumps * (2 * softly(s_.seed, 4001, x / land.bumpWidth, s_.flat ? 0 : z / land.bumpWidth) - 1);
@@ -334,6 +334,7 @@ private:
     double biomeSize_;
     std::shared_ptr<const Climate> climate_;
     std::shared_ptr<const Volcanoes> volcanoes_;
+    std::shared_ptr<const Rares> rares_;
     std::shared_ptr<const Waters> waters_;
     std::vector<std::size_t> dry_;                // the biomes of the land
     std::vector<std::vector<std::size_t>> zones_; // the same, for each climate

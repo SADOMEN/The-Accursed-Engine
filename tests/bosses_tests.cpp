@@ -80,6 +80,20 @@ int main() {
         CHECK((before.x != after.x || before.z != after.z) && far > 2 && far < 9);
     });
 
+    test("one that sleeps shows nothing yet", [] {
+        TestFolder files;
+        std::string sleeping = more;
+        sleeping.replace(sleeping.find("[boss lord]\n"), 12, "[value roused]\n[boss lord]\nshown when = roused > 0\n");
+        files.write("game.txt", rules + sleeping).write("scenes/a.txt", scene).write("models/hero.txt", "[part head]\nsize = 0.5, 1.8, 0.5\n");
+        Playing game(files.folder);
+        game.run(1);
+        game.say("make lord here");
+        game.run(1);
+        CHECK(game.value("boss") == "none");
+        game.say("add 1 roused");
+        game.run(0.2);
+        CHECK(game.value("boss") != "none");
+    });
     test("mistakes in the files are named", [] {
         const auto refused = [](const std::string& extra, const std::string& says) {
             TestFolder files;

@@ -95,7 +95,12 @@ int main() {
         game.talk("sword");
         CHECK(game.screen().menu()->text == "We are after the Brown bear");
         game.choose("Goodbye");
-        for (int i = 0; i < 40 && game.count("bear") > 0; ++i) game->run(0.5);
+        for (int i = 0; i < 80 && game.count("bear") > 0; ++i) {
+            Placement along = game->scene().placement(game->project().player()); // only those who come along get a part
+            along.position = {game->at("sword").x + 3, 1, game->at("sword").z};
+            game->scene().place(game->project().player(), along);
+            game->run(0.5);
+        }
         game->run(0.6);
         CHECK(game.count("bear") == 0 && game->value("beaten") == "0" && game->value("rewards") == "1");
         CHECK(game.bands()[0].is == Band::Is::roaming && game->failed.empty());

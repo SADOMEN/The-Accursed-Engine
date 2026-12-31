@@ -80,6 +80,8 @@ constexpr int leavesReach = 6;          // blocks from a trunk to the leaves it 
 // The cracks in a block that is being dug, in sixteenths of a side: left, bottom, width and height. They grow from the middle.
 constexpr std::array<std::array<int, 4>, 14> crackLines{{{7, 7, 3, 1}, {9, 8, 1, 3}, {5, 6, 2, 1}, {10, 10, 2, 1}, {5, 3, 1, 3}, {7, 4, 1, 3}, {11, 11, 1, 3}, {3, 3, 2, 1}, {8, 3, 3, 1}, {12, 13, 3, 1}, {5, 8, 1, 4}, {1, 2, 2, 1}, {11, 2, 1, 1}, {2, 11, 3, 1}}};
 constexpr const char* startOf = "start "; // and the scene, in saved games
+constexpr double flightTurns = 2.2;          // how fast one that flies gets to another speed and direction
+constexpr double fightingRoom = 0.65;       // meters that one with an attack leaves between its side and whoever it is after
 constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
 
 // A player or an NPC.
@@ -104,7 +106,9 @@ struct Character {
     std::vector<Vec3> path = {};     // the places on the way there, or empty to go straight
     double pathLeft = 0;             // seconds until it looks for the way again
     bool swims = false;              // lives in a fluid, and never leaves it
+    double weight = 0;               // its gravity, while it flies and has none
     double drift = 0;                // seconds it has swum, for going up and down
+    bool keepsOff = false;           // has an attack, so it does not have to walk into anybody
     double hops = 0, hopLeft = 0;    // how fast it hops up, or 0 to walk, and seconds until the next hop
 };
 
@@ -135,7 +139,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 18}}},
+                {{"project", {1, 19}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 4}}}};
     }
 
@@ -527,7 +531,7 @@ private:
     }
     // Everything else in a saved game belongs to its player.
     static bool ofWorld(const std::string& group) {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts", "towns", "families", "graves", "builders", "birthdays", "raids", "bands"};
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts", "towns", "families", "graves", "builders", "birthdays", "raids", "bands", "lairs"};
         return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
     }
 
@@ -1096,6 +1100,7 @@ private:
             if (Character& one = object.player ? made.players.back() : made.npcs.back(); object.npc) {
                 one.hops = object.hops;
                 one.swims = object.swims;
+                one.keepsOff = object.touched.text.empty() && std::any_of(object.others.begin(), object.others.end(), [](const Setting& each) { return each.key == "attack"; });
                 if (!one.mindName.empty() || one.wanders > 0 || one.chases > 0) one.mind = ai_->minds().make(one.mindName.empty() ? "roamer" : one.mindName);
             }
         }
@@ -2177,6 +2182,15 @@ private:
                 if (floats(at, body.size.y, floating)) physics_->setVelocity(current_, npc.id, floating);
                 continue;
             }
+            if (const auto sent = errands_.find(npc.id); sent != errands_.end() && sent->second.flies) {
+                fly(npc, at, body, sent->second, seconds);
+                continue;
+            }
+            if (npc.weight != 0) { // it lands
+                Body landing = body;
+                landing.gravity = std::exchange(npc.weight, 0.0);
+                physics_->setBody(current_, npc.id, landing);
+            }
             if (at.y < areaAt(at).fallLimit) {
                 toStart(npc);
                 npc.hunting = false;
@@ -2227,7 +2241,8 @@ private:
                 npc.arrived = going == Going::arrived;
                 npc.stuck = going == Going::stuck;
                 const bool rests = npc.hops > 0 && grounded && npc.hopLeft > 0;
-                if (!rests && (going == Going::walk || going == Going::jump)) {
+                const bool close = npc.keepsOff && thought.hunting && std::abs(thought.goal->y - at.y) < 1.5 && std::hypot(thought.goal->x - at.x, thought.goal->z - at.z) < std::max(body.size.x, body.size.z) / 2 + fightingRoom;
+                if (!rests && !close && (going == Going::walk || going == Going::jump)) {
                     velocity.x = step.x * speed;
                     velocity.z = step.z * speed;
                     if (going == Going::jump || (npc.hops > 0 && grounded)) {
@@ -2241,6 +2256,35 @@ private:
             else floats(at, body.size.y, velocity);
             physics_->setVelocity(current_, npc.id, upright(velocity));
         }
+    }
+    // Straight to its goal through the air. Over what is in the way, when there is room above it.
+    void fly(Character& npc, const Vec3& at, const Body& body, const Errand& errand, double seconds) {
+        const Vec3 now = upright(body.velocity), size = upright(body.size);
+        const double most = npc.speed * std::clamp(errand.speed, 0.0, 10.0);
+        Vec3 wanted;
+        npc.arrived = npc.stuck = false;
+        if (errand.goal) {
+            const Vec3 way = geometry::minus(*errand.goal, at);
+            const double distance = std::sqrt(geometry::dot(way, way));
+            npc.arrived = distance < 0.5;
+            if (!npc.arrived) wanted = geometry::times(way, std::min(most, distance * 2) / distance);
+            const double along = std::hypot(wanted.x, wanted.z);
+            if (along > 0.2) {
+                const Vec3 ahead{at.x + wanted.x / along * (std::max(size.x, size.z) / 2 + 1.2), at.y, at.z + wanted.z / along * (std::max(size.x, size.z) / 2 + 1.2)};
+                const Vec3 half{size.x / 2 - 0.1, size.y / 2 - 0.05, size.z / 2 - 0.1};
+                npc.stuck = physics_->solidIn(current_, upright(geometry::minus(ahead, half)), upright(geometry::plus(ahead, half)));
+                if (npc.stuck) wanted = {wanted.x * 0.3, std::max(most, 1.0) * 0.8, wanted.z * 0.3};
+            }
+        }
+        // Something this heavy does not turn at once.
+        const double part = std::min(seconds * flightTurns, 1.0);
+        const Vec3 velocity = upright(geometry::plus(geometry::times(now, 1 - part), geometry::times(wanted, part)));
+        if (body.gravity != 0) { // its wings carry it
+            Body winged = body;
+            npc.weight = std::exchange(winged.gravity, 0.0);
+            physics_->setBody(current_, npc.id, winged);
+        }
+        physics_->setVelocity(current_, npc.id, velocity);
     }
     // One that lives in the water goes up and down in it, and turns around at its edges.
     void swim(Character& npc, const Vec3& at, const Vec3& size, const Thought& thought, double seconds, Vec3& velocity) const {
@@ -2335,6 +2379,10 @@ private:
             Facing wanted = npc.facing;
             if (npc.mind) wanted.across = rigging_->facing(current_, npc.id).across;
             if (walks) wanted = towards({velocity.x, 0, velocity.z}, wanted);
+            if (const auto sent = errands_.find(npc.id); sent != errands_.end() && sent->second.looks) {
+                rigging_->turnTo(current_, npc.id, towards(geometry::minus(*sent->second.looks, eyes), wanted), npcTurnSpeed);
+                continue;
+            }
             double nearest = npc.hunting ? 1000 : walks ? 0 : npc.watches;
             for (const auto& player : running_.players) {
                 if (!scene.has(player.id)) continue;
@@ -2352,6 +2400,7 @@ private:
     void animate(const Character& one) {
         if (!one.rigged || !world_->findScene(current_)->has(one.id)) return;
         if (const auto held = held_.find(one.id); held != held_.end() && !held->second.clip.empty()) return animation_->play(current_, one.id, held->second.clip);
+        if (const auto sent = errands_.find(one.id); sent != errands_.end() && !sent->second.clip.empty()) return animation_->play(current_, one.id, sent->second.clip);
         const Vec3 velocity = upright(physics_->body(current_, one.id).velocity);
         const double along = std::hypot(velocity.x, velocity.z);
         const bool ground = physics_->onGround(current_, one.id);

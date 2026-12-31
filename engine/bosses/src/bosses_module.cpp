@@ -36,7 +36,7 @@ struct BossKind { // [boss]
     int line = 0;
     std::vector<std::string> moves, rageMoves; // commands
     double every = 6, rageEvery = 3, rageBelow = 0; // seconds, seconds, and a part of its life
-    std::string whenRaging;
+    std::string whenRaging, shownWhen;
 };
 struct RiteKind { // [rite]
     std::string name, file, title, when, whenText, does;
@@ -73,6 +73,7 @@ BossKind readBoss(const Section& section) {
     made.rageMoves = parts(fields.text("rage moves", ""), '|');
     made.rageEvery = within(section, fields, "rage every", made.every / 2, 0.2, 1000);
     made.whenRaging = fields.text("when raging", "");
+    made.shownWhen = fields.text("shown when", "");
     if (made.moves.empty()) wrong(section, "Say what it does, such as: moves = blink | make wisp here");
     fields.finish();
     return made;
@@ -217,6 +218,7 @@ public:
                 for (const auto& move : *moves) checked(move, boss.file, boss.line);
             }
             checked(boss.whenRaging, boss.file, boss.line);
+            if (!boss.shownWhen.empty()) checked("if " + boss.shownWhen + ": pause", boss.file, boss.line);
             if (!gameplay_->values().contains(boss.life)) throw ProjectError(boss.file, boss.line, "There is no [value " + boss.life + "]");
             const bool known = std::any_of(game.scenes.begin(), game.scenes.end(), [&](const auto& scene) {
                 return std::any_of(scene.second.objects.begin(), scene.second.objects.end(), [&](const ObjectData& one) { return one.name == boss.object; });
@@ -349,7 +351,7 @@ private:
         double least = seenWithin;
         for (const auto& one : project_->objects()) {
             const BossKind* kind = one.data ? bossOf(one.data->name) : nullptr;
-            if (!kind || !scene()->has(one.id)) continue;
+            if (!kind || !scene()->has(one.id) || (!kind->shownWhen.empty() && !commands_->isSo(kind->shownWhen, {scene_, project_->player(), one.id}))) continue;
             if (const double far = away(at, scene()->placement(one.id).position); far <= least) {
                 least = far;
                 found = {&one, kind};

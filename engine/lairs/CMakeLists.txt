@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_lairs STATIC src/lairs_module.cpp)
+target_include_directories(accursed_lairs PUBLIC include)
+target_link_libraries(accursed_lairs PUBLIC accursed_project PRIVATE accursed_blocks accursed_building accursed_creatures accursed_effects accursed_gameplay accursed_network)

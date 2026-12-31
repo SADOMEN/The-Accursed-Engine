@@ -46,6 +46,7 @@ struct Settlement {
     BlockPlace middle;
     std::uint32_t seed = 0; // a number of its own, the same each time in the same world
     int version = 1;        // of the land there, see LandscapeSettings::version
+    int low = 0;            // the height of its lowest layer, for one from a drawing
 };
 
 // A mountain with lava in it.

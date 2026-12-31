@@ -51,6 +51,7 @@ struct WeatherKind {
     int turns = 1;                       // in each round through all of them. 0 never comes by itself
     double lasts = 300;
     std::vector<std::string> where;      // climates, biomes and groups, or empty for everywhere
+    std::vector<std::string> always;     // the same, where it never ends
     std::optional<double> above, below;  // degrees
     std::vector<std::string> otherwise;  // where it does not fit, the first of these that does
     std::string effect;
@@ -155,9 +156,12 @@ public:
     double strength() const override { return strength_; }
 
     std::string at(const BlockPlace& place) const override {
-        if (front_.empty()) return "";
         // Other dimensions have no weather.
         if (project_ && project_->areaAt({static_cast<double>(place.x), 0, static_cast<double>(place.z)}).region != 0) return "";
+        for (const auto& [name, own] : kinds_) {
+            if (!own.always.empty() && blocks_->find(scene_) && std::any_of(own.always.begin(), own.always.end(), [&](const std::string& in) { return building_->isIn(scene_, ground(place), in); })) return name;
+        }
+        if (front_.empty()) return "";
         const WeatherKind& kind = kinds_.at(front_);
         if (fits(kind, place)) return front_;
         for (const auto& name : kind.otherwise) {
@@ -231,6 +235,7 @@ public:
             made.turns = static_cast<int>(within("turns", made.turns, 0, 100));
             made.lasts = within("lasts", made.lasts, 1, 86400);
             made.where = namesIn(fields.text("where", ""));
+            made.always = namesIn(fields.text("always in", ""));
             made.above = numberIn(fields.text("above", ""));
             made.below = numberIn(fields.text("below", ""));
             made.otherwise = namesIn(fields.text("otherwise", ""));

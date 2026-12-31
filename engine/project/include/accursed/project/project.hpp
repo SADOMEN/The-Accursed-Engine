@@ -69,6 +69,9 @@ struct Errand {
     std::optional<Vec3> goal; // empty to stand still
     double speed = 1;         // a part of its own speed
     bool determined = false;  // looks further for a way, and gets as near as it can
+    bool flies = false;       // straight there through the air, also up and down. Without a goal it stays where it is
+    std::string clip = {};    // the animation meanwhile, or empty for the usual ones
+    std::optional<Vec3> looks = {}; // turns to this place, instead of the way it goes
 };
 
 class Project {
