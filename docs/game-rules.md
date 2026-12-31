@@ -3262,15 +3262,26 @@ save new scenes = yes
 
 ## Playing together
 
-`play together` is a command that opens a menu, to let others join, to find a game on the same network, or to open another window on this computer. `host`, `join 192.168.1.20`, `open window`, `leave game`, `nickname Ann` and `chat hello` are commands too. `chat` alone opens a box to type in, which is nice for an `[ability]` with a key. A game with `[network]` also has "Play together" in its main menu. The first time you host, Windows asks whether the game may use the network.
+`play together` is a command that opens a menu, to let others join, to find a game on the same network, or to open another window on this computer. `host`, `join 192.168.1.20`, `open window`, `leave game`, `nickname Ann` and `chat hello` are commands too. The host can send a guest away with `kick Ann`. `chat` alone opens a box to type in, which is nice for an `[ability]` with a key. A game with `[network]` also has "Play together" in its main menu. The first time you host for others on the network, Windows asks whether the game may use the network.
 
 ```
 [network]
 players = 4
 shared = coins
+reach = network
+password = cave
+guests may go = yes
+guests may build = yes
+guests may make = yes
+guests may change = coins
+guests may store = yes
 ```
 
 One computer is the host, and moves the NPCs. Everybody is always in the same scene. Blocks and objects are the same for everybody, and so are the values under `shared`. Each player has their own of everything else, such as items and quests. Both computers need the same files. A guest gets the seed and the choices of the host's world, and their own world stays as it is.
+
+The host decides what guests may change. By default a guest can still walk, chat, choose a name, look different, hold something, and use storage. A guest cannot move everybody to another scene, change blocks or panels, make or remove objects, or change shared values, unless the game says so. `guests may go`, `guests may build` and `guests may make` can be `yes`. `guests may store` is `yes` unless you say `no`. `guests may change` can be `yes`, `no`, or the names of values, such as `coins`. A refused message is ignored, the host is told, and the guest is shown what is really so. [Playing together, safely](multiplayer-security.md) has examples of the messages, and a table of the defaults.
+
+`reach` is `this computer` unless you say `network`. Only then can another computer join, and only then does `play together` look for games on the same network. A server started with `--server` follows the same setting. `--only-here` still keeps it on this computer. `password` is optional. Guests of the same game files use that password. You can also type `password cave` before hosting or joining, or `join 192.168.1.20 cave`. The password itself is not sent.
 
 `[spawns]` makes creatures appear around every player, `most` for each of them, and creatures attack whoever is nearest.
 
@@ -3283,11 +3294,11 @@ accursed.exe --server my-game
 
 The first line opens three players next to each other on this computer. They are connected to a server without a window, which keeps the world, saves it, and ends after the last one leaves. The second line starts only the server, for others to join. `--world Cave` is the world to make or go on with, and `--seed 12` is for a new one.
 
-Everybody who joins has a name, from `nickname`, `--name` or the question "Who are you?". The host keeps what each of them carries, knows and wears in the saved game, under that name. Whoever comes back with the same name goes on where they were. There are no passwords, so anybody who joins can choose any name that is not in use.
+Everybody who joins has a name, from `nickname`, `--name` or the question "Who are you?". The host keeps what each of them carries, knows and wears in the saved game, under that name. Whoever comes back with the same name goes on where they were. Without a password, anybody who joins can choose any name that is not in use. A password keeps out those who do not know it, but it does not stop someone who already knows a name from using it.
 
 Rules run on every computer. Start one with `when = network != guest` when only one of them should do it.
 
-`port` is `47310`, unless you choose another. To play over the internet, the host has to open that port in their router, and gives others their address. Messages are not encrypted, so do not use the chat for secrets.
+`port` is `47310`, unless you choose another. To play over the internet, set `reach = network`, and the host has to open that port in their router, and gives others their address. Messages are not encrypted, so do not use the chat for secrets.
 
 ## Mods
 
