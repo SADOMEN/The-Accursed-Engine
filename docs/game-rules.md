@@ -310,7 +310,7 @@ guests may change = coins
 
 One computer is the host, and moves the NPCs. Everybody is always in the same scene. Blocks and objects are the same for everybody, and so are the values under `shared`. Each player has their own of everything else, such as items and quests. Both computers need the same files.
 
-The host decides what guests may change. By default a guest can walk, chat, and choose a name, and cannot move everybody to another scene, change blocks, make or remove objects, or change shared values. `guests may go`, `guests may build` and `guests may make` can be `yes`. `guests may change` can be `yes`, `no`, or the names of values, such as `coins`. A refused message is ignored, the host is told, and the guest is shown what is really so.
+The host decides what guests may change. By default a guest can walk, chat, and choose a name, and cannot move everybody to another scene, change blocks, make or remove objects, or change shared values. `guests may go`, `guests may build` and `guests may make` can be `yes`. `guests may change` can be `yes`, `no`, or the names of values, such as `coins`. A refused message is ignored, the host is told, and the guest is shown what is really so. [Playing together, safely](multiplayer-security.md) has examples of the messages, and a table of the defaults.
 
 `reach` is `this computer` unless you say `network`. Only then can another computer join, and only then does `play together` look for games on the same network. `password` is optional. Guests of the same game files use that password. You can also type `password cave` before hosting or joining, or `join 192.168.1.20 cave`. The password itself is not sent. Without it, anybody who can reach the host and has the same files can join.
 
