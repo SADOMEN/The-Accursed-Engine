@@ -281,6 +281,7 @@ In `[magic]`, four more settings take a number or a value, in percent: `saves he
 | `changes` | Blocks and fluids that turn into others: `water > ice, grass > nothing` |
 | `gives` | Statuses: `burning, slow for 8` |
 | `summons`, `stays` | An object that helps for so many seconds |
+| `when`, `when not` | A condition for casting it, such as `form = wolf`, and what players are told when it is not so |
 | `when cast`, `when hit`, `when landed` | Commands. `this` is the creature that was hit |
 | `color`, `trail`, `flash`, `cast flash`, `sound` | Effects and a sound |
 | `known` | `yes` when the player knows it from the start |
@@ -967,6 +968,26 @@ A `[conveyor]` is a block that carries who stands on it towards its front, `spee
 - A guest sees no things on belts for now, only what is in the chests.
 - `things on conveyors` is how many there are.
 
+### Another body for a while
+
+A `[form]` in `game.txt` is another body for the player, such as that of a wolf. `become wolf` changes them, and `become myself` changes them back:
+
+```
+[form wolf]
+model = forms/wolf
+when starts = add 40 swiftness
+when ends = add -40 swiftness
+
+[form bat]
+model = forms/bat
+flies = 6
+```
+
+- The model needs the names of parts that the player's own model has, such as `head`, `torso` and `left arm`, so that it moves in the same way. It can have more, or fewer.
+- With `flies`, players rise at that many meters a second while they hold the key for `jump`, and glide down slowly otherwise.
+- `form` is what they are now, or `myself`, in a text or a condition, such as `when = form = wolf`. `form title` is its `title`.
+- It is saved with the world, and players of a shared game see each other's. How large the player is for walls and doors stays the same.
+
 ## Rules and scripts
 
 A rule does something by itself:
@@ -994,7 +1015,7 @@ A command starts when something happens, so it can never freeze a game or touch 
 | `mind` | `roamer` walks around and chases, `guard` stays at its place and chases, `follower` stays close to the player, and `coward` runs away. `roamer` if left out |
 | `needs to see` | `yes` when walls hide players from it |
 | `group` | NPCs of one group call each other when they notice a player |
-| `chases when` | A condition, such as `trust < 0` |
+| `chases when` | A condition, such as `trust < 0`. Values that the creature has itself count too, such as `life < 50` |
 
 In 3D and the angled view of 2.5D they find their way around walls and up steps of one meter.
 
@@ -1528,6 +1549,7 @@ These are settings of an `[object]`:
 | Setting | What it does |
 | --- | --- |
 | `attack` | Commands for when the player is near, such as `add -5 health` |
+| `every second` | Commands that it does by itself each second. `this` is the creature, so `if night = no and outside = yes: add -8 life to this` lets it burn in the sun |
 | `attack reach`, `attack every` | How near, in meters, and the seconds between attacks. `1.5` and `1` when left out. From more than 3 meters away it does not go through walls |
 | `when hit` | Commands for when a player clicks on it from nearby, such as `add -damage life to this`. The key is the one for digging |
 | `values` | What its own values start with, such as `values = 30 life, 2 armor` |

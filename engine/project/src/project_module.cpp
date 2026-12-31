@@ -35,7 +35,7 @@ namespace accursed {
 
 namespace {
 
-constexpr double swimSpeed = 4, swimDrag = 0.65, sinkSpeed = 2; // meters per second up in a fluid, the part of walking that is left, and how fast one sinks at most
+constexpr double swimSpeed = 4, swimDrag = 0.65, sinkSpeed = 2, glideSpeed = 2.5; // meters per second up in a fluid, the part of walking that is left, how fast one sinks at most, and the same for those who fly
 constexpr double kneesBelow = 0.25;           // of how tall someone is, below their middle
 constexpr double caveBegins = 2, caveFades = 8; // meters below the ground: where the background of caves begins, and until it is all there is
 constexpr double outOfTheWay = 100000;       // meters above the world, for a player who is not there
@@ -131,7 +131,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 17}}},
+                {{"project", {1, 18}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 4}}}};
     }
 
@@ -371,6 +371,7 @@ public:
         pace_ = std::max(part, 0.0);
         sprints_ = sprints;
     }
+    void setWings(double rise) override { wings_ = std::max(rise, 0.0); }
     void setStride(double walking, double jumping) override {
         stride_ = std::max(walking, 0.0);
         leap_ = std::max(jumping, 0.0);
@@ -2027,6 +2028,10 @@ private:
                 (zIsHeight ? velocity.z : velocity.y) = player.jump * leap_;
                 play(player.id, player.jumpSound);
             }
+            if (wings_ > 0) {
+                double& up = zIsHeight ? velocity.z : velocity.y;
+                up = input_->held("jump") ? wings_ : std::max(up, -glideSpeed);
+            }
             const Vec3 position = scene.placement(player.id).position;
             if (!zIsHeight && swims(position, physics_->body(current_, player.id).size.y, velocity)) {
                 velocity.x *= swimDrag;
@@ -2158,7 +2163,7 @@ private:
             }
             MindView view{.position = at, .home = upright(npc.start.position), .seconds = seconds, .wanders = npc.wanders, .chases = npc.chases, .deep = deep, .arrived = npc.arrived, .stuck = npc.stuck};
             view.chance = [this](double from, double to) { return chance(from, to); };
-            if (!isSo(npc.chasesWhen)) view.chases = 0;
+            if (!isSo(npc.chasesWhen, npc.id)) view.chases = 0;
             for (const auto& player : running_.players) {
                 if (!scene.has(player.id) || (npc.needsToSee && !sees(npc, player))) continue;
                 const Vec3 there = upright(scene.placement(player.id).position), way = geometry::minus(there, at);
@@ -2217,9 +2222,9 @@ private:
     }
 
     // An empty condition is always so, and one about something that is not there never is.
-    [[nodiscard]] bool isSo(const std::string& condition) const {
+    [[nodiscard]] bool isSo(const std::string& condition, ObjectId object = 0) const {
         try {
-            return condition.empty() || commands_->isSo(condition, {current_, player(), 0});
+            return condition.empty() || commands_->isSo(condition, {current_, player(), object});
         } catch (const std::exception&) {
             return false;
         }
@@ -2396,6 +2401,7 @@ private:
     std::map<ObjectId, double> paces_;        // of those that are not as fast as usual
     std::set<BlockPlace> placedHere_;         // ore and such that a player put there
     double stride_ = 1, leap_ = 1;            // on top of that, from attributes
+    double wings_ = 0;                        // meters each second up while jumping, or 0 without flying
     double pace_ = 1;                         // how fast players walk, compared to their own speed
     bool sprints_ = true;
     std::optional<std::string> building_;     // carried, free or usual, when a command chose that

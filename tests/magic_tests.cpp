@@ -23,6 +23,7 @@ const std::string rules =
     "[spell fire bolt]\nschool = fire\ncosts = 20 mana\ndamage = 30\ngives = burning\nknown = yes\nwhen cast = add 1 casts\n"
     "[spell big fire]\nschool = fire\ncosts = 5 mana\nlevel = 50\nknown = yes\n"
     "[spell blood beam]\nschool = fire\ncosts = 10 health, 1 ash\nshape = beam\ndamage = 40\ndrains = 0.5\nwait = 5\n"
+    "[spell howl]\nshape = self\nwhen = strong >= 1\nwhen not = Only for the strong\nwhen cast = add 100 casts\n"
     "[spell chain]\nschool = fire\nshape = beam\ndamage = 10\njumps = 3\n"
     "[spell wave]\nschool = fire\nshape = burst\nradius = 12\ndamage = 5\npushes = 6\n"
     "[spell cloud]\nschool = fire\nshape = touch\nradius = 12\ndamage = 4\nlasts = 2\nevery = 0.5\n"
@@ -122,6 +123,19 @@ int main() {
         CHECK(playing.value("health") == "10" && playing.life("rat") == 20);
     });
 
+    test("some spells have a condition", [&] {
+        TestFolder files;
+        files.write("game.txt", usual).write("models/npc/a.txt", smallModel).write("scenes/a.txt", field);
+        Casting game(files.folder);
+        const auto casts = [&] { return game.kernel.get<Commands>().read("casts", {}).value_or("?"); };
+        (void)game.say("learn howl; cast howl");
+        game.run(0.2);
+        CHECK(casts() == "0");
+        CHECK(game.say("add 1 strong"));
+        (void)game.say("learn howl; cast howl");
+        game.run(0.2);
+        CHECK(casts() == "100");
+    });
     test("schools are strong and weak against creatures, and spells reach many", [&] {
         TestFolder game;
         game.write("game.txt", usual).write("models/npc/a.txt", smallModel).write("scenes/a.txt", field);

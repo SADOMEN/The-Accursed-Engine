@@ -54,6 +54,15 @@ struct LookKind {
     std::set<std::string> parts;
     std::vector<LookChoice> choices; // the first one is what the body looks like by itself
 };
+// One [form]: another body instead of the player's own.
+struct FormKind {
+    std::string name, title, whenStarts, whenEnds;
+    std::shared_ptr<const Model> model;
+    double wings = 0;
+    std::string file;
+    int line = 0;
+};
+const std::string formKey = "form";
 struct LooksKind {
     bool there = false, starts = true;
     std::string title = "Your character", text;
@@ -77,7 +86,7 @@ std::vector<std::string> listed(const std::string& text, char by = ',') {
 class LooksModule final : public Module, public Looks, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 1}}},
+        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 2}}},
                 {{"world", {1, 0}}, {"rendering", {1, 11}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 5}}}};
     }
 
@@ -101,6 +110,8 @@ public:
         parts_->remove(*this);
         kind_ = {};
         kinds_.clear();
+        forms_.clear();
+        form_.clear();
         now_.clear();
         project_ = nullptr;
         figure_ = 0;
@@ -135,8 +146,13 @@ public:
     bool isOpen() const override { return open_; }
 
     std::string chosen() const override { return written(now_); }
+    std::string shown() const override {
+        const std::string text = written(now_);
+        return form_.empty() ? text : text + (text.empty() ? "" : ";") + formKey + "=" + form_;
+    }
     void choose(const std::string& looks) override {
         now_ = read(looks);
+        now_.erase(formKey);
         asked_ = true;
         dressPlayer();
     }
@@ -159,13 +175,14 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"looks", "look"}; }
+    std::vector<std::string> sections() const override { return {"looks", "look", "form"}; }
 
     void load(const GameData& game) override {
         LooksKind kind;
         std::vector<LookKind> kinds;
+        std::vector<FormKind> forms;
         for (const auto& [scene, section] : game.others) {
-            if (section.kind != "looks" && section.kind != "look") continue;
+            if (section.kind != "looks" && section.kind != "look" && section.kind != "form") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
             if (!scene.empty()) wrong("This belongs in game.txt, because it is for the whole game");
             Fields fields(section);
@@ -175,7 +192,23 @@ public:
                 kind.title = fields.text("title", kind.title);
                 kind.text = fields.text("text", "");
                 kind.starts = fields.yes("starts open", true);
+            } else if (section.kind == "form") {
+                if (section.name.empty() || section.name == "myself") wrong("This needs a name, such as [form wolf]");
+                if (section.name.find_first_of("=;:|") != std::string::npos) wrong("The name of a [form] cannot have = ; : or |");
+                if (std::any_of(forms.begin(), forms.end(), [&section = section](const FormKind& one) { return one.name == section.name; })) wrong("There already is a [form " + section.name + "]");
+                FormKind form{.name = section.name, .title = fields.text("title", titled(section.name)), .whenStarts = fields.text("when starts", ""), .whenEnds = fields.text("when ends", ""), .file = section.file, .line = section.line};
+                form.wings = fields.number("flies", 0);
+                if (form.wings < 0 || form.wings > 100) wrong("'flies' should be from 0 to 100 meters a second");
+                const auto* model = fields.find("model");
+                if (!model) wrong("This needs a 'model', with the same names of parts as the player's own");
+                try {
+                    form.model = assets_->model(model->value);
+                } catch (const std::exception& error) {
+                    throw ProjectError(model->file, model->line, error.what());
+                }
+                forms.push_back(std::move(form));
             } else {
+                if (section.name == formKey) wrong("A [look] cannot have the name 'form'");
                 if (section.name.empty()) wrong("This needs a name, such as [look hair]");
                 if (section.name.find_first_of("=;:|") != std::string::npos) wrong("The name of a [look] cannot have = ; : or |");
                 if (std::any_of(kinds.begin(), kinds.end(), [&section = section](const LookKind& one) { return one.name == section.name; })) wrong("There already is a [look " + section.name + "]");
@@ -186,6 +219,18 @@ public:
         if (!kinds.empty() && !kind.there) kind.there = true;
         kind_ = std::move(kind);
         kinds_ = std::move(kinds);
+        forms_ = std::move(forms);
+        if (!formNamed(form_)) form_.clear();
+    }
+
+    void check(const GameData&) override {
+        for (const auto& form : forms_) {
+            for (const auto& line : {form.whenStarts, form.whenEnds}) try {
+                if (!line.empty()) commands_->check(line);
+            } catch (const std::exception& error) {
+                throw ProjectError(form.file, form.line, error.what());
+            }
+        }
     }
 
     void enter(Project& project, const RunningScene&) override {
@@ -194,17 +239,25 @@ public:
     }
     void leave() override {
         if (open_) finish();
+        form_.clear();
+        if (project_) project_->setWings(0);
         project_ = nullptr;
     }
 
     void save(SaveData& to) const override {
         if (kind_.there && asked_) to["looks"]["chosen"] = chosen();
+        if (!form_.empty()) to["looks"][formKey] = form_;
     }
     void restore(const SaveData& from) override {
         const auto found = from.find("looks");
         asked_ = found != from.end() && found->second.contains("chosen");
         // Otherwise it begins with the character of the world before, if any.
         if (asked_) now_ = read(found->second.at("chosen"));
+        now_.erase(formKey);
+        // What it gave is saved with the values, so nothing starts again.
+        const auto was = found != from.end() ? found->second.find(formKey) : SaveData::mapped_type::const_iterator{};
+        form_ = found != from.end() && was != found->second.end() && formNamed(was->second) ? was->second : "";
+        if (project_) project_->setWings(form_.empty() ? 0 : formNamed(form_)->wings);
         dressPlayer();
     }
 
@@ -280,7 +333,12 @@ private:
             now_[kind->name] = title;
             dressPlayer();
         }, [parted](const std::string& rest) { (void)parted(rest); }});
+        commands_->add({"become", "become <form>: the player gets another body, such as: become wolf. 'become myself' ends it", [this](const std::string& rest, const Doer& doer) { become(rest, doer); }, [this](const std::string& rest) {
+            if (rest != "myself" && !formNamed(rest)) throw CommandError("There is no [form " + rest + "]");
+        }});
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
+            if (name == formKey && !forms_.empty()) return form_.empty() ? "myself" : form_;
+            if (name == "form title" && !forms_.empty()) return form_.empty() ? "" : formNamed(form_)->title;
             if (!name.starts_with("look ")) return std::nullopt;
             const LookKind* kind = find(name.substr(5));
             return kind ? std::optional(kind->choices[indexOf(*kind, now_)].title) : std::nullopt;
@@ -290,6 +348,23 @@ private:
     [[nodiscard]] const LookKind* find(const std::string& name) const {
         const auto found = std::find_if(kinds_.begin(), kinds_.end(), [&](const LookKind& one) { return one.name == name; });
         return found == kinds_.end() ? nullptr : &*found;
+    }
+    [[nodiscard]] const FormKind* formNamed(const std::string& name) const {
+        const auto found = std::find_if(forms_.begin(), forms_.end(), [&](const FormKind& one) { return one.name == name; });
+        return found == forms_.end() ? nullptr : &*found;
+    }
+    void become(const std::string& name, const Doer& doer) {
+        const std::string next = name == "myself" ? "" : name;
+        if (!next.empty() && !formNamed(next)) throw CommandError("There is no [form " + next + "]");
+        if (!project_ || next == form_) return;
+        const FormKind* before = formNamed(form_);
+        const FormKind* after = formNamed(next);
+        const std::string ends = before ? before->whenEnds : "", starts = after ? after->whenStarts : "";
+        form_ = after ? next : "";
+        project_->setWings(after ? after->wings : 0);
+        dressPlayer();
+        if (!ends.empty()) (void)commands_->run(ends, doer);
+        if (!starts.empty()) (void)commands_->run(starts, doer);
     }
     static const LookChoice* choiceOf(const LookKind& kind, const std::string& title) {
         const auto found = std::find_if(kind.choices.begin(), kind.choices.end(), [&](const LookChoice& one) { return one.title == title; });
@@ -314,6 +389,7 @@ private:
         for (const auto& one : listed(text.substr(0, longestLine), ';')) {
             const auto equals = one.find('=');
             if (equals == std::string::npos) continue;
+            if (one.substr(0, equals) == formKey && formNamed(one.substr(equals + 1))) all[formKey] = one.substr(equals + 1);
             const LookKind* kind = find(one.substr(0, equals));
             if (kind && choiceOf(*kind, one.substr(equals + 1))) all[kind->name] = one.substr(equals + 1);
         }
@@ -330,6 +406,8 @@ private:
     }
 
     [[nodiscard]] Rig rigFor(const ObjectData& body, const Chosen& looks, bool zIsHeight) const {
+        const auto form = looks.find(formKey);
+        if (const FormKind* other = form == looks.end() ? nullptr : formNamed(form->second)) return rigLike(body, dressed(*other->model, {}, {}, body.scale), zIsHeight);
         std::vector<std::shared_ptr<const Model>> worn;
         std::vector<Recolor> colors;
         for (const auto& kind : kinds_) {
@@ -350,9 +428,11 @@ private:
     }
 
     void dressPlayer() {
-        if (!project_ || !kind_.there) return;
+        if (!project_ || (!kind_.there && forms_.empty())) return;
+        Chosen now = now_;
+        if (!form_.empty()) now[formKey] = form_;
         for (const auto& object : project_->objects()) {
-            if (object.data->player && object.data->rig && object.data->model) dressLike(project_->currentScene(), object.id, *object.data, now_);
+            if (object.data->player && object.data->rig && object.data->model) dressLike(project_->currentScene(), object.id, *object.data, now);
         }
         messages_->publish(LooksChanged{});
     }
@@ -423,6 +503,8 @@ private:
     Project* project_ = nullptr;
     LooksKind kind_;
     std::vector<LookKind> kinds_;
+    std::vector<FormKind> forms_;
+    std::string form_; // the name of the one that the player has now, or empty
     Chosen now_;
     ObjectId figure_ = 0;
     double turn_ = 0;

@@ -52,6 +52,7 @@ struct SpellKind {
     std::vector<std::pair<std::string, double>> statuses;     // on what it hits, or on the player for self
     std::string summons;
     double stays = 60;          // seconds that a helper does
+    std::string when, whenNot;                 // a condition for casting it, and what is said when it is not so
     std::string whenCast, whenHit, whenLanded; // commands
 
     std::optional<Color> color;

@@ -171,8 +171,8 @@ public:
             if (role_ == NetworkRole::guest) tell({"store", scene_, placeLine(asked.at), asked.item, std::to_string(asked.count)});
         });
         lookChanges_ = messages_->subscribe<LooksChanged>([this](const LooksChanged&) {
-            if (!connected() || !looks_ || looks_->chosen() == toldLooks_) return;
-            toldLooks_ = looks_->chosen();
+            if (!connected() || !looks_ || looks_->shown() == toldLooks_) return;
+            toldLooks_ = looks_->shown();
             if (role_ == NetworkRole::host) tellPeople();
             else tell({"look", toldLooks_});
         });
@@ -1033,7 +1033,7 @@ private:
         Lines message{"people"};
         for (const auto& player : players()) {
             const auto other = others_.find(player.number);
-            message.push_back(std::to_string(player.number) + "|" + player.name + "|" + (other != others_.end() ? other->second.looks : looks_ ? looks_->chosen() : ""));
+            message.push_back(std::to_string(player.number) + "|" + player.name + "|" + (other != others_.end() ? other->second.looks : looks_ ? looks_->shown() : ""));
         }
         tell(message);
         messages_->publish(NetworkChanged{role_});

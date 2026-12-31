@@ -86,6 +86,7 @@ public:
         parts_->remove(*this);
         spawns_.clear();
         attacks_.clear();
+        always_.clear();
         leave();
         project_ = nullptr;
     }
@@ -104,7 +105,7 @@ public:
     // ---- As a part of the game ----
 
     std::vector<std::string> sections() const override { return {"spawns"}; }
-    std::vector<std::string> objectSettings() const override { return {"attack", "attack reach", "attack every"}; }
+    std::vector<std::string> objectSettings() const override { return {"attack", "attack reach", "attack every", "every second"}; }
 
     void load(const GameData& game) override {
         std::vector<Spawns> all;
@@ -152,11 +153,12 @@ public:
             }
             all.push_back(std::move(made));
         }
-        std::map<std::pair<std::string, std::string>, Attack> attacks;
+        std::map<std::pair<std::string, std::string>, Attack> attacks, always;
         for (const auto& [name, scene] : game.scenes) {
             for (const auto& object : scene.objects) {
                 const Section section = othersOf(object);
                 Fields fields(section);
+                if (const std::string does = fields.text("every second", ""); !does.empty()) always[{name, object.name}] = {.commands = does, .file = section.file, .line = section.line};
                 Attack made{.commands = fields.text("attack", ""), .file = section.file, .line = section.line};
                 made.reach = fields.number("attack reach", made.reach);
                 made.every = fields.number("attack every", made.every);
@@ -168,6 +170,7 @@ public:
         }
         spawns_ = std::move(all);
         attacks_ = std::move(attacks);
+        always_ = std::move(always);
     }
 
     void check(const GameData&) override {
@@ -182,6 +185,7 @@ public:
             if (!one.when.empty()) line("if " + one.when + ": pause", one.file, one.line);
         }
         for (const auto& [name, attack] : attacks_) line(attack.commands, attack.file, attack.line);
+        for (const auto& [name, one] : always_) line(one.commands, one.file, one.line);
     }
 
     void enter(Project& project, const RunningScene& scene) override {
@@ -214,6 +218,7 @@ public:
         // The host of a shared game does it for everybody.
         if (!project_ || scene_.empty() || project_->paused() || commands_->read("network", {}).value_or("") == "guest") return;
         attack(seconds);
+        live(seconds);
         if (!blocks_->find(scene_)) return;
         for (auto& one : spawns_) {
             if ((one.left -= seconds) > 0) continue;
@@ -359,6 +364,18 @@ private:
         }
         return true;
     }
+    // What some do by themselves each second, such as burning in the sun.
+    void live(double seconds) {
+        if (always_.empty() || (sinceLived_ += seconds) < 1) return;
+        sinceLived_ = 0;
+        std::vector<std::pair<ObjectId, std::string>> all; // commands can take away objects
+        for (const auto& object : project_->objects()) {
+            if (const auto found = always_.find({scene_, object.data->name}); found != always_.end()) all.push_back({object.id, found->second.commands});
+        }
+        for (const auto& [id, commands] : all) {
+            if (world_->findScene(scene_)->has(id)) (void)commands_->run(commands, {scene_, project_->player(), id});
+        }
+    }
     void attack(double seconds) {
         for (auto& [id, left] : rests_) left -= seconds;
         std::erase_if(rests_, [](const auto& one) { return one.second <= 0; });
@@ -409,6 +426,8 @@ private:
     std::map<std::pair<std::string, std::string>, Attack> attacks_; // by scene and object
     std::map<std::string, std::string> from_;                       // objects, and the [spawns] they are from
     std::map<ObjectId, double> rests_;                              // seconds until each can attack again
+    std::map<std::pair<std::string, std::string>, Attack> always_;  // the same, for 'every second'
+    double sinceLived_ = 0;
     double sinceLook_ = 0;
     std::size_t turn_ = 0; // whose turn it is to have something appear
     MessageBus* messages_ = nullptr;

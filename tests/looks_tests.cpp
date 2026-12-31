@@ -125,8 +125,43 @@ int main() {
         game.run(0.3);
         CHECK(!menu.isOpen() && !looks.isOpen() && looks.chosen() == "skin=Dark");
     });
+    test("a form is another body for a while", [] {
+        const std::string more = "[value speedy]\n[form wolf]\nmodel = forms/wolf\nwhen starts = add 5 speedy\nwhen ends = add -5 speedy\n[form bat]\nmodel = forms/wolf\nflies = 6\n";
+        Game files(more);
+        files.folder.write("models/forms/wolf.txt", "[part torso]\nposition = 0, 1, 0\nsize = 0.7, 0.7, 1\ncolor = #303030\n[part head]\nposition = 0, 1.6, -0.3\nsize = 0.4, 0.4, 0.6\ncolor = #303030\n[part tail]\nposition = 0, 1, 0.8\nsize = 0.1, 0.1, 0.6\ncolor = #303030\nattached to = torso\n[part tip]\nposition = 0, 1, 1.2\nsize = 0.1, 0.1, 0.2\ncolor = #303030\nattached to = tail\n");
+        Playing game(files.folder.folder);
+        game.run(0.5);
+        game.kernel.get<Interface>().closeAll();
+        game.run(0.5);
+        auto& looks = game.kernel.get<Looks>();
+        const auto value = [&](const char* name) { return game.kernel.get<Commands>().read(name, {}).value_or("?"); };
+        CHECK(game.say("wear hat: Green") && value("form") == "myself");
+        const std::size_t own = rigOfPlayer(game).joints.size();
+        CHECK(game.say("become wolf") && value("form") == "wolf" && value("speedy") == "5" && rigOfPlayer(game).joints.size() != own);
+        CHECK(looks.chosen() == "hat=Green" && looks.shown() == "hat=Green;form=wolf");
+        CHECK(game.say("become wolf") && value("speedy") == "5" && !game.say("become dragon"));
+        // Saved, without starting again.
+        const SaveData saved = game.project().save();
+        CHECK(game.say("become myself") && value("speedy") == "0" && rigOfPlayer(game).joints.size() == own);
+        game.project().restore(saved);
+        game.run(0.2);
+        CHECK(value("form") == "wolf" && value("speedy") == "5" && looks.chosen() == "hat=Green");
+        // One form after the other ends the first.
+        CHECK(game.say("become bat") && value("speedy") == "0");
+        game.run(1);
+        const double low = game.at("hero").y;
+        game.key("space", true);
+        game.run(1);
+        const double high = game.at("hero").y;
+        game.key("space", false);
+        game.run(0.5);
+        CHECK(high > low + 5 && game.at("hero").y > high - 1.6);
+        CHECK(game.say("become myself"));
+        game.run(1.5);
+        CHECK(game.at("hero").y < low + 0.1);
+    });
     test("mistakes in the files are named", [] {
-        for (const std::string more : {"[look eyes]\n", "[look eyes]\nreplaces = #FFFFFF\n", "[look eyes]\nreplaces = #FFFFFF\ncolors = Red\n", "[look eyes]\nchoice 1 = A: looks/nothing\n", "[look hat]\nchoice 1 = A\n", "[look eyes]\nchoice 1 = A\nchoice 2 = A\n"}) {
+        for (const std::string more : {"[look eyes]\n", "[look eyes]\nreplaces = #FFFFFF\n", "[look eyes]\nreplaces = #FFFFFF\ncolors = Red\n", "[look eyes]\nchoice 1 = A: looks/nothing\n", "[look hat]\nchoice 1 = A\n", "[look eyes]\nchoice 1 = A\nchoice 2 = A\n", "[form wolf]\n", "[form wolf]\nmodel = hero\nflies = -1\n", "[form wolf]\nmodel = hero\nwhen ends = dance\n"}) {
             Game files(more);
             bool said = false;
             try {

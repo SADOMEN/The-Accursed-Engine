@@ -342,6 +342,7 @@ public:
         };
         for (const auto* all : {&files_.spells, &files_.runes}) {
             for (const auto& [name, spell] : *all) {
+                if (!spell.when.empty()) line("if " + spell.when + ": pause", spell.file, spell.line);
                 for (const auto* text : {&spell.whenCast, &spell.whenHit, &spell.whenLanded}) line(*text, spell.file, spell.line);
             }
         }
@@ -553,6 +554,7 @@ private:
     [[nodiscard]] std::string missing(const SpellKind& spell) const {
         const auto say = [this](const std::string& text) { return interface_->translate(text); };
         const SchoolKind* school = schoolOf(spell);
+        if (!spell.when.empty() && !commands_->isSo(spell.when, {scene_, project_->player(), 0})) return say(spell.whenNot);
         if (school && !school->skill.empty() && levelOf(school->skill) < spell.level) return say("This needs") + " " + say(school->title) + " " + textOf(spell.level);
         for (const auto& cost : spell.costs) {
             const double need = costNow(spell, cost), have = isItem(cost.name) ? gameplay_->count(cost.name) : gameplay_->value(cost.name);

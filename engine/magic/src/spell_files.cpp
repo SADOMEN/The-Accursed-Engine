@@ -93,6 +93,8 @@ SpellKind readSpell(const Section& section, const Wrong& wrong) {
     }
     made.summons = fields.text("summons", "");
     made.stays = number("stays", made.stays, 1, 86400);
+    made.when = fields.text("when", "");
+    made.whenNot = fields.text("when not", "This does not work now");
     made.whenCast = fields.text("when cast", "");
     made.whenHit = fields.text("when hit", "");
     made.whenLanded = fields.text("when landed", "");

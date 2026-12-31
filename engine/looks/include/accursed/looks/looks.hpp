@@ -15,7 +15,8 @@ namespace accursed {
 struct LooksChanged {};
 
 // The "looks" contract: players choose what their character looks like. The body stays the one in the game's
-// files. Games use [looks] and [look], and the commands "looks" and "wear".
+// files. Games use [looks] and [look], and the commands "looks" and "wear". With [form] and the command "become" they
+// are something else for a while, such as a wolf.
 class Looks {
 public:
     virtual ~Looks() = default;
@@ -26,6 +27,8 @@ public:
 
     // Everything that was chosen, as one line of text, such as "hair=Long;skin=Dark".
     [[nodiscard]] virtual std::string chosen() const = 0;
+    // The same with the form that the player has now, such as "hair=Long;form=wolf". Only for showing them to others.
+    [[nodiscard]] virtual std::string shown() const = 0;
     // What it does not know, such as from another version of the game, is left out.
     virtual void choose(const std::string& looks) = 0;
     // Everything there is to choose from: the name of each [look], and its choices. The first one is the usual one.

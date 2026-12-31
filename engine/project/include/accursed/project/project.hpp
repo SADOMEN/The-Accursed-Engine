@@ -114,6 +114,8 @@ public:
     virtual void setPace(double part, bool sprints) = 0;
     // The same on top of that, for walking and for how fast a jump leaves the ground. 1 is as usual.
     virtual void setStride(double walking, double jumping) = 0;
+    // Players rise at this many meters each second while they jump, wherever they are, and otherwise glide down. 0 is no flying.
+    virtual void setWings(double rise) = 0;
 
     // Null takes it away.
     virtual void useFighter(Fighter* fighter) = 0;

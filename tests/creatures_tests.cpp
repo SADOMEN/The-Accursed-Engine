@@ -89,6 +89,19 @@ int main() {
         }
     });
 
+    test("some do something each second, each for itself", [] {
+        TestFolder game;
+        game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n");
+        game.write("game.txt", blocks + "[value life]\nleast = 0\nwhen least = disappear\n[value sun]\n").write("scenes/a.txt", ground + "[object ghost]\ncontrols = npc\nmodel = npc/a\nposition = 6, 9, 0\nvalues = 10 life\nevery second = if sun = 1: add -4 life to this\n");
+        Playing playing(game.folder);
+        playing.run(2.5);
+        CHECK(counted(playing)["ghost"] == 1 && playing.say("set sun to 1"));
+        playing.run(1.6);
+        CHECK(counted(playing)["ghost"] == 1);
+        playing.run(3);
+        CHECK(counted(playing)["ghost"] == 0);
+    });
+
     test("some live in water", [] {
         TestFolder game;
         game.write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n");
