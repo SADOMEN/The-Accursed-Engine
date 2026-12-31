@@ -1964,7 +1964,34 @@ senses = hearing 18
 
 A creature goes to where it noticed somebody last, and gives up when nobody is there. Animals with `mind = coward` run away from whom they notice. Creatures of a `[faction]` find their enemies with the same senses.
 
-**Companions.** A `[companion]` makes an NPC into one that can belong to a player, such as a tamed wolf or a golem. The object needs `when used = companion`, which opens its menu:
+#### Dangers, ghosts and slimes
+
+A `[danger]` is a list of blocks that hurt whoever touches them. Creatures and villagers go around them, and get out when they are in one. They go around holes deeper than 3 meters too, also without a `[danger]`.
+
+```
+[danger fire]
+blocks = lava, campfire
+hurts = add -6 life to this
+hurts player = add -4 health
+every = 0.5
+
+[object fire hound]
+safe from = fire
+```
+
+- `blocks` can also have the names of fluids. Standing on such a block or right next to it is enough.
+- `hurts` is for creatures that have some `life` in their `values`, and `hurts player` for players. Both are commands, once each `every` seconds. `life = strength` looks for another value.
+- `safe from` of an `[object]` lists the dangers that do nothing to it. It walks through them.
+
+These are for NPCs that are not like others:
+
+- `ethereal = yes` lets one float, and go through walls, creatures and the ground. No `[danger]` hurts it. It cannot attack while it is in something solid.
+- `shuns light = 0.5` keeps one out of places that are brighter than that, from 0 to 1. The sun and lamps up to 4 blocks away count as 1, and under a roof there is less of the sun. An ethereal one waits in the ground by day.
+- `squeezes = yes` lets one through each `[block]` with `bars = yes`, and through gaps of 0.5 meters: it makes itself small there, and is as large as before behind them.
+
+#### Companions
+
+A `[companion]` makes an NPC into one that can belong to a player, such as a tamed wolf or a golem. The object needs `when used = companion`, which opens its menu:
 
 ```
 [companions]

@@ -72,6 +72,7 @@ struct BlockKind {
     bool solid = true;
     std::optional<Light> light; // shines from the middle, and then the block itself is always bright
     std::vector<Light> glow;    // from glowing pixels in its skin, placed like the parts
+    bool bars = false;          // something that oozes gets through it, such as a slime
     bool round = false;         // a trunk or a branch: it is round along the others like it that it touches
     std::string fluid;          // the fluid this is some of, or empty
     int amount = 0;             // of that fluid, up to mostFluid

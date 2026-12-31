@@ -65,6 +65,8 @@ Each module has an `include` folder with its contract, which is what other modul
 | Totems of villages, and raids | `engine/raids/src/raids_module.cpp` |
 | Bands who roam the land, for hire or against you | `engine/bands/src/bands_module.cpp` |
 | What creatures see, hear and smell, and sneaking | `engine/senses/src/senses_module.cpp` |
+| Blocks that hurt, and who avoids what | `engine/dangers/src/dangers_module.cpp` |
+| How creatures find their way | `findPath` in `engine/ai/src/ai_module.cpp`, and `nextPlace`, `haunt` and `squeeze` in `engine/project/src/project_module.cpp` |
 | Tamed creatures, golems and their parts | `engine/companions/src/companions_module.cpp` |
 | The guide book with goals and pages | `engine/guide/src/guide_module.cpp` |
 | Tools and weapons that players put together from parts | `engine/assembly/src/assembly_module.cpp` |

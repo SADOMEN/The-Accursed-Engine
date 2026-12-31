@@ -152,7 +152,7 @@ public:
 
     bool onGround(const std::string& scene, ObjectId object) const override { return find(scene, object).onGround; }
 
-    bool solidIn(const std::string& name, const Vec3& low, const Vec3& high) const override {
+    bool solidIn(const std::string& name, const Vec3& low, const Vec3& high, bool oozes) const override {
         const Scene& scene = findScene(name);
         const auto found = scenes_.find(name);
         if (found == scenes_.end()) return false; // nothing in it has a body
@@ -170,7 +170,7 @@ public:
             if (other->body.kind == BodyKind::still && inside(other->at, other->body.size)) return true;
         }
         bool solid = false;
-        if (state.terrain) state.terrain->boxes(low, high, [&](const Vec3& other, const Vec3& otherSize) { solid = solid || inside(other, otherSize); });
+        if (state.terrain) state.terrain->boxes(low, high, [&](const Vec3& other, const Vec3& otherSize) { solid = solid || inside(other, otherSize); }, oozes);
         return solid;
     }
 
@@ -425,10 +425,10 @@ private:
             for (Moving* other : state.found) {
                 if (other == &moving) continue;
                 Moving& obstacle = *other;
-                if (obstacle.body.kind == BodyKind::sensor || (obstacle.body.passes && body.passes)) continue;
+                if (body.ghostly || obstacle.body.ghostly || obstacle.body.kind == BodyKind::sensor || (obstacle.body.passes && body.passes)) continue;
                 if (blocks(obstacle.at, obstacle.body.size)) hit = &obstacle;
             }
-            if (state.terrain) {
+            if (state.terrain && !body.ghostly) {
                 Vec3 low = moving.at, high = moving.at;
                 for (std::size_t side = 0; side < 3; ++side) {
                     const double wide = part(body.size, side) / 2 + touchGap + (side == direction ? allowed : 0);
@@ -437,7 +437,7 @@ private:
                 }
                 state.terrain->boxes(low, high, [&](const Vec3& middle, const Vec3& size) {
                     if (blocks(middle, size)) hitTerrain = true;
-                });
+                }, body.oozes);
                 if (hitTerrain) hit = nullptr; // it is at least as near as any body
             }
             if ((hit || hitTerrain) && wasOnGround && pull == 0 && body.climbs > 0 && climb(scene, state, moving, direction, speed * stepSeconds)) continue;
@@ -479,9 +479,9 @@ private:
             };
             state.grid.find(low, high, state.near);
             for (const Moving* other : state.near) {
-                if (other != &moving && other->body.kind != BodyKind::sensor && !(other->body.passes && body.passes)) look(other->at, other->body.size);
+                if (other != &moving && !other->body.ghostly && other->body.kind != BodyKind::sensor && !(other->body.passes && body.passes)) look(other->at, other->body.size);
             }
-            if (state.terrain) state.terrain->boxes(low, high, look);
+            if (state.terrain) state.terrain->boxes(low, high, look, body.oozes);
         };
         Vec3 there = moving.at;
         part(there, direction) += wanted;

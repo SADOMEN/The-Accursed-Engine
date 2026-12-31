@@ -23,6 +23,7 @@ constexpr double givesUp = 1.5;                     // times how near a player h
 constexpr double followsTo = 2.5;                   // meters between a follower and the player
 constexpr std::size_t determinedSteps = 2000;       // the same for those who are determined
 constexpr double worthIt = 1.5;                      // meters nearer that they have to get for that
+constexpr double hurtCosts = 20;                    // meters around that are better than one through something that hurts
 constexpr std::size_t mostSteps = 500;              // places a path looks at before it gives up
 
 // Walks around its home, and comes after a player who is near.
@@ -132,7 +133,7 @@ public:
         minds_.add("coward", [] { return std::make_unique<Coward>(); });
     }
 
-    ModuleInfo info() const override { return {"AI_accursed-ai", {0, 1}, {{"ai", {1, 0}}}, {}}; }
+    ModuleInfo info() const override { return {"AI_accursed-ai", {0, 1}, {{"ai", {1, 1}}}, {}}; }
     void start(Kernel& kernel) override { kernel.provide<Ai>(*this); }
     PartShelf<Mind>& minds() override { return minds_; }
 
@@ -141,6 +142,9 @@ public:
         const double half = ask.size.y / 2, wide = std::max(ask.size.x, ask.size.z) / 2 - 0.05;
         const auto free = [&](const Vec3& at) { return !ask.solid({at.x - wide, at.y - half + 0.05, at.z - wide}, {at.x + wide, at.y + half - 0.05, at.z + wide}); };
         const auto floor_ = [&](const Vec3& at, double down) { return ask.solid({at.x - wide, at.y - half - down - 0.1, at.z - wide}, {at.x + wide, at.y - half - down, at.z + wide}); };
+
+        const auto bad = [&](const Vec3& at) { return ask.hurts && ask.hurts({at.x - wide, at.y - half, at.z - wide}, {at.x + wide, at.y + half - 0.05, at.z + wide}); };
+        const bool begunBadly = bad(ask.from);
 
         using Key = std::tuple<int, int, int>; // steps from the start. Heights are whole meters as well
         struct Known {
@@ -191,8 +195,14 @@ public:
                         }
                     } else if (ask.jumps && dx * dz == 0 && free({ahead.x, ahead.y + 1, ahead.z}) && free({from.x, from.y + 1, from.z})) rises = 1;
                     if (!rises) continue;
+                    // Also on the way down.
+                    bool hurt = false;
+                    for (int level = std::max(*rises, 0); level >= std::min(*rises, 0) && !hurt; --level) hurt = (*rises <= 0 || level == *rises) && bad({ahead.x, ahead.y + level, ahead.z});
+                    // Its sides must not get into anything at a corner either.
+                    if (dx != 0 && dz != 0) hurt = hurt || bad({ahead.x, from.y, from.z}) || bad({from.x, from.y, ahead.z});
+                    if (hurt && !begunBadly) continue;
                     const Key next{std::get<0>(now) + dx, std::get<1>(now) + *rises, std::get<2>(now) + dz};
-                    const double total = cost + std::hypot(dx, dz) + std::abs(*rises) * 0.5;
+                    const double total = cost + std::hypot(dx, dz) + std::abs(*rises) * 0.5 + (hurt ? hurtCosts : 0);
                     const auto [found, isNew] = known.try_emplace(next, Known{total, now, false});
                     if (!isNew) {
                         if (found->second.done || found->second.cost <= total) continue;

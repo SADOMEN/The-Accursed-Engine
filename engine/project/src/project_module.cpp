@@ -62,6 +62,12 @@ constexpr double hopRest = 0.45;             // seconds that a hopping NPC stays
 constexpr double hopTurnSpeed = 150;         // degrees per second, slower so that a soft body does not twist
 constexpr double npcTurnSpeed = 270;         // degrees per second
 constexpr double determinedRests = 3;       // times as long between two of those that look further
+constexpr double fleesEvery = 0.3;          // seconds between two looks whether an NPC is in a bad place
+constexpr int fleesTo = 8;                   // meters around it where it looks for a better one
+constexpr double squeezedTo = 0.45;          // meters that are enough for an NPC that squeezes
+constexpr double squeezedFor = 0.4;          // seconds that it stays small at least
+constexpr double hoverRises = 1.5;           // meters a second up and down, for an ethereal one that hovers
+constexpr double hoverTurns = 6;             // how quickly it changes its way
 constexpr double pathEvery = 0.8;            // seconds between two looks for a way
 constexpr double callReach = 20;             // meters an NPC can call others of its group
 constexpr double deepestDrop = 3;            // meters an NPC dares to go down at once
@@ -114,7 +120,15 @@ struct Character {
     double drift = 0;                // seconds it has swum, for going up and down
     bool keepsOff = false;           // has an attack, so it does not have to walk into anybody
     double hops = 0, hopLeft = 0;    // how fast it hops up, or 0 to walk, and seconds until the next hop
+    bool ethereal = false;           // goes through everything
+    std::optional<Vec3> refuge = {}; // where it goes to get out of a bad place
+    double fleeLeft = 0;             // seconds until it looks again whether this is one
+    std::optional<double> turnsAside = 0.0; // degrees that an ethereal one goes past what is bad, or empty when it cannot
+    Vec3 fullSize;                   // of one that squeezes, or nothing
+    bool turnsUp = true;             // whether an ethereal one can go up or down as it wants to
+    double smallLeft = 0;            // seconds that it stays small
 };
+
 
 // An object that makes a sound by itself.
 struct Noise {
@@ -232,6 +246,7 @@ public:
         doings_.reset();
         fighter_ = nullptr;
         noticer_ = nullptr;
+        warner_ = nullptr;
         turns_.reset();
         orbit_.reset();
         away_ = 0;
@@ -409,6 +424,7 @@ public:
         else gaits_.erase(object);
     }
     void useNoticer(Noticer* noticer) override { noticer_ = noticer; }
+    void useWarner(Warner* warner) override { warner_ = warner; }
     void hold(ObjectId object, std::optional<Held> held) override {
         if (held) held_[object] = std::move(*held);
         else held_.erase(object);
@@ -1246,13 +1262,23 @@ private:
         const ObjectId id = scene.add(placement);
         const std::string animation = usualAnimation(object);
         dress(scene, id, object);
-        if (object.body) physics_->setBody(scene.name(), id, *object.body);
+        if (object.body) {
+            Body body = *object.body;
+            body.oozes = object.squeezes;
+            if (object.ethereal) {
+                body.ghostly = true;
+                body.gravity = 0;
+            }
+            physics_->setBody(scene.name(), id, body);
+        }
         if (object.player || object.npc) {
             (object.player ? made.players : made.npcs).push_back({id, scene.placement(id), object.speed, object.jump, object.watches, object.sprint, animation, object.facing, object.rig != nullptr, object.wanders, object.chases, object.stepSound, object.jumpSound, object.chaseSound, 0,
                                                                            object.mind, object.group, object.needsToSee, object.chasesWhen.text});
             if (Character& one = object.player ? made.players.back() : made.npcs.back(); object.npc) {
                 one.hops = object.hops;
                 one.swims = object.swims;
+                one.ethereal = object.ethereal;
+                if (object.squeezes && object.body) one.fullSize = upright(object.body->size);
                 one.keepsOff = object.touched.text.empty() && std::any_of(object.others.begin(), object.others.end(), [](const Setting& each) { return each.key == "attack"; });
                 if (!one.mindName.empty() || one.wanders > 0 || one.chases > 0) one.mind = ai_->minds().make(one.mindName.empty() ? "roamer" : one.mindName);
             }
@@ -2421,9 +2447,18 @@ private:
             }
 
             const auto errand = errands_.find(npc.id);
-            const Thought thought = errand == errands_.end() ? npc.mind->think(view) : Thought{.goal = errand->second.goal, .speed = errand->second.speed};
+            Thought thought = errand == errands_.end() ? npc.mind->think(view) : Thought{.goal = errand->second.goal, .speed = errand->second.speed};
             if (thought.hunting && !npc.hunting) play(npc.id, npc.chaseSound);
             npc.hunting = thought.hunting;
+            if (npc.ethereal) {
+                npc.goal = thought.goal;
+                haunt(npc, at, body, thought, seconds);
+                continue;
+            }
+            if (warner_ && !npc.swims) {
+                flee(npc, at, upright(body.size), seconds);
+                if (npc.refuge) thought = {npc.refuge, std::max(thought.speed, 1.0), false};
+            }
             npc.goal = thought.goal;
             npc.arrived = npc.stuck = false;
 
@@ -2433,12 +2468,15 @@ private:
             const bool grounded = physics_->onGround(current_, npc.id);
             if (npc.hops > 0 && grounded) npc.hopLeft -= seconds;
             if (thought.goal) {
-                const Vec3 goal = nextPlace(npc, at, upright(body.size), deep, seconds);
+                const Vec3 goal = npc.refuge ? *npc.refuge : nextPlace(npc, at, upright(body.size), deep, seconds);
                 const Vec3 way{goal.x - at.x, 0, deep ? goal.z - at.z : 0};
                 const double distance = std::hypot(way.x, way.z);
-                const Vec3 step = distance > 0.25 ? geometry::times(way, 1 / distance) : Vec3{};
-                Going going = distance > 0.25 ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
-                const double speed = npc.speed * paceOf(npc.id) * std::clamp(thought.speed, 0.0, 10.0);
+                const double near_ = npc.path.empty() ? 0.25 : 0.05;
+                const Vec3 step = distance > near_ ? geometry::times(way, 1 / distance) : Vec3{};
+                if (npc.fullSize.y > 0 && squeeze(npc, at, step, seconds)) continue; // from its new size on
+                Going going = distance > near_ ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
+                double speed = npc.speed * paceOf(npc.id) * std::clamp(thought.speed, 0.0, 10.0);
+                if (!npc.path.empty()) speed = std::min(speed, std::max(distance * 15, 1.0)); // not past a corner
                 // It also has to be able to land where the hop ends.
                 if (npc.hops > 0 && going == Going::walk && goingTo(npc, at, upright(body.size), step, speed * npc.hops * hopReach) == Going::stuck) going = Going::stuck;
                 npc.arrived = going == Going::arrived;
@@ -2489,6 +2527,110 @@ private:
         }
         physics_->setVelocity(current_, npc.id, velocity);
     }
+    [[nodiscard]] bool isBad(const Character& npc, const Vec3& middle, const Vec3& size) const {
+        const Vec3 half = geometry::times(size, 0.5); // also what it stands on
+        return warner_ && warner_->isBad(npc.id, upright(geometry::minus(middle, half)), upright(geometry::plus(middle, half)));
+    }
+    // Looks for the nearest good place when it is in a bad one.
+    void flee(Character& npc, const Vec3& at, const Vec3& size, double seconds) {
+        if ((npc.fleeLeft -= seconds) > 0) return;
+        npc.fleeLeft = chance(0.7, 1.3) * fleesEvery;
+        npc.refuge.reset();
+        if (!isBad(npc, at, size)) return;
+        const Vec3 half{size.x / 2 - 0.05, size.y / 2 - 0.05, size.z / 2 - 0.05};
+        const auto solid = [&](const Vec3& low, const Vec3& high) { return physics_->solidIn(current_, upright(low), upright(high), npc.fullSize.y > 0); };
+        const auto fits = [&](const Vec3& place) {
+            if (isBad(npc, place, size)) return false;
+            if (npc.ethereal) return true;
+            const Vec3 low = geometry::minus(place, half), high = geometry::plus(place, half);
+            return !solid(low, high) && solid({low.x, low.y - 1, low.z}, {high.x, low.y - 0.1, high.z});
+        };
+        for (int away = 1; away <= fleesTo && !npc.refuge; ++away) {
+            for (const double up : npc.ethereal ? std::vector<double>{0, -1, -2, -4, 2} : std::vector<double>{0, 1, -1, -2}) {
+                for (int i = 0; i < 8 && !npc.refuge; ++i) {
+                    const double angle = (i + away * 0.5) * std::numbers::pi / 4;
+                    const Vec3 place = geometry::plus(at, {std::cos(angle) * away, up, std::sin(angle) * away});
+                    if (fits(place)) npc.refuge = place;
+                }
+            }
+        }
+        // There is always some shade below.
+        if (!npc.refuge && npc.ethereal) npc.refuge = geometry::plus(at, {0, -4, 0});
+    }
+    // An ethereal one floats straight to its goal, through everything. Nothing gets it to go where it is bad.
+    void haunt(Character& npc, const Vec3& at, const Body& body, const Thought& thought, double seconds) {
+        const Vec3 size = upright(body.size);
+        const bool looks = npc.fleeLeft - seconds <= 0;
+        flee(npc, at, size, seconds);
+        npc.drift += seconds;
+        npc.arrived = npc.stuck = false;
+        const double most = npc.speed * std::clamp(thought.speed, 0.0, 10.0);
+        Vec3 wanted;
+        if (npc.refuge) {
+            const Vec3 way = geometry::minus(*npc.refuge, at);
+            wanted = geometry::times(way, npc.speed / std::max(std::sqrt(geometry::dot(way, way)), 1.0));
+        } else {
+            const auto solid = [&](double from, double to) { return physics_->solidIn(current_, upright({at.x - 0.1, from, at.z - 0.1}), upright({at.x + 0.1, to, at.z + 0.1})); };
+            const double feet = at.y - size.y / 2;
+            if (thought.goal) {
+                const Vec3 way{thought.goal->x - at.x, 0, thought.goal->z - at.z};
+                const double distance = std::hypot(way.x, way.z);
+                npc.arrived = distance < 0.5;
+                if (!npc.arrived) wanted = geometry::times(way, std::min(most, distance * 2) / distance);
+            }
+            // To the height of whom it is after. Otherwise it hovers over the ground, and comes out of what it is in.
+            if (thought.hunting && thought.goal) wanted.y = std::clamp((thought.goal->y - at.y) * 2, -most, most);
+            else if (solid(feet + 0.1, feet + size.y)) wanted.y = std::clamp((upright(npc.start.position).y - at.y) * 2, -hoverRises, hoverRises);
+            else if (!solid(feet - 0.5, feet)) wanted.y = -hoverRises;
+            wanted.y += std::sin(npc.drift * 1.6 + static_cast<double>(npc.id)) * 0.25;
+            const double along = std::hypot(wanted.x, wanted.z);
+            const auto turned = [&](double degrees) {
+                const double c = std::cos(degrees * std::numbers::pi / 180), s = std::sin(degrees * std::numbers::pi / 180);
+                return Vec3{wanted.x * c - wanted.z * s, 0, wanted.x * s + wanted.z * c};
+            };
+            if (looks) {
+                npc.turnsAside = 0;
+                if (along > 0.05 && warner_) {
+                    npc.turnsAside.reset();
+                    for (const double degrees : {0.0, 45.0, -45.0, 90.0, -90.0}) {
+                        if (isBad(npc, geometry::plus(at, geometry::times(turned(degrees), (size.x / 2 + 1) / along)), size)) continue;
+                        npc.turnsAside = degrees;
+                        break;
+                    }
+                }
+                npc.turnsUp = !isBad(npc, {at.x, at.y + std::copysign(1.0, wanted.y), at.z}, size);
+            }
+            npc.stuck = !npc.turnsAside && along > 0.05;
+            const Vec3 flat = npc.turnsAside ? turned(*npc.turnsAside) : Vec3{};
+            wanted = {flat.x, npc.turnsUp ? wanted.y : 0, flat.z};
+        }
+        const double part = std::min(seconds * hoverTurns, 1.0);
+        physics_->setVelocity(current_, npc.id, upright(geometry::plus(geometry::times(upright(body.velocity), 1 - part), geometry::times(wanted, part))));
+    }
+    // Makes itself small where it does not fit otherwise, and large again behind that. True when its size changed.
+    bool squeeze(Character& npc, const Vec3& at, const Vec3& step, double seconds) {
+        Body body = physics_->body(current_, npc.id);
+        const Vec3 now = upright(body.size), full = npc.fullSize, small{std::min(full.x, squeezedTo), std::min(full.y, squeezedTo), std::min(full.z, squeezedTo)};
+        const double feet = at.y - now.y / 2;
+        const auto fits = [&](const Vec3& size, double ahead) {
+            const Vec3 place = geometry::plus(at, geometry::times(step, ahead));
+            return !physics_->solidIn(current_, upright({place.x - size.x / 2 + 0.02, feet + 0.05, place.z - size.z / 2 + 0.02}), upright({place.x + size.x / 2 - 0.02, feet + size.y - 0.02, place.z + size.z / 2 - 0.02}), true);
+        };
+        const bool isSmall = now.y < full.y - 1e-6 || now.x < full.x - 1e-6;
+        npc.smallLeft -= seconds;
+        const bool wants = !fits(full, 0) || (!fits(full, 0.5) && fits(small, 0.5));
+        if (wants) npc.smallLeft = squeezedFor;
+        if (wants == isSmall || (isSmall && npc.smallLeft > 0)) return false;
+        const Vec3 next = wants ? small : full;
+        body.size = upright(next);
+        Placement placement = world_->findScene(current_)->placement(npc.id);
+        placement.position = upright({at.x, feet + next.y / 2, at.z});
+        world_->findScene(current_)->place(npc.id, placement);
+        physics_->setBody(current_, npc.id, body);
+        if (npc.rigged) rigging_->squash(current_, npc.id, {next.x / full.x, next.y / full.y, next.z / full.z});
+        return true;
+    }
+
     // One that lives in the water goes up and down in it, and turns around at its edges.
     void swim(Character& npc, const Vec3& at, const Vec3& size, const Thought& thought, double seconds, Vec3& velocity) const {
         if (!inFluid(at)) { // on land it can not go anywhere
@@ -2535,22 +2677,68 @@ private:
         if (npc.pathLeft <= 0 && physics_->onGround(current_, npc.id)) {
             npc.pathLeft = chance(0.7, 1.3) * pathEvery; // not all of them at the same moment
             npc.path.clear();
-            const auto solid = [&](const Vec3& low, const Vec3& high) { return physics_->solidIn(current_, upright(low), upright(high)); };
+            const bool squeezes = npc.fullSize.y > 0;
+            const auto solid = [&](const Vec3& low, const Vec3& high) { return physics_->solidIn(current_, upright(low), upright(high), squeezes); };
             // Looking for a way is a lot of work, so only when something is in between.
             const Vec3 way = geometry::minus(*npc.goal, at);
             const double distance = std::hypot(way.x, way.z);
             bool blocked = false;
+            double feet = at.y - size.y / 2; // where it would be by then
             for (double along = 0.5; along < distance && !blocked; along += 0.5) {
                 const Vec3 there = geometry::plus(at, geometry::times({way.x, 0, way.z}, along / distance));
-                blocked = solid({there.x - size.x / 2, at.y - size.y / 2 + 1.05, there.z - size.z / 2}, {there.x + size.x / 2, at.y + size.y / 2, there.z + size.z / 2});
+                blocked = solid({there.x - size.x / 2, at.y - size.y / 2 + 1.05, there.z - size.z / 2}, {there.x + size.x / 2, at.y - size.y / 2 + std::max(size.y, 1.5), there.z + size.z / 2});
+                if (blocked || !blocks_->find(current_)) continue;
+                const auto column = [&](double from, double to) { return solid({there.x - 0.1, from, there.z - 0.1}, {there.x + 0.1, to, there.z + 0.1}); };
+                if (column(feet + 0.05, feet + 0.95)) feet += 1;
+                double drop = 0;
+                while (drop <= deepestDrop && !column(feet - drop - 0.5, feet - drop - 0.02)) drop += 0.5;
+                feet -= drop;
+                const Vec3 before = geometry::minus(there, geometry::times({way.x, 0, way.z}, 0.25 / distance));
+                blocked = drop > deepestDrop || isBad(npc, {there.x, feet + size.y / 2, there.z}, size) || isBad(npc, {before.x, feet + size.y / 2, before.z}, size);
             }
             const auto errand = errands_.find(npc.id);
             const bool determined = errand != errands_.end() && errand->second.determined;
-            if (blocked) npc.path = ai_->findPath({at, *npc.goal, size, npc.jump > 0, deepestDrop, solid, determined});
+            if (blocked) {
+                PathAsk ask{.from = at, .to = *npc.goal, .size = size, .jumps = npc.jump > 0, .deepestDrop = deepestDrop, .solid = solid, .determined = determined};
+                if (warner_) ask.hurts = [&](const Vec3& low, const Vec3& high) { return warner_->isBad(npc.id, upright(low), upright(high)); };
+                if (squeezes) {
+                    ask.size = {std::min(size.x, squeezedTo), std::min(size.y, squeezedTo), std::min(size.z, squeezedTo)};
+                    ask.from.y = at.y - size.y / 2 + ask.size.y / 2;
+                }
+                // From the middle of its block, so that it finds gaps of one block.
+                const Vec3 half{ask.size.x / 2 - 0.05, ask.size.y / 2 - 0.05, ask.size.z / 2 - 0.05};
+                const Vec3 own = ask.from, middle{std::round(own.x), own.y, std::round(own.z)};
+                const bool centred = blocks_->find(current_) && !solid(geometry::minus(middle, half), geometry::plus(middle, half)) && !isBad(npc, middle, ask.size);
+                if (centred) ask.from = middle;
+                npc.path = ai_->findPath(ask);
+                // First to that middle, when the way from here would go around a corner.
+                if (centred && !npc.path.empty()) {
+                    if (!isOpen(npc, own, {npc.path.front().x, own.y, npc.path.front().z}, ask.size)) npc.path.insert(npc.path.begin(), middle);
+                }
+            }
             if (determined && blocked) npc.pathLeft *= determinedRests;
         }
-        while (!npc.path.empty() && std::hypot(npc.path.front().x - at.x, npc.path.front().z - at.z) < 0.35) npc.path.erase(npc.path.begin());
+        while (!npc.path.empty()) {
+            const Vec3 next = npc.path.front();
+            const double left = std::hypot(next.x - at.x, next.z - at.z);
+            if (left >= 0.35) break;
+            // Around a corner it first has to be all the way there.
+            if (left > 0.06 && npc.path.size() > 1 && !isOpen(npc, at, npc.path[1], size)) break;
+            npc.path.erase(npc.path.begin());
+        }
         return npc.path.empty() ? *npc.goal : npc.path.front();
+    }
+    // Whether it can go straight to a place close by, on the same height.
+    [[nodiscard]] bool isOpen(const Character& npc, const Vec3& from, const Vec3& to, const Vec3& size) const {
+        if (std::abs(to.y - from.y) > 0.3) return true;
+        const Vec3 half{size.x / 2 - 0.05, size.y / 2 - 0.05, size.z / 2 - 0.05};
+        const int pieces = static_cast<int>(std::ceil(std::hypot(to.x - from.x, to.z - from.z) / 0.12));
+        for (int i = 1; i < pieces; ++i) {
+            const double part = static_cast<double>(i) / pieces;
+            const Vec3 there{from.x + (to.x - from.x) * part, from.y, from.z + (to.z - from.z) * part};
+            if (physics_->solidIn(current_, upright(geometry::minus(there, half)), upright(geometry::plus(there, half)), npc.fullSize.y > 0) || isBad(npc, there, size)) return false;
+        }
+        return true;
     }
     enum class Going { walk, jump, stuck, arrived };
 
@@ -2560,9 +2748,17 @@ private:
         const Vec3 ahead = geometry::plus(at, geometry::times(step, std::max(size.x, size.z) / 2 + 0.25 + further));
         const double feet = at.y - size.y / 2;
         const auto solid = [&](double from, double to) {
-            return physics_->solidIn(current_, upright({ahead.x - 0.1, from, ahead.z - 0.1}), upright({ahead.x + 0.1, to, ahead.z + 0.1}));
+            return physics_->solidIn(current_, upright({ahead.x - 0.1, from, ahead.z - 0.1}), upright({ahead.x + 0.1, to, ahead.z + 0.1}), npc.fullSize.y > 0);
         };
-        if (solid(feet + 0.05, feet + size.y - 0.05)) return solid(feet + 1.05, feet + 1 + size.y) ? Going::stuck : Going::jump;
+        const bool careful = warner_ && !npc.refuge;
+        if (solid(feet + 0.05, feet + size.y - 0.05)) return solid(feet + 1.05, feet + 1 + size.y) || (careful && isBad(npc, {ahead.x, at.y + 1, ahead.z}, {0.3, size.y, 0.3})) ? Going::stuck : Going::jump;
+        if (careful) {
+            if (isBad(npc, geometry::plus(at, geometry::times(step, std::max(0.12, npc.speed * 0.02) + further)), size)) return Going::stuck;
+            // What it would fall into.
+            for (double down = 0; down < deepestDrop && !solid(feet - down - 0.5, feet - down - 0.02); down += 0.5) {
+                if (isBad(npc, {ahead.x, at.y - down - 0.5, ahead.z}, {0.3, size.y, 0.3})) return Going::stuck;
+            }
+        }
         if (solid(feet - deepestDrop - 0.1, feet + 0.05)) return Going::walk;
         // Some environments have a floor of their own.
         const Vec3 below{ahead.x, feet - deepestDrop, ahead.z};
@@ -2615,7 +2811,8 @@ private:
             const std::string& clip = along > 0.3 ? gait->second.walks : gait->second.still;
             if (!clip.empty()) return animation_->play(current_, one.id, clip, along > 0.3 ? std::clamp(along / walkSpeed * 1.6, 0.4, 2.0) : 1);
         }
-        if (!ground && velocity.y > 0.5) animation_->play(current_, one.id, "jump");
+        if (one.ethereal) animation_->play(current_, one.id, along > 0.3 ? "walk" : one.animation, along > 0.3 ? 0.6 : 1);
+        else if (!ground && velocity.y > 0.5) animation_->play(current_, one.id, "jump");
         else if (!ground && velocity.y < -3) animation_->play(current_, one.id, "fall"); // not for one small step down
         else if (ground && along > 0.3) animation_->play(current_, one.id, "walk", std::clamp(along / walkSpeed, 0.4, 2.0));
         else if (ground) animation_->play(current_, one.id, one.animation);
@@ -2733,6 +2930,7 @@ private:
     Digger* digger_ = nullptr;
     Fighter* fighter_ = nullptr;
     Noticer* noticer_ = nullptr;
+    Warner* warner_ = nullptr;
     ObjectId cracks_ = 0;                     // shows how far that is, or 0
     int crackCount_ = 0;
     ObjectId outline_ = 0;                    // around the block that is pointed at, or 0

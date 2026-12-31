@@ -98,7 +98,7 @@ struct Walker {
 class SensesModule final : public Module, public Senses, public GamePart, public Noticer {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-senses", {0, 1}, {{"senses", {1, 0}}},
+        return {"AI_accursed-senses", {0, 1}, {{"senses", {1, 1}}},
                 {{"world", {1, 0}}, {"physics", {1, 0}}, {"blocks", {1, 0}}, {"rigging", {1, 0}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"input", {1, 0}}, {"gameplay", {1, 7}}, {"day", {1, 0}}, {"weather", {1, 0}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -157,6 +157,7 @@ public:
         const auto found = seekers_.find({npc, player});
         return found == seekers_.end() ? 0 : found->second.level;
     }
+    double light(const Vec3& at) const override { return lightAt(at); }
     void hurtByOther(ObjectId npc) override { excused_.insert(npc); }
     bool sneaking() const override { return sneaking_; }
     void sneak(bool on) override {

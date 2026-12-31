@@ -81,6 +81,14 @@ struct Gait {
     std::string still = {}, walks = {}; // animations, or empty for the usual ones
 };
 
+// Knows which places are bad for an NPC, so that it goes around them. Without one, NPCs only mind walls and deep drops.
+class Warner {
+public:
+    virtual ~Warner() = default;
+    // Whether it would be hurt, or feel bad, in the space from low to high.
+    [[nodiscard]] virtual bool isBad(ObjectId npc, const Vec3& low, const Vec3& high) const = 0;
+};
+
 // Decides which players an NPC knows about. Without one it knows all that are near.
 struct Noticed {
     Vec3 place;          // where it thinks that the player is
@@ -169,6 +177,7 @@ public:
     virtual void setGait(ObjectId object, const std::optional<Gait>& gait) = 0;
     // Null takes it away.
     virtual void useNoticer(Noticer* noticer) = 0;
+    virtual void useWarner(Warner* warner) = 0; // or null for none
     // While this is on another part moves a player or NPC, such as someone who sits in a vehicle. It neither walks nor
     // thinks. clip is how it looks then, or empty for what fits its speed. letGo happens when a player presses the key
     // for using things. Nothing ends it, and so does the end of the scene.

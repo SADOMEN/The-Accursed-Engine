@@ -54,6 +54,8 @@ struct ObjectData {
     double wanders = 0;          // NPCs walk around, up to this many meters from where they start, or 0 for never
     bool swims = false;          // NPCs that live in a fluid and never leave it
     double hops = 0;             // NPCs get around by hopping, this many meters a second upwards, or 0 to walk
+    bool ethereal = false;       // NPCs that float, and go through everything
+    bool squeezes = false;       // NPCs that get through bars, and make themselves small for tight places
     double chases = 0;           // NPCs come after a player this many meters away, or 0 for never
     std::string mind;            // decides what an NPC does, or empty for the usual one. See ai.hpp
     std::string group;           // NPCs of one group help each other

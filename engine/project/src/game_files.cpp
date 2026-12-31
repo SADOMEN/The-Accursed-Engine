@@ -309,6 +309,9 @@ ObjectData readObject(const Section& section, Models& models, const Sounds& soun
     object.swims = fields.yes("swims", false);
     if (object.swims && !object.npc && !isTemplate) throw ProjectError(section.file, section.line, "Only an object with 'controls = npc' can have 'swims'");
     if (object.hops > 0 && !object.npc && !isTemplate) throw ProjectError(section.file, section.line, "Only an object with 'controls = npc' can have 'hops'");
+    object.ethereal = fields.yes("ethereal", false);
+    object.squeezes = fields.yes("squeezes", false);
+    if ((object.ethereal || object.squeezes) && !object.npc && !isTemplate) throw ProjectError(section.file, section.line, "Only an object with 'controls = npc' can have 'ethereal' or 'squeezes'");
     object.mind = lowercase(fields.text("mind", ""));
     object.group = fields.text("group", "");
     if (const auto* setting = fields.find("chases when")) object.chasesWhen = {setting->value, setting->file, setting->line};
@@ -523,6 +526,7 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     readTransparency(fields, kind);
     kind.solid = fields.yes("solid", true);
     kind.round = fields.yes("round", false);
+    kind.bars = fields.yes("bars", false);
     kind.countsAs = namesIn(fields, "counts as");
     // What it is made of, for whatever has to choose between materials: 'substance = rock granite', 'style = bricks'.
     std::tie(kind.materialGroup, kind.material) = firstWord(fields.text("substance", ""));

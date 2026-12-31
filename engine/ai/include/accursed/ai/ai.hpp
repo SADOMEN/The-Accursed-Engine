@@ -60,6 +60,9 @@ struct PathAsk {
     // For somebody who has to get there from far away: looks for longer, and when that finds no way, the answer is one
     // to the nearest place that was found.
     bool determined = false;
+    // Whether it would get hurt in that space, or empty when nothing can hurt it. It only goes through such places to get
+    // out of them.
+    std::function<bool(const Vec3& low, const Vec3& high)> hurts = {};
 };
 
 // The "ai" contract. Objects use it with the setting 'mind'.

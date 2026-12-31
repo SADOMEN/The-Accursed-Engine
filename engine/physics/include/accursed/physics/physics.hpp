@@ -35,6 +35,8 @@ struct Body {
     double gravity = 1;    // 0 floats, 1 is normal
     double climbs = 0;     // how high a step can be that it walks up without a jump
     bool passes = false;   // two bodies that both have this walk through each other, and still report touching
+    bool ghostly = false;  // nothing stops it, and it stops nothing, but touching is still reported
+    bool oozes = false;    // gets through bars, see Terrain
 };
 
 // Sent when two bodies start or stop touching. first is always the older object.
@@ -69,7 +71,8 @@ public:
     using Visit = std::function<void(const Vec3& middle, const Vec3& size)>;
     virtual ~Terrain() = default;
     // Calls visit for every solid box that may reach into the space from low to high.
-    virtual void boxes(const Vec3& low, const Vec3& high, const Visit& visit) const = 0;
+    // Without those that something which oozes gets through, such as bars.
+    virtual void boxes(const Vec3& low, const Vec3& high, const Visit& visit, bool oozes = false) const = 0;
 };
 
 // The "physics" contract. Objects pass through each other until they are given a body.
@@ -86,7 +89,7 @@ public:
     [[nodiscard]] virtual bool onGround(const std::string& scene, ObjectId object) const = 0;
 
     // Whether anything that never moves, such as a wall or the ground, reaches into the space from low to high.
-    [[nodiscard]] virtual bool solidIn(const std::string& scene, const Vec3& low, const Vec3& high) const = 0;
+    [[nodiscard]] virtual bool solidIn(const std::string& scene, const Vec3& low, const Vec3& high, bool oozes = false) const = 0;
 
     // The first thing in a direction, up to so many meters away. Sensors and one object can be skipped.
     // Something that the line starts inside of does not count.

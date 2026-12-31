@@ -352,6 +352,11 @@ private:
         return std::nullopt;
     }
 
+    [[nodiscard]] bool isInside(const Vec3& at) const {
+        const BlockGrid* grid = blocks_->find(scene_);
+        const BlockId block = grid ? grid->at(blockAt(at)) : air;
+        return block != air && grid->kinds().kind(block).solid;
+    }
     // Whether there is no wall between them, for those that attack from afar.
     [[nodiscard]] bool sees(const Vec3& from, const Vec3& to) const {
         const BlockGrid* grid = blocks_->find(scene_);
@@ -393,6 +398,8 @@ private:
         for (const auto& object : project_->objects()) {
             const auto found = attacks_.find({scene_, object.data->name});
             if (found == attacks_.end() || !scene.has(object.id) || rests_.contains(object.id)) continue;
+            // Out of the ground or a wall, nobody can reach anybody.
+            if (object.data->ethereal && isInside(scene.placement(object.id).position)) continue;
             // The nearest one, from side to side, so that a big one does not have to be in the same place.
             const Vec3 at = scene.placement(object.id).position;
             const auto away = [&](ObjectId one) {

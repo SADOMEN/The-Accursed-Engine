@@ -32,6 +32,9 @@ public:
 
     virtual void setPose(const std::string& scene, ObjectId object, Pose pose) = 0;
 
+    // Draws it as if it was pressed together to this part of its size, with y up. 1, 1, 1 is as it was made.
+    virtual void squash(const std::string& scene, ObjectId object, const Vec3& part) = 0;
+
     // Lets a model fall or be hit, from now on. An empty one ends that. Soft parts and loose joints need no call:
     // they always move by themselves. See soft.hpp.
     virtual void happen(const std::string& scene, ObjectId object, const Happening& happening) = 0;

@@ -30,7 +30,7 @@ class SolidBlocks final : public Terrain {
 public:
     explicit SolidBlocks(std::shared_ptr<const BlockGrid> grid) : grid_(std::move(grid)) {}
 
-    void boxes(const Vec3& low, const Vec3& high, const Visit& visit) const override {
+    void boxes(const Vec3& low, const Vec3& high, const Visit& visit, bool oozes) const override {
         BlockPlace first = blockAt(low), last = blockAt(high);
         if (grid_->flat()) first.z = last.z = 0;
         first.y = std::max(first.y, grid_->lowest());
@@ -46,7 +46,7 @@ public:
                         }
                     }
                     const BlockId id = grid_->at({x, y, z});
-                    if (id == air) continue;
+                    if (id == air || (oozes && grid_->kinds().kind(id).bars)) continue;
                     const BlockTurn turn = grid_->turnAt({x, y, z});
                     const std::uint32_t rules = grid_->rulesAt({x, y, z});
                     for (const auto& box : grid_->kinds().boxes(id)) {

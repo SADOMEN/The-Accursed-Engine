@@ -19,6 +19,7 @@ struct Rigged {
     Facing facing, wanted;
     double speed = 0;  // degrees per second
     double spare = 0;  // degrees it may still turn, less than one step
+    Vec3 squash{1, 1, 1};
     bool stale = true; // has to be drawn again
     Happening happening;
     std::unique_ptr<SoftSolver> soft; // moves it by physics, or null when only its animation does
@@ -28,7 +29,7 @@ struct Rigged {
 class RiggingModule final : public Module, public Rigging {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 3}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-rigging", {0, 1}, {{"rigging", {1, 4}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -91,6 +92,13 @@ public:
         Rigged& one = get(scene, object);
         if (one.pose == pose) return;
         one.pose = std::move(pose);
+        one.stale = true;
+    }
+
+    void squash(const std::string& scene, ObjectId object, const Vec3& part) override {
+        Rigged& one = get(scene, object);
+        if (one.squash == part) return;
+        one.squash = part;
         one.stale = true;
     }
 
@@ -182,6 +190,13 @@ private:
 
     void draw(const std::string& scene, ObjectId object, Rigged& one) {
         Posed now = one.soft ? one.soft->shown() : posed(*one.rig, one.pose, one.facing);
+        if (one.squash != Vec3{1, 1, 1}) {
+            const Vec3 by = one.rig->zIsHeight ? geometry::swapUp(one.squash) : one.squash;
+            for (auto& each : now.parts) {
+                each.position = {each.position.x * by.x, each.position.y * by.y, each.position.z * by.z};
+                each.size = {each.size.x * by.x, each.size.y * by.y, each.size.z * by.z};
+            }
+        }
         one.look.parts = std::move(now.parts);
         rendering_->setLook(scene, object, one.look);
         if (!one.rig->lights.empty()) rendering_->setLights(scene, object, std::move(now.lights));
