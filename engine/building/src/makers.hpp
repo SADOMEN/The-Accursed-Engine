@@ -35,6 +35,9 @@ struct Maker {
     BlockId floor = air, roof = air, lamp = air, window = air; // window and lamp can be left out
     BlockId stairs = air, roofStairs = air, ridge = air, corner = air, foundation = air; // these too
     BlockId door = air, secretDoor = air, torch = air, sign = air, pillar = air;
+    BlockId inside = air, beams = air; // of thin walls: what one sees in the rooms, and between the floors outside. These can be left out
+    int thinSince = 0;                 // the version of the landscape from which its walls are two panels with room between them, or 0 for never
+    bool thin = false;                 // whether this one is
     std::vector<BlockId> treasure; // blocks in rooms at the end of a way, or one on the highest floor of a building
     std::vector<RoomTheme> themes; // what is in the rooms
     int pieces = 0;                // of furniture without a theme on each floor, or 0 for as many as suit its size
@@ -97,7 +100,7 @@ inline Maker inLocal(Maker maker, const Substances& all, const std::map<std::str
     }
     if (!walls.empty()) maker.walls = std::move(walls);
     if (maker.corner != air) maker.corner = other(maker.corner).value_or(air); // then it is like the walls
-    for (BlockId* one : {&maker.floor, &maker.roof, &maker.stairs, &maker.roofStairs, &maker.ridge, &maker.foundation, &maker.pillar, &maker.road}) change(*one);
+    for (BlockId* one : {&maker.floor, &maker.roof, &maker.stairs, &maker.roofStairs, &maker.ridge, &maker.foundation, &maker.pillar, &maker.road, &maker.inside, &maker.beams}) change(*one);
     for (auto& theme : maker.themes) change(theme.floor), change(theme.pillar);
     for (auto* drawings : {&maker.middle, &maker.beside, &maker.laterMiddle}) {
         for (auto& drawing : *drawings) {
@@ -301,6 +304,52 @@ inline void makeEntrance(const Maker& kind, Dice dice, Made& made, int x, int z,
     }
 }
 
+// Makes two panels of each block of its walls, with room between them. Posts at the corners stay whole.
+inline void makeThin(const Maker& kind, Made& made, const BlockPlace& at, int wide, int deep, int top, BlockId wall, const std::set<std::array<int, 3>>& inner, const SurfaceAt& surface) {
+    const bool posts = kind.corner != air;
+    const auto isCorner = [&](int x, int z) { return std::abs(x) == wide && std::abs(z) == deep; };
+    std::set<std::array<int, 3>> walls;
+    for (const auto& [column, pieces] : made) {
+        const int x = column.first - at.x, z = column.second - at.z;
+        if (std::abs(x) > wide || std::abs(z) > deep || (posts && isCorner(x, z))) continue;
+        const bool edge = std::abs(x) == wide || std::abs(z) == deep;
+        for (const auto& [height, one] : pieces) {
+            const int y = height - at.y;
+            if (y >= 0 && one.block == wall && (edge || inner.contains({x, y, z}))) walls.insert({x, y, z});
+        }
+    }
+    for (const auto& [x, y, z] : walls) {
+        MadeBlock thin;
+        for (int side = 0; side < 6; ++side) {
+            const BlockPlace next = placeBeside({x, y, z}, side);
+            if (walls.contains({next.x, next.y, next.z}) || (posts && isCorner(next.x, next.z) && next.y < top) || (y == 0 && side == 2)) continue;
+            const bool outside = std::abs(next.x) > wide || std::abs(next.z) > deep;
+            const bool room = !outside && std::abs(next.x) < wide && std::abs(next.z) < deep;
+            // A beam where a floor is behind it.
+            const bool beam = outside && kind.beams != air && y < top && y % (kind.tall + 1) == kind.tall;
+            thin.panels[static_cast<std::size_t>(side)] = beam ? kind.beams : room && kind.inside != air ? kind.inside : wall;
+        }
+        made[{at.x + x, at.z + z}][at.y + y] = thin;
+    }
+    if (kind.beams == air) return;
+    // The posts and beams stand out from the walls between them.
+    for (int x = -wide; x <= wide; ++x) {
+        for (int z = -deep; z <= deep; ++z) {
+            const bool corner = posts && isCorner(x, z);
+            for (int y = 0; y < top; ++y) {
+                if (!corner && (y % (kind.tall + 1) != kind.tall || !walls.contains({x, y, z}))) continue;
+                for (const int side : {0, 1, 4, 5}) {
+                    const BlockPlace out = placeBeside({at.x + x, at.y + y, at.z + z}, side);
+                    if ((std::abs(out.x - at.x) <= wide && std::abs(out.z - at.z) <= deep) || out.y < surface(out.x, out.z)) continue;
+                    MadeBlock& there = made[{out.x, out.z}][out.y];
+                    if (there.block == air) there.panels[static_cast<std::size_t>(side ^ 1)] = corner ? kind.corner : kind.beams;
+                }
+            }
+        }
+    }
+}
+
+
 // A house with a door, windows, floors with stairs between them, and a wall inside when it is wide
 // enough. It stands on the highest ground below it, with walls down to the lowest.
 inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowest, const SurfaceAt& surface, int doorWay = -1) {
@@ -344,6 +393,7 @@ inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowes
             }
         }
     }
+    std::set<std::array<int, 3>> inner;              // where the walls inside are
     std::set<std::pair<int, int>> openings;          // in walls inside, on every floor
     std::vector<std::vector<std::pair<int, int>>> parts; // of each floor, from one x to another
     for (int floor = 0; floor < floors; ++floor) {
@@ -364,6 +414,7 @@ inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowes
             for (int z = -deep + 1; z < deep; ++z) {
                 for (int y = 0; y < kind.tall; ++y) {
                     if ((z != gap && z != gap + 1) || y > 2) set(at, floor * step + y, z, wall);
+                    inner.insert({at, floor * step + y, z});
                 }
             }
             parts.back() = {{-wide + 1, at - 1}, {at + 1, wide - 1}};
@@ -414,9 +465,10 @@ inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowes
             for (int z = -deep; z <= last + 1; ++z) {
                 for (int y = 0; y < kind.tall; ++y) {
                     if (z >= -deep + 1 && z < deep) set(wallX, y, z, wall);
+                    inner.insert({wallX, y, z});
                     set(-wide, y, z, std::abs(z) == deep ? corner : wall); // no window shows it
                     if (z == last + 1 && z < deep) {
-                        for (int x = -wide + 1; x < wallX; ++x) set(x, y, z, wall);
+                        for (int x = -wide + 1; x < wallX; ++x) set(x, y, z, wall), inner.insert({x, y, z});
                     }
                 }
                 for (int x = -wide; x <= wallX; ++x) {
@@ -452,6 +504,7 @@ inline Made makeBuilding(const Maker& kind, Dice dice, int ox, int oz, int lowes
             if (const RoomTheme* theme = themes.next(more, floor == 0 ? RoomTheme::Level::ground : RoomTheme::Level::upstairs)) decorator.fill(*theme);
         }
     }
+    if (kind.thin) makeThin(kind, made, {ox, base, oz}, wide, deep, top, wall, inner, surface);
     return made;
 }
 

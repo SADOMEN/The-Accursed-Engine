@@ -17,6 +17,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -65,6 +66,9 @@ constexpr double pathEvery = 0.8;            // seconds between two looks for a 
 constexpr double callReach = 20;             // meters an NPC can call others of its group
 constexpr double deepestDrop = 3;            // meters an NPC dares to go down at once
 constexpr double eyeHeight = 0.375;          // above the middle, as a part of the whole height
+constexpr double thinSample = 0.8;            // the same for a panel
+constexpr int panelsOfBlock = 4;
+constexpr double panelHardness = 0.5;         // how long a panel takes to dig, compared with a block
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 constexpr double pointerSpeed = 0.9;         // of the window's height each second, with a controller
 constexpr double useReach = 2.5;             // meters from the player to something they can use
@@ -241,6 +245,8 @@ public:
         seed_.reset();
         land_.clear();
         building_.reset();
+        thin_ = false;
+        quarters_.clear();
         carried_.clear();
         others_.clear();
         pointer_.reset();
@@ -426,6 +432,117 @@ public:
         letGo();
     }
 
+    // ---- Thin walls. Four panels are made of one block, and what is left of a block is kept for the next ones ----
+
+    // A block that is pointed at, or one of the panels in its place.
+    struct Spot {
+        BlockPlace place;
+        int panel = -1;
+        bool operator==(const Spot&) const = default;
+    };
+    [[nodiscard]] static BlockId blockIn(const BlockGrid& grid, const Spot& spot) { return spot.panel < 0 ? grid.at(spot.place) : grid.panelAt(spot.place, spot.panel); }
+    [[nodiscard]] static Vec3 middleIn(const Spot& spot) {
+        if (spot.panel < 0) return middleOf(spot.place);
+        const Vec3 middle = panelBox(spot.panel).middle;
+        return {spot.place.x + middle.x, spot.place.y + middle.y, spot.place.z + middle.z};
+    }
+    [[nodiscard]] std::string itemOf(BlockId block) const {
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const auto found = sounds.find(blocks_->find(current_)->kinds().kind(block).name);
+        return found == sounds.end() ? "" : found->second.item;
+    }
+    [[nodiscard]] bool isThin() const { return thin_ && nextBlock() != air && blocks_->find(current_)->kinds().isWhole(nextBlock()) && !blocks_->find(current_)->flat(); }
+
+    bool digPanel(const Spot& spot, bool giving) {
+        const BlockId block = blockIn(*blocks_->find(current_), spot);
+        if (block == air || running_.players.empty()) return false;
+        const std::string item = itemOf(block);
+        const BlockSounds about = aboutBlock(spot);
+        if (!about.dig.empty()) audio_->playAt(about.dig, current_, middleIn(spot));
+        blocks_->setPanel(current_, spot.place, spot.panel, air);
+        if (!giving || item.empty() || building_ == "free") return true;
+        if (++quarters_[item] >= panelsOfBlock) {
+            quarters_.erase(item);
+            (void)commands_->run("give 1 " + item, Doer{current_, running_.players.front().id, 0, middleIn(spot)});
+        }
+        return true;
+    }
+
+    // Where the next panel goes: against what is pointed at, or up from there when that is near an edge. When it is
+    // something small, such as a wire, or the inside of a wall, it is closed in from this side.
+    [[nodiscard]] std::optional<Spot> panelSpot(double x, double y) const {
+        if (!builds() || running_.players.empty() || !isThin()) return std::nullopt;
+        const BlockGrid& grid = *blocks_->find(current_);
+        const Scene& scene = *world_->findScene(current_);
+        if (!scene.has(running_.players.front().id)) return std::nullopt;
+        const Sight sight = rendering_->sightAt(x, y);
+        const auto hit = firstBlock(grid, sight.from, sight.direction, 100);
+        if (!hit || hit->side < 0) return std::nullopt;
+        const auto isFree = [&](const Spot& spot) { return grid.canPanel(spot.place, spot.panel, nextBlock()) && blockIn(grid, spot) == air; };
+        std::vector<Spot> wanted;
+        const BlockId there = grid.at(hit->block);
+        if (hit->panel >= 0 && hit->before == hit->block) wanted.push_back({hit->block, hit->side});
+        else if (hit->panel < 0 && !grid.kinds().fills(there, hit->side, grid.turnAt(hit->block))) {
+            // The side where one looks into its place.
+            double last = -1;
+            int into = -1;
+            for (int d = 0; d < 3; ++d) {
+                const double way = geometry::part(sight.direction, d), low = geometry::part(Vec3{hit->block.x - 0.5, static_cast<double>(hit->block.y), hit->block.z - 0.5}, d);
+                if (way == 0) continue;
+                if (const double at = ((way > 0 ? low : low + 1) - geometry::part(sight.from, d)) / way; at > last) {
+                    last = at;
+                    into = 2 * d + (way > 0 ? 0 : 1);
+                }
+            }
+            if (into >= 0) wanted.push_back({hit->block, into});
+        } else if (hit->before != hit->block) {
+            const int against = hit->side ^ 1;
+            const Vec3 in{hit->point.x - hit->before.x + 0.5, hit->point.y - hit->before.y, hit->point.z - hit->before.z + 0.5};
+            double nearest = panelThick;
+            int edge = -1;
+            for (int side = 0; side < 6; ++side) {
+                const double far = side % 2 == 0 ? geometry::part(in, side / 2) : 1 - geometry::part(in, side / 2);
+                if (side / 2 == against / 2 || far >= nearest) continue;
+                nearest = far;
+                edge = side;
+            }
+            if (edge >= 0) wanted.push_back({hit->before, edge});
+            wanted.push_back({hit->before, against});
+        }
+        const auto found = std::find_if(wanted.begin(), wanted.end(), isFree);
+        if (found == wanted.end()) return std::nullopt;
+        const Vec3 middle = middleIn(*found), size = panelBox(found->panel).size;
+        const auto apart = geometry::minus(middle, scene.placement(running_.players.front().id).position);
+        if (std::sqrt(geometry::dot(apart, apart)) > buildReach + (digger_ ? digger_->reach() : 0)) return std::nullopt;
+        for (const auto* all : {&running_.players, &running_.npcs}) {
+            for (const auto& other : *all) {
+                if (!scene.has(other.id)) continue;
+                const Vec3 at = scene.placement(other.id).position, own = physics_->body(current_, other.id).size;
+                if (std::abs(at.x - middle.x) < (own.x + size.x) / 2 && std::abs(at.y - middle.y) < (own.y + size.y) / 2 && std::abs(at.z - middle.z) < (own.z + size.z) / 2) return std::nullopt; // someone is standing there
+            }
+        }
+        return *found;
+    }
+    void buildPanel(const Spot& spot) {
+        const BlockId building = nextBlock();
+        const std::string item = itemOf(building);
+        if (!item.empty() && building_ != "free") {
+            const Doer doer{current_, running_.players.front().id, 0};
+            if (const auto left = quarters_.find(item); left != quarters_.end()) {
+                if (--left->second <= 0) quarters_.erase(left);
+            } else {
+                if (numberIn(commands_->read(item, doer).value_or("0")).value_or(0) < 1) return;
+                (void)commands_->run("take 1 " + item, doer);
+                quarters_[item] = panelsOfBlock - 1;
+            }
+        }
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const auto made = sounds.find(blocks_->find(current_)->kinds().kind(building).name);
+        if (made != sounds.end() && !made->second.build.empty()) audio_->playAt(made->second.build, current_, middleIn(spot));
+        blocks_->setPanel(current_, spot.place, spot.panel, building);
+        lookAtCarried();
+    }
+
     // Takes a block out of the ground. It can also give nothing.
     bool digOut(const BlockPlace& place, bool giving, bool quiet = false) {
         const BlockGrid* grid = blocks_->find(current_);
@@ -480,6 +597,7 @@ public:
             if (name == current_) continue;
             for (const auto& [group, values] : state) data["kept " + name + "/" + group] = values;
         }
+        saveQuarters(data);
         for (const auto* part : parts_->all()) part->save(data);
         return absent_ ? withoutPlayer(std::move(data)) : data;
     }
@@ -496,6 +614,7 @@ public:
         data["character"]["scene"] = current_;
         for (const auto& [name, start] : starts_) data["character"][startOf + name] = words({start});
         if (building_) data["character"]["building"] = *building_;
+        saveQuarters(data);
         return onlyPlayer(std::move(data));
     }
     SaveData onlyPlayer(SaveData data) const override {
@@ -542,7 +661,7 @@ private:
     }
     // Everything else in a saved game belongs to its player.
     static bool ofWorld(const std::string& group) {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts", "towns", "families", "graves", "builders", "birthdays", "raids", "bands", "lairs", "companions", "companions lost"};
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "panels", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts", "towns", "families", "graves", "builders", "birthdays", "raids", "bands", "lairs", "companions", "companions lost"};
         return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
     }
 
@@ -748,6 +867,8 @@ private:
             if (name == "scene") return current_;
             if (name == "seed") return std::to_string(seed_.value_or(0));
             if (name == "building") return building_.value_or(onlyCarried() ? "carried" : "usual");
+            if (name == "thin walls") return thin_ ? "yes" : "no";
+            if (name == "building thin" && builds()) return isThin() ? "yes" : "no"; // when the chosen block can be one
             if (name == "next block" && builds()) return nextBlock() == air ? "nothing" : blocks_->find(current_)->kinds().kind(nextBlock()).name;
             if (name == "next block item" && builds()) {
                 const auto& sounds = game_.scenes.at(current_).landscape->sounds;
@@ -755,12 +876,13 @@ private:
                 return found == sounds.end() ? "" : found->second.item;
             }
             if ((name == "pointed block" || name == "pointed block item" || name == "pointed kind") && builds()) {
-                const auto place = pointer_ ? placeAt(pointer_->first, pointer_->second, true) : std::nullopt;
+                const auto spot = pointer_ ? spotAt(pointer_->first, pointer_->second) : std::nullopt;
                 const BlockGrid* grid = blocks_->find(current_);
-                if (!place || !grid || grid->at(*place) == air) return "";
-                if (name == "pointed kind") return grid->kinds().kind(grid->at(*place)).name;
+                const BlockId block = spot && grid ? blockIn(*grid, *spot) : air;
+                if (block == air) return "";
+                if (name == "pointed kind") return grid->kinds().kind(block).name;
                 const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-                const auto found = sounds.find(grid->kinds().kind(grid->at(*place)).name);
+                const auto found = sounds.find(grid->kinds().kind(block).name);
                 return found == sounds.end() ? "" : name == "pointed block" ? found->second.title : found->second.item;
             }
             if (name == "digging") return std::to_string(dug_ && dug_->seconds > 0 ? static_cast<int>(100 * std::min(dug_->done / dug_->seconds, 1.0)) : 0);
@@ -857,6 +979,7 @@ private:
                 }
             };
             for (const auto& [place, change] : group(prefix + "blocks")) keep(numbers(place));
+            for (const auto& [place, change] : group(prefix + "panels")) keep(numbers(place));
             for (const auto& [object, place] : group(prefix + "places")) {
                 // Creatures walk everywhere, so only those who play count.
                 const auto found = std::find_if(scene.objects.begin(), scene.objects.end(), [&](const ObjectData& one) { return one.name == object; });
@@ -872,6 +995,9 @@ private:
 
     // ---- Saving ----
 
+    void saveQuarters(SaveData& data) const {
+        for (const auto& [item, left] : quarters_) data["quarters of blocks"][item] = std::to_string(left);
+    }
     // Everything about the current scene that can be different from its file.
     void sceneState(SaveData& data) const {
         const Scene& scene = *world_->findScene(current_);
@@ -891,6 +1017,10 @@ private:
             for (const auto& [place, change] : grid->changes()) {
                 const Turn turn = degreesOf(change.turn);
                 blocks[words({{static_cast<double>(place.x), static_cast<double>(place.y), static_cast<double>(place.z)}})] = words({{turn.x, turn.y, turn.z}}) + "|" + (change.block == air ? "" : grid->kinds().kind(change.block).name);
+            }
+            for (const auto& [place, panels] : grid->panelChanges()) {
+                std::string& line = data["panels"][words({{static_cast<double>(place.x), static_cast<double>(place.y), static_cast<double>(place.z)}})];
+                for (std::size_t side = 0; side < panels.size(); ++side) line += (side == 0 ? "" : "|") + (panels[side] == air ? "" : grid->kinds().kind(panels[side]).name);
             }
         }
     }
@@ -944,6 +1074,18 @@ private:
             const std::string name = change.substr(line + 1);
             const auto block = name.empty() ? std::optional(air) : grid->kinds().find(name);
             if (block) blocks_->setBlock(current_, {static_cast<int>(at[0]), static_cast<int>(at[1]), static_cast<int>(at[2])}, *block, blockTurn(Turn{turn[0], turn[1], turn[2]}));
+        }
+        for (const auto& [place, line] : group("panels")) {
+            const auto at = numbers(place);
+            if (at.size() < 3) continue;
+            const BlockPlace there{static_cast<int>(at[0]), static_cast<int>(at[1]), static_cast<int>(at[2])};
+            std::istringstream names(line);
+            std::string name;
+            for (int side = 0; side < 6; ++side, name.clear()) {
+                (void)std::getline(names, name, '|');
+                // One that is no longer in the files leaves what is there, as with blocks.
+                if (const auto block = name.empty() ? std::optional(air) : grid->kinds().find(name)) blocks_->setPanel(current_, there, side, *block);
+            }
         }
     }
 
@@ -1157,6 +1299,10 @@ private:
             seed_ = number ? std::optional(static_cast<std::uint32_t>(std::clamp(*number, 0.0, 4294967295.0))) : std::nullopt;
             rememberLand();
             building_ = game->second.contains("building") ? std::optional(game->second.at("building")) : std::nullopt;
+            quarters_.clear();
+            if (const auto left = restoring_->find("quarters of blocks"); left != restoring_->end()) {
+                for (const auto& [item, count] : left->second) quarters_[item] = std::clamp(static_cast<int>(numberIn(count).value_or(0)), 1, panelsOfBlock - 1);
+            }
             starts_.clear();
             for (const auto& [key, value] : game->second) {
                 const auto at = key.starts_with(startOf) ? numbers(value) : std::vector<double>{};
@@ -1253,6 +1399,7 @@ private:
         const auto block = grid ? firstBlock(*grid, sight.from, sight.direction, 100) : std::nullopt;
         // Blocks that are not solid can be used too, and those are not bodies.
         const bool blockFirst = block && (!body || body->object == 0 || geometry::dot(geometry::minus(middleOf(block->block), sight.from), sight.direction) < body->distance);
+        if (blockFirst && block->panel >= 0) return std::nullopt;
         if (blockFirst) return near(middleOf(block->block), {1, 1, 1}) ? useOfBlock(*grid, block->block) : std::nullopt;
         return body && body->object != 0 ? object(body->object) : std::nullopt;
     }
@@ -1371,7 +1518,7 @@ private:
         if (action == "dig" || action == "build") dig(action == "dig");
         if (!builds()) return;
         const int count = static_cast<int>(blocks_->find(current_)->kinds().count());
-        if (onlyCarried() && (action.ends_with("block") || action.starts_with("block ")) && action != "turn block") {
+        if (onlyCarried() && (action.ends_with("block") || action.starts_with("block ")) && !action.starts_with("turn block")) {
             lookAtCarried();
             const auto now = std::find(carried_.begin(), carried_.end(), lastBlock());
             const std::size_t size = carried_.size(), at = static_cast<std::size_t>(now - carried_.begin());
@@ -1399,6 +1546,7 @@ private:
         else if (action.starts_with("block ") && action.size() == 7) chosen = action[6] - '0';
         else if (action == "turn block") blockTurn_ = after(blockTurn_, blockTurn(Turn{0, 90, 0}));
         else if (action == "turn block forwards") blockTurn_ = after(blockTurn_, blockTurn(Turn{90, 0, 0}));
+        else if (action == "thin walls") thin_ = !thin_;
         else if (action == "turn block sideways") blockTurn_ = after(blockTurn_, blockTurn(Turn{0, 0, 90}));
         else return;
         // Fluids are poured, not built.
@@ -1447,9 +1595,11 @@ private:
             const BlockKind& kind = kinds.kind(id);
             const auto found = kind.fluid.empty() ? sounds.find(kind.name) : sounds.end();
             if (found == sounds.end() || found->second.item.empty()) continue;
+            // What is left of a block is enough for a panel.
+            const bool left = thin_ && kinds.isWhole(id) && quarters_.contains(found->second.item);
             // Grass gives dirt, but dirt only builds dirt.
             if (found->second.item != kind.name && kinds.find(found->second.item)) continue;
-            if (numberIn(commands_->read(found->second.item, doer).value_or("0")).value_or(0) >= 1) found_.push_back(id);
+            if (left || numberIn(commands_->read(found->second.item, doer).value_or("0")).value_or(0) >= 1) found_.push_back(id);
         }
         if (nextLook_ <= kinds.count()) return;
         carried_ = std::move(found_);
@@ -1467,7 +1617,14 @@ private:
     }
 
     // The place that a click there would dig up or build in, if it is close enough.
-    [[nodiscard]] std::optional<BlockPlace> placeAt(double x, double y, bool digging) const {
+    [[nodiscard]] std::optional<Spot> spotAt(double x, double y) const {
+        Spot spot;
+        const auto place = placeAt(x, y, true, &spot.panel);
+        if (!place) return std::nullopt;
+        spot.place = *place;
+        return spot;
+    }
+    [[nodiscard]] std::optional<BlockPlace> placeAt(double x, double y, bool digging, int* panel = nullptr) const {
         if (!builds() || running_.players.empty() || (!digging && nextBlock() == air)) return std::nullopt;
         const BlockGrid* grid = blocks_->find(current_);
         const Scene& scene = *world_->findScene(current_);
@@ -1484,14 +1641,22 @@ private:
             if (!digging && !filled(1, 0) && !filled(-1, 0) && !filled(0, 1) && !filled(0, -1)) return std::nullopt; // nothing to attach it to
         } else {
             const auto hit = firstBlock(*grid, sight.from, sight.direction, 100);
-            if (!hit || hit->block == hit->before) return std::nullopt;
+            // One can build between the panels of a wall, where the block that is hit is the free place itself.
+            if (!hit || hit->side < 0 || (hit->panel < 0 && hit->block == hit->before) || (hit->panel >= 0 && !digging && grid->at(hit->before) != air && grid->kinds().kind(grid->at(hit->before)).fluid.empty())) return std::nullopt;
             place = digging ? hit->block : hit->before;
+            if (panel) *panel = hit->panel;
         }
         const Vec3 middle = middleOf(place), player = scene.placement(running_.players.front().id).position;
         if (std::hypot(middle.x - player.x, middle.y - player.y, middle.z - player.z) > buildReach + (digger_ ? digger_->reach() : 0)) return std::nullopt;
         if (digging) {
             // The very bottom stays, so nobody can fall out of the world.
             return place.y > grid->landscape().lowest() ? std::optional(place) : std::nullopt;
+        }
+        // Between panels there is no room for something that reaches from side to side.
+        if (const Panels panels = grid->panelsAt(place); panels != Panels{} && grid->kinds().kind(nextBlock()).solid) {
+            for (int side = 0; side < 6; ++side) {
+                if (panels[static_cast<std::size_t>(side)] != air && grid->kinds().fills(nextBlock(), side)) return std::nullopt;
+            }
         }
         for (const auto* all : {&running_.players, &running_.npcs}) {
             for (const auto& other : *all) {
@@ -1551,11 +1716,16 @@ private:
     void dig(bool digging) {
         const auto pointer = input_->pointer();
         if (!pointer) return;
-        const auto place = placeAt(pointer->x, pointer->y, digging);
+        if (!digging && isThin()) {
+            if (const auto spot = panelSpot(pointer->x, pointer->y)) buildPanel(*spot);
+            return;
+        }
+        int panel = -1;
+        const auto place = placeAt(pointer->x, pointer->y, digging, &panel);
         if (!place) return;
         if (digging) {
             // Those that take time are dug in keepDigging().
-            if (aboutBlock(*place).hardness <= 0) (void)digUp(*place);
+            if (aboutBlock(Spot{*place, panel}).hardness <= 0) (void)(panel >= 0 ? digPanel({*place, panel}, true) : digUp(*place));
             holds_ = hard();
             rest_ = betweenBlocks;
             return;
@@ -1720,11 +1890,13 @@ private:
     }
 
     // What the files say about the block there.
-    [[nodiscard]] BlockSounds aboutBlock(const BlockPlace& place) const {
+    [[nodiscard]] BlockSounds aboutBlock(const BlockPlace& place) const { return aboutBlock(Spot{place}); }
+    [[nodiscard]] BlockSounds aboutBlock(const Spot& spot) const {
         const BlockGrid* grid = blocks_->find(current_);
-        if (!grid || grid->at(place) == air) return {};
+        const BlockId block = grid ? blockIn(*grid, spot) : air;
+        if (block == air) return {};
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-        const auto found = sounds.find(grid->kinds().kind(grid->at(place)).name);
+        const auto found = sounds.find(grid->kinds().kind(block).name);
         BlockSounds about = found == sounds.end() ? BlockSounds{} : found->second;
         if (building_ == "free") about.hardness = 0;
         return about;
@@ -1749,20 +1921,20 @@ private:
         }
         rest_ -= seconds;
         const auto pointer = input_->pointer();
-        const auto place = pointer ? placeAt(pointer->x, pointer->y, true) : std::nullopt;
-        const BlockId block = place ? blocks_->find(current_)->at(*place) : air;
-        if (dug_ && (!place || dug_->place != *place || dug_->block != block)) letGo();
-        if (!place || block == air) return;
-        const BlockSounds about = aboutBlock(*place);
+        const auto spot = pointer ? spotAt(pointer->x, pointer->y) : std::nullopt;
+        const BlockId block = spot ? blockIn(*blocks_->find(current_), *spot) : air;
+        if (dug_ && (!spot || dug_->spot != *spot || dug_->block != block)) letGo();
+        if (!spot || block == air) return;
+        const BlockSounds about = aboutBlock(*spot);
         const std::string name = blocks_->find(current_)->kinds().kind(block).name; // a copy, because commands can change everything
         if (!dug_) {
             if (about.hardness <= 0 && rest_ > 0) return;
             const Digging how = about.hardness <= 0 ? Digging{} : digger_ ? digger_->digging(name, about) : Digging{about.hardness};
-            dug_ = Dug{*place, block, 0, how.seconds, how.gives};
+            dug_ = Dug{*spot, block, 0, how.seconds * (spot->panel >= 0 ? panelHardness : 1), how.gives};
         }
         const double before = dug_->done;
         dug_->done += seconds;
-        if (!about.dig.empty() && std::floor(dug_->done / knockEvery) > std::floor(before / knockEvery)) audio_->playAt(about.dig, current_, middleOf(*place));
+        if (!about.dig.empty() && std::floor(dug_->done / knockEvery) > std::floor(before / knockEvery)) audio_->playAt(about.dig, current_, middleIn(*spot));
         if (dug_->done < dug_->seconds) {
             showCracks();
             return;
@@ -1770,7 +1942,7 @@ private:
         const bool gives = dug_->gives;
         letGo();
         rest_ = betweenBlocks;
-        if (digOut(*place, gives) && about.hardness > 0 && digger_) digger_->dug(name, about);
+        if ((spot->panel >= 0 ? digPanel(*spot, gives) : digOut(spot->place, gives)) && about.hardness > 0 && digger_) digger_->dug(name, about);
     }
     // Dark lines on a whole block, more of them the further it is.
     void showCracks() {
@@ -1782,14 +1954,14 @@ private:
             const BlockKinds& kinds = grid->kinds();
             bool whole = true;
             for (int side = 0; side < 6; ++side) whole = whole && kinds.fills(dug_->block, side);
-            if (whole) lines = std::min(static_cast<int>(dug_->done / dug_->seconds * (crackLines.size() + 1)), static_cast<int>(crackLines.size()));
+            if (whole && dug_->spot.panel < 0) lines = std::min(static_cast<int>(dug_->done / dug_->seconds * (crackLines.size() + 1)), static_cast<int>(crackLines.size()));
         }
         if (lines == 0) {
             if (cracks_ != 0 && scene->has(cracks_)) scene->remove(cracks_);
             cracks_ = 0;
             return;
         }
-        const Placement at{middleOf(dug_->place), {}};
+        const Placement at{middleOf(dug_->spot.place), {}};
         if (cracks_ == 0 || !scene->has(cracks_)) cracks_ = scene->add(at);
         else if (lines == crackCount_ && scene->placement(cracks_).position == at.position) return;
         else scene->place(cracks_, at);
@@ -1812,17 +1984,17 @@ private:
     void showOutline() {
         Scene& scene = *world_->findScene(current_);
         const BlockGrid* grid = blocks_->find(current_);
-        const auto place = pointer_ && grid && !grid->flat() && !paused_ && game_.scenes.at(current_).landscape->outline && !(fighter_ && fighter_->fighting()) ? placeAt(pointer_->first, pointer_->second, true) : std::nullopt;
-        const BlockId block = place ? grid->at(*place) : air;
+        const auto spot = pointer_ && grid && !grid->flat() && !paused_ && game_.scenes.at(current_).landscape->outline && !(fighter_ && fighter_->fighting()) ? spotAt(pointer_->first, pointer_->second) : std::nullopt;
+        const BlockId block = spot ? blockIn(*grid, *spot) : air;
         if (block == air) {
             if (outline_ != 0 && scene.has(outline_)) scene.remove(outline_);
             outline_ = 0;
             return;
         }
         // Around what there is to see of it, because a flower is not a whole block, and a bookshelf can be turned.
-        const SolidBox shape = grid->shapeAt(*place);
+        const SolidBox shape = spot->panel >= 0 ? panelBox(spot->panel) : grid->shapeAt(spot->place);
         const Vec3 size = geometry::plus(shape.size, {outlineOut, outlineOut, outlineOut});
-        const Placement at{geometry::plus(geometry::minus(middleOf(*place), {0, 0.5, 0}), shape.middle), {}};
+        const Placement at{geometry::plus(geometry::minus(middleOf(spot->place), {0, 0.5, 0}), shape.middle), {}};
         if (outline_ == 0 || !scene.has(outline_)) outline_ = scene.add(at);
         else {
             if (scene.placement(outline_).position != at.position) scene.place(outline_, at);
@@ -1843,24 +2015,30 @@ private:
     // A small block where the mouse is, turned like the one that would be built there.
     void showSample() {
         Scene& scene = *world_->findScene(current_);
-        const auto place = pointer_ && !(fighter_ && fighter_->fighting()) ? placeAt(pointer_->first, pointer_->second, false) : std::nullopt;
+        const bool points = pointer_ && !(fighter_ && fighter_->fighting());
+        std::optional<Spot> place;
+        if (points && isThin()) place = panelSpot(pointer_->first, pointer_->second);
+        else if (const auto whole = points ? placeAt(pointer_->first, pointer_->second, false) : std::nullopt) place = Spot{*whole};
         if (!place) {
             if (sample_ != 0 && scene.has(sample_)) scene.remove(sample_);
             sample_ = 0;
             return;
         }
-        const Placement at{middleOf(*place), {}};
-        const std::pair now{nextBlock(), blockTurn_};
+        const Placement at{middleIn(*place), {}};
+        const std::tuple now{nextBlock(), blockTurn_, place->panel};
         if (sample_ == 0 || !scene.has(sample_)) sample_ = scene.add(at);
         else if (now == shownSample_) {
             if (scene.placement(sample_).position != at.position) scene.place(sample_, at);
             return;
         } else scene.place(sample_, at);
         shownSample_ = now;
-        Look look{.size = {}, .layer = 1, .parts = turned(blocks_->find(current_)->kinds().kind(now.first), now.second).parts};
+        Look look{.size = {}, .layer = 1, .parts = turned(blocks_->find(current_)->kinds().kind(std::get<0>(now)), place->panel >= 0 ? BlockTurn{} : blockTurn_).parts};
         for (auto& part : look.parts) {
-            part.position = geometry::times(geometry::minus(part.position, {0, 0.5, 0}), sampleSize);
-            part.size = geometry::times(part.size, sampleSize);
+            part.position = geometry::times(geometry::minus(part.position, {0, 0.5, 0}), place->panel >= 0 ? thinSample : sampleSize);
+            part.size = geometry::times(part.size, place->panel >= 0 ? thinSample : sampleSize);
+            if (place->panel < 0) continue;
+            geometry::part(part.position, place->panel / 2) *= panelThick;
+            geometry::part(part.size, place->panel / 2) *= panelThick;
         }
         rendering_->setLook(current_, sample_, look);
     }
@@ -2542,12 +2720,14 @@ private:
     std::map<std::string, Vec3> starts_;      // of scenes where it is not what the file says. See setStart
     std::optional<SaveData> restoring_;       // a saved game to open with the next scene
     struct Dug {
-        BlockPlace place;
+        Spot spot;
         BlockId block = air;
         double done = 0, seconds = 0;
         bool gives = true;
     };
     std::optional<Dug> dug_;                  // the block that is being dug now
+    bool thin_ = false;                       // whether the player builds panels
+    std::map<std::string, int> quarters_;     // of blocks that panels were made of, by their item
     bool holds_ = false;                      // whether the button that digs is still down
     double rest_ = 0;                         // seconds until the next block that takes no time
     Digger* digger_ = nullptr;
@@ -2563,7 +2743,7 @@ private:
     BlockId chosen_ = 1;
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0
-    std::pair<BlockId, BlockTurn> shownSample_;
+    std::tuple<BlockId, BlockTurn, int> shownSample_{air, BlockTurn{}, -1};
     std::vector<ObjectId> others_; // that NPCs notice as well
     bool guided_ = false, absent_ = false;
     SaveData before_; // the game when its player left

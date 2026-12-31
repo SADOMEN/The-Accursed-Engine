@@ -27,8 +27,9 @@ RoomSearch::State RoomSearch::look(const BlockGrid& grid, int places) {
         if (++free_ > most) state_ = State::open;
         low_ = {std::min(low_.x, at.x), std::min(low_.y, at.y), std::min(low_.z, at.z)};
         high_ = {std::max(high_.x, at.x), std::max(high_.y, at.y), std::max(high_.z, at.z)};
-        for (const auto& [x, y, z] : {BlockPlace{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
-            const BlockPlace to{at.x + x, at.y + y, at.z + z};
+        for (int side = 0; side < 6; ++side) {
+            if (grid.isWalled(at, side)) continue; // a thin wall is a wall too
+            const BlockPlace to = placeBeside(at, side);
             if (seen_.insert(to).second) next_.push_back(to);
         }
     }

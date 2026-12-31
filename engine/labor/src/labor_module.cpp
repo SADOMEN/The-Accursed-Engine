@@ -560,6 +560,7 @@ private:
         if (below == air || !grid.kinds().kind(below).solid) return std::nullopt;
         for (int up = 0; up < 2; ++up) {
             const BlockId there = grid.at({x, at.y + up, z});
+            if (grid.panelsAt({x, at.y + up, z}) != Panels{}) return std::nullopt;
             if (there != air && (grid.kinds().kind(there).solid || !grid.kinds().kind(there).fluid.empty())) return std::nullopt;
         }
         return at;

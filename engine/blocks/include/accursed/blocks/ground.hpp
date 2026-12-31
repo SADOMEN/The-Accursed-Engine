@@ -11,7 +11,7 @@ namespace accursed {
 // blocks up and down from 'near'. Nothing where there is a fluid, or something else in the way.
 [[nodiscard]] inline std::optional<Vec3> openGround(const BlockGrid& grid, double x, double z, int near_, int within = 24) {
     const BlockPlace at = blockAt({x, static_cast<double>(near_), z});
-    const auto isAir = [&](int y) { return grid.at({at.x, y, at.z}) == air; };
+    const auto isAir = [&](int y) { return grid.isFree({at.x, y, at.z}); };
     // From above, so that nobody comes out of a cave.
     for (int y = near_ + within; y > near_ - within; --y) {
         const BlockId below = grid.at({at.x, y - 1, at.z});
@@ -19,7 +19,7 @@ namespace accursed {
         const BlockKind& kind = grid.kinds().kind(below);
         if (!kind.fluid.empty()) return std::nullopt;
         if (!kind.solid) continue;
-        if (isAir(y + 1) && isAir(y + 2) && (isAir(y) || !grid.kinds().kind(grid.at({at.x, y, at.z})).solid)) return Vec3{static_cast<double>(at.x), static_cast<double>(y), static_cast<double>(at.z)};
+        if (isAir(y + 1) && isAir(y + 2) && (isAir(y) || (grid.at({at.x, y, at.z}) != air && !grid.kinds().kind(grid.at({at.x, y, at.z})).solid))) return Vec3{static_cast<double>(at.x), static_cast<double>(y), static_cast<double>(at.z)};
         return std::nullopt;
     }
     return std::nullopt;

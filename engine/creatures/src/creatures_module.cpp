@@ -317,7 +317,7 @@ private:
         for (int dx = -wide; dx <= wide; ++dx) {
             for (int dz = grid.flat() ? 0 : -wide; dz <= (grid.flat() ? 0 : wide); ++dz) {
                 for (int y = 0; y < tall; ++y) {
-                    if (grid.at({feet.x + dx, feet.y + y, feet.z + dz}) != air) return false;
+                    if (!grid.isFree({feet.x + dx, feet.y + y, feet.z + dz})) return false;
                 }
             }
         }
@@ -359,7 +359,9 @@ private:
         const Vec3 way = geometry::minus(to, from);
         const int steps = static_cast<int>(std::ceil(std::sqrt(geometry::dot(way, way)) * 4));
         for (int i = 1; i < steps; ++i) {
-            const BlockId block = grid->at(blockAt(geometry::plus(from, geometry::times(way, static_cast<double>(i) / steps))));
+            const Vec3 at = geometry::plus(from, geometry::times(way, static_cast<double>(i) / steps));
+            if (grid->isInPanel(at)) return false;
+            const BlockId block = grid->at(blockAt(at));
             if (block != air && grid->kinds().kind(block).solid) return false;
         }
         return true;

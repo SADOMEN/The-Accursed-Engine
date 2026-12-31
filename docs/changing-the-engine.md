@@ -114,6 +114,9 @@ Each module has an `include` folder with its contract, which is what other modul
 | How blocks turn | `engine/blocks/src/block_turn.cpp` |
 | How hills and caves are shaped | `engine/blocks/src/landscapes.cpp` |
 | How much of a world is drawn at once, and how fast new land appears | the numbers at the top of `engine/blocks/src/blocks_module.cpp` |
+| How thick thin walls are | `panelThick` in `engine/blocks/include/accursed/blocks/block_grid.hpp` |
+| How many thin walls a block gives | `panelsOfBlock` in `engine/project/src/project_module.cpp` |
+| How houses get thin walls | `makeThin` in `engine/building/src/makers.hpp` |
 | How far the player can dig and build | `buildReach` in `engine/project/src/project_module.cpp` |
 | What is in the bar of the engine's window, and what opens first | `Place` and `go` in `engine/editor/app/main.cpp` |
 | What the blank scene looks like | `showBlank` and `blankOrbit` in `engine/editor/src/viewport.cpp` |

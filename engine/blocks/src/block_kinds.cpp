@@ -202,6 +202,64 @@ BlockId BlockKinds::add(BlockKind kind) {
     return id;
 }
 
+SolidBox panelBox(int side) {
+    SolidBox box{{0, 0.5, 0}, {1, 1, 1}};
+    part(box.size, side / 2) = panelThick;
+    part(box.middle, side / 2) += (side % 2 == 0 ? -1 : 1) * (0.5 - panelThick / 2);
+    return box;
+}
+
+std::vector<BlockKinds::Face> BlockKinds::panelFaces(BlockId id, int side, int others) const {
+    Vec3 low{-0.5, 0, -0.5}, high{0.5, 1, 0.5};
+    if (side % 2 == 0) part(high, side / 2) = part(low, side / 2) + panelThick;
+    else part(low, side / 2) = part(high, side / 2) - panelThick;
+    for (int other = 0; other < side; ++other) {
+        if ((others >> other & 1) == 0 || other / 2 == side / 2) continue;
+        if (other % 2 == 0) part(low, other / 2) += panelThick;
+        else part(high, other / 2) -= panelThick;
+    }
+    std::vector<Face> made;
+    for (const Face& whole : faces(id)) {
+        if (whole.side < 0 || whole.rule >= 0 || whole.turns) continue;
+        Face face = whole;
+        face.normals.clear(); // these are all flat
+        const int across = whole.side / 2;
+        // Cuts off what is outside, and the same piece of its picture with it.
+        for (int d = 0; d < 3 && !face.points.empty(); ++d) {
+            if (d == across) continue;
+            for (const bool upper : {false, true}) {
+                const double edge = part(upper ? high : low, d);
+                const auto inside = [&](const Vec3& p) { return upper ? part(p, d) <= edge + closeEnough : part(p, d) >= edge - closeEnough; };
+                Face cut = face;
+                cut.points.clear();
+                cut.skin.clear();
+                for (std::size_t i = 0; i < face.points.size(); ++i) {
+                    const std::size_t j = (i + 1) % face.points.size();
+                    const Vec3 &from = face.points[i], &to = face.points[j];
+                    if (inside(from)) {
+                        cut.points.push_back(from);
+                        if (!face.skin.empty()) cut.skin.push_back(face.skin[i]);
+                    }
+                    if (inside(from) == inside(to)) continue;
+                    const double share = (edge - part(from, d)) / (part(to, d) - part(from, d));
+                    cut.points.push_back(plus(from, times(minus(to, from), share)));
+                    if (!face.skin.empty()) {
+                        const auto mix = [&](float a, float b) { return a + (b - a) * static_cast<float>(share); };
+                        cut.skin.push_back({mix(face.skin[i].x, face.skin[j].x), mix(face.skin[i].y, face.skin[j].y)});
+                    }
+                }
+                face = std::move(cut);
+            }
+        }
+        if (face.points.size() < 3) continue;
+        const double edge = part(whole.side % 2 == 0 ? low : high, across);
+        for (auto& point : face.points) part(point, across) = edge;
+        face.side = sideOf(face.points);
+        made.push_back(std::move(face));
+    }
+    return made;
+}
+
 bool BlockKinds::joins(BlockId id, BlockId other, int side, BlockTurn otherTurn) const {
     if (other == air) return false;
     const auto& names = kind(id).joins;

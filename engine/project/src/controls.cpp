@@ -20,6 +20,7 @@ std::vector<GameAction> usualActions() {
         {"previous block", "Previous block", {"pad left bumper"}},
         {"no block", "Empty hand", {"0"}},
         {"turn block", "Turn block around", {"r", "pad up"}},
+        {"thin walls", "Build thin walls or whole blocks", {"b"}},
         {"turn block forwards", "Turn block forwards", {"t", "pad right"}},
         {"turn block sideways", "Turn block sideways", {"f", "pad down"}},
         {"look left", "Look left", {"pad right stick left"}},

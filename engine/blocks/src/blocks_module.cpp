@@ -38,6 +38,13 @@ public:
         for (int y = first.y; y <= last.y; ++y) {
             for (int z = first.z; z <= last.z; ++z) {
                 for (int x = first.x; x <= last.x; ++x) {
+                    if (const Panels panels = grid_->panelsAt({x, y, z}); panels != Panels{}) {
+                        for (int side = 0; side < 6; ++side) {
+                            if (panels[static_cast<std::size_t>(side)] == air) continue;
+                            const SolidBox box = panelBox(side);
+                            visit({box.middle.x + x, box.middle.y + y, box.middle.z + z}, box.size);
+                        }
+                    }
                     const BlockId id = grid_->at({x, y, z});
                     if (id == air) continue;
                     const BlockTurn turn = grid_->turnAt({x, y, z});
@@ -71,7 +78,7 @@ struct BlockWorld {
 class BlocksModule final : public Module, public Blocks {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 7}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
+        return {"AI_accursed-blocks", {0, 1}, {{"blocks", {1, 8}}}, {{"world", {1, 0}}, {"physics", {1, 1}}, {"rendering", {1, 7}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -151,6 +158,16 @@ public:
             // Blocks that join in a row look further.
             if (joining(blocks, {place.x + step.x, place.y + step.y, place.z + step.z})) again(blocks, BlockGrid::chunkOf({place.x + step.x * joinReach, place.y + step.y * joinReach, place.z + step.z * joinReach}));
         }
+    }
+
+    void setPanel(const std::string& scene, const BlockPlace& place, int side, BlockId block) override {
+        BlockWorld& blocks = get(scene);
+        if (block > blocks.grid->kinds().count()) throw BlocksError("There is no block number " + std::to_string(block));
+        if (!blocks.grid->canPanel(place, side, block) || blocks.grid->panelAt(place, side) == block) return;
+        blocks.grid->setPanel(place, side, block);
+        messages_->publish(PanelChanged{scene, place, side, block});
+        again(blocks, BlockGrid::chunkOf(place));
+        for (int next = 0; next < 6; ++next) again(blocks, BlockGrid::chunkOf(placeBeside(place, next)));
     }
 
     void showParts(const std::string& scene, PartsShown parts) override {

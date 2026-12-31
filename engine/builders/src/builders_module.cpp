@@ -294,12 +294,12 @@ private:
         made.way = way;
         made.blocks = building_->planned(scene_, plans_.at(plan).building, at, way);
         std::vector<PlannedBlock> clears;
-        for (const auto& one : made.blocks) clears.push_back({one.place, air, {}});
+        for (const auto& one : made.blocks) clears.push_back({one.place, air, {}, {}});
         std::sort(clears.begin(), clears.end(), [](const PlannedBlock& a, const PlannedBlock& b) { return std::tuple(-a.place.y, a.place.x, a.place.z) < std::tuple(-b.place.y, b.place.x, b.place.z); });
         // The ground stays until its own block comes.
         const BlockGrid* grid = blocks_->find(scene_);
         std::erase_if(clears, [&](const PlannedBlock& one) { return one.place.y < grid->landscape().surface(one.place.x, one.place.z); });
-        std::erase_if(made.blocks, [&](const PlannedBlock& one) { return one.block == air && one.place.y >= grid->landscape().surface(one.place.x, one.place.z); });
+        std::erase_if(made.blocks, [&](const PlannedBlock& one) { return one.block == air && one.panels == Panels{} && one.place.y >= grid->landscape().surface(one.place.x, one.place.z); });
         std::sort(made.blocks.begin(), made.blocks.end(), [](const PlannedBlock& a, const PlannedBlock& b) { return std::tuple(a.place.y, a.place.x, a.place.z) < std::tuple(b.place.y, b.place.x, b.place.z); });
         made.blocks.insert(made.blocks.begin(), clears.begin(), clears.end());
         made.all = made.blocks.size();
@@ -326,7 +326,7 @@ private:
         const BlockGrid& grid = *blocks_->find(scene_);
         const auto all = building_->planned(scene_, plans_.at(site.plan).building, site.at, site.way);
         std::map<BlockPlace, BlockId> is;
-        for (const auto& one : all) is[one.place] = one.block;
+        for (const auto& one : all) is[one.place] = one.panels == Panels{} ? one.block : std::max<BlockId>(one.block, 1);
         const auto solid = [&](const BlockPlace& at) {
             const auto one = is.find(at);
             return one != is.end() && one->second != air;
@@ -353,17 +353,18 @@ private:
         site.untilAsk -= seconds;
         for (std::size_t looked = 0; looked < lookedAt && site.done < site.all; ++looked) {
             const PlannedBlock& next = site.blocks[site.done];
-            if (grid.at(next.place) == next.block && (next.block == air || grid.turnAt(next.place) == next.turn)) {
+            if (grid.panelsAt(next.place) == next.panels && grid.at(next.place) == next.block && (next.block == air || grid.turnAt(next.place) == next.turn)) {
                 ++site.done;
                 continue;
             }
             if (site.owed < 1) return true;
-            if (next.block != air && inTheWay(next.place)) {
+            if ((next.block != air || next.panels != Panels{}) && inTheWay(next.place)) {
                 if (site.untilAsk <= 0) loud(interface_->translate("Somebody stands where a wall should be"));
                 if (site.untilAsk <= 0) site.untilAsk = asksToMove;
                 return true;
             }
             blocks_->setBlock(scene_, next.place, next.block, next.turn);
+            for (int side = 0; side < 6; ++side) blocks_->setPanel(scene_, next.place, side, next.panels[static_cast<std::size_t>(side)]);
             site.owed -= 1;
             ++site.done;
             if (kind_.whenBuilds.empty() || site.untilNoise > 0) continue;

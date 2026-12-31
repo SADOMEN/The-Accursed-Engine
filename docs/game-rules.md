@@ -3001,6 +3001,8 @@ chance = 0.6
 | `fewest floors` | Of a building | `1` |
 | `roof stairs`, `ridge` | For a building: a steep roof made of these stairs, with this block along the top | A roof of `roof` |
 | `corners`, `foundation` | For a building: the blocks at its corners, and those below its floor | Its wall |
+| `thin walls since version` | For a building: its walls are two [thin walls](#thin-walls) with room between them, in the parts of a world that have at least this `version` of the `[landscape]` | Whole blocks |
+| `inside`, `beams` | Of such walls: what one sees in the rooms, and a row outside at each floor that stands out from the wall, as the corners do then | The wall, and none |
 | `door`, `secret door` | For a building: two of this block above each other. The secret one closes a hidden room, with one of its `treasure` | An opening, and no hidden rooms |
 | `hidden rooms` | The chance that a wide enough building has one | `0.3` with a `secret door` |
 | `entrance` | `yes` puts a gate of stone where the stairs of a dungeon come out, with `pillar`, `lamp`, `roof stairs`, and a `sign` next to it | `no` |
@@ -3080,6 +3082,14 @@ when found = say You found {place name}; gain experience 25
 A dungeon has stairs up to the surface when it is not too deep for its grid. `{inside}` is the name of the dungeon or building where the player is, or `none`, and `{biome}` is the biome. `when = inside = crypt` works in a rule.
 
 `build house` puts one where the player is, and `set block stone at 3, 0, 5` changes one block.
+
+### Thin walls
+
+In 3D, each place of 1 x 1 x 1 meters can have a thin wall of 0.25 meters at each of its six sides. It is made of any block that is solid and fills its whole place, so there is nothing to add for it. What is in the middle of the place stays, so a wire or a pipe can run between two thin walls, and is out of sight.
+
+The key B, or the action `thin walls`, changes between whole blocks and thin walls. A thin wall lies flat against what the player points at, and near an edge it stands up there. Pointing at a wire closes the wall in front of it. One block gives four thin walls, and digging up four of the same gives the block back. A thin wall takes half as long to dig.
+
+`set panel north stone at 3, 0, 5` puts one at a side of a place: `west`, `east`, `below`, `above`, `north` or `south`. With `nothing` it is gone. `{building thin}` is `yes` when the next one that the player builds is thin, so a text can show it.
 
 What you [build by hand](model-editor.md#building-by-hand) in the editor is in the `[built]` of a scene. Each line is a block and its places, along x, up, and along z. `3..7` is a row, and `nothing` is a hole.
 

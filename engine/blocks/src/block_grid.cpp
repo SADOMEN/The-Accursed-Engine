@@ -55,7 +55,19 @@ BlockGrid::Chunk& BlockGrid::chunk(const BlockPlace& at) const {
         }
         if (std::any_of(turns.begin(), turns.end(), [](BlockTurn turn) { return turn != BlockTurn{}; })) made.turns = std::move(turns);
     }
-    made.empty = std::all_of(made.blocks.begin(), made.blocks.end(), [](BlockId id) { return id == air; });
+    if (landscape_->anyPanels() && !flat_) {
+        std::array<Panels, chunkSize> column;
+        for (int z = 0; z < chunkSize; ++z) {
+            for (int x = 0; x < chunkSize; ++x) {
+                column.fill({});
+                landscape_->panels(at.x * chunkSize + x, at.z * chunkSize + z, lowY, column);
+                for (int y = 0; y < chunkSize; ++y) {
+                    if (const Panels& own = column[static_cast<std::size_t>(y)]; own != Panels{}) made.panels[slot(x, y, z)] = own;
+                }
+            }
+        }
+    }
+    made.empty = made.panels.empty() && std::all_of(made.blocks.begin(), made.blocks.end(), [](BlockId id) { return id == air; });
     return made;
 }
 
@@ -69,6 +81,51 @@ BlockTurn BlockGrid::turnAt(const BlockPlace& place) const {
     return chunk(chunkOf(place)).turn(slot(inside(place.x), inside(place.y), inside(place.z)));
 }
 
+Panels BlockGrid::panelsAt(const BlockPlace& place) const {
+    if (flat_ || place.y < lowest_ || place.y >= highest_) return {};
+    const Chunk& own = chunk(chunkOf(place));
+    if (own.panels.empty()) return {};
+    const auto found = own.panels.find(slot(inside(place.x), inside(place.y), inside(place.z)));
+    return found == own.panels.end() ? Panels{} : found->second;
+}
+
+bool BlockGrid::canPanel(const BlockPlace& place, int side, BlockId block) const {
+    if (flat_ || side < 0 || side > 5) return false;
+    if (block == air) return true;
+    const BlockId there = at(place);
+    return kinds_->isWhole(block) && (there == air || !kinds_->kind(there).solid || !kinds_->fills(there, side, turnAt(place)));
+}
+
+void BlockGrid::setPanel(const BlockPlace& place, int side, BlockId block) {
+    if (!canPanel(place, side, block)) return;
+    Panels all = panelsAt(place);
+    all.at(static_cast<std::size_t>(side)) = block;
+    Chunk& changed = chunk(chunkOf(place));
+    const std::size_t where = slot(inside(place.x), inside(place.y), inside(place.z));
+    if (all == Panels{}) changed.panels.erase(where);
+    else changed.panels[where] = all;
+    changed.changed = true;
+    panelChanges_[place] = all;
+    if (block == air) return;
+    changed.empty = false;
+    lowest_ = std::min(lowest_, place.y);
+    highest_ = std::max(highest_, place.y + 1);
+}
+
+bool BlockGrid::isWalled(const BlockPlace& place, int side) const { return !flat_ && (panelAt(place, side) != air || panelAt(placeBeside(place, side), side ^ 1) != air); }
+
+bool BlockGrid::isInPanel(const Vec3& point) const {
+    const BlockPlace place = blockAt(point);
+    const Panels panels = panelsAt(place);
+    if (panels == Panels{}) return false;
+    const Vec3 in{point.x - place.x + 0.5, point.y - place.y, point.z - place.z + 0.5};
+    for (int side = 0; side < 6; ++side) {
+        const double far = side % 2 == 0 ? part(in, side / 2) : 1 - part(in, side / 2);
+        if (panels[static_cast<std::size_t>(side)] != air && far <= panelThick) return true;
+    }
+    return false;
+}
+
 void BlockGrid::set(const BlockPlace& place, BlockId block, BlockTurn turn) {
     if (flat_ && place.z != 0) return;
     Chunk& changed = chunk(chunkOf(place));
@@ -80,6 +137,15 @@ void BlockGrid::set(const BlockPlace& place, BlockId block, BlockTurn turn) {
     changes_[place] = {block, turn};
     if (block == air) return;
     changed.empty = false;
+    // A whole block leaves no room for panels.
+    if (const auto own = changed.panels.find(where); own != changed.panels.end() && kinds_->kind(block).solid) {
+        const Panels before = own->second;
+        for (int side = 0; side < 6; ++side) {
+            if (kinds_->fills(block, side, turn)) own->second[static_cast<std::size_t>(side)] = air;
+        }
+        if (own->second != before) panelChanges_[place] = own->second;
+        if (own->second == Panels{}) changed.panels.erase(own);
+    }
     lowest_ = std::min(lowest_, place.y);
     highest_ = std::max(highest_, place.y + 1);
 }
@@ -103,6 +169,11 @@ std::uint32_t BlockGrid::rulesAt(const BlockPlace& place) const {
         BlockPlace there = next(place, side);
         BlockId other = at(there);
         if (test.what == JoinTest::What::is) return other != air && kinds_->kind(other).name == test.block;
+        // Glass and the like also stand against panels.
+        if (test.what == JoinTest::What::joined && test.many == 1 && isWalled(place, side)) {
+            const auto& names = kinds_->kind(id).joins;
+            if (std::find(names.begin(), names.end(), "solid") != names.end()) return true;
+        }
         if (!kinds_->joins(id, other, side, turnAt(there))) return false;
         constexpr int front = 4;
         if (test.what == JoinTest::What::faces) return turnedSide(front, turnAt(there)) == turnedSide(test.way, turn);
@@ -132,13 +203,23 @@ BlockPlace aboveWeeds(const BlockGrid& grid, BlockPlace place) {
 int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const {
     int hidden = 0;
     const BlockId id = own.blocks[slot(x, y, z)];
+    const auto panels = own.panels.find(slot(x, y, z));
+    const auto isOpaque = [&](BlockId panel) { return panel != air && kinds_->covers(panel, 0); };
     for (int side = 0; side < 6; ++side) {
         const int way = side % 2 == 0 ? -1 : 1;
         const int nx = x + (side / 2 == 0 ? way : 0), ny = y + (side / 2 == 1 ? way : 0), nz = z + (side / 2 == 2 ? way : 0);
         const bool here = nx >= 0 && ny >= 0 && nz >= 0 && nx < chunkSize && ny < chunkSize && nz < chunkSize;
         const BlockPlace there{at.x * chunkSize + nx, at.y * chunkSize + ny, at.z * chunkSize + nz};
         const BlockId other = here ? own.blocks[slot(nx, ny, nz)] : this->at(there);
-        if (other == air) continue;
+        if (panels != own.panels.end() && isOpaque(panels->second[static_cast<std::size_t>(side)])) {
+            hidden |= 1 << side;
+            continue;
+        }
+        if (here && !own.panels.empty()) {
+            const auto its = own.panels.find(slot(nx, ny, nz));
+            if (its != own.panels.end() && isOpaque(its->second[static_cast<std::size_t>(side ^ 1)])) hidden |= 1 << side;
+        } else if (!here && isOpaque(panelAt(there, side ^ 1))) hidden |= 1 << side;
+        if (other == air || (hidden >> side & 1) != 0) continue;
         const BlockTurn turn = here ? own.turn(slot(nx, ny, nz)) : turnAt(there);
         if (kinds_->covers(other, side ^ 1, turn) || (kinds_->alike(id, other) && kinds_->fills(other, side ^ 1, turn))) hidden |= 1 << side;
         else if (!kinds_->kind(id).fluid.empty() && !kinds_->kind(other).solid && kinds_->kind(other).fluid.empty()) {
@@ -239,6 +320,38 @@ std::vector<Light> BlockGrid::chunkLights(const BlockPlace& at) const {
     return lights;
 }
 
+void BlockGrid::showPanels(const BlockPlace& place, const Panels& panels, const std::function<void(const BlockKinds::Face& face, BlockId of)>& show) const {
+    int present = 0;
+    for (int side = 0; side < 6; ++side) present |= (panels[static_cast<std::size_t>(side)] != air ? 1 : 0) << side;
+    // What is behind each side of this place.
+    std::array<BlockId, 6> blocks{};
+    std::array<bool, 6> covered{};
+    std::array<Panels, 6> others{};
+    for (int side = 0; side < 6; ++side) {
+        const auto i = static_cast<std::size_t>(side);
+        const BlockPlace there = placeBeside(place, side);
+        blocks[i] = at(there);
+        covered[i] = blocks[i] != air && kinds_->covers(blocks[i], side ^ 1, turnAt(there));
+        others[i] = panelsAt(there);
+    }
+    const auto hides = [&](BlockId other, BlockId own) { return other != air && (kinds_->covers(other, 0) || other == own); };
+    for (int side = 0; side < 6; ++side) {
+        const BlockId own = panels[static_cast<std::size_t>(side)];
+        if (own == air) continue;
+        const auto [found, isNew] = panelFaces_.try_emplace({own, side, present & ((1 << side) - 1)});
+        if (isNew) found->second = kinds_->panelFaces(own, side, present);
+        for (const auto& face : found->second) {
+            if (face.side >= 0) {
+                const auto i = static_cast<std::size_t>(face.side);
+                if (covered[i] || (blocks[i] == own && kinds_->fills(blocks[i], face.side ^ 1)) || hides(others[i][static_cast<std::size_t>(face.side ^ 1)], own)) continue;
+                // The wall goes on there.
+                if (face.side != side && hides(others[i][static_cast<std::size_t>(side)], own)) continue;
+            }
+            show(face, own);
+        }
+    }
+}
+
 BlockGrid::ChunkShape BlockGrid::chunkShape(const BlockPlace& at, bool onlyFronts) const {
     const Chunk& own = chunk(at); // stays where it is, even if a neighbour is made
     if (own.empty) return {};
@@ -257,16 +370,8 @@ BlockGrid::ChunkShape BlockGrid::chunkShape(const BlockPlace& at, bool onlyFront
         for (int x = 0; x < chunkSize; ++x) {
             for (int y = 0; y < chunkSize; ++y) {
                 const BlockId id = own.blocks[slot(x, y, z)];
-                if (id == air) continue;
                 const BlockPlace place{at.x * chunkSize + x, at.y * chunkSize + y, at.z * chunkSize + z};
-                const int hidden = hiddenSides(own, at, x, y, z);
-                if (hidden == 63) continue;
-                const BlockTurn turn = own.turn(slot(x, y, z));
-                const std::uint32_t rules = rulesAt(place);
-                for (const auto& face : kinds_->faces(id)) {
-                    if (!isShown(face.rule, rules) || (shownParts_ != PartsShown::all && face.turns != (shownParts_ == PartsShown::turning))) continue;
-                    if (face.side >= 0 && (hidden >> turnedSide(face.side, turn) & 1) != 0) continue;
-                    if (onlyFronts && !(apply(rotationOf(turn), cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0]))).z < 0)) continue;
+                const auto show = [&](const BlockKinds::Face& face, BlockId of, BlockTurn turn) {
                     Mesh& mesh = face.clear > 0 ? clear : solid;
                     if (face.clear > 0) mesh.faceClear.push_back(face.clear);
                     Mesh::Face corners;
@@ -290,8 +395,22 @@ BlockGrid::ChunkShape BlockGrid::chunkShape(const BlockPlace& at, bool onlyFront
                         }
                         mesh.facePicture.push_back(std::move(inSkin));
                     }
-                    if (kinds_->anyLight()) mesh.faceGlows.push_back(kinds_->kind(id).light.has_value());
+                    if (kinds_->anyLight()) mesh.faceGlows.push_back(kinds_->kind(of).light.has_value());
                     mesh.faceColors.push_back({face.color.red * shade, face.color.green * shade, face.color.blue * shade});
+                };
+                if (const auto panels = own.panels.find(slot(x, y, z)); panels != own.panels.end() && shownParts_ != PartsShown::turning) {
+                    showPanels(place, panels->second, [&](const BlockKinds::Face& face, BlockId of) { show(face, of, {}); });
+                }
+                if (id == air) continue;
+                const int hidden = hiddenSides(own, at, x, y, z);
+                if (hidden == 63) continue;
+                const BlockTurn turn = own.turn(slot(x, y, z));
+                const std::uint32_t rules = rulesAt(place);
+                for (const auto& face : kinds_->faces(id)) {
+                    if (!isShown(face.rule, rules) || (shownParts_ != PartsShown::all && face.turns != (shownParts_ == PartsShown::turning))) continue;
+                    if (face.side >= 0 && (hidden >> turnedSide(face.side, turn) & 1) != 0) continue;
+                    if (onlyFronts && !(apply(rotationOf(turn), cross(minus(face.points[1], face.points[0]), minus(face.points[2], face.points[0]))).z < 0)) continue;
+                    show(face, id, turn);
                 }
             }
         }
@@ -333,7 +452,11 @@ constexpr double leastToHit = 0.25; // meters. Thinner ones would be hard to poi
 
 // Which side of a box in this place a line hits first, 0 to 5 as elsewhere, or -1 when it begins inside. from is moved
 // by half a block, as in firstBlock.
-std::optional<int> sideHit(const SolidBox& box, const BlockPlace& at, const Vec3& from, const Vec3& direction, double furthest) {
+struct Touch {
+    int side = -1;
+    double distance = 0;
+};
+std::optional<Touch> sideHit(const SolidBox& box, const BlockPlace& at, const Vec3& from, const Vec3& direction, double furthest) {
     double first = 0, last = furthest;
     int side = -1;
     for (int d = 0; d < 3; ++d) {
@@ -351,7 +474,7 @@ std::optional<int> sideHit(const SolidBox& box, const BlockPlace& at, const Vec3
         }
         last = std::min(last, out);
     }
-    return first > last ? std::nullopt : std::optional(side);
+    return first > last ? std::nullopt : std::optional(Touch{side, first});
 }
 
 } // namespace
@@ -377,13 +500,26 @@ std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direct
         next[i] = speed == 0 ? never : (speed > 0 ? whole + 1 - part(from, d) : part(from, d) - whole) * step[i];
     }
     for (double distance = 0; distance <= furthest;) {
+        std::optional<Touch> best;
         if (const BlockId id = grid.at(at); id != air && (fluidsToo || grid.kinds().kind(id).fluid.empty())) {
-            if (const auto side = sideHit(grid.shapeAt(at), at, from, direction, furthest)) {
-                if (*side < 0) return BlockHit{at, at}; // it begins inside
-                BlockPlace next_ = at;
-                (*side / 2 == 0 ? next_.x : *side / 2 == 1 ? next_.y : next_.z) += *side % 2 == 0 ? -1 : 1;
-                return BlockHit{at, isEmpty(next_) ? next_ : isEmpty(before) ? before : at};
-            }
+            best = sideHit(grid.shapeAt(at), at, from, direction, furthest);
+        }
+        int panel = -1;
+        const Panels panels = grid.panelsAt(at);
+        for (int side = 0; side < 6 && panels != Panels{}; ++side) {
+            if (panels[static_cast<std::size_t>(side)] == air) continue;
+            const auto touch = sideHit(panelBox(side), at, from, direction, furthest);
+            if (!touch || (best && best->distance <= touch->distance)) continue;
+            best = touch;
+            panel = side;
+        }
+        if (best) {
+            const Vec3 point = plus(from, times(direction, best->distance)), inWorld{point.x - 0.5, point.y, point.z - 0.5};
+            if (best->side < 0) return BlockHit{at, at, panel, -1, inWorld}; // it begins inside
+            // From the other side of its own place, a panel is hit where there is still room.
+            if (panel >= 0 && best->side == (panel ^ 1) && isEmpty(at)) return BlockHit{at, at, panel, best->side, inWorld};
+            const BlockPlace next_ = placeBeside(at, best->side);
+            return BlockHit{at, isEmpty(next_) ? next_ : isEmpty(before) ? before : at, panel, best->side, inWorld};
         }
         before = at;
         const auto d = static_cast<std::size_t>(std::min_element(next.begin(), next.end()) - next.begin());

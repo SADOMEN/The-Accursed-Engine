@@ -209,6 +209,10 @@ public:
             const BlockGrid* grid = blocks_->find(scene_);
             if (grid) tell({"block", scene_, blockLine(change.place, change.block, change.turn, grid->kinds())});
         });
+        panelChanges_ = messages_->subscribe<PanelChanged>([this](const PanelChanged& change) {
+            if (applying_ || !connected() || change.scene != scene_) return;
+            if (const BlockGrid* grid = blocks_->find(scene_)) tell({"panel", scene_, panelLine(change.place, change.side, change.block, grid->kinds())});
+        });
         ends_ = messages_->subscribe<GameEnds>([this](const GameEnds&) {
             if (role_ == NetworkRole::guest) end(""); // so that the host has the last of it
         });
@@ -232,6 +236,7 @@ public:
         said_.clear();
         serves_ = false;
         blockChanges_.reset();
+        panelChanges_.reset();
         valueChanges_.reset();
         lookChanges_.reset();
         holdingChanges_.reset();
@@ -639,6 +644,9 @@ private:
                 setBlock(message[i]);
             }
             tell(message, connection);
+        } else if (kind == "panel") {
+            for (std::size_t i = 2; i < message.size(); ++i) setPanel(message[i]);
+            tell(message, connection);
         } else if (kind == "gone") {
             for (std::size_t i = 2; i < message.size(); ++i) takeAway(message[i]);
             tell(message, connection);
@@ -710,6 +718,8 @@ private:
             }
         } else if (kind == "block") {
             for (std::size_t i = 2; i < message.size(); ++i) setBlock(message[i]);
+        } else if (kind == "panel") {
+            for (std::size_t i = 2; i < message.size(); ++i) setPanel(message[i]);
         } else if (kind == "gone") {
             for (std::size_t i = 2; i < message.size(); ++i) takeAway(here(message[i]));
         } else if (kind == "all") {
@@ -998,6 +1008,22 @@ private:
         blocks_->setBlock(scene_, {whole(at[0]), whole(at[1]), whole(at[2])}, *block, blockTurn(Turn{turn[0], turn[1], turn[2]}));
     }
 
+    // Such as "3 1 5|4|planks".
+    static std::string panelLine(const BlockPlace& place, int side, BlockId block, const BlockKinds& kinds) {
+        return std::to_string(place.x) + " " + std::to_string(place.y) + " " + std::to_string(place.z) + "|" + std::to_string(side) + "|" + (block == air ? "" : kinds.kind(block).name);
+    }
+    void setPanel(const std::string& text) {
+        const auto line = split(text, '|');
+        const auto at = numbers(part(line, 0), 3);
+        const int side = whole(numberOf(part(line, 1)));
+        const BlockGrid* grid = blocks_->find(scene_);
+        if (!grid || side < 0 || side > 5) nonsense();
+        const std::string& name = part(line, 2);
+        const auto block = name.empty() ? std::optional(air) : grid->kinds().find(name);
+        if (!block) nonsense();
+        blocks_->setPanel(scene_, {whole(at[0]), whole(at[1]), whole(at[2])}, side, *block);
+    }
+
     void takeAway(const std::string& name) {
         const PlacedObject* object = project_->find(name);
         if (!object || object->data->player) return;
@@ -1090,6 +1116,13 @@ private:
             for (const auto& [place, change] : grid->changes()) blocks.push_back(blockLine(place, change.block, change.turn, grid->kinds()));
         }
         send("block", blocks);
+        Lines panels;
+        if (const BlockGrid* grid = blocks_->find(scene_)) {
+            for (const auto& [place, all] : grid->panelChanges()) {
+                for (int side = 0; side < 6; ++side) panels.push_back(panelLine(place, side, all[static_cast<std::size_t>(side)], grid->kinds()));
+            }
+        }
+        send("panel", panels);
         for (const auto& name : shared_) transport_->send(connection, joined({"value", name, "", textOf(gameplay_->value(name))}));
         for (const auto& [name, object] : ownValues_) {
             if (canShare(name, object)) transport_->send(connection, joined({"value", name, object, textOf(gameplay_->value(name, object))}));
@@ -1418,7 +1451,7 @@ private:
     Gestures* gestures_ = nullptr;
     Subscription lookChanges_;
     Project* project_ = nullptr;
-    Subscription blockChanges_, valueChanges_;
+    Subscription blockChanges_, panelChanges_, valueChanges_;
 };
 
 } // namespace

@@ -62,6 +62,7 @@ struct PlannedBlock {
     BlockPlace place;
     BlockId block = air;
     BlockTurn turn;
+    Panels panels{}; // thin walls in the same place
 };
 
 // The "world building" contract. It adds biomes, plants and structures to every landscape, with

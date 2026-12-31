@@ -325,6 +325,51 @@ int main(int count, char** arguments) {
         CHECK(side && (side->block == BlockPlace{-4, 2, 0}) && (side->before == BlockPlace{-3, 2, 0}));
     });
 
+    test("thin walls stand at the sides of a place, and leave room in the middle", [] {
+        BlockGrid grid(threeKinds(), makeLandscape(shaped("level", -10)), false);
+        const BlockPlace at{0, 5, 0};
+        CHECK(grid.canPanel(at, 0, 1) && !grid.canPanel(at, 0, 3) && !grid.canPanel(at, 6, 1)); // a slab is not whole
+        const auto faces = [&] {
+            const auto mesh = grid.chunkMesh({0, 0, 0}, false);
+            return mesh ? mesh->faces.size() : 0;
+        };
+        grid.setPanel(at, 4, 1);
+        CHECK(grid.panelAt(at, 4) == 1 && grid.at(at) == air && !grid.isFree(at) && faces() == 6);
+        CHECK(grid.isWalled(at, 4) && grid.isWalled({0, 5, -1}, 5) && !grid.isWalled(at, 5));
+        CHECK(grid.isInPanel({0, 5.5, -0.4}) && !grid.isInPanel({0, 5.5, 0}));
+        const auto mesh = grid.chunkMesh({0, 0, 0}, false);
+        for (const auto& point : mesh->points) {
+            const double z = point.z * chunkSize + chunkSize / 2.0 - 0.5; // chunks begin half a block before 0
+            CHECK(z < -0.249 && z > -0.501);
+        }
+        // A line hits it from both sides, and also what is in the middle when it comes from there.
+        const auto front = firstBlock(grid, {0, 5.5, -3}, {0, 0, 1}, 6), back = firstBlock(grid, {0, 5.5, 3}, {0, 0, -1}, 6);
+        CHECK(front && front->panel == 4 && front->side == 4 && front->block == at && front->before == BlockPlace(0, 5, -1) && std::abs(front->point.z + 0.5) < 1e-9);
+        CHECK(back && back->panel == 4 && back->side == 5 && back->before == at && std::abs(back->point.z + 0.25) < 1e-9);
+        CHECK(!firstBlock(grid, {-3, 5.5, 0}, {1, 0, 0}, 6));
+        // The other side, with room between, and then the next piece of the same wall.
+        grid.setPanel(at, 5, 2);
+        CHECK(faces() == 12 && !grid.isWalled(at, 0));
+        grid.setPanel({1, 5, 0}, 4, 1);
+        CHECK(faces() == 12 + 4);
+        // Corners are not in the same place twice.
+        grid.setPanel({1, 5, 0}, 4, air);
+        grid.setPanel(at, 0, 1);
+        CHECK(grid.kinds().panelFaces(1, 4, 0b110001).size() == 6);
+        double least = 1;
+        for (const auto& face : grid.kinds().panelFaces(1, 4, 0b110001)) {
+            for (const auto& point : face.points) least = std::min(least, point.x);
+        }
+        CHECK(std::abs(least + 0.25) < 1e-9);
+        // Small things fit in the middle, a whole block does not leave room.
+        grid.set(at, 3);
+        CHECK(grid.panelAt(at, 4) == 1);
+        grid.set(at, 1);
+        CHECK(grid.panelsAt(at) == Panels{} && grid.panelChanges().at(at) == Panels{} && !grid.canPanel(at, 4, 1));
+        // Never in a flat world.
+        BlockGrid flat(threeKinds(), makeLandscape(shaped("level", -10)), true);
+        CHECK(!flat.canPanel(at, 4, 1));
+    });
     test("a line hits what one sees of a block, as it is turned", [] {
         BlockKinds kinds = *threeKinds();
         BlockKind shelf{.name = "shelf"}; // at the back, which is +z

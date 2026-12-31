@@ -392,7 +392,7 @@ dig = mouse left
 captions = none
 ```
 
-What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `sprint`, `dig`, `build`, `next block`, `previous block`, `no block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `look left`, `look right`, `look up`, `look down`, `turn camera`, `zoom in`, `zoom out`, `captions`, `settings` and `quit`.
+What a player chose themselves wins over this. The actions are `walk left`, `walk right`, `walk up`, `walk down`, `jump`, `sprint`, `dig`, `build`, `next block`, `previous block`, `no block`, `block 1` to `block 9`, `turn block`, `turn block forwards`, `turn block sideways`, `thin walls`, `look left`, `look right`, `look up`, `look down`, `turn camera`, `zoom in`, `zoom out`, `captions`, `settings` and `quit`.
 
 | Keys | Names |
 | --- | --- |

@@ -24,6 +24,7 @@ namespace accursed {
 struct MadeBlock {
     BlockId block = air;
     BlockTurn turn;
+    Panels panels{};
     MadeBlock() = default;
     MadeBlock(BlockId what, BlockTurn way = {}) : block(what), turn(way) {}
 };

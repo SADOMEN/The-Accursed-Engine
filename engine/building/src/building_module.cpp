@@ -146,7 +146,7 @@ struct MakerData {
     std::string scene;
     Maker maker; // without its blocks
     std::vector<std::string> walls, treasure, furniture, themes, houses, middle, beside, laterMiddle;
-    std::string floor, roof, lamp, window, stairs, roofStairs, ridge, corner, foundation, door, secretDoor, torch, sign, pillar, road;
+    std::string floor, roof, lamp, window, stairs, roofStairs, ridge, corner, foundation, door, secretDoor, torch, sign, pillar, road, inside, beams;
     std::vector<std::string> called, after; // together the name of each one
     std::string file;
     int line = 0;
@@ -173,6 +173,7 @@ struct Growth {
         int y = 0;
         BlockId block = air;
         BlockTurn turn;
+        Panels panels{};
     };
     using Columns = std::map<std::pair<int, int>, std::vector<Piece>>;
     // One out of a pool. Many plants can use the same.
@@ -223,6 +224,11 @@ public:
     Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::shared_ptr<const Land> land, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, Ground ground, std::unique_ptr<const Caves> caves, std::shared_ptr<const Volcanoes> volcanoes, std::shared_ptr<const Rares> rares, Snow snow, int above, Substances substances)
         : base_(std::move(base)), s_(settings), land_(std::move(land)), biomes_(land_->biomes()), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), ground_(std::move(ground)), caves_(std::move(caves)), volcanoes_(std::move(volcanoes)), rares_(std::move(rares)), snow_(snow), above_(above), substances_(std::move(substances)) {
         turned_ = hasTurned(); // asked for every column, and there can be thousands of pieces
+        const auto isThin = [&](const Growth& one) {
+            const auto now = [&](const Maker& maker) { return maker.thinSince > 0 && maker.thinSince <= s_.version; };
+            return one.maker && (now(*one.maker) || std::any_of(one.maker->houses.begin(), one.maker->houses.end(), now));
+        };
+        thin_ = std::any_of(growths_.begin(), growths_.end(), isThin) || std::any_of(pools_.begin(), pools_.end(), [&](const Pool& pool) { return std::any_of(pool.choices.begin(), pool.choices.end(), isThin); });
         ponds_ = std::any_of(biomes_.begin(), biomes_.end(), [](const Biome& biome) { return biome.pond != air; });
     }
 
@@ -241,6 +247,13 @@ public:
         const auto turned = [&](const Growth& one) { return one.maker || anyIn(one.columns) || std::any_of(one.choices.begin(), one.choices.end(), [&](const Growth::Choice& choice) { return std::any_of(choice.forms.begin(), choice.forms.end(), [&](const auto& form) { return anyIn(*form.columns); }); }); };
         return base_->anyTurned() || std::any_of(growths_.begin(), growths_.end(), turned) ||
                std::any_of(pools_.begin(), pools_.end(), [&](const Pool& pool) { return std::any_of(pool.choices.begin(), pool.choices.end(), turned); });
+    }
+    bool anyPanels() const override { return thin_; }
+    void panels(int x, int z, int lowY, std::span<Panels, chunkSize> panels) const override {
+        if (!thin_) return;
+        grow(x, z, [&](const Growth::Piece& piece, int y) {
+            if (y >= lowY && y < lowY + chunkSize) panels[static_cast<std::size_t>(y - lowY)] = piece.panels;
+        });
     }
     void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override {
         base_->turns(x, z, lowY, turns);
@@ -636,7 +649,7 @@ private:
         }
         const auto made = madeAt(*found.one, what, found.x, found.z);
         if (const auto column = made->find({x, z}); column != made->end()) {
-            for (const auto& [y, one] : column->second) set(Growth::Piece{.y = y, .block = one.block, .turn = one.turn}, y);
+            for (const auto& [y, one] : column->second) set(Growth::Piece{.y = y, .block = one.block, .turn = one.turn, .panels = one.panels}, y);
         }
     }
     // Making one is a lot more work than looking something up in it, so the last ones are kept.
@@ -651,6 +664,8 @@ private:
         const auto has = [&](int since) { return since > 0 && isSince(since, x, z, one.maker->reach); };
         Maker maker = has(one.maker->localSince) ? local(*one.maker, x, z) : *one.maker;
         if (!maker.laterMiddle.empty() && has(maker.laterSince)) maker.middle = maker.laterMiddle;
+        maker.thin = has(maker.thinSince);
+        for (auto& house : maker.houses) house.thin = has(house.thinSince);
         auto now = std::make_shared<const Made>(maker.kind == Maker::Kind::dungeon ? makeDungeon(maker, dice, x, z, low, height) : maker.kind == Maker::Kind::village ? makeVillage(maker, dice, x, z, low, height) : makeBuilding(maker, dice, x, z, low, height));
         if (made_.size() > mostMade) made_.clear(); // those in use stay until nobody needs them
         made_[{what, x, z}] = now;
@@ -775,7 +790,7 @@ private:
     Snow snow_;
     int above_;
     Substances substances_;
-    bool turned_ = false, ponds_ = false;
+    bool turned_ = false, ponds_ = false, thin_ = false;
     static constexpr std::size_t mostTiles = 1500;
     mutable std::mutex tileLock_;
     mutable std::map<std::pair<int, int>, std::shared_ptr<const Tile>> tiles_;
@@ -797,6 +812,8 @@ public:
     int lowest() const override { return base_->lowest(); }
     int top(int x, int z) const override { return thick(x, z) == 0 ? lowest() : std::max(base_->top(x, z), s_.sea != air ? s_.seaLevel : lowest()); }
     int highest() const override { return std::max({base_->highest(), s_.roof > 0 ? s_.ground + s_.roof + roofBumps + roofThick : base_->highest(), s_.sea != air ? s_.seaLevel : base_->lowest()}); }
+    bool anyPanels() const override { return base_->anyPanels(); }
+    void panels(int x, int z, int lowY, std::span<Panels, chunkSize> panels) const override { base_->panels(x, z, lowY, panels); }
     bool anyTurned() const override { return base_->anyTurned(); }
     void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override { base_->turns(x, z, lowY, turns); }
     void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override {
@@ -906,6 +923,11 @@ public:
     void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override {
         base_->column(x, z, lowY, blocks);
         own(x, z, lowY, [&](std::size_t i, const Piece& piece) { blocks[i] = piece.block; });
+    }
+    bool anyPanels() const override { return base_->anyPanels(); }
+    void panels(int x, int z, int lowY, std::span<Panels, chunkSize> panels) const override {
+        base_->panels(x, z, lowY, panels);
+        own(x, z, lowY, [&](std::size_t i, const Piece&) { panels[i] = {}; });
     }
     bool anyTurned() const override { return true; } // it can come later
     void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override {
@@ -1053,6 +1075,13 @@ public:
             if (!block) throw CommandError("There is no block named '" + name + "' in this scene");
             blocks_->setBlock(scene_, at ? blockAt(*at) : placeOf(doer), *block);
         }, [](const std::string& rest) { (void)nameAndPlace(rest); }});
+        commands.add({"set panel", "set panel <west, east, below, above, north or south> <block> at <x>, <y>, <z>: puts a thin wall of this block at one side of a place. Use 'nothing' to take it away", [this](const std::string& rest, const Doer& doer) {
+            const auto [side, name, at] = panelIn(rest);
+            const BlockGrid& grid = gridOf(scene_);
+            const auto block = name == "nothing" ? std::optional(air) : grid.kinds().find(name);
+            if (!block) throw CommandError("There is no block named '" + name + "' in this scene");
+            blocks_->setPanel(scene_, at ? blockAt(*at) : placeOf(doer), side, *block);
+        }, [](const std::string& rest) { (void)panelIn(rest); }});
         commands.add({"swap", "swap <block>: the block that is used becomes this one, turned the same way, with all of its kind that touch it. For doors", [this](const std::string& rest, const Doer& doer) {
             const BlockGrid& grid = gridOf(scene_);
             const auto block = grid.kinds().find(trimmed(rest));
@@ -1139,9 +1168,10 @@ public:
         }
         Maker maker = makerOf(makers_.at(name), block);
         if (const Built* built = builtAt(scene, at.x); built && built->grown()) maker = built->grown()->local(maker, at.x, at.z);
+        maker.thin = maker.thinSince > 0;
         const Made made = makeBuilding(maker, Dice(1, 700001, at.x, at.z), at.x, at.z, std::numeric_limits<int>::min() / 2, height, std::clamp(way, 0, 3));
         for (const auto& [column, pieces] : made) {
-            for (const auto& [y, one] : pieces) all.push_back({{column.first, y, column.second}, one.block, one.turn});
+            for (const auto& [y, one] : pieces) all.push_back({{column.first, y, column.second}, one.block, one.turn, one.panels});
         }
         return all;
     }
@@ -1446,6 +1476,14 @@ public:
     }
 
 private:
+    static std::tuple<int, std::string, std::optional<Vec3>> panelIn(const std::string& rest) {
+        static const std::array<std::string, 6> sides{"west", "east", "below", "above", "north", "south"};
+        const auto space = rest.find(' ');
+        const auto side = std::find(sides.begin(), sides.end(), rest.substr(0, space));
+        if (side == sides.end() || space == std::string::npos) throw CommandError("This should begin with west, east, below, above, north or south, and then the name of a block");
+        const auto [name, at] = nameAndPlace(trimmed(rest.substr(space)));
+        return {static_cast<int>(side - sides.begin()), name, at};
+    }
     static std::pair<std::string, std::optional<Vec3>> nameAndPlace(const std::string& rest) {
         const auto at = rest.find(" at ");
         if (at == std::string::npos) {
@@ -1676,6 +1714,9 @@ private:
         } else {
             made.roof = fields.text("roof", made.floor);
             made.window = fields.text("window", "");
+            made.inside = fields.text("inside", "");
+            made.beams = fields.text("beams", "");
+            maker.thinSince = whole("thin walls since version", 0, 0, 1000000);
             made.furniture = namesIn(fields.text("furniture", ""));
             if (!made.furniture.empty() && !made.themes.empty()) wrong("With 'themes', the furniture belongs in each [room]");
             made.corner = fields.text("corners", "");
@@ -2039,7 +2080,7 @@ private:
         made.treasure = all(from.treasure, one);
         for (const auto& [to, name] : {std::pair{&made.floor, &from.floor}, {&made.roof, &from.roof}, {&made.lamp, &from.lamp}, {&made.window, &from.window}, {&made.stairs, &from.stairs}, {&made.roofStairs, &from.roofStairs},
                                        {&made.ridge, &from.ridge}, {&made.corner, &from.corner}, {&made.foundation, &from.foundation}, {&made.door, &from.door}, {&made.secretDoor, &from.secretDoor}, {&made.torch, &from.torch},
-                                       {&made.sign, &from.sign}, {&made.pillar, &from.pillar}, {&made.road, &from.road}}) {
+                                       {&made.sign, &from.sign}, {&made.inside, &from.inside}, {&made.beams, &from.beams}, {&made.pillar, &from.pillar}, {&made.road, &from.road}}) {
             *to = one(*name);
         }
         for (const auto& name : from.themes) {

@@ -263,3 +263,7 @@ add_test(NAME travel_tests COMMAND travel_tests)
 add_executable(styles_tests styles_tests.cpp)
 target_link_libraries(styles_tests PRIVATE accursed_game)
 add_test(NAME styles_tests COMMAND styles_tests)
+
+add_executable(walls_tests walls_tests.cpp)
+target_link_libraries(walls_tests PRIVATE accursed_game)
+add_test(NAME walls_tests COMMAND walls_tests)

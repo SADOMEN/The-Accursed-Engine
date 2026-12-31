@@ -382,7 +382,7 @@ private:
                 const BlockId below = grid->at({to.x, to.y - 1, to.z});
                 if (below == air || !grid->kinds().kind(below).solid) continue;
                 bool room = true;
-                for (int up = 0; up < static_cast<int>(std::ceil(tall)) && room; ++up) room = grid->at({to.x, to.y + up, to.z}) == air;
+                for (int up = 0; up < static_cast<int>(std::ceil(tall)) && room; ++up) room = grid->isFree({to.x, to.y + up, to.z});
                 if (!room) continue;
                 Scene* now = world_->findScene(scene_);
                 Placement place = now->placement(object);

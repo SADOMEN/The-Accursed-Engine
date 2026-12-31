@@ -432,7 +432,7 @@ private:
                 at.y = grid->landscape().surface(at.x, at.z);
                 const BlockId below = grid->at({at.x, at.y - 1, at.z});
                 bool fits = below != air && grid->kinds().kind(below).solid;
-                for (int up = 0; up < 3 && fits; ++up) fits = grid->at({at.x, at.y + up, at.z}) == air;
+                for (int up = 0; up < 3 && fits; ++up) fits = grid->isFree({at.x, at.y + up, at.z});
                 if (!fits) continue;
                 one.place = at;
                 return true;

@@ -1023,7 +1023,7 @@ private:
             const BlockId below = grid.at({at.x, at.y - 1, at.z});
             if (below == air || !grid.kinds().kind(below).solid) continue;
             bool open = true;
-            for (int up = 0; up < 14 && open; ++up) open = grid.at({at.x, at.y + up, at.z}) == air;
+            for (int up = 0; up < 14 && open; ++up) open = grid.isFree({at.x, at.y + up, at.z});
             if (open) return at;
         }
         return std::nullopt;
@@ -1085,7 +1085,7 @@ private:
                     const BlockPlace at{bed.x + dx, bed.y, bed.z + dz};
                     const BlockId below = grid.at({at.x, at.y - 1, at.z});
                     if (std::max(std::abs(dx), std::abs(dz)) != reach || below == air || !grid.kinds().kind(below).solid) continue;
-                    if (grid.at(at) == air && grid.at({at.x, at.y + 1, at.z}) == air) return Vec3{static_cast<double>(at.x), at.y + tall / 2 + 0.02, static_cast<double>(at.z)};
+                    if (grid.isFree(at) && grid.isFree({at.x, at.y + 1, at.z})) return Vec3{static_cast<double>(at.x), at.y + tall / 2 + 0.02, static_cast<double>(at.z)};
                 }
             }
         }
@@ -1269,7 +1269,7 @@ private:
         for (const auto& [dx, dz] : {std::pair{2, 0}, {-2, 0}, {0, 2}, {0, -2}}) {
             const BlockPlace to = blockAt({leader.x + dx, leader.y - 0.3, leader.z + dz});
             const BlockId below = grid.at({to.x, to.y - 1, to.z});
-            if (below == air || !grid.kinds().kind(below).solid || grid.at(to) != air || grid.at({to.x, to.y + 1, to.z}) != air) continue;
+            if (below == air || !grid.kinds().kind(below).solid || !grid.isFree(to) || !grid.isFree({to.x, to.y + 1, to.z})) continue;
             Scene* now = world_->findScene(scene_);
             Placement place = now->placement(id);
             place.position = {static_cast<double>(to.x), leader.y + 0.1, static_cast<double>(to.z)};

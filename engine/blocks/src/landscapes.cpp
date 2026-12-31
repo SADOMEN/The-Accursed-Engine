@@ -94,6 +94,7 @@ public:
             lowest_ = std::min(lowest_, one->lowest());
             highest_ = std::max(highest_, one->highest());
             turned_ = turned_ || one->anyTurned();
+            panels_ = panels_ || one->anyPanels();
         }
     }
     const Landscape& part(int x) const override {
@@ -108,6 +109,10 @@ public:
     int lowest() const override { return lowest_; }
     int highest() const override { return highest_; }
     bool hollow(const BlockPlace& at, int top) const override { return part(at.x).hollow(at, top); }
+    bool anyPanels() const override { return panels_; }
+    void panels(int x, int z, int lowY, std::span<Panels, chunkSize> panels) const override {
+        if (const Landscape& one = part(x); one.anyPanels()) one.panels(x, z, lowY, panels);
+    }
     bool anyTurned() const override { return turned_; }
     void turns(int x, int z, int lowY, std::span<BlockTurn, chunkSize> turns) const override {
         if (const Landscape& one = part(x); one.anyTurned()) one.turns(x, z, lowY, turns);
@@ -117,7 +122,7 @@ private:
     std::map<int, std::shared_ptr<const Landscape>> all_;
     const Landscape* first_;
     int lowest_ = std::numeric_limits<int>::max(), highest_ = std::numeric_limits<int>::min();
-    bool turned_ = false;
+    bool turned_ = false, panels_ = false;
 };
 
 } // namespace

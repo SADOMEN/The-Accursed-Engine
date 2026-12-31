@@ -130,6 +130,7 @@ private:
         if (below == air || !grid.kinds().kind(below).solid || !grid.kinds().kind(below).fluid.empty()) return false;
         for (int up = 0; up < 3; ++up) {
             const BlockId in = grid.at({feet.x, feet.y + up, feet.z});
+            if (grid.panelsAt({feet.x, feet.y + up, feet.z}) != Panels{}) return false;
             if (in != air && (grid.kinds().kind(in).solid || !grid.kinds().kind(in).fluid.empty())) return false;
         }
         return true;

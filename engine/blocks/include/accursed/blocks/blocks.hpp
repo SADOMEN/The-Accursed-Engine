@@ -24,6 +24,14 @@ struct BlockChanged {
     BlockTurn turn;
 };
 
+// The same for a panel, against side 0 to 5 of a place.
+struct PanelChanged {
+    std::string scene;
+    BlockPlace place;
+    int side = 0;
+    BlockId block = air;
+};
+
 // The "blocks" contract. Gives a scene a world of blocks or tiles, which is
 // drawn near the point of interest and solid everywhere.
 class Blocks {
@@ -36,6 +44,8 @@ public:
     // Null when the scene has no blocks.
     [[nodiscard]] virtual const BlockGrid* find(const std::string& scene) const = 0;
     virtual void setBlock(const std::string& scene, const BlockPlace& place, BlockId block, BlockTurn turn = {}) = 0;
+    // Puts a panel against one side of a place, or takes it away with air. Nothing happens where it can not be.
+    virtual void setPanel(const std::string& scene, const BlockPlace& place, int side, BlockId block) = 0;
     // Leaves out the parts that turn, for something else that draws them.
     virtual void showParts(const std::string& scene, PartsShown parts) = 0;
     // What to draw around, usually the player.

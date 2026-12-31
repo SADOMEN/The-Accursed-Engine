@@ -7,11 +7,13 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -31,6 +33,12 @@ struct BlockPlace {
     auto operator<=>(const BlockPlace&) const = default;
 };
 [[nodiscard]] BlockPlace blockAt(const Vec3& position);
+
+// Thin walls. Against each of the six sides of a place can be a panel, on the inside, made of any whole block. What is
+// in the middle of that place, such as a wire, stays. The numbers are those of the sides: low x, high x, low y, high y,
+// low z and high z. Only worlds that are not flat have them.
+using Panels = std::array<BlockId, 6>;
+constexpr double panelThick = 0.25; // meters
 
 struct SolidBox {
     Vec3 middle, size;
@@ -104,6 +112,11 @@ public:
     // Whether the block fills this whole side, after turning it. covers is only when one cannot see through it.
     [[nodiscard]] bool fills(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).filled >> sideBefore(side, turn) & 1) != 0; }
     [[nodiscard]] bool covers(BlockId id, int side, BlockTurn turn = {}) const { return (kinds_.at(id - 1u).covered >> sideBefore(side, turn) & 1) != 0; }
+    // Whether panels can be made of it: it is solid, and fills its place from side to side.
+    [[nodiscard]] bool isWhole(BlockId id) const { return id != air && kinds_.at(id - 1u).kind.solid && kinds_.at(id - 1u).filled == 63; }
+    // How a panel of it looks against one side, when there are others too, one bit for each side. The corners belong to
+    // the one with the lowest number, so that no two are in the same place.
+    [[nodiscard]] std::vector<Face> panelFaces(BlockId id, int side, int others) const;
     // Whether nothing is seen between two of these, such as two blocks of glass or of the same water.
     [[nodiscard]] bool alike(BlockId a, BlockId b) const { return a == b || (!kind(a).fluid.empty() && kind(a).fluid == kind(b).fluid); }
     [[nodiscard]] const std::vector<SolidBox>& boxes(BlockId id) const { return kinds_.at(id - 1u).boxes; }
@@ -157,6 +170,9 @@ public:
     // How the blocks of a column are turned, going up from lowY. Only asked when anyTurned.
     [[nodiscard]] virtual bool anyTurned() const { return false; }
     virtual void turns(int /*x*/, int /*z*/, int /*lowY*/, std::span<BlockTurn, chunkSize> /*turns*/) const {}
+    // The panels of a column, going up from lowY. Only asked when anyPanels.
+    [[nodiscard]] virtual bool anyPanels() const { return false; }
+    virtual void panels(int /*x*/, int /*z*/, int /*lowY*/, std::span<Panels, chunkSize> /*panels*/) const {}
     // The landscape that makes this place, when there are others far away, such as other dimensions.
     [[nodiscard]] virtual const Landscape& part(int /*x*/) const { return *this; }
 };
@@ -219,6 +235,17 @@ public:
     [[nodiscard]] BlockId at(const BlockPlace& place) const;
     [[nodiscard]] BlockTurn turnAt(const BlockPlace& place) const;
     void set(const BlockPlace& place, BlockId block, BlockTurn turn = {});
+    [[nodiscard]] Panels panelsAt(const BlockPlace& place) const;
+    [[nodiscard]] BlockId panelAt(const BlockPlace& place, int side) const { return panelsAt(place).at(static_cast<std::size_t>(side)); }
+    // False when it can not be there: in a flat world, of something that is not whole, or where a whole block is.
+    [[nodiscard]] bool canPanel(const BlockPlace& place, int side, BlockId block) const;
+    void setPanel(const BlockPlace& place, int side, BlockId block);
+    // Whether nothing is there, no panels either, so that somebody can stand in it.
+    [[nodiscard]] bool isFree(const BlockPlace& place) const { return at(place) == air && panelsAt(place) == Panels{}; }
+    // Whether this point is in a panel.
+    [[nodiscard]] bool isInPanel(const Vec3& point) const;
+    // Whether a panel stands between a place and the next one on this side.
+    [[nodiscard]] bool isWalled(const BlockPlace& place, int side) const;
     // The rules of the block there that are so now, one bit for each.
     [[nodiscard]] std::uint32_t rulesAt(const BlockPlace& place) const;
     // The box around what one sees of the block there, as it is turned and joined, and never outside of its own place.
@@ -231,6 +258,9 @@ public:
         BlockTurn turn;
     };
     [[nodiscard]] const std::map<BlockPlace, Change>& changes() const { return changes_; }
+
+    // The same for panels.
+    [[nodiscard]] const std::map<BlockPlace, Panels>& panelChanges() const { return panelChanges_; }
 
     [[nodiscard]] const BlockKinds& kinds() const { return *kinds_; }
     [[nodiscard]] const Landscape& landscape() const { return *landscape_; }
@@ -264,6 +294,7 @@ private:
     struct Chunk {
         std::array<BlockId, chunkSize * chunkSize * chunkSize> blocks{};
         std::vector<BlockTurn> turns; // empty while no block here is turned
+        std::map<std::size_t, Panels> panels; // only of places that have some
         bool empty = true, changed = false;
         [[nodiscard]] BlockTurn turn(std::size_t slot) const { return turns.empty() ? BlockTurn{} : turns[slot]; }
     };
@@ -279,6 +310,8 @@ private:
     // Which sides of a block in this chunk are hidden behind a neighbour, one bit for each.
     [[nodiscard]] int hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const;
 
+    void showPanels(const BlockPlace& place, const Panels& panels, const std::function<void(const BlockKinds::Face& face, BlockId of)>& show) const;
+
     std::shared_ptr<const BlockKinds> kinds_;
     std::shared_ptr<const Landscape> landscape_;
     bool flat_;
@@ -286,6 +319,8 @@ private:
     PartsShown shownParts_ = PartsShown::all;
     int lowest_, highest_;
     std::map<BlockPlace, Change> changes_;
+    std::map<BlockPlace, Panels> panelChanges_;
+    mutable std::map<std::tuple<BlockId, int, int>, std::vector<BlockKinds::Face>> panelFaces_; // cut before
     mutable std::unordered_map<BlockPlace, Chunk, Hash> chunks_;
 };
 
@@ -295,7 +330,17 @@ private:
 // thin ones count as a little thicker. before is the block itself when there is no empty place.
 struct BlockHit {
     BlockPlace block, before;
+    int panel = -1; // the side of the panel that is hit, or -1 when it is the block itself
+    int side = -1;  // which side of it is hit
+    Vec3 point;     // where, in the world
 };
+// The next place on this side.
+[[nodiscard]] inline BlockPlace placeBeside(BlockPlace place, int side) {
+    (side / 2 == 0 ? place.x : side / 2 == 1 ? place.y : place.z) += side % 2 == 0 ? -1 : 1;
+    return place;
+}
+// Where a panel is in its place.
+[[nodiscard]] SolidBox panelBox(int side);
 // The average color of what one sees of a block from above, or of all its sides when it has none there. Before any light.
 [[nodiscard]] Color colorFromAbove(const BlockKinds& kinds, BlockId id);
 // What grows in the water has none in its own block, but there is some above it. The first place from this one up that has
