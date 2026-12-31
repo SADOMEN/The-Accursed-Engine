@@ -21,6 +21,8 @@ namespace accursed {
 
 namespace {
 
+constexpr std::size_t longestName = 200; // letters of a worked item
+constexpr int mostWorked = 5000;          // different ones
 constexpr double nearestReach = 3; // meters from the player to what "nearest" means
 
 // One [talk]: somebody says something, and the player answers.
@@ -60,7 +62,7 @@ std::vector<std::string> pathOf(const std::string& text, char between = '/') {
 class GameplayModule final : public Module, public Gameplay, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 6}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
+        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 7}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -116,6 +118,32 @@ public:
         if (kind.most && number == *kind.most && !kind.whenMost.empty()) (void)commands_->run(kind.whenMost, who);
     }
     const std::map<std::string, ValueKind>& values() const override { return kinds_.values; }
+
+    bool knowsItem(const std::string& item) const override {
+        if (kinds_.items.contains(item)) return true;
+        const auto base = kinds_.items.find(itemBase(item));
+        if (base == kinds_.items.end() || base->first == item || item.size() > longestName || workedKinds_ >= mostWorked) return false;
+        ItemKind made = base->second;
+        made.name = item;
+        made.counts.clear(); // no recipe takes it by accident
+        if (worker_ && !worker_(made)) return false;
+        ++workedKinds_;
+        kinds_.items.emplace(item, std::move(made));
+        return true;
+    }
+    void useWorker(std::function<bool(ItemKind& item)> worker) override {
+        worker_ = std::move(worker);
+        workedKinds_ = 0;
+        std::erase_if(kinds_.items, [](const auto& one) { return one.first.find(workedMark) != std::string::npos; });
+    }
+    std::vector<std::string> carriedOf(const std::string& item) const override {
+        std::vector<std::string> all;
+        for (auto one = counts_.lower_bound(item); one != counts_.end() && one->first.starts_with(item); ++one) {
+            if (one->second > 0 && itemBase(one->first) == item) all.push_back(one->first);
+        }
+        return all;
+    }
+    std::optional<double> sum(const std::string& text) const override { return amountIn(text); }
 
     int count(const std::string& item) const override {
         (void)itemKind(item);
@@ -355,11 +383,11 @@ public:
             for (std::size_t depth = 1; depth <= category.size(); ++depth) all.ranks.emplace(std::vector<std::string>(category.begin(), category.begin() + static_cast<std::ptrdiff_t>(depth)), all.ranks.size());
         }
         for (auto& [name, recipe] : all.recipes) {
-            if (recipe.category.empty() && !recipe.makes.empty() && all.items.contains(recipe.makes.front().item)) recipe.category = all.items.at(recipe.makes.front().item).category;
+            if (recipe.category.empty() && !recipe.makes.empty() && all.items.contains(itemBase(recipe.makes.front().item))) recipe.category = all.items.at(itemBase(recipe.makes.front().item)).category;
             for (const auto* list : {&recipe.needs, &recipe.makes}) {
                 for (const auto& amount : *list) {
-                    if (!all.items.contains(amount.item)) throw ProjectError("[recipe " + name + "]: There is no [item " + amount.item + "]");
-                    if (list == &recipe.makes && all.items.at(amount.item).group) throw ProjectError("[recipe " + name + "]: '" + amount.item + "' is a group, and nobody can make one of it");
+                    if (!all.items.contains(itemBase(amount.item))) throw ProjectError("[recipe " + name + "]: There is no [item " + amount.item + "]");
+                    if (list == &recipe.makes && all.items.at(itemBase(amount.item)).group) throw ProjectError("[recipe " + name + "]: '" + amount.item + "' is a group, and nobody can make one of it");
                 }
             }
         }
@@ -386,7 +414,7 @@ public:
                 Fields fields(section);
                 const auto list = amounts(fields.text("drops", ""), section);
                 for (const auto& amount : list) {
-                    if (!all.items.contains(amount.item)) throw ProjectError(section.file, section.line, "There is no [item " + amount.item + "]");
+                    if (!all.items.contains(itemBase(amount.item))) throw ProjectError(section.file, section.line, "There is no [item " + amount.item + "]");
                 }
                 if (!list.empty()) drops[{name, object.name}] = list;
             }
@@ -394,10 +422,24 @@ public:
         drops_ = std::move(drops);
         starts_ = std::move(starts);
         kinds_ = std::move(all);
+        workedKinds_ = 0;
         for (const auto& [name, ability] : kinds_.abilities) input_->setAction({"ability " + name, ability.keys.empty() ? "" : ability.title, ability.keys});
     }
 
     void check(const GameData&) override {
+        // Only now everybody knows which worked items there can be.
+        for (const auto& [name, recipe] : kinds_.recipes) {
+            for (const auto* list : {&recipe.needs, &recipe.makes}) {
+                for (const auto& amount : *list) {
+                    if (!knowsItem(amount.item)) throw ProjectError("[recipe " + name + "]: There is no [item " + amount.item + "]");
+                }
+            }
+        }
+        for (const auto& [where, list] : drops_) {
+            for (const auto& amount : list) {
+                if (!knowsItem(amount.item)) throw ProjectError("'drops' of [object " + where.second + "]: There is no [item " + amount.item + "]");
+            }
+        }
         for (const auto& [line, section] : kinds_.lines) {
             if (line.empty()) continue;
             try {
@@ -443,7 +485,7 @@ public:
             if (kinds_.values.contains(name)) values_[name] = numberIn(text).value_or(0);
         });
         each("items", [&](const std::string& name, const std::string& text) {
-            if (const auto kind = kinds_.items.find(name); kind != kinds_.items.end()) counts_[name] = static_cast<int>(std::clamp(numberIn(text).value_or(0), 0.0, 1e6));
+            if (knowsItem(name)) counts_[name] = static_cast<int>(std::clamp(numberIn(text).value_or(0), 0.0, 1e6));
         });
         each("quests", [&](const std::string& name, const std::string& text) {
             if (kinds_.quests.contains(name)) quests_[name] = text == "done" ? QuestState::done : text == "open" ? QuestState::open : QuestState::hidden;
@@ -457,7 +499,7 @@ public:
     [[nodiscard]] double weight() const override {
         double all = 0;
         for (const auto& [name, count] : counts_) {
-            if (const auto kind = kinds_.items.find(name); kind != kinds_.items.end()) all += kind->second.weight * count;
+            if (knowsItem(name)) all += kinds_.items.at(name).weight * count;
         }
         return all;
     }
@@ -566,7 +608,7 @@ private:
         return found->second;
     }
     [[nodiscard]] const ValueKind& valueKind(const std::string& name) const { return named(kinds_.values, name, "value"); }
-    [[nodiscard]] const ItemKind& itemKind(const std::string& name) const { return named(kinds_.items, name, "item"); }
+    [[nodiscard]] const ItemKind& itemKind(const std::string& name) const { return (void)knowsItem(name), named(kinds_.items, name, "item"); }
 
     std::map<std::pair<std::string, std::string>, std::vector<Amount>> drops_;   // by scene and object
     std::map<std::tuple<std::string, std::string, std::string>, double> starts_; // by scene, object and value
@@ -606,7 +648,10 @@ private:
             if (kinds_.values.contains(name)) return value(name, "");
             if (const auto number = numberIn(name)) return number;
             const auto sign = name.find_last_of("*/");
-            if (sign == std::string::npos) return std::nullopt;
+            if (sign == std::string::npos) {
+                const auto shown = commands_->read(name, doer()); // such as a skill
+                return shown ? numberIn(*shown) : std::nullopt;
+            }
             const auto left = one(name.substr(0, sign)), right = one(name.substr(sign + 1));
             if (!left || !right) return std::nullopt;
             return name[sign] == '*' ? *left * *right : *right == 0 ? 0 : *left / *right;
@@ -876,6 +921,7 @@ private:
     }
 
     void addItems(MenuData& menu, const Doer& who) const {
+        for (const auto& [name, count] : counts_) (void)knowsItem(name);
         for (const auto& [name, kind] : kinds_.items) {
             if (count(name) < 1) continue;
             MenuChoice line{interface_->translate(kind.title) + "   x" + std::to_string(count(name)), [this, name, who, usable = !kind.whenUsed.empty()] {
@@ -1032,7 +1078,9 @@ private:
 
     CraftingStations* stations_ = nullptr;
     WorkingStations* work_ = nullptr;
-    Kinds kinds_;
+    mutable Kinds kinds_; // worked items are added when somebody asks for them
+    mutable int workedKinds_ = 0;
+    std::function<bool(ItemKind& item)> worker_;
     std::map<std::string, double> values_;                            // those that were changed
     std::map<std::pair<std::string, std::string>, double> own_;       // of objects, by object and value
     std::map<std::string, int> counts_;

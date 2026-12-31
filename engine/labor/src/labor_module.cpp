@@ -204,7 +204,7 @@ public:
     }
     void check(const GameData& game) override {
         const auto item = [&](const std::string& name, const std::string& file, int line) {
-            if (!gameplay_->items().contains(name)) throw ProjectError(file, line, "There is no [item " + name + "]");
+            if (!gameplay_->knowsItem(name)) throw ProjectError(file, line, "There is no [item " + name + "]");
         };
         const auto block = [&](const std::string& name, const TaskKind& task) {
             const bool known = std::any_of(game.scenes.begin(), game.scenes.end(), [&](const auto& scene) { return scene.second.landscape && scene.second.landscape->kinds->find(name); });
@@ -301,7 +301,7 @@ public:
         for (const auto& [name, count] : group("village store")) {
             const auto parts = split(name, '/', 2);
             const auto store = stores_.find(parts.front());
-            if (store != stores_.end() && parts.size() > 1 && gameplay_->items().contains(parts[1])) store->second.has[parts[1]] = static_cast<int>(std::clamp(numberIn(count).value_or(0), 0.0, 1e6));
+            if (store != stores_.end() && parts.size() > 1 && gameplay_->knowsItem(parts[1])) store->second.has[parts[1]] = static_cast<int>(std::clamp(numberIn(count).value_or(0), 0.0, 1e6));
         }
         for (const auto& [village, line] : group("village fields")) {
             const auto store = stores_.find(village);
@@ -1279,7 +1279,7 @@ private:
         const auto parts = split(text, ';', 3);
         const Scene* scene = world_->findScene(scene_);
         const ObjectId figure = network_->figure(number);
-        if (parts.size() < 3 || !gameplay_->items().contains(parts[1]) || !scene || figure == 0 || !scene->has(figure)) return;
+        if (parts.size() < 3 || !gameplay_->knowsItem(parts[1]) || !scene || figure == 0 || !scene->has(figure)) return;
         const auto village = people_->villageAt(scene->placement(figure).position, files_.labor.reach + edge);
         const int count = static_cast<int>(std::clamp(numberIn(parts[2]).value_or(0), 0.0, 1000.0));
         if (village && (parts.front() == "more" || parts.front() == "less")) trade(village->id, parts[1], parts.front() == "more" ? count : -count);

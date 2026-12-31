@@ -344,7 +344,7 @@ private:
         // What is worn goes into the hand that hits with it.
         for (const auto& slot : equipment_->slots()) {
             if (slot.attack.empty()) continue;
-            const std::string worn = equipment_->worn(slot.name), name = worn.empty() ? "" : nameFor(worn);
+            const std::string worn = equipment_->worn(slot.name), name = worn.empty() ? "" : nameFor(itemBase(worn));
             if (!name.empty()) all[kinds_.at(name).floats ? book : slot.attack == "left" ? mainHand : offHand] = name;
         }
         // The rod stays in the hand for as long as its line is in the water.

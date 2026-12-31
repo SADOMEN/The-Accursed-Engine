@@ -86,7 +86,7 @@ public:
         commands_->add({"loot worn", "loot worn <chance>: the player gets each thing that this object wears or holds with that chance, such as: loot worn 0.1", [this, chance](const std::string& text, const Doer& doer) {
             const double least = chance(text);
             for (const auto& thing : equipmentOf(doer.object)) {
-                if (gameplay_->items().contains(thing) && std::uniform_real_distribution<double>(0, 1)(random_) < least) (void)gameplay_->give(thing, 1);
+                if (gameplay_->knowsItem(thing) && std::uniform_real_distribution<double>(0, 1)(random_) < least) (void)gameplay_->give(thing, 1);
             }
         }, [chance](const std::string& text) { (void)chance(text); }});
         kernel.provide<Outfits>(*this);
@@ -186,7 +186,7 @@ private:
     void showWorn() {
         std::string all;
         for (const auto& place : equipment_->places()) {
-            if (const std::string thing = equipment_->worn(place); looks_->knowsWorn(thing)) all += (all.empty() ? "" : "/") + thing;
+            if (const std::string thing = itemBase(equipment_->worn(place)); looks_->knowsWorn(thing)) all += (all.empty() ? "" : "/") + thing;
         }
         if (all == shown_) return;
         shown_ = all;

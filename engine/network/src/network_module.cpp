@@ -982,7 +982,7 @@ private:
         std::map<std::string, int> all;
         for (const auto& one : split(text, ';')) {
             const auto [count, item] = firstWord(one);
-            if (gameplay_->items().contains(item)) all[item] = static_cast<int>(std::clamp(numberOf(count), 0.0, 1e6));
+            if (gameplay_->knowsItem(item)) all[item] = static_cast<int>(std::clamp(numberOf(count), 0.0, 1e6));
         }
         return all;
     }

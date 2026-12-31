@@ -139,7 +139,7 @@ public:
     }
     int put(const BlockPlace& at, const std::string& item, int count) override {
         Work* work = workAt(at);
-        if (!work || !gameplay_->items().contains(item)) return 0;
+        if (!work || !gameplay_->knowsItem(item)) return 0;
         const StationKind& kind = kindOf(*work);
         if (count < 0) {
             const int taken = std::min(-count, insideOf(*work, item));
@@ -190,7 +190,7 @@ public:
         return true;
     }
     void told(const BlockPlace& at, const std::map<std::string, int>& inside, const std::string& item, int asked, int moved) override {
-        if (gameplay_->items().contains(item)) {
+        if (gameplay_->knowsItem(item)) {
             // What did not fit comes back to the player, and what they cannot hold goes back in.
             if (asked > 0 && moved < asked) (void)gameplay_->give(item, asked - moved);
             if (moved < 0) {
@@ -201,7 +201,7 @@ public:
         if (Work* work = workAt(at)) {
             work->inside.clear();
             for (const auto& [name, count] : inside) {
-                if (gameplay_->items().contains(name) && count > 0) work->inside[name] = count;
+                if (gameplay_->knowsItem(name) && count > 0) work->inside[name] = count;
             }
         }
     }
@@ -223,7 +223,7 @@ public:
     int putFor(const std::string& player, const BlockPlace& at, const std::string& item, int count) override {
         auto* own = ownOf(player, at);
         if (!own) return put(at, item, count);
-        if (!gameplay_->items().contains(item)) return 0;
+        if (!gameplay_->knowsItem(item)) return 0;
         const auto there = own->find(item);
         int all = 0;
         for (const auto& [name, some] : *own) all += some;
@@ -352,7 +352,7 @@ public:
                     if (trimmed(piece).empty()) continue;
                     const auto count = numberIn(first);
                     if (!count || *count < 1 || *count > 1e6 || *count != std::floor(*count) || item.empty()) wrong("'" + trimmed(piece) + "' should be a number and an item, such as 2 iron");
-                    if (!gameplay_->items().contains(item)) wrong("There is no [item " + item + "]");
+                    if (!gameplay_->knowsItem(item)) wrong("There is no [item " + item + "]");
                     things.push_back({item, static_cast<int>(*count)});
                 }
                 made.choices.push_back(std::move(things)); // one without anything is bad luck
@@ -379,6 +379,11 @@ public:
         for (std::size_t i = 0; i < loot_.size(); ++i) {
             const auto station = stations_->kinds().find(loot_[i].station);
             if (station == stations_->kinds().end() || station->second.holds == 0) throw ProjectError(lootAt_[i].first, lootAt_[i].second, "There is no [station " + loot_[i].station + "] with 'holds' for this");
+            for (const auto& choice : loot_[i].choices) {
+                for (const auto& amount : choice) {
+                    if (!gameplay_->knowsItem(amount.item)) throw ProjectError(lootAt_[i].first, lootAt_[i].second, "There is no [item " + amount.item + "]"); // also not worked like that
+                }
+            }
         }
         for (const auto& [name, recipe] : gameplay_->recipes()) {
             if (recipe.seconds > 0) {
@@ -453,7 +458,7 @@ public:
                 auto& own = own_[at][player];
                 for (std::string thing; std::getline(things, thing, ';');) {
                     const auto [count, item] = firstWord(thing);
-                    if (gameplay_->items().contains(item)) own[item] = static_cast<int>(std::clamp(numberIn(count).value_or(0), 0.0, 1e6));
+                    if (gameplay_->knowsItem(item)) own[item] = static_cast<int>(std::clamp(numberIn(count).value_or(0), 0.0, 1e6));
                 }
             }
         }
@@ -484,7 +489,7 @@ public:
             }
             for (const auto& thing : pieces(parts[5], ';')) {
                 const auto [count, item] = firstWord(thing);
-                if (gameplay_->items().contains(item)) change(at, *work, item, static_cast<int>(std::clamp(numberIn(count).value_or(0), 0.0, 1e6)));
+                if (gameplay_->knowsItem(item)) change(at, *work, item, static_cast<int>(std::clamp(numberIn(count).value_or(0), 0.0, 1e6)));
             }
             ask(at, *work);
         }

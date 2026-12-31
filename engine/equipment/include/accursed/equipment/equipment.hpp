@@ -3,6 +3,7 @@
 
 // What a player holds and wears: slots, gear for them, hands to fight with, and runes to carve into gear.
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -76,6 +77,15 @@ public:
     [[nodiscard]] virtual bool knows(const std::string& rune) const = 0;
     virtual void learn(const std::string& rune) = 0;
     [[nodiscard]] virtual int level(const std::string& item, const std::string& rune) const = 0;
+    // What an item is as gear, or null when nobody can wear it. Also for a worked item, see itemBase.
+    [[nodiscard]] virtual const GearKind* gear(const std::string& item) const = 0;
+    [[nodiscard]] virtual const std::map<std::string, GearKind>& allGear() const = 0; // of the files
+    // Decides what a worked item is, from the gear that it was made of. Null for just the same.
+    virtual void useWorker(std::function<void(GearKind& gear)> worker) = 0;
+    // One of the player's items is another one from now on. It stays where it is worn, with its runes.
+    virtual void become(const std::string& item, const std::string& other) = 0;
+    // What is in the hand that attacks right now, or empty.
+    [[nodiscard]] virtual std::string attacking() const = 0;
     // One level more, for the items it needs. Throws a CommandError that tells why when that is not possible now.
     virtual void carve(const std::string& item, const std::string& rune) = 0;
 };

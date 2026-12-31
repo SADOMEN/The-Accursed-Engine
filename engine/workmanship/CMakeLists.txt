@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_workmanship STATIC src/workmanship_module.cpp)
+target_include_directories(accursed_workmanship PUBLIC include)
+target_link_libraries(accursed_workmanship PUBLIC accursed_project PRIVATE accursed_equipment accursed_gameplay accursed_interface accursed_stations)

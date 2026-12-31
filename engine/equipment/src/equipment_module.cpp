@@ -41,8 +41,8 @@ std::vector<std::string> listIn(const std::string& text) {
 class EquipmentModule final : public Module, public Equipment, public GamePart, public Fighter {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-equipment", {0, 1}, {{"equipment", {1, 1}}},
-                {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 2}}, {"gameplay", {1, 4}}, {"stations", {1, 0}}}};
+        return {"AI_accursed-equipment", {0, 1}, {{"equipment", {1, 2}}},
+                {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 2}}, {"gameplay", {1, 7}}, {"stations", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -62,6 +62,7 @@ public:
         project_ = nullptr;
         slots_.clear();
         gear_.clear();
+        worked_.clear();
         runes_.clear();
         forget();
     }
@@ -138,6 +139,39 @@ public:
         if (!kind.whenCarved.empty()) (void)commands_->run(kind.whenCarved, doer());
     }
 
+    const GearKind* gear(const std::string& item) const override {
+        if (const auto found = gear_.find(item); found != gear_.end()) return &found->second;
+        const std::string base = itemBase(item);
+        const auto plain = base == item ? gear_.end() : gear_.find(base);
+        if (plain == gear_.end()) return nullptr;
+        if (const auto found = worked_.find(item); found != worked_.end()) return &found->second;
+        if (!gameplay_->knowsItem(item)) return nullptr;
+        GearKind made = plain->second;
+        made.item = item;
+        if (worker_) worker_(made);
+        return &worked_.emplace(item, std::move(made)).first->second;
+    }
+    const std::map<std::string, GearKind>& allGear() const override { return gear_; }
+    void useWorker(std::function<void(GearKind& gear)> worker) override {
+        worker_ = std::move(worker);
+        worked_.clear();
+    }
+    void become(const std::string& item, const std::string& other) override {
+        if (item == other || !gear(other) || gameplay_->count(item) < 1 || gameplay_->give(other, 1) < 1) return;
+        (void)gameplay_->give(item, -1);
+        for (const auto& [what, level] : std::map(carved_)) {
+            if (what.first == item) carved_[{other, what.second}] = std::max(level, carved_[{other, what.second}]);
+        }
+        // The one that is worn is the one that was worked on.
+        for (auto& [place, worn] : worn_) {
+            if (worn != item) continue;
+            worn = other;
+            break;
+        }
+        settle();
+    }
+    std::string attacking() const override { return attacking_; }
+
     // ---- For the project, which knows the mouse buttons ----
 
     void attack(bool left) override {
@@ -148,15 +182,17 @@ public:
         if (rests > 0) return;
         rests = fighting_->wait;
         const std::string item = worn(placeOf(*slot, 1));
-        const auto kind = gear_.find(item);
-        messages_->publish(Attacked{left, item, kind == gear_.end() ? "" : kind->second.animation});
-        if (kind != gear_.end() && !kind->second.whenSwung.empty()) (void)commands_->run(std::string(kind->second.whenSwung), doer());
+        const GearKind* kind = gear(item);
+        messages_->publish(Attacked{left, item, kind ? kind->animation : ""});
+        if (kind && !kind->whenSwung.empty()) (void)commands_->run(std::string(kind->whenSwung), doer());
         if (!project_) return;
         // The value is about this hand for as long as the attack takes. The rest of the time it is about the first one.
         const std::string damage = fighting_->damage;
         const double more = hitsOf(*slot) - hitsOf(firstHand());
         if (more != 0) gameplay_->setValue(damage, gameplay_->value(damage) + more);
+        attacking_ = item;
         (void)project_->strike();
+        attacking_.clear();
         if (more != 0) gameplay_->setValue(damage, gameplay_->value(damage) - more);
     }
 
@@ -249,12 +285,13 @@ public:
         }
         slots_ = std::move(slots);
         gear_ = std::move(gear);
+        worked_.clear();
         runes_ = std::move(runes);
         fighting_ = std::move(fighting);
         lines_ = std::move(lines);
         // What the files no longer know cannot be worn.
         const std::vector<std::string> now = places();
-        std::erase_if(worn_, [&](const auto& one) { return !gear_.contains(one.second) || std::find(now.begin(), now.end(), one.first) == now.end(); });
+        std::erase_if(worn_, [&](const auto& one) { return !gear_.contains(itemBase(one.second)) || std::find(now.begin(), now.end(), one.first) == now.end(); });
         std::erase_if(carved_, [&](const auto& one) { return !runes_.contains(one.first.second); });
     }
     void check(const GameData&) override {
@@ -311,7 +348,7 @@ public:
         };
         const std::vector<std::string> now = places();
         each("worn", [&](const std::string& place, const std::string& item) {
-            if (gear_.contains(item) && std::find(now.begin(), now.end(), place) != now.end()) worn_[place] = item;
+            if (gear_.contains(itemBase(item)) && gameplay_->knowsItem(item) && std::find(now.begin(), now.end(), place) != now.end()) worn_[place] = item;
         });
         // The values were saved with this in them, so only what the files changed since then is new.
         each("worn gives", [&](const std::string& value, const std::string& number) {
@@ -344,9 +381,9 @@ private:
 
     [[nodiscard]] static std::string placeOf(const SlotKind& slot, int number) { return slot.places == 1 ? slot.name : slot.name + " " + std::to_string(number); }
     [[nodiscard]] const GearKind& gearOf(const std::string& item) const {
-        const auto found = gear_.find(item);
-        if (found == gear_.end()) throw CommandError("There is no [gear " + item + "]");
-        return found->second;
+        const GearKind* found = gear(item);
+        if (!found) throw CommandError("There is no [gear " + item + "]");
+        return *found;
     }
     [[nodiscard]] const RuneKind& runeOf(const std::string& rune) const {
         const auto found = runes_.find(rune);
@@ -366,6 +403,7 @@ private:
         return static_cast<int>(std::count_if(worn_.begin(), worn_.end(), [&](const auto& one) { return one.second == item; }));
     }
     [[nodiscard]] std::string titleOf(const std::string& item) const {
+        (void)gameplay_->knowsItem(item);
         const auto found = gameplay_->items().find(item);
         return say(found == gameplay_->items().end() || found->second.title.empty() ? item : found->second.title);
     }
@@ -390,8 +428,8 @@ private:
     // The damage of an attack with this hand. Bare hands have what the value starts with.
     [[nodiscard]] double hitsOf(const SlotKind& hand) const {
         const std::string item = worn(placeOf(hand, 1));
-        const auto kind = gear_.find(item);
-        double all = kind == gear_.end() || kind->second.hits == 0 ? gameplay_->values().at(fighting_->damage).start : kind->second.hits;
+        const GearKind* kind = gear(item);
+        double all = !kind || kind->hits == 0 ? gameplay_->values().at(fighting_->damage).start : kind->hits;
         for (const auto& [what, level] : carved_) {
             if (what.first == item) all += runes_.at(what.second).hits * level;
         }
@@ -403,9 +441,9 @@ private:
         std::map<std::string, double> now;
         std::set<std::string> counted; // the runes of an item only count once
         for (const auto& [place, item] : worn_) {
-            const auto kind = gear_.find(item);
-            if (kind == gear_.end()) continue;
-            for (const auto& one : kind->second.gives) now[one.item] += one.count;
+            const GearKind* kind = gear(item);
+            if (!kind) continue;
+            for (const auto& one : kind->gives) now[one.item] += one.count;
             if (!counted.insert(item).second) continue;
             for (const auto& [what, level] : carved_) {
                 if (what.first != item) continue;
@@ -422,13 +460,13 @@ private:
 
     // Empty when a rune can be carved now.
     [[nodiscard]] std::string whyNot(const std::string& item, const RuneKind& rune) const {
-        const auto kind = gear_.find(item);
-        if (kind == gear_.end() || gameplay_->count(item) < 1) return say("You do not have it");
+        const GearKind* kind = gear(item);
+        if (!kind || gameplay_->count(item) < 1) return say("You do not have it");
         if (!knows(rune.name)) return say("You do not know this rune yet");
-        if (!fits(kind->second, rune)) return say("It does not go on this");
+        if (!fits(*kind, rune)) return say("It does not go on this");
         if (level(item, rune.name) >= rune.levels) return say("It cannot get any better");
         const auto others = std::count_if(carved_.begin(), carved_.end(), [&](const auto& one) { return one.first.first == item && one.first.second != rune.name; });
-        if (others >= kind->second.runes) return say("There is no room for another rune");
+        if (others >= kind->runes) return say("There is no room for another rune");
         if (!rune.station.empty() && !near(rune.station)) return say("Needs") + ": " + say(stations_->kinds().at(rune.station).title);
         for (const auto& one : rune.needs) {
             if (gameplay_->countOf(one.item) < one.count) return say("Needs") + ": " + needsOf(rune);
@@ -496,10 +534,14 @@ private:
             menu.choices.push_back({say("Take off") + ": " + fullTitle(now), [this, place] { takeOff(place); }});
             if (!runes_.empty()) menu.choices.push_back({say("Carve a rune into it"), [this, now] { showCarving(now); }});
         }
-        for (const auto& [item, kind] : gear_) {
-            if (item == now || gameplay_->count(item) < 1 || std::find(kind.slots.begin(), kind.slots.end(), slot.name) == kind.slots.end()) continue;
-            const std::string what = gives(kind.gives, kind.hits);
-            menu.choices.push_back({fullTitle(item) + (what.empty() ? "" : "   " + what), [this, item = item, place] { wear(item, place); }});
+        for (const auto& [base, plain] : gear_) {
+            if (std::find(plain.slots.begin(), plain.slots.end(), slot.name) == plain.slots.end()) continue;
+            for (const auto& item : gameplay_->carriedOf(base)) {
+                const GearKind* kind = gear(item);
+                if (item == now || !kind) continue;
+                const std::string what = gives(kind->gives, kind->hits);
+                menu.choices.push_back({fullTitle(item) + (what.empty() ? "" : "   " + what), [this, item, place] { wear(item, place); }});
+            }
         }
         if (menu.choices.empty()) menu.text = say("You carry nothing that goes here");
         interface_->open(std::move(menu));
@@ -568,7 +610,7 @@ private:
         }, checkRune});
     }
 
-    // "fighting", "worn main hand", "damage of off hand" and "knows rune sharpness".
+    // "fighting", "worn main hand", "item in main hand", "damage of off hand" and "knows rune sharpness".
     [[nodiscard]] std::optional<std::string> read(const std::string& name) const {
         if (name == "fighting" && fighting_) return fights_ ? "yes" : "no";
         for (const auto& slot : slots_) {
@@ -576,6 +618,9 @@ private:
                 if (name.compare(5, std::string::npos, placeOf(slot, i)) != 0) continue;
                 const std::string item = worn(placeOf(slot, i));
                 return item.empty() ? say(slot.empty) : fullTitle(item);
+            }
+            for (int i = 1; name.starts_with("item in ") && i <= slot.places; ++i) {
+                if (name.compare(8, std::string::npos, placeOf(slot, i)) == 0) return itemBase(worn(placeOf(slot, i))); // whatever was done to it
             }
             if (fighting_ && name == "damage of " + slot.name) return textOf(hitsOf(slot));
         }
@@ -585,6 +630,9 @@ private:
 
     std::vector<SlotKind> slots_;
     std::map<std::string, GearKind> gear_;
+    mutable std::map<std::string, GearKind> worked_; // those that somebody asked for
+    std::function<void(GearKind& gear)> worker_;
+    std::string attacking_;                          // see attacking()
     std::map<std::string, RuneKind> runes_;
     std::optional<FightingKind> fighting_;
     std::vector<std::pair<std::string, Section>> lines_; // of commands, to check

@@ -1501,7 +1501,7 @@ private:
             if (person == objects_.end()) return;
             hearts_[{person->second, me()}] = std::clamp(numberIn(parts[2]).value_or(0), leastHearts, mostHearts);
             const std::string& item = parts[4];
-            hear({.said = parts[5], .takes = gameplay_->items().contains(item) && gameplay_->count(item) > 0 ? item : "", .present = static_cast<int>(std::clamp(numberIn(parts[3]).value_or(-1), -1.0, 1000.0))});
+            hear({.said = parts[5], .takes = gameplay_->knowsItem(item) && gameplay_->count(item) > 0 ? item : "", .present = static_cast<int>(std::clamp(numberIn(parts[3]).value_or(-1), -1.0, 1000.0))});
         }
     }
 

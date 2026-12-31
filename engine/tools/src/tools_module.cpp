@@ -65,7 +65,7 @@ public:
         return about ? best(*about) : nullptr;
     }
     int left(const std::string& item) const override {
-        const auto kind = kinds_.find(item);
+        const auto kind = kinds_.find(itemBase(item));
         if (kind == kinds_.end() || kind->second.lasts <= 0) return 0;
         const auto used = used_.find(item);
         return std::max(static_cast<int>(std::ceil(lasting(kind->second) - (used == used_.end() ? 0 : used->second))), 1);
@@ -91,9 +91,11 @@ public:
         return best(any);
     }
     void wear(const std::string& name) override {
-        const auto tool = kinds_.find(name);
+        const auto tool = kinds_.find(itemBase(name));
         if (tool == kinds_.end() || tool->second.lasts <= 0) return;
-        const std::string item = name; // a copy, because commands can change everything
+        // A worked one, when they have no plain one.
+        const std::vector<std::string> worked = gameplay_->count(name) > 0 ? std::vector<std::string>{} : gameplay_->carriedOf(itemBase(name));
+        const std::string item = worked.empty() ? name : worked.back(); // a copy, because commands can change everything
         if (++used_[item] < lasting(tool->second)) return;
         used_.erase(item);
         gameplay_->give(item, -1);
@@ -233,7 +235,7 @@ private:
         const ToolKind* found = nullptr;
         const auto rank = [&](const ToolKind& kind) { return std::pair{kind.level >= about.toolLevel, kind.times}; };
         for (const auto& [item, kind] : kinds_) {
-            if (fits(kind, about) && (!found || rank(kind) > rank(*found)) && gameplay_->count(item) > 0) found = &kind;
+            if (fits(kind, about) && (!found || rank(kind) > rank(*found)) && !gameplay_->carriedOf(item).empty()) found = &kind;
         }
         return found;
     }

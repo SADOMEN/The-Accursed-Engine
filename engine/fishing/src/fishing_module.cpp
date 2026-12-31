@@ -252,7 +252,7 @@ public:
         showOthers(seconds);
         if (line_ == Line::none) return;
         const Scene* now = here();
-        if (!now || geometry::dot(way(*now), way(*now)) > kind_.reach * kind_.reach * tears * tears || fluidAt(water_) != fluid_ || gameplay_->count(rod_) < 1) {
+        if (!now || geometry::dot(way(*now), way(*now)) > kind_.reach * kind_.reach * tears * tears || fluidAt(water_) != fluid_ || gameplay_->carriedOf(rod_).empty()) {
             reelIn();
             return;
         }
@@ -299,7 +299,7 @@ private:
     [[nodiscard]] const RodKind* best() const {
         const RodKind* found = nullptr;
         for (const auto& [item, kind] : rods_) {
-            if (gameplay_->count(item) > 0 && (!found || std::pair{kind.level, kind.faster} > std::pair{found->level, found->faster})) found = &kind;
+            if (!gameplay_->carriedOf(item).empty() && (!found || std::pair{kind.level, kind.faster} > std::pair{found->level, found->faster})) found = &kind;
         }
         return found;
     }
@@ -397,7 +397,7 @@ private:
         used_.erase(item);
         const auto old = gameplay_->items().find(item);
         interface_->say(interface_->translate(old == gameplay_->items().end() || old->second.title.empty() ? item : old->second.title) + " " + interface_->translate("broke"));
-        gameplay_->give(item, -1);
+        if (const auto all = gameplay_->carriedOf(item); !all.empty()) gameplay_->give(all.back(), -1);
         run(kind_.whenBroken);
     }
 

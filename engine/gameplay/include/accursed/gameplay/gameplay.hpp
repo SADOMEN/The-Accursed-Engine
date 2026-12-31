@@ -84,6 +84,11 @@ struct QuestChanged {
     QuestState state = QuestState::hidden;
 };
 
+// Worked items are kinds of their own that are not in the files: "steel sword~3" is a steel sword with something more about it.
+// Everything about it is in the name after the ~, so that it is the same in saved games and on other computers.
+constexpr char workedMark = '~';
+[[nodiscard]] inline std::string itemBase(const std::string& item) { return item.substr(0, item.find(workedMark)); }
+
 class CraftingStations; // these two are in stations.hpp
 class WorkingStations;
 
@@ -109,6 +114,14 @@ public:
     virtual int take(const std::string& item, int count) = 0;
     // For a part of the game that knows more items than the files. It adds them each time the game loads.
     virtual void addItem(ItemKind item) = 0;
+    // Whether there is such an item. A worked one begins to exist when its base does.
+    [[nodiscard]] virtual bool knowsItem(const std::string& item) const = 0;
+    // Finishes the kind of a worked item, which starts as a copy of its base. False when nobody can have made that. Null for none.
+    virtual void useWorker(std::function<bool(ItemKind& item)> worker) = 0;
+    // The names of what the player has of this item, worked or not. The best names come last.
+    [[nodiscard]] virtual std::vector<std::string> carriedOf(const std::string& item) const = 0;
+    // What a sum such as "smithing*0.5+luck" is now. It can have values, and what texts can show. Empty when it is none.
+    [[nodiscard]] virtual std::optional<double> sum(const std::string& text) const = 0;
     // Decides what really comes out when a recipe makes an item, such as a good or a bad one. Null for the item itself.
     virtual void useMaker(std::function<std::string(const std::string& item)> maker) = 0;
     [[nodiscard]] virtual std::string made(const std::string& item) const = 0;

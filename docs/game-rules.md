@@ -1929,6 +1929,72 @@ when used = learn rune sharpness
 
 Each level gives `hits for` and `gives` once more, and costs `needs` again. `runes` in a `[gear]` is how many different ones it has room for. `known = yes` is for a rune that everybody knows from the start. Runes belong to the item, so all swords of one kind share them, and they are gone when the player has none left.
 
+**Improving gear.** Players make their weapons and armor better at a workbench, as well as their skill allows:
+
+```
+[improving weapons]
+slot = main hand, off hand
+station = grindstone
+skill = smithing+smithing*smithing_power/100
+levels = Fine 14, Superior 22, Exquisite 40
+beyond = 17
+hits = 10
+needs = 1 steel
+enchanted when = perk arcane_smith = yes
+when improved = train 14 smithing
+
+[improving armor]
+slot = head, body, legs, feet
+station = armor_bench
+skill = smithing
+levels = Fine 14, Superior 22
+raises = armor
+by = 12
+
+[improves leather_armor]
+needs = 2 leather
+```
+
+`levels` are names and the skill that each needs, and `beyond` is how much more skill gives a level after the last one. Each level gives `hits` percent more damage and `by` percent more of the values in `raises`. `skill` is a sum, so potions, perks and enchantments that change `smithing_power` count too. `needs` is what one improvement takes, and `[improves ...]` says it for one kind of gear. Without `enchanted when`, enchanted things can be improved by everybody. The command `improving grindstone` opens the menu, for example in `when used` of the block, and `improve sword` does it right away.
+
+**Enchanting.** Players take enchanted things apart to learn what is on them, and then put it on something else. The strength depends on a skill and on a gem:
+
+```
+[enchanting]
+station = enchanting_table
+skill = enchanting+enchanting*enchanting_power/100
+power = enchant_strength
+gems = small_gem 0.35 40, gem 1 200
+two when = perk extra_enchantment = yes
+when enchanted = train 26 enchanting
+
+[enchantment flames]
+title = flames
+text = Burns for {}
+slot = main hand, off hand
+when hit = add -enchant_strength life to this
+strength = 18
+uses = 1
+
+[enchantment health]
+title = health
+text = +{} most health
+slot = ring, body
+gives = toughness
+strength = 60
+```
+
+- `gems` are items, how much of the strength each gives, and how many uses it gives a weapon.
+- `strength` is with a skill of 100 and a gem of 1. Without skill it is about a third of that, and more skill than 100 makes it stronger still.
+- `gives` adds the strength to values while it is worn. `each = -1` takes it away instead. `known = yes` is for one that everybody knows.
+- `when hit` happens when the weapon hits something, which is `this`. The value in `power` is the strength meanwhile. Write the command `weapon enchantments` in the `when hit` of creatures, or in an ability that they use, after the damage.
+- Each hit takes `uses` from the charge of a weapon, and less with more skill. A gem charges it again.
+- `when enchanted`, `when unmade` and `when recharged` are commands. `two when` allows two enchantments on one thing.
+
+`enchanting` opens the menu, and `learn enchantment flames` teaches one. `{charge of main hand}` and `{knows enchantment flames}` tell more.
+
+Improved and enchanted things are items of their own, with a name such as `sword~3~flames:12~x90`: the third level, flames with a strength of 12, and 90 uses. That name works everywhere an item does, such as in `[loot ...]`, in `makes` of a `[recipe ...]` and in `give`. `item in main hand` is always the plain name, `sword`.
+
 ## On the screen
 
 ```

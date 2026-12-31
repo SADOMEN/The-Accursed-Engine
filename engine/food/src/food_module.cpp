@@ -309,7 +309,7 @@ private:
             if (food == foods_.end()) {
                 // One of a group is as simple as the simplest food in it.
                 int least = 0;
-                for (const auto& one : gameplay_->items().at(item).group ? gameplay_->fitting(item) : std::vector<std::string>{}) {
+                for (const auto& one : gameplay_->knowsItem(item) && gameplay_->items().at(item).group ? gameplay_->fitting(item) : std::vector<std::string>{}) {
                     if (const auto known = foods_.find(one); known != foods_.end() && (least == 0 || !busy.contains(one))) {
                         const int now = of(one);
                         least = least == 0 ? now : std::min(least, now);
