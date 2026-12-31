@@ -161,6 +161,9 @@ PersonalKind readPersonal(const Section& section) {
         if (made.name.find_first_of(";=^|~") != std::string::npos) from.wrong("The name of a race can not have ; = ^ | or ~ in it");
         made.object = from.text("object");
         made.shown = from.yes("shown", true);
+        made.nights = from.yes("nights", false);
+        made.villages = from.number("villages", 0, 0, 1);
+        made.since = static_cast<int>(from.number("since version", 0, 0, 1000000));
     }
     if (section.kind == "age") {
         const auto years = numberIn(made.name);

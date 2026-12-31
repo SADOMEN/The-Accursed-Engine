@@ -68,11 +68,13 @@ struct PersonalKind {
     std::string tradeTitle = "Trade";
     Hiring hiring;                        // instead of that of [people], when it has 'hire pays'
     std::string mainHand, offHand;        // the [held] that they carry
-    bool nights = false;                  // up at night
+    bool nights = false;                  // up at night. A race with this sleeps by day
     std::string fights;                   // commands for a creature that they hit
     // ---- Of a [race] ----
     std::string object;                   // for its grown-ups, instead of the first of [people]
     bool shown = true;                    // in what one reads about them
+    double villages = 0;                  // how many villages are only theirs, from 0 to 1. Those get no others
+    int since = 0;                        // the version of the land from which on that is so
     // ---- Of an [age] ----
     int from = 0;                         // years
     double stops = 0;                     // how many stop working then

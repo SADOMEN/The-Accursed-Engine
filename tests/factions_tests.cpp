@@ -90,6 +90,38 @@ int main() {
         hard->run(2);
         CHECK(hard.life("wolf") == 5);
     });
+    test("people of villages take the side of their race, and those of another side do not hurt them", [] {
+        const auto play = [](const std::string& race, int version) {
+            const std::string town = "[block wall]\n[block planks]\n[block step]\n[block tilt]\n[block door]\n[block bed]\n[block gravel]\n[room home]\nfurniture = bed, bed\n[building house]\nwalls = wall\nfloor = planks\nstairs = step\nroof stairs = tilt\ndoor = door\nthemes = home\n"
+                                     "[village oaks]\nhouses = house\nroad = gravel\nmany = 6\n[people]\nobjects = villager\nlive in = oaks\nbeds = bed\nleast = 8\nmost = 8\nwomen = Ada\nmen = Tom\nfamilies = Reed\n[day]\nstarts = 12\n[job guard]\nfights = add -1 life to this\nsees = 40\n"
+                                     "[graves]\nmonsters = biter\nmonsters do = add -1 life to this\nmonsters reach = 20\nmonsters every = 0.5\nflees = 0\n"
+                                     "[race human]\n[race vampire]\nshare = 0\nvillages = 1\nsince version = 3\nnights = yes\n[faction night]\nmembers = biter\nraces = vampire\nattacks = day\n[faction day]\npeople = yes\nattacks = night\n";
+            Game game(one("biter", 0, 0, "values = 500 life\nchases = 1\n") + "[object villager]\nvalues = 10 life\nstarts = no\nmodel = hero\ncontrols = npc\n", town, "[structures all]\npool = oaks\nevery = 200\nchance = 1\n");
+            std::string land = ground;
+            land.insert(land.find("depth"), "version = " + std::to_string(version) + "\n");
+            game.game.reset();
+            std::string hero = land.replace(land.find("0, 1, -40"), 9, "3, 1, 0");
+            game.files.write("scenes/a.txt", hero + "[structures all]\npool = oaks\nevery = 200\nchance = 1\n" + one("biter", 0, 0, "values = 500 life\nchases = 1\n") + "[object villager]\nvalues = 10 life\nstarts = no\nmodel = hero\ncontrols = npc\n" + one("ghoul", 0, 0, "starts = no\n") + one("wolf", 0, 0, "starts = no\n") + one("trader", 0, 0, "starts = no\n"));
+            game.game = std::make_unique<Playing>(game.files.folder);
+            game->run(3);
+            const auto all = game->kernel.get<People>().here();
+            CHECK(!all.empty());
+            bool hurt = false;
+            for (const auto& [object, person] : all) {
+                CHECK(person.race == race);
+                CHECK(game->kernel.get<Factions>().of(object) == (race == "vampire" ? "night" : "day"));
+                for (const auto& placed : game->project().objects()) hurt = hurt || (placed.id == object && game.life(placed.name) < 10);
+            }
+            CHECK(hurt == (race == "human"));
+            CHECK((game.life("biter") < 500) == (race == "human"));
+            // Vampires are free to work at night, and the others by day.
+            const auto free = [&] { return std::any_of(all.begin(), all.end(), [&](const auto& someone) { return game->kernel.get<People>().isFree(someone.second.id); }); };
+            CHECK(race == "human" || !free());
+            CHECK(game->failed.empty());
+        };
+        play("vampire", 3);
+        play("human", 2); // nobody changes where players were before
+    });
     test("mistakes about factions say where they are", [] {
         const auto fails = [](const std::string& more, const std::string& object, const std::string& problem) {
             try {
@@ -105,6 +137,8 @@ int main() {
         fails("[faction elves]\nmembers = wolf\n", "", "is in 'pack' already");
         fails("[faction elves]\npeople = yes\n[faction orcs]\npeople = yes\n", "", "are in 'elves' already");
         fails("[faction elves]\nreach = 0\n", "", "out of range");
+        fails("[faction elves]\nraces = elf\n", "", "There is no [race elf]");
+        fails("[race elf]\n[faction a]\nraces = elf\n[faction b]\nraces = elf\n", "", "is in 'a' already");
         fails("[faction]\n", "", "needs a name");
         fails("", one("elf", 5, 5, "faction hits = -1\n"), "out of range");
     });

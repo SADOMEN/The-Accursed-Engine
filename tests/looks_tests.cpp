@@ -1,7 +1,11 @@
 // Made by AI
+#include <algorithm>
+#include <set>
+
 #include "accursed/interface/interface.hpp"
 #include "accursed/looks/dressing.hpp"
 #include "accursed/looks/looks.hpp"
+#include "accursed/outfits/outfits.hpp"
 #include "accursed/mainmenu/main_menu.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/project/skin.hpp"
@@ -31,6 +35,35 @@ bool redder(const Color& color, const Color& than) { return color.red > than.red
 } // namespace
 
 int main() {
+    test("creatures with the body of the player each have looks of their own", [] {
+        Game game;
+        const std::string figure = "controls = npc\nmodel = hero\n";
+        game.folder.write("scenes/field.txt", field + "[object ghoul]\nlooks = skin: Dark, Pale; hat\nposition = 3, 2, 0\nstarts = no\n" + figure + "[object plain]\nposition = -3, 2, 0\n" + figure);
+        Playing playing(game.folder.folder);
+        std::set<std::string> seen;
+        const auto& outfits = playing.kernel.get<Outfits>();
+        for (int i = 0; i < 12; ++i) {
+            const Vec3 at{static_cast<double>(i), 1, 4};
+            const ObjectId id = playing.project().make("ghoul", &at);
+            const std::string looks = outfits.of(id);
+            CHECK(looks == outfits.of(id) && looks.find("Tan") == std::string::npos);
+            seen.insert(looks);
+            playing.run(0.05);
+            const Rig& rig = *playing.kernel.get<Rigging>().rig("field", id);
+            const bool hatted = rig.pieces.size() > playing.kernel.get<Rigging>().rig("field", playing.project().find("plain")->id)->pieces.size();
+            CHECK(hatted == (looks.find("Green") != std::string::npos));
+        }
+        CHECK(seen.size() == 4);
+        CHECK(outfits.of(playing.project().find("plain")->id).empty());
+        game.folder.write("scenes/field.txt", field + "[object ghoul]\nlooks = skin: Purple\nposition = 3, 2, 0\n" + figure);
+        bool failed = false;
+        try {
+            Playing wrong(game.folder.folder);
+        } catch (const std::exception& problem) {
+            failed = std::string(problem.what()).find("Purple") != std::string::npos;
+        }
+        CHECK(failed);
+    });
     test("a body gets other colors and things to wear", [] {
         const Model model = parseModel(body, "hero");
         const auto cap = std::make_shared<const Model>(parseModel(hat, "hat"));

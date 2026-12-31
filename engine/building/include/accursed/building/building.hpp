@@ -45,6 +45,7 @@ struct Settlement {
     std::string kind, name; // such as "village", and what this one is called, or empty
     BlockPlace middle;
     std::uint32_t seed = 0; // a number of its own, the same each time in the same world
+    int version = 1;        // of the land there, see LandscapeSettings::version
 };
 
 // A mountain with lava in it.

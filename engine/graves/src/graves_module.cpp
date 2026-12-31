@@ -323,6 +323,7 @@ private:
         sick_.clear();
         mourning_.clear();
         shown_.clear();
+        changedLooks_.clear();
         dangers_.clear();
         untilLook_ = 0;
     }
@@ -468,21 +469,37 @@ private:
             appear(one, middle(out));
         }
     }
+    // On each computer: those who turned still look like themselves, but sick.
+    void showChanged() {
+        std::set<ObjectId> now;
+        for (const auto& [id, one] : lost_) {
+            const PlacedObject* placed = one.turned && !one.object.empty() ? project_->find(guest() ? network_->nameHere(one.object) : one.object) : nullptr;
+            if (!placed || !scene()->has(placed->id)) continue;
+            now.insert(placed->id);
+            if (!changedLooks_.contains(placed->id)) looks_->dress(placed->id, sickLooks(one.who.looks));
+        }
+        changedLooks_ = std::move(now);
+    }
+    [[nodiscard]] std::string sickLooks(const std::string& own) const {
+        std::map<std::string, std::string> all;
+        for (const auto& one : split(own, ';')) {
+            if (const auto is = one.find('='); is != std::string::npos) all[one.substr(0, is)] = one.substr(is + 1);
+        }
+        for (const auto& [look, title] : files_.sickness.looks) all[look] = title;
+        std::string line;
+        for (const auto& [look, title] : all) line += (line.empty() ? "" : ";") + look + "=" + title;
+        return line;
+    }
     // On each computer: the skin of the sick, and their own when they are well again.
     void showSick() {
         if (!files_.sickness.there || files_.sickness.looks.empty()) return;
+        showChanged();
         std::set<ObjectId> now;
         for (const auto& [object, person] : people_->here()) {
             const bool sick = sick_.contains(person.id);
             if (sick) now.insert(object);
             if (sick == shown_.contains(object)) continue;
-            std::string looks;
-            for (const auto& one : split(person.shown, ';')) {
-                const auto is = one.find('=');
-                const auto other = is == std::string::npos ? files_.sickness.looks.end() : files_.sickness.looks.find(one.substr(0, is));
-                looks += (looks.empty() ? "" : ";") + (sick && other != files_.sickness.looks.end() ? other->first + "=" + other->second : one);
-            }
-            looks_->dress(object, looks);
+            looks_->dress(object, sick ? sickLooks(person.shown) : person.shown);
         }
         shown_ = std::move(now);
     }
@@ -523,11 +540,16 @@ private:
     void danger(double seconds) {
         const GraveKind& kind = files_.graves;
         if (kind.monstersDo.empty()) return;
-        std::vector<std::pair<Vec3, std::string>> monsters;
+        struct Monster {
+            Vec3 at;
+            std::string name;
+            ObjectId id;
+        };
+        std::vector<Monster> monsters;
         for (const auto& one : project_->objects()) {
             if (!one.data || !one.data->npc || !scene()->has(one.id)) continue;
             if (kind.monsters.empty() ? one.data->chases <= 0 : !isIn(one.data->name, kind.monsters)) continue;
-            monsters.push_back({scene()->placement(one.id).position, one.data->name});
+            monsters.push_back({scene()->placement(one.id).position, one.data->name, one.id});
         }
         if (monsters.empty() && dangers_.empty()) return;
         std::set<std::string> there;
@@ -535,10 +557,10 @@ private:
             if (person.age < 18 || !scene()->has(object)) continue;
             there.insert(person.id);
             const Vec3 at = scene()->placement(object).position;
-            const std::pair<Vec3, std::string>* nearest = nullptr;
+            const Monster* nearest = nullptr;
             double least = std::max(kind.flees, kind.monstersReach);
             for (const auto& one : monsters) {
-                if (const double far = away(at, one.first); far <= least) {
+                if (const double far = away(at, one.at); far <= least && people_->isEnemy(person, one.id).value_or(true)) {
                     least = far;
                     nearest = &one;
                 }
@@ -549,7 +571,7 @@ private:
             now.flees -= seconds;
             if (nearest && least <= kind.flees) {
                 now.flees = fleesFor;
-                now.from = nearest->first;
+                now.from = nearest->at;
             }
             if (!people_->fights(person.id) && person.order != "stay") {
                 if (now.flees > 0) {
@@ -563,7 +585,7 @@ private:
             }
             if (!nearest || least > kind.monstersReach || now.rests > 0) continue;
             now.rests = kind.monstersEvery;
-            const bool bites = isIn(nearest->second, files_.sickness.from) && roll() < files_.sickness.chance;
+            const bool bites = isIn(nearest->name, files_.sickness.from) && roll() < files_.sickness.chance;
             byMonster_ = true;
             (void)commands_->run(kind.monstersDo, {scene_, project_->player(), object});
             byMonster_ = false;
@@ -712,6 +734,7 @@ private:
     std::map<std::string, Danger> dangers_;
     std::map<ObjectId, double> full_;    // the most life that each of them had
     std::set<ObjectId> shown_;           // who looks sick now
+    std::set<ObjectId> changedLooks_;    // the same with those who turned
     double untilLook_ = 0;
     bool byMonster_ = false;
     std::mt19937 random_{std::random_device{}()};

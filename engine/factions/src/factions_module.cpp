@@ -45,7 +45,8 @@ bool isIn(const std::string& name, const std::vector<std::string>& all) { return
 struct FactionKind { // [faction]
     std::string title, file;
     std::vector<std::string> members, attacks; // objects, and other factions
-    bool people = false;                       // those of villages belong to it
+    std::vector<std::string> races;            // of people in villages
+    bool people = false;                       // all others of villages belong to it
     double hits = 5, every = 1, reach = 1.2, sees = 16;
     int line = 0;
 };
@@ -77,10 +78,10 @@ public:
         messages_ = &kernel.messages();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
-        people_->useEnemies([this](ObjectId object) -> std::optional<bool> {
-            const std::string other = of(object);
-            if (other.empty() || ofPeople_.empty()) return std::nullopt;
-            return attacks(ofPeople_, other);
+        people_->useEnemies([this](const Person& person, ObjectId object) -> std::optional<bool> {
+            const std::string own = sideOf(person), other = of(object);
+            if (other.empty() || own.empty()) return std::nullopt;
+            return attacks(own, other);
         });
         // A guest tells the host whom they hurt.
         heard_ = messages_->subscribe<ChannelHeard>([this](const ChannelHeard& message) {
@@ -117,7 +118,7 @@ public:
 
     std::string of(ObjectId object) const override {
         if (!project_ || object == 0) return "";
-        if (!ofPeople_.empty() && people_->who(object)) return ofPeople_;
+        if (const auto person = hasPeople_ ? people_->who(object) : std::nullopt) return sideOf(*person);
         for (const auto& one : project_->objects()) {
             if (one.id != object) continue;
             const auto found = belongs_.find(one.data->name);
@@ -149,6 +150,7 @@ public:
         std::map<std::string, FactionKind> factions;
         std::map<std::string, std::string> belongs;
         std::map<std::pair<std::string, std::string>, Own> own;
+        std::map<std::string, std::string> races;
         std::string ofPeople;
         for (const auto& [scene, section] : game.others) {
             if (section.kind != "factions" && section.kind != "faction") continue;
@@ -184,6 +186,10 @@ public:
                 for (const auto& member : made.members) {
                     if (!belongs.emplace(member, section.name).second) wrong("'" + member + "' is in '" + belongs.at(member) + "' already");
                 }
+                made.races = namesIn(fields.text("races", ""));
+                for (const auto& race : made.races) {
+                    if (!races.emplace(race, section.name).second) wrong("The race '" + race + "' is in '" + races.at(race) + "' already");
+                }
                 factions.emplace(section.name, std::move(made));
             }
             fields.finish();
@@ -191,6 +197,9 @@ public:
         for (const auto& [name, one] : factions) {
             for (const auto& other : one.attacks) {
                 if (!factions.contains(other)) throw ProjectError(one.file, one.line, "There is no [faction " + other + "]");
+            }
+            for (const auto& race : one.races) {
+                if (std::none_of(game.others.begin(), game.others.end(), [&](const auto& other) { return other.section.kind == "race" && other.section.name == race; })) throw ProjectError(one.file, one.line, "There is no [race " + race + "]");
             }
             for (const auto& member : one.members) {
                 if (std::none_of(game.scenes.begin(), game.scenes.end(), [&](const auto& scene) { return std::any_of(scene.second.objects.begin(), scene.second.objects.end(), [&](const ObjectData& object) { return object.name == member; }); })) throw ProjectError(one.file, one.line, "There is no [object " + member + "]");
@@ -218,6 +227,8 @@ public:
         belongs_ = std::move(belongs);
         own_ = std::move(own);
         ofPeople_ = std::move(ofPeople);
+        races_ = std::move(races);
+        hasPeople_ = !ofPeople_.empty() || !races_.empty();
     }
     void check(const GameData& /*game*/) override {
         if (!kind_.there) return;
@@ -275,22 +286,28 @@ private:
         players_.clear();
         untilLook_ = 0;
     }
+    [[nodiscard]] std::string sideOf(const Person& person) const {
+        const auto found = races_.find(person.race);
+        return found == races_.end() ? ofPeople_ : found->second;
+    }
     static double length(const Vec3& way) { return std::sqrt(geometry::dot(way, way)); }
 
     // Everybody finds the nearest one to fight. A creature that is after a player who is nearer goes on with that.
     void look() {
         const Scene& now = *scene();
-        std::set<ObjectId> people;
-        if (!ofPeople_.empty()) {
-            for (const auto& [object, person] : people_->here()) people.insert(object);
+        std::map<ObjectId, std::string> people;
+        if (hasPeople_) {
+            for (const auto& [object, person] : people_->here()) people[object] = sideOf(person);
         }
         std::vector<Someone> all;
         for (const auto& one : project_->objects()) {
             if (!one.data || !now.has(one.id)) continue;
-            const bool person = people.contains(one.id);
+            const auto someone = people.find(one.id);
+            const bool person = someone != people.end();
             const auto found = belongs_.find(one.data->name);
-            if (!person && found == belongs_.end()) continue;
-            all.push_back({&one, person ? ofPeople_ : found->second, now.placement(one.id).position, person});
+            const std::string side = person ? someone->second : found == belongs_.end() ? "" : found->second;
+            if (side.empty()) continue;
+            all.push_back({&one, side, now.placement(one.id).position, person});
         }
         const std::vector<ObjectId> players = project_->everyone();
         std::set<ObjectId> there;
@@ -382,7 +399,7 @@ private:
         messages_->publish(ObjectAttacks{one->name, false});
         provoke(theirs, mine);
         const Doer doer{scene_, project_->player(), to};
-        if (theirs == ofPeople_ && people_->who(to) && !kind_.hitsPeople) return; // another part of the game does that
+        if (!kind_.hitsPeople && people_->who(to)) return; // another part of the game does that
         const double life = gameplay_->value(kind_.life, other->name) - ownOf(*one).hits.value_or(factions_.at(mine).hits);
         const std::string name = other->name;
         if (!kind_.whenHit.empty()) (void)commands_->run(kind_.whenHit, doer);
@@ -406,6 +423,8 @@ private:
     std::map<std::string, std::string> belongs_;               // objects, and their faction
     std::map<std::pair<std::string, std::string>, Own> own_;   // by scene and object
     std::string ofPeople_;                                     // the faction of those who live in villages
+    std::map<std::string, std::string> races_;                 // of people, and their faction when it is another one
+    bool hasPeople_ = false;
     std::map<ObjectId, FighterNow> fighters_;
     std::map<std::pair<std::string, std::string>, double> grudges_;       // who is angry with whom, and until when
     std::map<std::string, std::map<std::string, double>> players_;        // the same with players

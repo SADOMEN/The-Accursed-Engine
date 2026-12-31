@@ -1153,7 +1153,7 @@ bad = I do not get it.
 
 `[job]`, `[personality]` and `[trait]` can have `title`, `share` (how frequent it is), `likes` and `dislikes` (items or groups), `says`, `wears`, `mood`, `pace`, and `wins` and `loses`, which change how many hearts a good or a bad talk counts. A `[job]` also has `places`, the blocks in the village that make it more likely, `most` in one village, and `trade` with `trade title`. A `[mood]` has `from`, the mood at which it begins, from -100 to 100.
 
-`[race elf]` can have all of what those have in common, an `object` for its grown-ups, such as a smaller one, and `shown = no` for the one that need not be mentioned. When there is any, everybody has one: most houses of a village have the same, by `same race` of `[people]` (`0.7`), and children have that of a parent.
+`[race elf]` can have all of what those have in common, an `object` for its grown-ups, such as a smaller one, and `shown = no` for the one that need not be mentioned. When there is any, everybody has one: most houses of a village have the same, by `same race` of `[people]` (`0.7`), and children have that of a parent. With `villages = 0.1`, one of ten villages has only people of that race, in land from `since version` on, and `share = 0` keeps them out of all others. `nights = yes` lets them sleep by day and be up at night.
 
 `[age 60]` is for everybody from that age on, until the next one. Its `wears` go over the looks that they were born with, and it can have `pace`, `says` and `holds main hand`. With `stops working = 0.5` and `works as = retired`, half of them get that `[job]` instead of their own.
 
@@ -1615,6 +1615,20 @@ least = 0
 when least = loot; disappear
 ```
 
+### Creatures that each look different
+
+A creature with the model of the player can have `looks` from the [looks](#what-the-player-looks-like) that players choose from. Each one gets its own, the same on all computers:
+
+```
+[object zombie]
+model = hero
+controls = npc
+starts = no
+looks = skin: Green, Grey; hair; shirt: Torn
+```
+
+There is a `;` between the looks. One without choices after its name can be any of them, and one that is not there is the usual one. Those who turned with `[sickness]` look like they did before, with the `looks` of the sickness.
+
 ### Factions
 
 With a `[faction]` or more, creatures and people take sides. Each goes after the nearest enemy that it sees, unless a player whom it hunts is nearer:
@@ -1647,6 +1661,7 @@ members = trader
 | | `hits people = no` leaves the wounds of people in villages to [graves](#graves-and-sickness), which has its own list of monsters | `yes` |
 | `[faction]` | `members`, names of objects, and `attacks`, other factions | None |
 | | `people = yes` for those who live in villages. Only those with a `[job]` that `fights` do so, against the enemies of this faction | `no` |
+| | `races = vampire` for those of a `[race]`, who then do not belong to the one with `people = yes` | None |
 | | `hits`, `every`, `reach` and `sees`: life, seconds, and meters | 5, 1, 1.2, 16 |
 | `[object]` | `faction hits`, `faction every`, `faction reach`, for one kind of member | Those of its faction |
 

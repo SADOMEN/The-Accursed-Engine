@@ -288,7 +288,7 @@ public:
                     const auto found = crossing(pool, what, cx * pool.every, cz * pool.every);
                     if (!found.one || (!kinds.empty() && std::find(kinds.begin(), kinds.end(), found.one->name) == kinds.end())) continue;
                     Settlement one{.kind = found.one->name, .name = found.one->called.empty() ? "" : nameOf(*found.one, what, found.x, found.z), .middle = {found.x, surface(found.x, found.z), found.z},
-                                   .seed = static_cast<std::uint32_t>(chance(s_.seed, found.x, found.z, what + 610000) * 4e9)};
+                                   .seed = static_cast<std::uint32_t>(chance(s_.seed, found.x, found.z, what + 610000) * 4e9), .version = s_.versionAt(found.x, found.z)};
                     if (far(one) <= within) all.push_back(std::move(one));
                 }
             }
@@ -1006,7 +1006,7 @@ constexpr std::size_t mostSwapped = 12; // blocks that 'swap' changes at once, s
 class WorldBuildingModule final : public Module, public WorldBuilding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 12}}}, {{"world", {1, 0}}, {"blocks", {1, 7}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-world-building", {0, 1}, {{"world building", {2, 13}}}, {{"world", {1, 0}}, {"blocks", {1, 7}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {

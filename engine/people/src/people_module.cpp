@@ -154,7 +154,8 @@ public:
         kernel.provide<People>(*this);
     }
 
-    void useEnemies(std::function<std::optional<bool>(ObjectId object)> isEnemy) override { isEnemy_ = std::move(isEnemy); }
+    void useEnemies(std::function<std::optional<bool>(const Person& person, ObjectId object)> isEnemy) override { isEnemy_ = std::move(isEnemy); }
+    std::optional<bool> isEnemy(const Person& person, ObjectId object) const override { return isEnemy_ ? isEnemy_(person, object) : std::nullopt; }
 
     void stop() noexcept override {
         heard_.reset();
@@ -289,7 +290,7 @@ public:
         const auto person = persons_.find(id);
         if (guest() || !project_ || person == persons_.end() || !person->second.order.empty() || asleep_.contains(id)) return false;
         if (const auto fighter = fighters_.find(id); fighter != fighters_.end() && fighter->second.enemy != 0 && scene()->has(fighter->second.enemy)) return false;
-        if (!isUp(person->second) && commands_->read("night", {}).value_or("no") == "yes") return false;
+        if (rests(person->second, commands_->read("night", {}).value_or("no") == "yes")) return false;
         return std::any_of(objects_.begin(), objects_.end(), [&](const auto& one) { return one.second == id && project_->find(one.first); });
     }
     void setTrip(const std::string& id, const std::optional<Trip>& trip) override {
@@ -813,6 +814,13 @@ private:
             }
             return files_.races.front().name;
         };
+        // Some races have villages of their own, but not where somebody was before there were any.
+        double left = Luck(of.seed + 49979687u).roll();
+        for (const auto& one : files_.races) {
+            if (one.villages <= 0 || (left -= one.villages) >= 0) continue;
+            if (of.version >= one.since) return one.name;
+            break;
+        }
         Luck own(of.seed + 15485863u * static_cast<std::uint32_t>(house + 1)), all(of.seed + 32452843u);
         return own.roll() < files_.people.together ? any(all) : any(own);
     }
@@ -1091,12 +1099,14 @@ private:
         project_->direct(object, trip.speed > 0 ? Errand{.goal = trip.goal, .speed = trip.speed} : Errand{});
     }
 
-    [[nodiscard]] bool isUp(const Person& person) const {
+    // Whether it is the time that they sleep. Those with a job for the night never do, and some races sleep by day.
+    [[nodiscard]] bool rests(const Person& person, bool night) const {
         const auto* job = named(files_.jobs, person.job);
-        return job && job->nights;
+        const auto* race = named(files_.races, person.race);
+        return !(job && job->nights) && night != (race && race->nights);
     }
 
-    std::function<std::optional<bool>(ObjectId)> isEnemy_;
+    std::function<std::optional<bool>(const Person&, ObjectId)> isEnemy_;
     struct Fighter {
         ObjectId enemy = 0;
         std::string player; // whose figure that is
@@ -1105,7 +1115,8 @@ private:
     };
 
     // Who somebody goes after: a player who hurt one of the village, or else the nearest creature that comes after players.
-    [[nodiscard]] Fighter enemyOf(const std::string& id, const Vec3& at, double sees) const {
+    [[nodiscard]] Fighter enemyOf(const Person& person, const Vec3& at, double sees) const {
+        const std::string& id = person.id;
         Fighter found;
         for (const auto& [who, until] : angry_) {
             const ObjectId figure = who.first == id.substr(0, id.rfind(' ')) && until > time_ ? playerNamed(who.second) : 0;
@@ -1119,8 +1130,7 @@ private:
             if (!one.data || !one.data->npc || objects_.contains(one.name) || !scene()->has(one.id)) continue;
             const double far = away(at, scene()->placement(one.id).position);
             if (far > sees) continue;
-            const auto known = isEnemy_ ? isEnemy_(one.id) : std::nullopt;
-            if (!known.value_or(one.data->chases > 0)) continue;
+            if (!isEnemy(person, one.id).value_or(one.data->chases > 0)) continue;
             sees = far;
             found.enemy = one.id;
         }
@@ -1134,7 +1144,7 @@ private:
         now.rests -= seconds;
         if ((now.untilLook -= seconds) <= 0) {
             const double rests = now.rests;
-            now = enemyOf(id, at, job->sees);
+            now = enemyOf(person, at, job->sees);
             now.rests = rests;
             now.untilLook = looksForEnemies;
         }
@@ -1178,7 +1188,7 @@ private:
             const Vec3 at = scene()->placement(placed->id).position;
             if (fight(id, person, placed->id, at, seconds)) continue;
             if (person.order.empty()) {
-                if (sleeps(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, night && !isUp(person), seconds)) {
+                if (sleeps(id, person, placed->id, at, placed->data->body ? placed->data->body->size.y : 1, rests(person, night), seconds)) {
                     indoors_.erase(id);
                     continue;
                 }
