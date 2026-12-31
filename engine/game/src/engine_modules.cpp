@@ -64,6 +64,8 @@
 #include "accursed/senses/senses.hpp"
 #include "accursed/companions/companions.hpp"
 #include "accursed/guide/guide.hpp"
+#include "accursed/assembly/assembly.hpp"
+#include "accursed/shooting/shooting.hpp"
 #include "accursed/workmanship/workmanship.hpp"
 #include "accursed/lairs/lairs.hpp"
 #include "accursed/families/families.hpp"
@@ -146,7 +148,9 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeGestures());
     kernel.add(makeStations());
     kernel.add(makeProcessing());
+    kernel.add(makeAssembly());
     kernel.add(makeWorkmanship());
+    kernel.add(makeShooting());
     kernel.add(makeLooks());
     kernel.add(makeNetwork());
     kernel.add(makeSky());

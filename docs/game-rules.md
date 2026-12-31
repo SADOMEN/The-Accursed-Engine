@@ -1874,6 +1874,7 @@ gives = 3 armor, -5 health
 
 - `gives` is a list of values and what is added to them. It goes away again with the item, and also when the item is sold or used up.
 - `hits for` is the damage of an attack with that hand. Without it, the hand hits as hard as the `start` of the damage value.
+- `quicker = 20` makes the attacks 20% quicker, and a number below 0 slower. `reaches = 0.5` reaches half a meter further while fighting.
 - `when swung` holds commands for each attack, such as the spell of a staff.
 - `equipment` opens a menu with every slot. `equip iron_sword` puts one thing on, or takes it off again, which suits the `when used` of an item. `take off main hand` empties one place.
 
@@ -2195,6 +2196,159 @@ A `[page]` is under the tab `tab`, and in the categories of `in`, with a `/` bet
 `fade out 1`, `fade in 1` and `flash 0.3` are commands.
 
 An object can be a flat picture with `picture = cat.png`, from the folder `pictures`. When the picture has more than one frame next to each other, `frames = 4` cuts it up and plays them. `walk frames = 2, 5` uses the second to the fifth while walking, and `stand frames` and `jump frames` work the same. In 3D, `faces camera = yes` turns it to whoever looks.
+
+## Tools and weapons made of parts
+
+Players can make each part of a weapon or tool by itself, from a material of their choice, and then put the parts together. What comes out does all that its parts do.
+
+```
+[assembling]
+skill = smithing+smithing*smithing_power/100
+levels = Fine 14, Superior 22, Exquisite 40
+beyond = 17
+power = part_power
+mending station = grindstone
+honed after = 100
+
+[item worked_sword]
+title = Sword
+
+[gear worked_sword]
+slot = main hand, off hand
+runes = 2
+
+[assembly worked_sword]
+parts = blade, guard, grip, pommel
+may miss = guard, pommel
+station = workbench
+
+[stuff steel]
+kind = metal
+station = smithy
+skill = 24
+hits = 19
+level = 4
+times = 6.5
+lasts = 800
+bonus = 1.4
+color = #A8B4C4
+good as blade = 110
+good as grip = 85
+gives as guard = 1 warding
+
+[item curved_blade]
+title = Curved blade
+
+[component curved_blade]
+place = blade
+kinds = metal, bone
+needs = 2
+hits = 0.92
+quicker = 12
+when hit = by chance afflict bleeding to this | |
+text = One cut in three bleeds
+makes = Saber
+model = parts/curved_blade
+
+[ornament set_gem]
+title = Set gem
+on = blade, guard, grip, pommel
+kinds = gem
+lasts by = 4
+model = parts/set_gem
+```
+
+| `[assembling]` | What it does | If left out |
+| --- | --- | --- |
+| `skill` | A sum of numbers, values and skills. A potion, a perk or an enchantment that adds to one of them makes better parts | Always the best |
+| `levels` | Names of qualities, and the skill that each needs | Only plain ones |
+| `beyond` | After the last one, another step for each so much more skill | No more steps |
+| `hits`, `by` | Percent for each step: the damage of blades and heads, and everything else | `10`, `10` |
+| `power` | A `[value]` that has the `strength` during `when hit` | None |
+| `again` | How much the same enchantment counts on a second part, and again on a third | `0.5` |
+| `mending station` | Where parts are worked over, mended and honed | Anywhere |
+| `honed after`, `hone`, `hones` | Hits or blocks until something can be honed, percent for each time, and how many times | Never, `5`, `5` |
+| `when made`, `when joined`, `when reworked`, `when honed` | Commands | Nothing |
+
+| `[stuff]`, a material | What it does | If left out |
+| --- | --- | --- |
+| `item`, `title` | The item that it takes | Its own name, the title of the item |
+| `kind` | One word or more, for the `kinds` of the parts | Has to be there |
+| `station`, `skill` | What working with it needs | Nothing |
+| `hits`, `level`, `times`, `lasts` | Of a blade or a head: damage, how hard it digs, how much faster, and for how many blocks. Without `hits` nothing that hits can be made of it, and without a `level` nothing that digs | `0`, `0`, `1`, `0` |
+| `bonus` | How many times as much the other parts help when they are made of it | `1` |
+| `weight` | Of each | `1` |
+| `gives`, `gives as grip` | Values, in any part, or something else in the place with that name. The name of an ornament works too | Nothing |
+| `good as grip` | How good it is in that place, in percent. It counts for everything that the part does there | `100` |
+| `hits as limbs` | Its damage in that place instead of `hits` | `hits` |
+| `when hit as grip`, `strength as grip`, `text as grip` | What it does with each hit when it is in that place, or is that ornament | Nothing |
+| `when hit`, `strength`, `text` | What a blade or head of it does with each hit, on `this`. `{}` in the text is the strength | Nothing |
+
+| `[component]`, a part. It has an `[item]` as well | What it does | If left out |
+| --- | --- | --- |
+| `place` | Which of the `parts` of an `[assembly]` it is | Has to be there |
+| `kinds`, `needs` | The kinds of material, and how many of it. With 2 or more, players can mix two materials, and get the average | Has to be there, `1` |
+| `hits`, `digs`, `times`, `lasts` | For blades and heads: how many times the damage of the material, tools that it is, and how many times as fast and lasting | `0`, nothing, `1`, `1` |
+| `hits by`, `digs by`, `lasts by`, `quicker` | Percent for the whole thing | `0` |
+| `reaches` | Meters | `0` |
+| `gives`, `when hit`, `strength`, `text` | As above | Nothing |
+| `takes magic` | How much of an enchantment it holds | `1` |
+| `with` | Another place that has to be filled first | None |
+| `ornaments`, `ornaments at` | How many ornaments it has room for, and where on the model they sit. The first number is half of its thickness | `2`, `0, 0, 0` |
+| `makes` | What the whole thing is called when this is its first part | The title of the item |
+| `model`, `at` | How it looks, and whether it goes to the `top`, `middle` or `bottom` of the handle. A model that goes `between` is one meter high, and is stretched from the bottom to the top. Gray in the model becomes the color of the material | Nothing, `top` |
+| `top`, `bottom` | For a handle: where the other parts go, in meters | |
+
+| `[ornament]`, a decoration for parts | What it does | If left out |
+| --- | --- | --- |
+| `title`, `text` | For players | Its name, nothing |
+| `on` | The places of the parts that it goes on | Has to be there |
+| `kinds`, `needs` | The kinds of material, and how many of it | Has to be there, `1` |
+| `station`, `skill` | What it needs | Nothing |
+| `hits by`, `digs by`, `lasts by`, `quicker` | Percent for the whole thing | `0` |
+| `gives`, `when hit`, `strength`, `effect` | What it does whatever it is made of. `effect` is the text about `when hit` | Nothing |
+| `model` | How it looks. Boxes with a position to the left stay on the left side | Nothing |
+
+- An ornament is no item. Players choose *Decorate a part* at its station. A part can have one of each kind, and gives the materials back when they are taken off. What a gem or a rune does as an ornament is in its `[stuff]`, such as `gives as set_gem = 2 luck`.
+- `makes = 8` in an `[assembly]` gives so many at once, such as arrows. Only so many together come apart again, and they cannot be worked over or honed.
+- The first of the `parts` gives
+- The first of the `parts` gives the thing its name, and cannot be missing. More than one part can dig, so a pick can have an axe at its back.
+- `assembling workbench` opens the menu of that station, for `when used` of its block. Everything is in it: making parts, putting together, taking apart, working over, mending and honing.
+- `weapon parts` does the `when hit` of all parts, so put it into the `when hit` of creatures, such as `when hit = add -damage life to this; weapon parts; weapon enchantments`.
+- Parts can be [enchanted](#hands-clothes-and-jewelry) one by one before they are put together, and all enchantments work together. Whoever wants another one takes the thing apart first.
+- Tools made of parts get blunt instead of breaking.
+- `made worked_sword` is how many a player carries, whatever they are made of, for goals and rules. `item in main hand` is `worked_sword` as well.
+- Items such as `curved_blade~steel.2` can be in recipes and chests: a part, its material and its quality. Two materials are `bronze+steel`, in the order of the alphabet. A whole weapon is `worked_sword~curved_blade.steel.2~plain_grip.board.0`, with its parts in the order of `parts`. Ornaments come after the quality, in the order of the alphabet: `round_pommel~gold.1.set_gem@ruby`.
+
+## Bows and arrows
+
+```
+[ammo arrow]
+hits = 2
+falls = 9
+comes back = 60
+
+[shooter bow]
+ammo = arrow
+speed = 34
+when shot = train 3 fighting
+```
+
+| `[ammo]`, an item that flies | What it does | If left out |
+| --- | --- | --- |
+| `hits` | Damage, on top of that of the bow. The `hits` of its `[gear]` count too | `0` |
+| `falls` | How fast it falls, in meters per second for each second | `9` |
+| `comes back` | The chance in percent that it can be picked up where it hits | `0` |
+| `model` | How it looks, with the point up. Those made of parts look like their parts | A plain stick |
+
+| `[shooter]`, an item with a `[gear]` | What it does | If left out |
+| --- | --- | --- |
+| `ammo` | One item or more, and the first that the player has is taken. What is worn goes before the rest, so a slot can be a quiver | Has to be there |
+| `speed` | Meters per second | `30` |
+| `when shot` | Commands | Nothing |
+
+- When it hits a creature, the `when hit` of that creature runs, with the damage of both together. `weapon parts` and `weapon enchantments` work for the arrow and for the bow.
+- Both can be [made of parts](#tools-and-weapons-made-of-parts).
 
 ## What is in the hands
 

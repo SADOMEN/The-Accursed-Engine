@@ -21,7 +21,7 @@ namespace accursed {
 
 namespace {
 
-constexpr std::size_t longestName = 200; // letters of a worked item
+constexpr std::size_t longestName = 700; // letters of a worked item
 constexpr int mostWorked = 5000;          // different ones
 constexpr double nearestReach = 3; // meters from the player to what "nearest" means
 

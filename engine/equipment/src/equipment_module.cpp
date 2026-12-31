@@ -171,6 +171,21 @@ public:
         settle();
     }
     std::string attacking() const override { return attacking_; }
+    std::string shot() const override { return shot_; }
+    void useArcher(Archer* archer) override { archer_ = archer; }
+    void strikeWith(const std::string& item, const std::string& shot, double damage, const std::function<void()>& what) override {
+        if (!project_ || !fighting_) return;
+        // The value is about this for as long as it takes. The rest of the time it is about the first hand.
+        const std::string value = fighting_->damage;
+        const double more = damage - hitsOf(firstHand());
+        if (more != 0) gameplay_->setValue(value, gameplay_->value(value) + more);
+        attacking_ = item;
+        shot_ = shot;
+        what();
+        attacking_.clear();
+        shot_.clear();
+        if (more != 0) gameplay_->setValue(value, gameplay_->value(value) - more);
+    }
 
     // ---- For the project, which knows the mouse buttons ----
 
@@ -180,12 +195,17 @@ public:
         if (slot == slots_.end() || !project_) return;
         double& rests = rests_[slot->name];
         if (rests > 0) return;
-        rests = fighting_->wait;
         const std::string item = worn(placeOf(*slot, 1));
         const GearKind* kind = gear(item);
+        rests = fighting_->wait / std::max(1 + (kind ? kind->quicker : 0) / 100, 0.1);
+        reach_ = kind ? kind->reaches : 0;
         messages_->publish(Attacked{left, item, kind ? kind->animation : ""});
         if (kind && !kind->whenSwung.empty()) (void)commands_->run(std::string(kind->whenSwung), doer());
         if (!project_) return;
+        if (archer_ && kind && archer_->shoots(item)) {
+            (void)archer_->shoot(item, hitsOf(*slot));
+            return;
+        }
         // The value is about this hand for as long as the attack takes. The rest of the time it is about the first one.
         const std::string damage = fighting_->damage;
         const double more = hitsOf(*slot) - hitsOf(firstHand());
@@ -194,6 +214,13 @@ public:
         (void)project_->strike();
         attacking_.clear();
         if (more != 0) gameplay_->setValue(damage, gameplay_->value(damage) - more);
+    }
+
+    // While nobody attacks, it is about the first hand.
+    double reach() const override {
+        if (!attacking_.empty()) return reach_;
+        const GearKind* kind = !fighting_ || !firstHand() ? nullptr : gear(worn(placeOf(*firstHand(), 1)));
+        return kind ? kind->reaches : 0;
     }
 
     // ---- As a part of the game ----
@@ -254,6 +281,10 @@ public:
             made.runes = static_cast<int>(fields.number("runes", made.runes));
             made.whenSwung = fields.text("when swung", "");
             made.animation = fields.text("animation", "");
+            made.quicker = fields.number("quicker", 0);
+            made.reaches = fields.number("reaches", 0);
+            if (made.quicker <= -100 || made.quicker > 1000) wrong("'quicker' is percent, such as 20 or -20");
+            if (made.reaches < -3 || made.reaches > 10) wrong("'reaches' should be from -3 to 10 meters");
             lines.emplace_back(made.whenSwung, section);
             if (!gear.emplace(section.name, std::move(made)).second) wrong("There are two of these named '" + section.name + "'");
         });
@@ -632,7 +663,9 @@ private:
     std::map<std::string, GearKind> gear_;
     mutable std::map<std::string, GearKind> worked_; // those that somebody asked for
     std::function<void(GearKind& gear)> worker_;
-    std::string attacking_;                          // see attacking()
+    std::string attacking_, shot_;                   // see attacking() and shot()
+    Archer* archer_ = nullptr;
+    double reach_ = 0;                               // of the attack that goes on now
     std::map<std::string, RuneKind> runes_;
     std::optional<FightingKind> fighting_;
     std::vector<std::pair<std::string, Section>> lines_; // of commands, to check

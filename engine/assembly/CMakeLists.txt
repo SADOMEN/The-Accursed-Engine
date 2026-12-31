@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_assembly STATIC src/assembly_module.cpp)
+target_include_directories(accursed_assembly PUBLIC include)
+target_link_libraries(accursed_assembly PUBLIC accursed_project accursed_rendering PRIVATE accursed_equipment accursed_gameplay accursed_holding accursed_interface accursed_stations accursed_tools)

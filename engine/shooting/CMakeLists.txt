@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_shooting STATIC src/shooting_module.cpp)
+target_include_directories(accursed_shooting PUBLIC include)
+target_link_libraries(accursed_shooting PUBLIC accursed_project PRIVATE accursed_assembly accursed_equipment accursed_gameplay accursed_interface accursed_input accursed_physics accursed_platform accursed_rendering accursed_world)

@@ -54,6 +54,8 @@ public:
         project_ = nullptr;
         kinds_.clear();
         used_.clear();
+        made_ = nullptr;
+        madeKinds_.clear();
     }
 
     // ---- The contract ----
@@ -65,12 +67,28 @@ public:
         return about ? best(*about) : nullptr;
     }
     int left(const std::string& item) const override {
-        const auto kind = kinds_.find(itemBase(item));
-        if (kind == kinds_.end() || kind->second.lasts <= 0) return 0;
+        const ToolKind* kind = kindOf(item);
+        if (!kind || kind->lasts <= 0) return 0;
         const auto used = used_.find(item);
-        return std::max(static_cast<int>(std::ceil(lasting(kind->second) - (used == used_.end() ? 0 : used->second))), 1);
+        return std::max(static_cast<int>(std::ceil(lasting(*kind) - (used == used_.end() ? 0 : used->second))), 1);
     }
     void mend() override { used_.clear(); }
+    void mend(const std::string& item) override { used_.erase(item); }
+    void useMade(MadeTools* made) override {
+        made_ = made;
+        madeKinds_.clear();
+    }
+    double worn(const std::string& item) const override {
+        const ToolKind* kind = kindOf(item);
+        const auto used = used_.find(item);
+        return !kind || kind->lasts <= 0 || used == used_.end() ? 0 : std::clamp(used->second / lasting(*kind), 0.0, 1.0);
+    }
+    void become(const std::string& item, const std::string& other) override {
+        const double share = worn(item);
+        const ToolKind* kind = kindOf(other);
+        used_.erase(item);
+        if (kind && share > 0) used_[other] = share * lasting(*kind);
+    }
 
     // ---- For the project, which does the digging ----
 
@@ -91,6 +109,13 @@ public:
         return best(any);
     }
     void wear(const std::string& name) override {
+        if (const ToolKind* made = madeKind(name)) {
+            const double most = lasting(*made);
+            const bool wasBlunt = blunt(name);
+            if (made->lasts > 0) used_[name] = std::min(used_[name] + 1, most);
+            if (!wasBlunt && blunt(name)) interface_->say(interface_->translate(titleOf(name)) + " " + interface_->translate("is blunt now. Mend it"));
+            return made_->used(name);
+        }
         const auto tool = kinds_.find(itemBase(name));
         if (tool == kinds_.end() || tool->second.lasts <= 0) return;
         // A worked one, when they have no plain one.
@@ -194,7 +219,7 @@ public:
         const auto all = from.find("tools");
         if (all == from.end()) return;
         for (const auto& [item, used] : all->second) {
-            if (kinds_.contains(item)) used_[item] = numberIn(used).value_or(0);
+            if (kinds_.contains(itemBase(item)) || (made_ && madeKind(item))) used_[item] = numberIn(used).value_or(0);
         }
     }
 
@@ -237,7 +262,29 @@ private:
         for (const auto& [item, kind] : kinds_) {
             if (fits(kind, about) && (!found || rank(kind) > rank(*found)) && !gameplay_->carriedOf(item).empty()) found = &kind;
         }
+        for (const auto& base : made_ ? made_->bases() : std::vector<std::string>{}) {
+            for (const auto& item : gameplay_->carriedOf(base)) {
+                const ToolKind* kind = madeKind(item);
+                if (kind && fits(*kind, about) && !blunt(item) && (!found || rank(*kind) > rank(*found))) found = kind;
+            }
+        }
         return found;
+    }
+    [[nodiscard]] const ToolKind* madeKind(const std::string& item) const {
+        if (!made_ || item.find(workedMark) == std::string::npos) return nullptr;
+        auto known = madeKinds_.find(item);
+        if (known == madeKinds_.end()) known = madeKinds_.emplace(item, made_->tool(item)).first;
+        return known->second ? &*known->second : nullptr;
+    }
+    [[nodiscard]] const ToolKind* kindOf(const std::string& item) const {
+        if (const ToolKind* made = madeKind(item)) return made;
+        const auto kind = kinds_.find(itemBase(item));
+        return kind == kinds_.end() ? nullptr : &kind->second;
+    }
+    [[nodiscard]] bool blunt(const std::string& item) const {
+        const ToolKind* kind = madeKind(item);
+        const auto used = used_.find(item);
+        return kind && kind->lasts > 0 && used != used_.end() && used->second >= lasting(*kind);
     }
     // The simplest one that gets something out of a block, or null.
     [[nodiscard]] const ToolKind* weakest(const BlockSounds& about) const {
@@ -277,6 +324,8 @@ private:
     }
 
     std::map<std::string, ToolKind> kinds_;
+    MadeTools* made_ = nullptr;
+    mutable std::map<std::string, std::optional<ToolKind>> madeKinds_; // of those that somebody asked for
     std::map<std::string, double> used_; // blocks that the one in use of each kind has dug
     std::string faster_, longer_, further_, whenBroken_, whenBuilt_;
     std::set<BlockPlace> builtAt_; // where a block that the player built has counted

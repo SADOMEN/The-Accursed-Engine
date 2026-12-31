@@ -327,6 +327,11 @@ public:
     bool paused() const override { return paused_; }
     void useFighter(Fighter* fighter) override { fighter_ = fighter; }
     bool strike() override { return hit(); }
+    bool strike(ObjectId object, const Vec3& way) override { return canStrike(object) && hit(object, way); }
+    bool canStrike(ObjectId object) const override {
+        const Scene* scene = current_.empty() ? nullptr : world_->findScene(current_);
+        return scene && !paused_ && !running_.players.empty() && scene->has(running_.players.front().id) && running_.hit.contains(object) && scene->has(object);
+    }
     std::optional<BlockHit> pointed(bool fluidsToo) const override {
         const auto pointer = input_->pointer();
         const BlockGrid* grid = current_.empty() ? nullptr : blocks_->find(current_);
@@ -1521,17 +1526,19 @@ private:
         if (!running_.hit.contains(best) || !scene.has(best)) return std::nullopt;
         const Vec3 way = geometry::minus(scene.placement(best).position, scene.placement(by).position), half = geometry::times(physics_->body(current_, best).size, 0.5);
         const double away = std::hypot(std::max(std::abs(way.x) - half.x, 0.0), std::max(std::abs(way.y) - half.y, 0.0), std::max(std::abs(way.z) - half.z, 0.0));
-        return Target{best, way, away <= hitReach};
+        return Target{best, way, away <= hitReach + (fighter_ && fighter_->fighting() ? fighter_->reach() : 0)};
     }
     // Hits the object that is pointed at. False when there is none, so that it can be a block instead.
     bool hit() {
         const auto pointer = input_->pointer();
         const auto target = pointer ? targetAt(pointer->x, pointer->y) : std::nullopt;
-        if (!target || !target->near) return false;
-        rigging_->push(current_, target->id, target->way);
-        const std::string line = running_.hit.at(target->id); // a copy, because it may take the object away
-        messages_->publish(Struck{running_.players.front().id, target->id});
-        (void)commands_->run(line, {current_, running_.players.front().id, target->id});
+        return target && target->near && hit(target->id, target->way);
+    }
+    bool hit(ObjectId object, const Vec3& way) {
+        rigging_->push(current_, object, way);
+        const std::string line = running_.hit.at(object); // a copy, because it may take the object away
+        messages_->publish(Struck{running_.players.front().id, object});
+        (void)commands_->run(line, {current_, running_.players.front().id, object});
         return true;
     }
     // Whether someone would come after the player.

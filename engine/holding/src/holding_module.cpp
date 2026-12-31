@@ -128,6 +128,7 @@ public:
         kinds_.clear();
         creatures_.clear();
         held_.clear();
+        useMade(nullptr, nullptr);
         project_ = nullptr;
     }
 
@@ -165,6 +166,10 @@ public:
         std::size_t all = 0;
         for (const auto& [object, holder] : holders_) all += holder.things.size();
         return static_cast<int>(all);
+    }
+    void useMade(std::function<std::string(const std::string&)> shapeOf, std::function<std::optional<MadeLook>(const std::string&)> lookOf) override {
+        shapeOf_ = std::move(shapeOf);
+        madeLook_ = std::move(lookOf);
     }
 
     // ---- As a part of the game ----
@@ -325,7 +330,9 @@ private:
         return Color{part(1), part(3), part(5)};
     }
 
-    [[nodiscard]] std::string nameFor(const std::string& item) const {
+    [[nodiscard]] std::string nameFor(const std::string& whole) const {
+        const std::string item = itemBase(whole);
+        if (const std::string shape = item != whole && shapeOf_ ? shapeOf_(whole) : ""; !shape.empty()) return "/made," + shape;
         for (const auto& [name, kind] : kinds_) {
             if (std::find(kind.items.begin(), kind.items.end(), item) != kind.items.end()) return name;
         }
@@ -344,8 +351,8 @@ private:
         // What is worn goes into the hand that hits with it.
         for (const auto& slot : equipment_->slots()) {
             if (slot.attack.empty()) continue;
-            const std::string worn = equipment_->worn(slot.name), name = worn.empty() ? "" : nameFor(itemBase(worn));
-            if (!name.empty()) all[kinds_.at(name).floats ? book : slot.attack == "left" ? mainHand : offHand] = name;
+            const std::string worn = equipment_->worn(slot.name), name = worn.empty() ? "" : nameFor(worn);
+            if (!name.empty()) all[kinds_.contains(name) && kinds_.at(name).floats ? book : slot.attack == "left" ? mainHand : offHand] = name;
         }
         // The rod stays in the hand for as long as its line is in the water.
         const std::string rod = commands_->read("fishing rod", {}).value_or("");
@@ -401,6 +408,11 @@ private:
             look.glow = true;
             light = plain.light;
             thing.kind = std::move(plain);
+        } else if (name == "/made") {
+            const auto made = madeLook_ ? madeLook_(rest) : std::nullopt;
+            if (!made) return;
+            look.parts = made->parts;
+            thing.kind = HeldKind{.parts = made->parts, .turn = made->turn};
         } else {
             const auto found = kinds_.find(name);
             if (found == kinds_.end()) return;
@@ -543,6 +555,8 @@ private:
         }
     }
 
+    std::function<std::string(const std::string&)> shapeOf_; // see useMade
+    std::function<std::optional<MadeLook>(const std::string&)> madeLook_;
     std::array<ObjectId, 2> arms_{}; // see showArms
     HoldingKind kind_;
     std::map<std::string, HeldKind> kinds_;

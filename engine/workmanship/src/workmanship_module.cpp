@@ -8,6 +8,7 @@
 #include <sstream>
 #include <utility>
 
+#include "accursed/assembly/assembly.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/equipment/equipment.hpp"
 #include "accursed/gameplay/gameplay.hpp"
@@ -24,6 +25,7 @@ namespace {
 constexpr int bestQuality = 99;
 constexpr int greatestStrength = 9999, greatestCharge = 9999;
 constexpr int foundCharge = 60;       // uses of an enchanted weapon whose name does not say it
+constexpr std::size_t mostNamed = 2;  // enchantments in the title of something that is made of parts
 constexpr double unskilled = 0.35;    // how much of the strength of an enchantment one gets without any skill. All of it comes with a skill of 100
 
 std::vector<std::string> piecesOf(const std::string& text, char sign) {
@@ -122,7 +124,7 @@ class WorkmanshipModule final : public Module, public Works, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-workmanship", {0, 1}, {{"workmanship", {1, 0}}},
-                {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 7}}, {"equipment", {1, 2}}, {"stations", {1, 0}}}};
+                {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}, {"gameplay", {1, 7}}, {"equipment", {1, 2}}, {"stations", {1, 0}}, {"assembly", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -131,6 +133,12 @@ public:
         gameplay_ = &kernel.get<Gameplay>();
         equipment_ = &kernel.get<Equipment>();
         stations_ = &kernel.get<Stations>();
+        assembly_ = &kernel.get<Assembly>();
+        assembly_->askBefore([this](const std::string& item) { return charge(item) < full(item) / 2 ? say("Charge it first") : std::string(); });
+        madeChanged_ = kernel.messages().subscribe<MadeChanged>([this](const MadeChanged& change) {
+            const auto left = charges_.find(change.before);
+            if (left != charges_.end()) charges_[change.now] = std::min(left->second, full(change.now));
+        });
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         addCommands();
@@ -139,6 +147,7 @@ public:
     }
     void stop() noexcept override {
         parts_->remove(*this);
+        madeChanged_.reset();
         project_ = nullptr;
         gameplay_->useWorker(nullptr);
         equipment_->useWorker(nullptr);
@@ -181,20 +190,21 @@ public:
         if (!stone || gameplay_->count(gem) < 1) throw CommandError(say("Needs") + ": " + titleOf(enchanting_->gems.back().item));
         if (enchantments.empty()) throw CommandError("Say which [enchantment]");
         if (enchantments.size() > (allowedTwo() ? 2U : 1U)) throw CommandError(say("You cannot put this many on one thing"));
-        Workmanship work = *workOf(item);
+        Workmanship work = *aboutOf(item);
+        const double share = stone->share * shareOf(item);
         double uses = 0;
         for (const auto& name : enchantments) {
             const EnchantmentKind& kind = kindOf(name);
             if (!knows(name)) throw CommandError(say("You do not know this enchantment yet"));
             if (!fits(kind, item)) throw CommandError(say("It does not go on this"));
             if (std::any_of(work.enchantments.begin(), work.enchantments.end(), [&](const auto& one) { return one.name == name; })) throw CommandError(say("You cannot put the same one on it twice"));
-            work.enchantments.push_back({name, strengthOf(kind, stone->share)});
+            work.enchantments.push_back({name, strengthOf(kind, share)});
             if (!kind.whenHit.empty()) uses += kind.uses;
         }
         if (uses > 0) work.charge = stone->charge;
         const std::string line = enchanting_->whenEnchanted;
         (void)gameplay_->give(gem, -1);
-        const std::string made = nameOf(work);
+        const std::string made = nameFor(item, work);
         become(item, made);
         charges_.erase(made); // full
         interface_->say(titleOf(made));
@@ -203,7 +213,8 @@ public:
     }
     void unmake(const std::string& item) override {
         needsTable();
-        const auto work = workOf(item);
+        if (assembly_->thing(item)) throw CommandError(say("Take it apart first"));
+        const auto work = aboutOf(item);
         if (!work || work->enchantments.empty() || gameplay_->count(item) < 1) throw CommandError(say("There is no enchantment on it"));
         (void)gameplay_->give(item, -1);
         for (const auto& one : work->enchantments) {
@@ -301,7 +312,7 @@ public:
                 made.whenImproved = fields.text("when improved", "");
                 improving.push_back(std::move(made));
             } else if (section.kind == "enchantment") {
-                if (section.name.find_first_of("~:|;,") != std::string::npos) wrong("The name of an [enchantment] cannot have ~ : | ; or a comma in it");
+                if (section.name.find_first_of("~:.+|;,") != std::string::npos) wrong("The name of an [enchantment] cannot have ~ : . + | ; or a comma in it");
                 EnchantmentKind made{.name = section.name, .title = fields.text("title", section.name), .text = fields.text("text", ""), .file = section.file, .line = section.line, .slots = slots(), .gives = values("gives"),
                                      .each = number("each", 1, -1000, 1000), .whenHit = fields.text("when hit", ""), .strength = number("strength", 10, 1, greatestStrength), .uses = number("uses", 1, 0, 1000), .known = fields.yes("known", false)};
                 if (made.gives.empty() && made.whenHit.empty()) wrong("Say what it does, with 'gives' or 'when hit'");
@@ -412,8 +423,40 @@ private:
         for (const auto& one : amounts) all += (all.empty() ? "" : ", ") + std::to_string(one.count) + " " + titleOf(one.item);
         return all;
     }
+    // What was done to an item. For one that is made of parts, the enchantments of all of them.
+    [[nodiscard]] std::optional<Workmanship> aboutOf(const std::string& item) const {
+        std::vector<MadePart> parts;
+        std::vector<MadePart::Enchantment> all;
+        if (const auto part = assembly_->part(item)) {
+            parts.push_back(*part);
+            all = part->enchantments;
+        } else if (const auto thing = assembly_->thing(item)) {
+            parts = thing->parts;
+            all = assembly_->together(*thing);
+        } else return workOf(item);
+        Workmanship work{.base = itemBase(item)};
+        for (const auto& one : all) work.enchantments.push_back({one.name, one.strength});
+        for (const auto& one : parts) work.charge += one.charge;
+        return work;
+    }
+    // The name of an item with these enchantments.
+    [[nodiscard]] std::string nameFor(const std::string& item, const Workmanship& work) const {
+        auto part = assembly_->part(item);
+        if (!part) return nameOf(work);
+        part->enchantments.clear();
+        for (const auto& one : work.enchantments) part->enchantments.push_back({one.name, one.strength});
+        part->charge = work.charge;
+        return nameOf(*part);
+    }
+    // How much of an enchantment it takes. Small parts take less.
+    [[nodiscard]] double shareOf(const std::string& item) const { return assembly_->part(item) ? assembly_->magicOf(itemBase(item)) : 1; }
+
     // The new one has the charge that the old one had.
     void become(const std::string& item, const std::string& other) {
+        if (assembly_->part(item)) {
+            if (gameplay_->give(other, 1) > 0) (void)gameplay_->give(item, -1);
+            return;
+        }
         const double before = charge(item), most = full(item);
         equipment_->become(item, other);
         if (most > 0 && before < most) charges_[other] = std::min(before, full(other));
@@ -423,6 +466,11 @@ private:
     [[nodiscard]] std::vector<std::string> having(const Fits& fits) const {
         std::vector<std::string> all;
         for (const auto& [base, gear] : equipment_->allGear()) {
+            for (const auto& item : gameplay_->carriedOf(base)) {
+                if (fits(item)) all.push_back(item);
+            }
+        }
+        for (const auto& base : assembly_->components()) {
             for (const auto& item : gameplay_->carriedOf(base)) {
                 if (fits(item)) all.push_back(item);
             }
@@ -454,7 +502,8 @@ private:
     [[nodiscard]] static int raised(int count, double percent, int quality) { return count + std::max(static_cast<int>(std::lround(count * percent * quality / 100)), (quality + 1) / 2); }
 
     void finish(GearKind& gear) const {
-        const auto work = workOf(gear.item);
+        assembly_->finish(gear);
+        const auto work = aboutOf(gear.item);
         if (!work) return;
         if (const ImprovingKind* kind = improvingFor(gear.item); kind && work->quality > 0) {
             if (gear.hits > 0 && kind->hits > 0) gear.hits = raised(static_cast<int>(std::lround(gear.hits)), kind->hits, work->quality);
@@ -473,6 +522,7 @@ private:
     }
     // False when nobody can have made this.
     bool finish(ItemKind& item) const {
+        if (assembly_->part(item.name) || assembly_->thing(item.name)) return finishMade(item);
         const auto work = workOf(item.name);
         const auto gear = equipment_->allGear().find(itemBase(item.name));
         if (!work || gear == equipment_->allGear().end()) return false;
@@ -506,6 +556,23 @@ private:
             const std::size_t end = at + 6 + base.size();
             if (end == item.whenUsed.size() || item.whenUsed[end] == ';' || item.whenUsed[end] == ' ') item.whenUsed.replace(at + 6, base.size(), item.name);
         }
+        return true;
+    }
+    // Something made of parts, or one of them.
+    bool finishMade(ItemKind& item) const {
+        const Workmanship work = *aboutOf(item.name);
+        assembly_->finish(item);
+        std::string of;
+        for (std::size_t i = 0; i < work.enchantments.size(); ++i) {
+            const auto kind = enchantments_.find(work.enchantments[i].name);
+            if (kind == enchantments_.end()) return false;
+            if (i < mostNamed) of += (i == 0 ? " " + say("of") + " " : i + 1 == work.enchantments.size() ? " " + say("and") + " " : ", ") + say(kind->second.title);
+            item.text += ". " + describe(kind->second, work.enchantments[i].strength);
+        }
+        if (work.enchantments.size() > mostNamed) of += " " + say("and more");
+        // The quality stays at the end.
+        const auto end = item.title.rfind(" (");
+        item.title.insert(end == std::string::npos ? item.title.size() : end, of);
         return true;
     }
     // A {} in the text is the strength.
@@ -589,6 +656,7 @@ private:
     }
     // A station that also makes things shows those as well.
     void addMaking(MenuData& menu, const std::string& station) const {
+        if (!station.empty() && !assembly_->assemblies().empty()) menu.choices.push_back({say("Tools and weapons made of parts"), [this, station] { (void)commands_->run("assembling " + station, doer()); }});
         if (!station.empty()) menu.choices.push_back({say("Make something"), [this, station] { (void)commands_->run("crafting " + station, doer()); }});
     }
 
@@ -604,11 +672,13 @@ private:
         return static_cast<int>(std::clamp(std::lround(kind.strength * share * (unskilled + (1 - unskilled) * skill / 100)), 1L, static_cast<long>(greatestStrength)));
     }
     [[nodiscard]] bool fits(const EnchantmentKind& kind, const std::string& item) const {
+        if (assembly_->part(item)) return shares(kind.slots, assembly_->slotsOf(itemBase(item)));
         const GearKind* gear = equipment_->gear(item);
         // What only works with a hit needs something to hit with.
         return gear && shares(kind.slots, gear->slots) && (kind.whenHit.empty() || gear->hits > 0);
     }
     [[nodiscard]] bool canHave(const std::string& item) const {
+        if (assembly_->part(item)) return true;
         const GearKind* gear = equipment_->gear(item);
         return gear && (gear->hits > 0 || !gear->gives.empty());
     }
@@ -618,26 +688,31 @@ private:
     }
     [[nodiscard]] std::string whyNotEnchant(const std::string& item) const {
         needsTable();
-        const auto work = workOf(item);
+        if (assembly_->thing(item)) return say("Take it apart, and enchant its parts");
+        const auto work = aboutOf(item);
         if (!work || !canHave(item)) return say("Nobody can enchant this");
         if (gameplay_->count(item) < 1) return say("You do not have it");
         if (!work->enchantments.empty()) return say("There is an enchantment on it already");
         return "";
     }
     [[nodiscard]] double full(const std::string& item) const {
-        const auto work = item.find(workedMark) == std::string::npos ? std::nullopt : workOf(item);
+        const auto work = item.find(workedMark) == std::string::npos ? std::nullopt : aboutOf(item);
         if (!work || std::none_of(work->enchantments.begin(), work->enchantments.end(), [&](const auto& one) { return enchantments_.contains(one.name) && !enchantments_.at(one.name).whenHit.empty(); })) return 0;
         return work->charge > 0 ? work->charge : foundCharge;
     }
     // For the weapon that hits something right now.
     void strike(const Doer& who) {
-        const std::string item = equipment_->attacking();
+        const std::string shot = equipment_->shot();
+        strikeWith(equipment_->attacking(), who);
+        if (!shot.empty()) strikeWith(shot, who);
+    }
+    void strikeWith(const std::string& item, const Doer& who) {
         const auto isThere = [&] {
             const auto& all = project_->objects();
             return std::any_of(all.begin(), all.end(), [&](const PlacedObject& one) { return one.id == who.object; });
         };
-        if (!project_ || !isThere()) return; // the blow itself was enough
-        const auto work = item.empty() || !enchanting_ ? std::nullopt : workOf(item);
+        if (!project_ || item.empty() || !isThere()) return; // the blow itself was enough
+        const auto work = item.empty() || !enchanting_ ? std::nullopt : aboutOf(item);
         if (!work || work->enchantments.empty()) return;
         const double skill = std::max(skillOf(enchanting_->skill), 0.0);
         for (const auto& one : work->enchantments) {
@@ -690,7 +765,7 @@ private:
         if (!chosen.empty()) menu.choices.push_back({say("That is enough"), [this, item, chosen] { showGems(item, chosen); }});
         for (const auto& [name, kind] : enchantments_) {
             if (!knows(name) || !fits(kind, item) || std::find(chosen.begin(), chosen.end(), name) != chosen.end()) continue;
-            menu.choices.push_back({say(kind.title) + "   " + describe(kind, strengthOf(kind, share)), [this, item, chosen, name = name] {
+            menu.choices.push_back({say(kind.title) + "   " + describe(kind, strengthOf(kind, share * shareOf(item))), [this, item, chosen, name = name] {
                 std::vector<std::string> all = chosen;
                 all.push_back(name);
                 if (all.size() < 2 && allowedTwo()) showFitting(item, all);
@@ -705,15 +780,15 @@ private:
         for (const auto& gem : enchanting_->gems) {
             if (gameplay_->count(gem.item) < 1) continue;
             std::string line = titleOf(gem.item) + " (" + std::to_string(gameplay_->count(gem.item)) + ")";
-            for (const auto& name : chosen) line += "   " + describe(kindOf(name), strengthOf(kindOf(name), gem.share));
+            for (const auto& name : chosen) line += "   " + describe(kindOf(name), strengthOf(kindOf(name), gem.share * shareOf(item)));
             menu.choices.push_back({line, [this, item, chosen, gem = gem.item] { (void)enchant(item, chosen, gem); }});
         }
         interface_->open(std::move(menu));
     }
     void showUnmaking() {
         MenuData menu{.title = say("Take something apart to learn its enchantment"), .text = say("It is gone after this")};
-        for (const auto& item : having([](const std::string& one) { const auto work = workOf(one); return work && !work->enchantments.empty(); })) {
-            const Workmanship work = *workOf(item);
+        for (const auto& item : having([&](const std::string& one) { const auto work = aboutOf(one); return !assembly_->thing(one) && work && !work->enchantments.empty(); })) {
+            const Workmanship work = *aboutOf(item);
             const bool isNew = std::any_of(work.enchantments.begin(), work.enchantments.end(), [&](const auto& one) { return !knows(one.name); });
             MenuChoice line{titleOf(item) + (isNew ? "" : "   " + say("You know this already")), [this, item] { unmake(item); }};
             line.dim = !isNew;
@@ -780,6 +855,8 @@ private:
     Gameplay* gameplay_ = nullptr;
     Equipment* equipment_ = nullptr;
     Stations* stations_ = nullptr;
+    Assembly* assembly_ = nullptr;
+    Subscription madeChanged_;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;
 };

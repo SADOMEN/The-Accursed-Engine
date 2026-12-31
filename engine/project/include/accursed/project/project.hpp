@@ -41,6 +41,7 @@ public:
     virtual ~Fighter() = default;
     [[nodiscard]] virtual bool fighting() const = 0; // then there is no digging and no building
     virtual void attack(bool left) = 0;              // while fighting
+    [[nodiscard]] virtual double reach() const { return 0; } // how many meters further than usual the player can hit
 };
 
 // What the key for using things would do something with now.
@@ -147,6 +148,9 @@ public:
     virtual void useFighter(Fighter* fighter) = 0;
     // Hits the object that is pointed at, if it has 'when hit' and is close enough.
     virtual bool strike() = 0;
+    // The same for one object, wherever it is, such as with an arrow. False when it has no 'when hit'.
+    virtual bool strike(ObjectId object, const Vec3& way) = 0;
+    [[nodiscard]] virtual bool canStrike(ObjectId object) const = 0;
 
     // What the player points at if it can be used and is close enough, or else the nearest thing that can be.
     [[nodiscard]] virtual std::optional<Usable> usable() const = 0;

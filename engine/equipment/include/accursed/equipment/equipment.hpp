@@ -31,6 +31,8 @@ struct GearKind {
     int runes = 1;                  // how many different ones there is room for
     std::string whenSwung;          // commands for each attack with it, such as for a staff
     std::string animation;          // of an attack with it, or empty for the usual one
+    double quicker = 0;             // percent more attacks in the same time. Below 0 for less
+    double reaches = 0;             // meters further than usual
 };
 
 // A sign that makes gear better. Players learn it first, and can then carve it into what they have. One [carving], because a [rune] is a part of a spell.
@@ -55,6 +57,14 @@ struct Attacked {
 
 // Sent when something else is worn, or a rune was carved or learned.
 struct EquipmentChanged {};
+
+// Knows about gear that shoots something instead of hitting with it.
+class Archer {
+public:
+    virtual ~Archer() = default;
+    [[nodiscard]] virtual bool shoots(const std::string& item) const = 0;
+    virtual bool shoot(const std::string& item, double damage) = 0; // damage is that of the item alone. False when it cannot now
+};
 
 // The "equipment" contract. Places are a slot and a number, such as "ring 2", or only the slot when it has one.
 class Equipment {
@@ -86,6 +96,10 @@ public:
     virtual void become(const std::string& item, const std::string& other) = 0;
     // What is in the hand that attacks right now, or empty.
     [[nodiscard]] virtual std::string attacking() const = 0;
+    [[nodiscard]] virtual std::string shot() const = 0; // and what came out of it, for something that shoots
+    virtual void useArcher(Archer* archer) = 0;         // null takes it away
+    // Does something while attacks have so much damage, and go on with this item and what it shot.
+    virtual void strikeWith(const std::string& item, const std::string& shot, double damage, const std::function<void()>& what) = 0;
     // One level more, for the items it needs. Throws a CommandError that tells why when that is not possible now.
     virtual void carve(const std::string& item, const std::string& rune) = 0;
 };

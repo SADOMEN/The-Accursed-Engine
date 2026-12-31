@@ -1,16 +1,26 @@
 // Made by AI
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "accursed/kernel/module.hpp"
+#include "accursed/rendering/rendering.hpp"
 #include "accursed/world/environment.hpp"
 
 namespace accursed {
 
 // Sent when the player holds something else.
 struct HoldingChanged {};
+
+// How something looks that has no [held], because players put it together.
+struct MadeLook {
+    std::vector<LookPart> parts;
+    Turn turn;
+};
 
 // The "holding" contract: shows what players and NPCs have in their hands, the spells that are ready on each hand,
 // and a book that floats before the chest with its own spell in front of it. With [holding] and [held].
@@ -30,6 +40,9 @@ public:
     [[nodiscard]] virtual bool knows(const std::string& held) const = 0;
     // How many things are shown now, of everyone together.
     [[nodiscard]] virtual int shown() const = 0;
+    // For those things. The first one gives a short name for the look of an item, or nothing for other items. It is
+    // the same on every computer. The other one makes the look of such a name. Null for none.
+    virtual void useMade(std::function<std::string(const std::string& item)> shapeOf, std::function<std::optional<MadeLook>(const std::string& shape)> lookOf) = 0;
 };
 
 [[nodiscard]] std::unique_ptr<Module> makeHolding();
