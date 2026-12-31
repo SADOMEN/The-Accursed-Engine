@@ -51,7 +51,7 @@ int main() {
         playing.say("give 1 stone");
         playing.run(1);
         const BlockGrid& grid = gridOf(playing);
-        playing.press("b");
+        playing.press("tab");
         CHECK(playing.value("thin walls") == "yes" && playing.value("building thin") == "yes");
         // Near an edge it stands up there, and in the middle it lies flat.
         const auto ground = [](int x, double inX, double inZ) {

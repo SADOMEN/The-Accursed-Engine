@@ -3087,7 +3087,7 @@ A dungeon has stairs up to the surface when it is not too deep for its grid. `{i
 
 In 3D, each place of 1 x 1 x 1 meters can have a thin wall of 0.25 meters at each of its six sides. It is made of any block that is solid and fills its whole place, so there is nothing to add for it. What is in the middle of the place stays, so a wire or a pipe can run between two thin walls, and is out of sight.
 
-The key B, or the action `thin walls`, changes between whole blocks and thin walls. A thin wall lies flat against what the player points at, and near an edge it stands up there. Pointing at a wire closes the wall in front of it. One block gives four thin walls, and digging up four of the same gives the block back. A thin wall takes half as long to dig.
+The Tab key, or the action `thin walls`, changes between whole blocks and thin walls. A thin wall lies flat against what the player points at, and near an edge it stands up there. Pointing at a wire closes the wall in front of it. One block gives four thin walls, and digging up four of the same gives the block back. A thin wall takes half as long to dig.
 
 `set panel north stone at 3, 0, 5` puts one at a side of a place: `west`, `east`, `below`, `above`, `north` or `south`. With `nothing` it is gone. `{building thin}` is `yes` when the next one that the player builds is thin, so a text can show it.
 
