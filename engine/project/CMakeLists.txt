@@ -14,6 +14,7 @@ add_library(accursed_project STATIC
     src/project_module.cpp
     src/skin.cpp
     src/smooth.cpp
+    src/styles.cpp
     src/text_file.cpp
 )
 target_include_directories(accursed_project PUBLIC include)

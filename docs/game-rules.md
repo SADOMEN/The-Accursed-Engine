@@ -626,6 +626,59 @@ also = anvil, forge
 
 A player who uses the block of an unfinished shape sees what is missing, and can build it from what they carry. A recipe that only has a station with a `shape` cannot be made at any single block.
 
+### Styles: bricks of any rock
+
+A `[style]` is a kind of block that takes the look of whatever it is made of. Say once what bricks are and once what each rock is, and the engine makes the blocks, items and recipes of all of them.
+
+```
+[substance granite]
+group = rock
+
+[style bricks]
+takes = rock
+block = *_bricks
+title = * bricks
+model = block/bricks
+needs = 2 block
+makes = 2
+station = mason
+
+[style brick stairs]
+takes = rock
+block = stairs_*_bricks
+title = * brick stairs
+model = block/brick_stairs
+needs = 3 bricks
+makes = 4
+faces builder = yes
+```
+
+This gives `granite_bricks` and `stairs_granite_bricks`. The `*` is the name of the substance, or its title. The model of a style only needs what is different, such as dark lines on a clear skin: the pixels of the granite show below it. The crafting list has one line for each style, and players choose there what to make it of.
+
+| `[substance]` | What it does | If left out |
+| --- | --- | --- |
+| `group` | One word, for the styles that take it | Has to be there |
+| `block` | Its own block. Its item, tool, hardness and weight are the start for every style | The name of the substance |
+| `title` | Its name in titles | That of its item |
+| `hardness`, `weight`, `tool` | Other than those of the block | Those of the block |
+| `block bricks` | The block it has in this style, when it has another name. When there is a `[block]` with that name it stays as it is, such as `block log = birch_log` | From the style |
+
+| `[style]` | What it does | If left out |
+| --- | --- | --- |
+| `takes` | Groups of substances | Has to be there |
+| `model` | Its shape, and what is painted over the substance | Has to be there |
+| `block`, `title` | Names with a `*` | `*_` and its name, `*` and its name |
+| `family` | The line in the crafting list | The title without the `*` |
+| `needs`, `makes` | `block` is the substance itself, and the name of a style is the same substance in that style. `needs = nothing` is for no recipe | `1 block`, `1` |
+| `station`, `when made`, `category`, `text` | As for any recipe and item | |
+| `item counts as` | An item or group that all of them do for in recipes | |
+| `hardness`, `weight` | Times that of the substance | `1` |
+| Anything else | Is a setting of the block | |
+
+A mod adds a rock with its `[block]`, `[item]` and `[substance]`, and it comes in every style. A block, item or recipe that is there already is not made again.
+
+Any recipe can have a `family`, to be one line together with others, and `exactly = yes`, so that nothing else [counts as](#groups-any-vegetable-will-do) what it needs. A single block can have `made of = granite` as well.
+
 ### Stations that work by themselves
 
 A recipe with `seconds` is not done at once. The player orders it, and the station works on it while the game goes on.
@@ -2303,6 +2356,8 @@ chance = 0.6
 | `entrance` | `yes` puts a gate of stone where the stairs of a dungeon come out, with `pillar`, `lamp`, `roof stairs`, and a `sign` next to it | `no` |
 | `rooms` | At most, for a dungeon | `10` |
 | `depth` | From the surface to the floor of the highest rooms, for a dungeon | `16` |
+
+**Of what there is around it.** With `local = rock, wood`, a `[building]` or `[village]` changes its blocks that are a [style](#styles-bricks-of-any-rock) of a substance in these groups into the same style of what is found there: the rock below it, and the wood of the trees of that biome. Where nothing grows, walls and floors that would be of wood are of rock. `local since version = 4` leaves the parts of saved worlds as they are where players were before the `[landscape]` had that `version`.
 
 **What is in the rooms.** A `[room]` is a theme. The rooms of a building or dungeon with `themes` take turns with them, in a shuffled order, and each is filled in another way:
 

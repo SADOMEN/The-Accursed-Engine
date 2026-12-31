@@ -193,8 +193,8 @@ public:
         BlockId block = air;
         double below = -2; // degrees
     };
-    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::shared_ptr<const Land> land, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, Ground ground, std::unique_ptr<const Caves> caves, std::shared_ptr<const Volcanoes> volcanoes, Snow snow, int above)
-        : base_(std::move(base)), s_(settings), land_(std::move(land)), biomes_(land_->biomes()), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), ground_(std::move(ground)), caves_(std::move(caves)), volcanoes_(std::move(volcanoes)), snow_(snow), above_(above) {
+    Grown(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::shared_ptr<const Land> land, std::shared_ptr<const Climate> climate, std::vector<Growth> growths, std::vector<Pool> pools, Ground ground, std::unique_ptr<const Caves> caves, std::shared_ptr<const Volcanoes> volcanoes, Snow snow, int above, Substances substances)
+        : base_(std::move(base)), s_(settings), land_(std::move(land)), biomes_(land_->biomes()), climate_(std::move(climate)), growths_(std::move(growths)), pools_(std::move(pools)), ground_(std::move(ground)), caves_(std::move(caves)), volcanoes_(std::move(volcanoes)), snow_(snow), above_(above), substances_(std::move(substances)) {
         turned_ = hasTurned(); // asked for every column, and there can be thousands of pieces
         ponds_ = std::any_of(biomes_.begin(), biomes_.end(), [](const Biome& biome) { return biome.pond != air; });
     }
@@ -294,6 +294,34 @@ public:
         return all;
     }
     [[nodiscard]] const Volcanoes& volcanoes() const { return *volcanoes_; }
+    // The same building with the rock below this place, and the wood of the trees around it.
+    [[nodiscard]] Maker local(const Maker& maker, int x, int z) const {
+        std::set<std::string> groups(maker.local.begin(), maker.local.end());
+        for (const auto& house : maker.houses) groups.insert(house.local.begin(), house.local.end());
+        if (groups.empty()) return maker;
+        std::map<std::string, std::string> here;
+        const std::size_t biome = biomes_.empty() ? 0 : land_->biome(x, z);
+        Ground::Regions known;
+        for (const auto& layer : ground_.layers(x, z, surface(x, z), biome, known)) {
+            const auto found = substances_.blocks.find(layer.block);
+            if (found != substances_.blocks.end() && groups.contains(found->second.group)) here.emplace(found->second.group, found->second.material);
+        }
+        std::uint32_t number = 0;
+        for (const auto& group : groups) {
+            ++number;
+            if (here.contains(group) || biome >= substances_.plants.size()) continue;
+            const auto found = substances_.plants[biome].find(group);
+            if (found == substances_.plants[biome].end()) continue;
+            double all = 0;
+            for (const auto& [material, share] : found->second) all += share;
+            double rolled = chance(s_.seed, x, z, 990000 + number) * all;
+            for (const auto& [material, share] : found->second) {
+                here[group] = material;
+                if ((rolled -= share) < 0) break;
+            }
+        }
+        return inLocal(maker, substances_, here);
+    }
     // Whether a structure has anything in this column.
     [[nodiscard]] bool built(int x, int z) const {
         bool found = false;
@@ -542,7 +570,17 @@ private:
         const auto height = [this](int ax, int az) { return surface(ax, az); };
         const Dice dice(s_.seed, what + 500000, x, z);
         const int low = lowest() + s_.coreDepth + 1;
-        const Maker& maker = *one.maker;
+        // Where players were before, it stays as they know it.
+        const bool changes = one.maker->localSince > 0 && [&] {
+            const int reach = one.maker->reach, step = LandscapeSettings::partSize;
+            for (int dx = -reach; dx < reach + step; dx += step) {
+                for (int dz = -reach; dz < reach + step; dz += step) {
+                    if (s_.versionAt(x + std::min(dx, reach), z + std::min(dz, reach)) < one.maker->localSince) return false;
+                }
+            }
+            return true;
+        }();
+        const Maker maker = changes ? local(*one.maker, x, z) : *one.maker;
         auto now = std::make_shared<const Made>(maker.kind == Maker::Kind::dungeon ? makeDungeon(maker, dice, x, z, low, height) : maker.kind == Maker::Kind::village ? makeVillage(maker, dice, x, z, low, height) : makeBuilding(maker, dice, x, z, low, height));
         if (made_.size() > mostMade) made_.clear(); // those in use stay until nobody needs them
         made_[{what, x, z}] = now;
@@ -659,6 +697,7 @@ private:
     std::shared_ptr<const Volcanoes> volcanoes_;
     Snow snow_;
     int above_;
+    Substances substances_;
     bool turned_ = false, ponds_ = false;
     static constexpr std::size_t mostTiles = 1500;
     mutable std::mutex tileLock_;
@@ -1016,7 +1055,9 @@ public:
             for (const auto& [place, one] : drawn->second.blocks) all.push_back({{at.x + place.x, ground + place.y, at.z + place.z}, block(one.block, "", 0), one.turn});
             return all;
         }
-        const Made made = makeBuilding(makerOf(makers_.at(name), block), Dice(1, 700001, at.x, at.z), at.x, at.z, std::numeric_limits<int>::min() / 2, height, std::clamp(way, 0, 3));
+        Maker maker = makerOf(makers_.at(name), block);
+        if (const Built* built = builtAt(scene, at.x); built && built->grown()) maker = built->grown()->local(maker, at.x, at.z);
+        const Made made = makeBuilding(maker, Dice(1, 700001, at.x, at.z), at.x, at.z, std::numeric_limits<int>::min() / 2, height, std::clamp(way, 0, 3));
         for (const auto& [column, pieces] : made) {
             for (const auto& [y, one] : pieces) all.push_back({{column.first, y, column.second}, one.block, one.turn});
         }
@@ -1488,6 +1529,9 @@ private:
         maker.kind = dungeon ? Maker::Kind::dungeon : village ? Maker::Kind::village : Maker::Kind::building;
         made.called = namesIn(fields.text("called", ""));
         made.after = namesIn(fields.text("after", ""));
+        maker.local = namesIn(fields.text("local", ""));
+        if (const double since = fields.number("local since version", 1); since >= 1 && since <= 1e6 && since == std::floor(since)) maker.localSince = static_cast<int>(since);
+        else wrong("'local since version' should be a whole number of 1 or more");
         if (made.called.empty() && !made.after.empty()) wrong("'after' needs 'called', which is the first part of the name");
         const auto whole = [&](const std::string& key, int usual, int low, int high) {
             const double number = fields.number(key, usual);
@@ -2014,6 +2058,36 @@ private:
             made.over = blocksOf(data.over, data);
             made.biomes = biomesOf(data.biomes, data);
         }
+        Substances substances;
+        for (std::size_t i = 1; i <= kinds.count(); ++i) {
+            const BlockKind& kind = kinds.kind(static_cast<BlockId>(i));
+            if (kind.material.empty()) continue;
+            substances.blocks[static_cast<BlockId>(i)] = {kind.materialGroup, kind.material, kind.style};
+            substances.styled.emplace(std::pair{kind.material, kind.style}, static_cast<BlockId>(i));
+        }
+        substances.plants.resize(std::max(biomes.size(), std::size_t{1}));
+        for (const auto& growth : growths) {
+            if (!growth.plant || growth.at || substances.blocks.empty()) continue;
+            const auto look = [&](const Growth::Columns& columns, double share) {
+                std::map<std::pair<std::string, std::string>, int> pieces;
+                for (const auto& [place, all] : columns) {
+                    for (const auto& piece : all) {
+                        if (const auto found = substances.blocks.find(piece.block); found != substances.blocks.end()) ++pieces[{found->second.group, found->second.material}];
+                    }
+                }
+                for (const auto& [what, many] : pieces) {
+                    if (many < 3) continue; // no house comes out of a bush
+                    if (growth.biomes.empty()) {
+                        for (auto& one : substances.plants) one[what.first][what.second] += share;
+                    } else for (const std::size_t biome : growth.biomes) substances.plants[biome][what.first][what.second] += share;
+                }
+            };
+            const double share = growth.chance / (static_cast<double>(growth.every) * growth.every);
+            look(growth.columns, share);
+            for (const auto& choice : growth.choices) {
+                if (!choice.forms.empty()) look(*choice.forms.front().columns, share / static_cast<double>(growth.choices.size()));
+            }
+        }
         Ground ground(settings, base->lowest(), std::move(rocks), std::move(deposits), std::move(ores));
         if (ground.anySign()) above = std::max(above, 1);
         const auto given = sizes_.find(settings.scene);
@@ -2059,7 +2133,7 @@ private:
             const auto land = std::make_shared<const Land>(base, settings, std::move(biomes), size.biome, climate, volcanoes);
             if (shaped) climate->useHeights([land](int x, int z) { return land->surface(x, z); });
             auto under = std::make_unique<const Caves>(settings, base->lowest(), std::move(hollows), std::move(caves), size.caves, [land](int x, int z) { return land->surface(x, z); }, [land](int x, int z) { return land->biome(x, z); });
-            base = std::make_shared<const Grown>(std::move(base), settings, land, climate, std::move(growths), std::move(pools), std::move(ground), std::move(under), volcanoes, snow, above);
+            base = std::make_shared<const Grown>(std::move(base), settings, land, climate, std::move(growths), std::move(pools), std::move(ground), std::move(under), volcanoes, snow, above, std::move(substances));
         }
         const auto own = built_.find(settings.scene);
         if (own != built_.end()) {

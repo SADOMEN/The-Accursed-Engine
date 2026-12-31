@@ -51,6 +51,8 @@ struct RecipeKind {
     std::string when, whenMade;   // a condition, and commands
     double seconds = 0;           // that a station works on it by itself, or 0 for at once
     std::vector<std::string> category; // empty for the one of what it makes
+    std::string family;           // recipes with the same one are one line, and players choose which of them next
+    bool exactly = false;         // nothing that only counts as what it needs will do
 };
 
 enum class QuestState { hidden, open, done };

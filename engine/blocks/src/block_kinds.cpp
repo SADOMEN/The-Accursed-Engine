@@ -58,7 +58,7 @@ BlockKind turned(BlockKind kind, BlockTurn turn) {
 }
 
 PicturePoint BlockKinds::place(const Image& skin) {
-    constexpr int usualWidth = 768, largest = 8192;
+    constexpr int usualWidth = 2304, largest = 8192;
     const auto up = [](int value, int step) { return (value + step - 1) / step * step; };
     // Starts on a whole square, so its squares line up with the others.
     int x = up(rowX_, skin.square);
@@ -71,24 +71,30 @@ PicturePoint BlockKinds::place(const Image& skin) {
     rowX_ = x + skin.width;
     rowHeight_ = std::max(rowHeight_, y - rowY_ + skin.height);
 
-    Image larger;
-    larger.square = picture_ ? std::min(picture_->square, skin.square) : skin.square;
-    const int step = std::max(picture_ ? picture_->square : 1, skin.square);
-    larger.width = up(std::max({picture_ ? picture_->width : 0, x + skin.width}), step);
-    larger.height = up(std::max({picture_ ? picture_->height : 0, y + skin.height}), step);
-    if (larger.width > largest || larger.height > largest) throw std::runtime_error("The skins of all blocks together are too large");
-    larger.pixels.resize(static_cast<std::size_t>(larger.width) * static_cast<std::size_t>(larger.height) * 4);
-    const auto copy = [&](const Image& from, int toX, int toY) {
+    const auto copy = [](Image& to, const Image& from, int toX, int toY) {
         for (int line = 0; line < from.height; ++line) {
             for (int across = 0; across < from.width; ++across) {
-                larger.take(static_cast<std::size_t>(toY + line) * static_cast<std::size_t>(larger.width) + static_cast<std::size_t>(toX + across),
+                to.take(static_cast<std::size_t>(toY + line) * static_cast<std::size_t>(to.width) + static_cast<std::size_t>(toX + across),
                             from, static_cast<std::size_t>(line) * static_cast<std::size_t>(from.width) + static_cast<std::size_t>(across));
             }
         }
     };
-    if (picture_) copy(*picture_, 0, 0);
-    copy(skin, x, y);
-    picture_ = std::make_shared<const Image>(std::move(larger));
+    const int step = std::max(picture_ ? picture_->square : 1, skin.square);
+    const int wide = up(std::max({picture_ ? picture_->width : 0, x + skin.width}), step), tall = up(std::max({picture_ ? picture_->height : 0, y + skin.height}), step);
+    if (wide > largest || tall > largest) throw std::runtime_error("The skins of all blocks together are too large");
+    // There can be thousands, so it gets room for more at once. picture_ and growing_ are the only two that have it, unless these kinds were copied.
+    if (!growing_ || growing_.use_count() > 2 || wide > growing_->width || tall > growing_->height) {
+        auto larger = std::make_shared<Image>();
+        larger->square = growing_ ? growing_->square : skin.square;
+        larger->width = wide;
+        larger->height = std::min(up(picture_ && tall > picture_->height ? tall + tall / 2 : tall, step), largest / step * step);
+        larger->pixels.resize(static_cast<std::size_t>(larger->width) * static_cast<std::size_t>(larger->height) * 4);
+        if (picture_) copy(*larger, *picture_, 0, 0);
+        growing_ = larger;
+        picture_ = std::move(larger);
+    }
+    growing_->square = std::min(growing_->square, skin.square);
+    copy(*growing_, skin, x, y);
     return {static_cast<float>(x), static_cast<float>(y)};
 }
 
@@ -188,7 +194,11 @@ BlockId BlockKinds::add(BlockKind kind) {
     anyLight_ = anyLight_ || kind.light || !kind.glow.empty();
     known.kind = std::move(kind);
     kinds_.push_back(std::move(known));
-    return static_cast<BlockId>(kinds_.size());
+    const auto id = static_cast<BlockId>(kinds_.size());
+    const BlockKind& made = kinds_.back().kind;
+    names_.emplace(made.name, id); // the first one counts
+    if (!made.material.empty()) styled_.emplace(std::pair{made.material, made.style}, id);
+    return id;
 }
 
 bool BlockKinds::joins(BlockId id, BlockId other, int side, BlockTurn otherTurn) const {
@@ -242,10 +252,13 @@ JoinRule readJoinRule(const std::string& text) {
 }
 
 std::optional<BlockId> BlockKinds::find(const std::string& name) const {
-    for (std::size_t i = 0; i < kinds_.size(); ++i) {
-        if (kinds_[i].kind.name == name) return static_cast<BlockId>(i + 1);
-    }
-    return std::nullopt;
+    const auto found = names_.find(name);
+    return found == names_.end() ? std::nullopt : std::optional(found->second);
+}
+
+std::optional<BlockId> BlockKinds::styled(const std::string& material, const std::string& style) const {
+    const auto found = styled_.find({material, style});
+    return found == styled_.end() ? std::nullopt : std::optional(found->second);
 }
 
 } // namespace accursed

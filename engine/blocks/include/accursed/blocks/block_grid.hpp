@@ -69,6 +69,8 @@ struct BlockKind {
     std::vector<std::string> countsAs; // names that others can join it by, such as "fence"
     std::vector<std::string> joins; // names of the blocks that it joins with, or what those count as. "solid" is every block with a whole side there
     std::vector<JoinRule> rules;
+    // What it is made of, such as rock and granite, and what was made of it, such as bricks. Empty for most.
+    std::string materialGroup, material, style;
     std::vector<bool> turning;  // for each part, whether it turns, such as a cogwheel. Can be left out
     std::vector<int> partRules; // for each part, the rule that has to be so for it to be there, or -1. Can be left out
 };
@@ -83,6 +85,8 @@ public:
     [[nodiscard]] std::size_t count() const { return kinds_.size(); }
     [[nodiscard]] const BlockKind& kind(BlockId id) const { return kinds_.at(id - 1u).kind; }
     [[nodiscard]] std::optional<BlockId> find(const std::string& name) const;
+    // The first one of this style in a material, such as the bricks of granite.
+    [[nodiscard]] std::optional<BlockId> styled(const std::string& material, const std::string& style) const;
     [[nodiscard]] bool anyLight() const { return anyLight_; }
 
     // Worked out once when a kind is added.
@@ -122,7 +126,10 @@ private:
     };
     std::vector<Known> kinds_;
     bool anyLight_ = false;
+    std::map<std::string, BlockId> names_;
+    std::map<std::pair<std::string, std::string>, BlockId> styled_; // by material and style
     std::shared_ptr<const Image> picture_;
+    std::shared_ptr<Image> growing_; // the same picture, for as long as nobody else has a copy of these kinds
     std::vector<std::pair<std::weak_ptr<const Image>, PicturePoint>> placed_;
     int rowX_ = 0, rowY_ = 0, rowHeight_ = 0; // where the next skin goes
 };

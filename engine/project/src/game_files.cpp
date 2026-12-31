@@ -6,7 +6,9 @@
 
 #include "accursed/commands/commands.hpp"
 #include "accursed/project/joints.hpp"
+#include "accursed/project/skin.hpp"
 #include "accursed/world/geometry.hpp"
+#include "styles.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +16,7 @@
 #include <iterator>
 #include <set>
 #include <system_error>
+#include <tuple>
 
 namespace accursed {
 
@@ -471,7 +474,7 @@ void readJoins(const Section& section, Fields& fields, const Model& model, Block
 }
 
 // A [block name] or [tile name]: one kind of block, one meter wide.
-void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, const Section& section, Models& models, const Sounds& sounds) {
+void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, BlockLooks& looks, const Section& section, Models& models, const Sounds& sounds) {
     if (section.name.empty()) throw ProjectError(section.file, section.line, "A " + section.kind + " needs a name");
     if (kinds.find(section.name)) {
         throw ProjectError(section.file, section.line, "There is already a block or tile named '" + section.name + "'");
@@ -491,9 +494,15 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
             bounds.high.y > 1 + spare || bounds.high.z > 0.5 + spare) {
             throw ProjectError(setting->file, setting->line, "'" + setting->value + "' does not fit in one block, which is 1 x 1 x 1 meters");
         }
-        const Model painted = paint(section, fields, *model);
+        Model painted = paint(section, fields, *model);
+        if (const auto* of = fields.find("made of")) {
+            const auto found = looks.models.find(of->value);
+            if (found == looks.models.end()) throw ProjectError(of->file, of->line, "There is no block '" + of->value + "' with a model above this one");
+            painted = madeOf(std::move(painted), found->second, *looks.skins);
+        }
+        looks.models[section.name] = painted;
         kind.parts = lookOf(painted, {}).parts;
-        kind.glow = lightsOf(*model, {});
+        kind.glow = lightsOf(painted, {});
         if (!turning.empty()) {
             // One part of the model can be several here.
             kind.parts.clear();
@@ -512,6 +521,11 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     readTransparency(fields, kind);
     kind.solid = fields.yes("solid", true);
     kind.countsAs = namesIn(fields, "counts as");
+    // What it is made of, for whatever has to choose between materials: 'substance = rock granite', 'style = bricks'.
+    std::tie(kind.materialGroup, kind.material) = firstWord(fields.text("substance", ""));
+    kind.material = trimmed(kind.material);
+    kind.style = fields.text("style", kind.material.empty() ? "" : "block");
+    if (!kind.materialGroup.empty() && kind.material.empty()) throw ProjectError(section.file, section.line, "'substance' should be its kind and its name, such as: substance = rock granite");
     kind.light = readOwnLight(fields);
     kind = turned(std::move(kind), readBlockTurn(fields));
     kindSounds[section.name] = {sounds.named(fields, "dig sound"), sounds.named(fields, "build sound"), fields.text("item", ""), fields.text("when used", ""), fields.text("when dug", ""), fields.text("when found", ""), fields.text("bonus", ""), fields.text("title", "")};
@@ -584,7 +598,7 @@ LandscapeData readLandscape(const Section& section, std::shared_ptr<const BlockK
 }
 
 SceneData readScene(const std::vector<Section>& sections, const std::string& name, Templates templates,
-                    BlockKinds kinds, std::map<std::string, BlockSounds> kindSounds, Models& models, const Sounds& sounds, std::vector<OtherSection>& others) {
+                    BlockKinds kinds, std::map<std::string, BlockSounds> kindSounds, BlockLooks looks, Models& models, const Sounds& sounds, std::vector<OtherSection>& others) {
     const Section& top = sections.front();
     Fields fields(top);
     SceneData scene{.name = name, .file = top.file};
@@ -624,7 +638,7 @@ SceneData readScene(const std::vector<Section>& sections, const std::string& nam
 
     for (const auto& section : sections) {
         if (section.kind == "template") addTemplate(templates, section, models, sounds);
-        if (isBlock(section)) addKind(kinds, kindSounds, section, models, sounds);
+        if (isBlock(section)) addKind(kinds, kindSounds, looks, section, models, sounds);
         if (section.kind == "fluid") throw ProjectError(section.file, section.line, "[fluid] belongs in game.txt");
     }
     const auto allKinds = std::make_shared<const BlockKinds>(std::move(kinds));
@@ -841,6 +855,7 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     Assets& assets = extras.assets ? *extras.assets : *own;
     auto sections = parseText(readTextFile(folder / "game.txt", "game.txt"), "game.txt");
     addTo(sections, assets, "game");
+    useStyles(sections);
 
     GameData game;
     game.folder = folder;
@@ -876,12 +891,13 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     Models models(assets, extras);
     BlockKinds kinds;
     std::map<std::string, BlockSounds> kindSounds;
+    BlockLooks looks;
     for (const auto& section : sections) {
         if (section.kind.empty() || section.kind == "sound" || section.kind == "modules") continue;
         if (section.kind == "template") {
             addTemplate(templates, section, models, sounds);
         } else if (isBlock(section)) {
-            addKind(kinds, kindSounds, section, models, sounds);
+            addKind(kinds, kindSounds, looks, section, models, sounds);
         } else if (section.kind == "controls") {
             for (const auto& setting : section.settings) setKeys(game.actions, setting);
         } else {
@@ -895,7 +911,7 @@ GameData loadGame(const fs::path& folder, const GameExtras& extras) {
     }
 
     for (const auto& scene : scenes) {
-        game.scenes.emplace(scene.name, readScene(scene.sections, scene.name, templates, kinds, kindSounds, models, sounds, game.others));
+        game.scenes.emplace(scene.name, readScene(scene.sections, scene.name, templates, kinds, kindSounds, looks, models, sounds, game.others));
     }
     for (auto& [name, scene] : game.scenes) {
         if (scene.regionOf.empty()) continue;

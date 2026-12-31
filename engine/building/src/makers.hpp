@@ -8,6 +8,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -44,6 +45,8 @@ struct Maker {
     int reach = 0;                 // furthest from its middle
     double hidden = 0;             // the chance of a hidden room
     bool entrance = false;         // a gate of stone where the stairs of a dungeon come out
+    std::vector<std::string> local; // kinds of substance, such as wood, that it has of what there is around it
+    int localSince = 0;             // the version of the landscape that has this
     // Of a village.
     std::vector<Maker> houses;
     std::vector<Drawn> middle, beside; // in its middle, and next to the road
@@ -54,6 +57,56 @@ struct Maker {
     // One room with its walls, and then the way to the next one.
     [[nodiscard]] int pitch() const { return most + tall + 3; }
 };
+
+// Which blocks are the same style of another substance, and which plants of each biome are made of any.
+struct Substances {
+    struct One {
+        std::string group, material, style;
+    };
+    std::map<BlockId, One> blocks;
+    std::map<std::pair<std::string, std::string>, BlockId> styled; // by material and style
+    std::vector<std::map<std::string, std::map<std::string, double>>> plants; // of each biome: how much there is, by group and material
+};
+
+// The same with everything of these substances in the ones that are here, by group. Where there is none, such as wood in
+// a desert, another one takes its place if it has such a style.
+inline Maker inLocal(Maker maker, const Substances& all, const std::map<std::string, std::string>& here) {
+    const auto isOne = [&](BlockId block) {
+        const auto found = all.blocks.find(block);
+        return found != all.blocks.end() && std::find(maker.local.begin(), maker.local.end(), found->second.group) != maker.local.end();
+    };
+    const auto other = [&](BlockId block) -> std::optional<BlockId> {
+        if (block == air || !isOne(block)) return block;
+        const Substances::One& one = all.blocks.at(block);
+        const auto in = [&](const std::string& material) {
+            const auto found = all.styled.find({material, one.style});
+            return found == all.styled.end() ? std::nullopt : std::optional(found->second);
+        };
+        if (const auto own = here.find(one.group); own != here.end()) return in(own->second).value_or(block);
+        for (const auto& [group, material] : here) {
+            if (const auto found = in(material)) return found;
+        }
+        return std::nullopt;
+    };
+    const auto change = [&](BlockId& block) { block = other(block).value_or(block); };
+    std::vector<BlockId> walls;
+    for (const BlockId wall : maker.walls) {
+        if (const auto made = other(wall)) walls.push_back(*made);
+    }
+    if (!walls.empty()) maker.walls = std::move(walls);
+    if (maker.corner != air) maker.corner = other(maker.corner).value_or(air); // then it is like the walls
+    for (BlockId* one : {&maker.floor, &maker.roof, &maker.stairs, &maker.roofStairs, &maker.ridge, &maker.foundation, &maker.pillar, &maker.road}) change(*one);
+    for (auto& theme : maker.themes) change(theme.floor), change(theme.pillar);
+    for (auto* drawings : {&maker.middle, &maker.beside}) {
+        for (auto& drawing : *drawings) {
+            for (auto& [place, blocks] : drawing.columns) {
+                for (auto& block : blocks) change(block.made.block);
+            }
+        }
+    }
+    for (auto& house : maker.houses) house = inLocal(std::move(house), all, here);
+    return maker;
+}
 
 using SurfaceAt = std::function<int(int x, int z)>;
 

@@ -60,7 +60,7 @@ std::vector<std::string> pathOf(const std::string& text, char between = '/') {
 class GameplayModule final : public Module, public Gameplay, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 5}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
+        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 6}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -167,13 +167,14 @@ public:
         const RecipeKind& kind = named(kinds_.recipes, recipe, "recipe");
         if (!allowed(kind)) return false;
         if (kind.seconds > 0 && work_) return work_->can(recipe, std::nullopt);
-        return std::all_of(kind.needs.begin(), kind.needs.end(), [&](const Amount& need) { return countOf(need.item) >= need.count; });
+        return std::all_of(kind.needs.begin(), kind.needs.end(), [&](const Amount& need) { return countFor(kind, need.item) >= need.count; });
     }
+    [[nodiscard]] int countFor(const RecipeKind& kind, const std::string& item) const { return kind.exactly ? count(item) : countOf(item); }
     bool craft(const std::string& recipe) override {
         if (!canCraft(recipe)) return false;
         const RecipeKind kind = named(kinds_.recipes, recipe, "recipe");
         if (kind.seconds > 0 && work_) return work_->order(recipe, std::nullopt);
-        for (const auto& need : kind.needs) (void)take(need.item, need.count);
+        for (const auto& need : kind.needs) (void)(kind.exactly ? give(need.item, -need.count) : take(need.item, need.count));
         for (const auto& one : kind.makes) (void)give(made(one.item), one.count);
         if (!kind.whenMade.empty()) (void)commands_->run(kind.whenMade, doer());
         return true;
@@ -290,6 +291,9 @@ public:
                 made.when = fields.text("when", "");
                 made.whenMade = fields.text("when made", "");
                 made.seconds = fields.number("seconds", 0);
+                made.family = fields.text("family", "");
+                made.exactly = fields.yes("exactly", false);
+                if (made.exactly && made.seconds > 0) wrong("'exactly' does not work with 'seconds'");
                 if (made.seconds < 0 || made.seconds > 86400) wrong("'seconds' should be from 0 to 86400");
                 all.lines.push_back({made.whenMade, section});
                 if (!made.when.empty()) all.lines.push_back({"if " + made.when + ": close", section});
@@ -905,14 +909,29 @@ private:
     }
 
     // What one station makes. For "" that is everything, and what no station within reach can make is dim.
-    void addRecipes(MenuData& menu, const std::string& station, const std::optional<Vec3>& at) const {
+    void addRecipes(MenuData& menu, const std::string& station, const std::optional<Vec3>& at, const std::string& one = "") const {
         std::vector<std::string> near{station};
         if (station.empty() && stations_) {
-            for (const auto& one : stations_->near()) near.push_back(one);
+            for (const auto& each : stations_->near()) near.push_back(each);
         }
+        // Those of one family are one line, such as bricks of any rock.
+        struct Family {
+            const RecipeKind* first = nullptr;
+            bool dim = true;
+        };
+        std::map<std::pair<std::vector<std::string>, std::string>, Family> families;
         for (const auto& [name, kind] : kinds_.recipes) {
-            const bool here = std::any_of(near.begin(), near.end(), [&](const std::string& one) { return madeAt(kind, one); });
-            if (!here && (!station.empty() || !stations_ || std::none_of(kind.stations.begin(), kind.stations.end(), [&](const std::string& one) { return stations_->has(one); }))) continue;
+            if (!one.empty() && kind.family != one) continue;
+            const bool here = std::any_of(near.begin(), near.end(), [&](const std::string& each) { return madeAt(kind, each); });
+            if (!here && (!station.empty() || !stations_ || std::none_of(kind.stations.begin(), kind.stations.end(), [&](const std::string& each) { return stations_->has(each); }))) continue;
+            if (one.empty() && !kind.family.empty()) {
+                Family& family = families[{kind.category, kind.family}];
+                if (!family.first) family.first = &kind;
+                family.dim = family.dim && !(here && canCraft(name));
+                continue;
+            }
+            // Only what there is something of, because there can be a hundred others.
+            if (!one.empty() && std::none_of(kind.needs.begin(), kind.needs.end(), [&](const Amount& need) { return countFor(kind, need.item) > 0; })) continue;
             const int each = kind.makes.empty() ? 1 : kind.makes.front().count;
             MenuChoice line{interface_->translate(kind.title) + (each > 1 ? "   x" + std::to_string(each) : ""), [this, name = name, at, slow = work_ && kind.seconds > 0 && at] {
                 if (slow) (void)work_->order(name, at);
@@ -922,7 +941,34 @@ private:
             line.details = [this, name = name, here, at] { return aboutRecipe(name, here, at); };
             menu.choices.push_back(std::move(line));
         }
+        for (const auto& [key, family] : families) {
+            const std::string name = key.second;
+            MenuChoice line{interface_->translate(name) + " ...", [this, name, station, at] { showFamily(name, station, at); }, false, key.first};
+            line.dim = family.dim;
+            line.details = [this, name, needs = family.first->needs.empty() ? 0 : family.first->needs.front().count, makes = family.first->makes.empty() ? 1 : family.first->makes.front().count, stations = family.first->stations] {
+                using Look = MenuDetail::Look;
+                std::vector<MenuDetail> all{{Look::title, interface_->translate(name)}, {Look::usual, interface_->translate("Choose what to make it of. It gets the look of that")}, {}};
+                all.push_back({Look::usual, std::to_string(needs) + " " + interface_->translate("of it makes") + " " + std::to_string(makes)});
+                std::string where;
+                for (const auto& each : stations) where += (where.empty() ? "" : ", ") + interface_->translate(stations_ ? stations_->title(each) : each);
+                if (!where.empty()) all.push_back({Look::usual, interface_->translate("Made at") + ": " + where});
+                return all;
+            };
+            menu.choices.push_back(std::move(line));
+        }
         arrange(menu.choices);
+    }
+
+    // Everything one style can be made of.
+    void showFamily(const std::string& family, const std::string& station, const std::optional<Vec3>& at) const {
+        MenuData menu{.title = interface_->translate(family)};
+        menu.refill = [this, family, station, at](MenuData& data) {
+            data.choices.clear();
+            addRecipes(data, station, at, family);
+            for (auto& line : data.choices) line.path.clear();
+            data.text = data.choices.empty() ? interface_->translate("You have nothing to make this of") : "";
+        };
+        interface_->open(std::move(menu));
     }
 
     [[nodiscard]] std::vector<MenuDetail> aboutRecipe(const std::string& name, bool here, const std::optional<Vec3>& at) const {
@@ -940,7 +986,7 @@ private:
         }
         all.push_back({});
         for (const auto& need : kind.needs) {
-            const int have = countOf(need.item) + (work_ && here && kind.seconds > 0 ? work_->within(need.item, name, at) : 0);
+            const int have = countFor(kind, need.item) + (work_ && here && kind.seconds > 0 ? work_->within(need.item, name, at) : 0);
             all.push_back({have >= need.count ? Look::good : Look::bad, say(itemKind(need.item).title) + "   " + std::to_string(have) + " / " + std::to_string(need.count)});
         }
         if (!kind.stations.empty()) {
