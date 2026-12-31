@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <set>
 
+#include "accursed/equipment/equipment.hpp"
+#include "accursed/gameplay/gameplay.hpp"
+#include "accursed/holding/holding.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/looks/dressing.hpp"
 #include "accursed/looks/looks.hpp"
@@ -63,6 +66,60 @@ int main() {
             failed = std::string(problem.what()).find("Purple") != std::string::npos;
         }
         CHECK(failed);
+    });
+    test("what somebody wears shows on them, on creatures and on the player, instead of some looks", [] {
+        const std::string figure = "controls = npc\nmodel = hero\nstarts = no\n", helmet = "[part head]\nposition = 0, 1.75, 0\nsize = 0.5, 0.5, 0.5\n[part plate]\nposition = 0, 2, 0\nsize = 0.6, 0.3, 0.6\ncolor = #808080\nattached to = head\n";
+        const std::string more = "[value life]\nstart = 10\n[item helmet]\n[item crown]\n[item stick]\n[slot head]\n[gear helmet]\nslot = head\n[gear crown]\nslot = head\n[worn helmet]\nmodel = worn/helmet\ninstead of = hat\n[worn crown]\nmodel = worn/helmet\ncolors = #808080 is #FF0000\n[held stick]\nmodel = looks/hat\n";
+        Game game(more);
+        const auto scene = [&](const std::string& equips) { game.folder.write("scenes/field.txt", field + "[object ghoul]\nlooks = hat: Green\nequips = " + equips + "\nposition = 3, 2, 0\n" + figure); };
+        game.folder.write("models/worn/helmet.txt", helmet);
+        scene("head: helmet, crown, nothing; main hand: stick, nothing");
+        Playing playing(game.folder.folder);
+        const auto& outfits = playing.kernel.get<Outfits>();
+        const auto pieces = [&](ObjectId id) { return playing.kernel.get<Rigging>().rig("field", id)->pieces.size(); };
+        const std::size_t bare = pieces(playing.project().player());
+        std::set<std::string> seen;
+        for (int i = 0; i < 24; ++i) {
+            const Vec3 at{static_cast<double>(i), 1, 4};
+            const ObjectId id = playing.project().make("ghoul", &at);
+            playing.run(0.05);
+            const auto has = outfits.equipmentOf(id);
+            const auto wears = [&](const std::string& thing) { return std::find(has.begin(), has.end(), thing) != has.end(); };
+            for (const auto& thing : has) seen.insert(thing);
+            // A helmet is instead of the hat, and a crown goes with it.
+            CHECK(pieces(id) == bare + (wears("crown") ? 2 : 1));
+            CHECK(playing.kernel.get<Holding>().armed(id) == wears("stick"));
+            const int before = playing.kernel.get<Gameplay>().count("stick");
+            CHECK(playing.kernel.get<Commands>().run("loot worn 0", {"field", playing.project().player(), id}));
+            CHECK(playing.kernel.get<Gameplay>().count("stick") == before);
+            CHECK(playing.kernel.get<Commands>().run("loot worn 1", {"field", playing.project().player(), id}));
+            CHECK(playing.kernel.get<Gameplay>().count("stick") == before + (wears("stick") ? 1 : 0));
+        }
+        CHECK(seen.size() == 3);
+        CHECK(playing.kernel.get<Gameplay>().count("helmet") > 0);
+        auto& looks = playing.kernel.get<Looks>();
+        looks.choose("hat=Green");
+        playing.kernel.get<Equipment>().wear("helmet");
+        playing.run(0.05);
+        CHECK(pieces(playing.project().player()) == bare + 1);
+        CHECK(looks.shown() == "hat=Green;worn=helmet" && looks.chosen() == "hat=Green");
+        playing.kernel.get<Equipment>().wear("crown");
+        playing.run(0.05);
+        CHECK(pieces(playing.project().player()) == bare + 2);
+        playing.kernel.get<Equipment>().takeOff("head");
+        playing.run(0.05);
+        CHECK(looks.shown() == "hat=Green");
+        CHECK(playing.failed.empty());
+        for (const auto& [equips, problem] : std::vector<std::pair<std::string, std::string>>{{"head: cap", "There is no [worn cap]"}, {"main hand: helmet", "There is no [held helmet]"}, {"head", "has places and things"}}) {
+            scene(equips);
+            bool failed = false;
+            try {
+                Playing wrong(game.folder.folder);
+            } catch (const std::exception& error) {
+                failed = std::string(error.what()).find(problem) != std::string::npos;
+            }
+            CHECK(failed);
+        }
     });
     test("a body gets other colors and things to wear", [] {
         const Model model = parseModel(body, "hero");

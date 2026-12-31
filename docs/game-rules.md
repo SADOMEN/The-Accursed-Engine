@@ -1629,6 +1629,32 @@ looks = skin: Green, Grey; hair; shirt: Torn
 
 There is a `;` between the looks. One without choices after its name can be any of them, and one that is not there is the usual one. Those who turned with `[sickness]` look like they did before, with the `looks` of the sickness.
 
+What somebody wears can show on them, for players, for creatures, and for villagers with a `[job]`. A `[worn]` with the name of an item says how:
+
+```
+[worn iron helmet]
+model = worn/helmet
+instead of = hat, hair
+
+[worn gold helmet]
+model = worn/helmet
+colors = #A0A4AC is #E8B830
+instead of = hat, hair
+```
+
+The model has parts with the names of those of the body, for the others to be attached to, as with the looks. `colors` makes the same thing out of something else, and `instead of` names each `[look]` that does not show then.
+
+`equips` of an `[object]` or a `[job]` has places and what can be there, and each one gets one of them. `nothing` can be there more than once, which makes it more likely:
+
+```
+[object bandit]
+model = hero
+controls = npc
+equips = head: iron helmet, gold helmet, nothing; body: iron armor; main hand: iron sword, iron axe
+```
+
+`main hand` and `off hand` take a `[held]`, and only creatures can have those here: a job has `holds main hand`. The command `loot worn 0.1` gives the player each of these things with a chance of one in ten, such as in `when least` of the value for life.
+
 ### Factions
 
 With a `[faction]` or more, creatures and people take sides. Each goes after the nearest enemy that it sees, unless a player whom it hunts is nearer:

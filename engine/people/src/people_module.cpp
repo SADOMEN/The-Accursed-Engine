@@ -465,6 +465,11 @@ public:
         const auto& items = gameplay_->items();
         for (const auto* kinds : {&files_.jobs, &files_.personalities, &files_.traits, &files_.races, &files_.ages}) {
             for (const auto& one : *kinds) {
+                for (const auto& [place, things] : one.equips) {
+                    for (const auto& thing : things) {
+                        if (thing != "nothing" && !looks_->knowsWorn(thing)) throw ProjectError(one.file, one.line, "There is no [worn " + thing + "]");
+                    }
+                }
                 for (const auto* list : {&one.likes, &one.dislikes}) {
                     for (const auto& name : *list) {
                         if (!items.contains(name)) throw ProjectError(one.file, one.line, "There is no [item " + name + "]");
@@ -664,13 +669,25 @@ private:
     void show(Person& person) const {
         const auto* stage = stageOf(person);
         person.shown = person.looks;
-        if (!stage || stage->wears.empty()) return;
+        const auto* job = named(files_.jobs, person.job);
+        std::string worn;
+        if (job && !job->equips.empty()) {
+            Luck choice = luckOf(person, 37);
+            for (const auto& [place, things] : job->equips) {
+                const std::string thing = things.empty() ? "" : choice.oneOf(things);
+                if (looks_->knowsWorn(thing)) worn += (worn.empty() ? ";worn=" : "/") + thing;
+            }
+        }
+        if (!stage || stage->wears.empty()) {
+            person.shown += worn;
+            return;
+        }
         auto looks = looksIn(person.looks);
         Luck luck = luckOf(person, 11);
         for (const auto& [look, titles] : stage->wears) {
             if (!titles.empty()) looks[look] = luck.oneOf(titles);
         }
-        person.shown = lineOf(looks);
+        person.shown = lineOf(looks) + worn;
     }
     // Some of the old ones do not work any more.
     void grownOld(Person& person) const {

@@ -68,6 +68,7 @@ struct PersonalKind {
     std::string tradeTitle = "Trade";
     Hiring hiring;                        // instead of that of [people], when it has 'hire pays'
     std::string mainHand, offHand;        // the [held] that they carry
+    LookPools equips;                     // what they wear for it, each a [worn] or nothing
     bool nights = false;                  // up at night. A race with this sleeps by day
     std::string fights;                   // commands for a creature that they hit
     // ---- Of a [race] ----

@@ -15,7 +15,7 @@ namespace accursed {
 struct LooksChanged {};
 
 // The "looks" contract: players choose what their character looks like. The body stays the one in the game's
-// files. Games use [looks] and [look], and the commands "looks" and "wear". With [form] and the command "become" they
+// files. Games use [looks], [look] and [worn], and the commands "looks" and "wear". With [form] and the command "become" they
 // are something else for a while, such as a wolf.
 class Looks {
 public:
@@ -27,10 +27,14 @@ public:
 
     // Everything that was chosen, as one line of text, such as "hair=Long;skin=Dark".
     [[nodiscard]] virtual std::string chosen() const = 0;
-    // The same with the form that the player has now, such as "hair=Long;form=wolf". Only for showing them to others.
+    // The same with what the player wears, and the form that they have now, such as "hair=Long;form=wolf". Only for showing them to others.
     [[nodiscard]] virtual std::string shown() const = 0;
     // What it does not know, such as from another version of the game, is left out.
     virtual void choose(const std::string& looks) = 0;
+    // What the player wears over that, as names of [worn] with a / between them. What it does not know is left out.
+    virtual void setWorn(const std::string& worn) = 0;
+    // Whether there is such a [worn]. The looks for 'dress' can have them too, such as "hair=Long;worn=iron helmet/iron boots".
+    [[nodiscard]] virtual bool knowsWorn(const std::string& name) const = 0;
     // Everything there is to choose from: the name of each [look], and its choices. The first one is the usual one.
     [[nodiscard]] virtual std::vector<std::pair<std::string, std::vector<std::string>>> choices() const = 0;
     // Dresses something else that has the body of the player, such as somebody who plays along. An object of the

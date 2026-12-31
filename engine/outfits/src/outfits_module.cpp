@@ -2,11 +2,15 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 #include <vector>
 
 #include "accursed/commands/commands.hpp"
+#include "accursed/equipment/equipment.hpp"
+#include "accursed/gameplay/gameplay.hpp"
+#include "accursed/holding/holding.hpp"
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
@@ -19,8 +23,10 @@ namespace accursed {
 
 namespace {
 
+using Pools = std::vector<std::pair<std::string, std::vector<std::string>>>;
 struct Outfit {
-    std::vector<std::pair<std::string, std::vector<std::string>>> looks; // the name of a [look], and what it can be. Without any it is all of them
+    Pools looks;  // the name of a [look], and what it can be. Without any it is all of them
+    Pools equips; // the same with places and what is there, such as a [worn], a [held] for a hand, or nothing
     std::string file;
     int line = 0;
 };
@@ -34,16 +40,55 @@ std::vector<std::string> parts(const std::string& text, char between) {
     return all;
 }
 
+bool isHand(const std::string& place) { return place == "main hand" || place == "off hand"; }
+Pools poolsIn(const std::string& text) {
+    Pools all;
+    for (const auto& one : parts(text, ';')) {
+        const auto colon = one.find(':');
+        all.push_back({trimmed(one.substr(0, colon)), colon == std::string::npos ? std::vector<std::string>{} : parts(one.substr(colon + 1), ',')});
+    }
+    return all;
+}
+// The same luck each time for the same name.
+class NameLuck {
+public:
+    explicit NameLuck(const std::string& name) {
+        for (const char c : name) now_ = (now_ ^ static_cast<unsigned char>(c)) * 16777619u;
+    }
+    std::size_t below(std::size_t count) {
+        now_ = (now_ ^ (now_ >> 15)) * 2246822519u + 2654435769u;
+        return static_cast<std::size_t>(now_ ^ (now_ >> 13)) % count;
+    }
+
+private:
+    std::uint32_t now_ = 2166136261u;
+};
+
 class OutfitsModule final : public Module, public Outfits, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-outfits", {0, 1}, {{"outfits", {1, 0}}}, {{"looks", {1, 0}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-outfits", {0, 1}, {{"outfits", {1, 0}}}, {{"commands", {1, 0}}, {"equipment", {1, 0}}, {"gameplay", {1, 0}}, {"holding", {1, 0}}, {"looks", {1, 3}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
     void start(Kernel& kernel) override {
         looks_ = &kernel.get<Looks>();
         network_ = &kernel.get<Network>();
+        commands_ = &kernel.get<Commands>();
+        equipment_ = &kernel.get<Equipment>();
+        gameplay_ = &kernel.get<Gameplay>();
+        holding_ = &kernel.get<Holding>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
+        const auto chance = [](const std::string& text) {
+            const auto number = numberIn(text);
+            if (!number || *number < 0 || *number > 1) throw CommandError("This needs a chance from 0 to 1, such as: loot worn 0.1");
+            return *number;
+        };
+        commands_->add({"loot worn", "loot worn <chance>: the player gets each thing that this object wears or holds with that chance, such as: loot worn 0.1", [this, chance](const std::string& text, const Doer& doer) {
+            const double least = chance(text);
+            for (const auto& thing : equipmentOf(doer.object)) {
+                if (gameplay_->items().contains(thing) && std::uniform_real_distribution<double>(0, 1)(random_) < least) (void)gameplay_->give(thing, 1);
+            }
+        }, [chance](const std::string& text) { (void)chance(text); }});
         kernel.provide<Outfits>(*this);
     }
     void stop() noexcept override {
@@ -52,31 +97,28 @@ public:
     }
 
     std::string of(ObjectId object) const override {
-        if (!project_) return "";
-        for (const auto& one : project_->objects()) {
-            if (one.id != object || !one.data) continue;
-            const auto found = outfits_.find({scene_, one.data->name});
-            return found == outfits_.end() ? "" : chosen(found->second, one.name);
-        }
-        return "";
+        const auto [outfit, name] = find(object);
+        return outfit ? chosen(*outfit, name) : "";
+    }
+    std::vector<std::string> equipmentOf(ObjectId object) const override {
+        const auto [outfit, name] = find(object);
+        std::vector<std::string> all;
+        if (!outfit) return all;
+        for (auto& [place, thing] : equipped(*outfit, name)) all.push_back(std::move(thing));
+        return all;
     }
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> objectSettings() const override { return {"looks"}; }
+    std::vector<std::string> objectSettings() const override { return {"looks", "equips"}; }
     void load(const GameData& game) override {
         std::map<std::pair<std::string, std::string>, Outfit> outfits;
         for (const auto& [name, scene] : game.scenes) {
             for (const auto& object : scene.objects) {
                 const Section section = othersOf(object);
                 Fields fields(section);
-                if (!fields.find("looks")) continue;
-                Outfit made{.looks = {}, .file = section.file, .line = section.line};
-                for (const auto& one : parts(fields.text("looks", ""), ';')) {
-                    const auto colon = one.find(':');
-                    made.looks.push_back({trimmed(one.substr(0, colon)), colon == std::string::npos ? std::vector<std::string>{} : parts(one.substr(colon + 1), ',')});
-                }
-                outfits[{name, object.name}] = std::move(made);
+                if (!fields.find("looks") && !fields.find("equips")) continue;
+                outfits[{name, object.name}] = {.looks = poolsIn(fields.text("looks", "")), .equips = poolsIn(fields.text("equips", "")), .file = section.file, .line = section.line};
             }
         }
         outfits_ = std::move(outfits);
@@ -85,6 +127,12 @@ public:
         if (outfits_.empty()) return;
         const auto all = looks_->choices();
         for (const auto& [name, outfit] : outfits_) {
+            for (const auto& [place, things] : outfit.equips) {
+                if (things.empty()) throw ProjectError(outfit.file, outfit.line, "'equips' has places and things, such as: head: helmet, nothing; main hand: sword");
+                for (const auto& thing : things) {
+                    if (thing != "nothing" && !(isHand(place) ? holding_->knows(thing) : looks_->knowsWorn(thing))) throw ProjectError(outfit.file, outfit.line, std::string("There is no ") + (isHand(place) ? "[held " : "[worn ") + thing + "]");
+                }
+            }
             for (const auto& [look, titles] : outfit.looks) {
                 const auto found = std::find_if(all.begin(), all.end(), [&wanted = look](const auto& one) { return one.first == wanted; });
                 if (found == all.end()) throw ProjectError(outfit.file, outfit.line, "There is no [look " + look + "]");
@@ -104,41 +152,84 @@ public:
         dressed_.clear();
     }
     void tick(double /*seconds*/) override {
-        if (!project_ || outfits_.empty()) return;
+        if (!project_) return;
+        showWorn();
+        if (outfits_.empty()) return;
         std::set<ObjectId> there;
         for (const auto& one : project_->objects()) {
             if (!one.data) continue;
             const auto found = outfits_.find({scene_, one.data->name});
             if (found == outfits_.end()) continue;
             there.insert(one.id);
-            if (!dressed_.contains(one.id)) looks_->dress(one.id, chosen(found->second, one.name));
+            if (dressed_.contains(one.id)) continue;
+            looks_->dress(one.id, chosen(found->second, one.name));
+            std::string held;
+            for (const auto& [place, thing] : equipped(found->second, one.name)) {
+                if (isHand(place)) held += (held.empty() ? "" : ";") + place + "=" + thing;
+            }
+            if (!held.empty()) holding_->show(one.id, held);
         }
         dressed_ = std::move(there);
     }
 
 private:
+    [[nodiscard]] std::pair<const Outfit*, std::string> find(ObjectId object) const {
+        if (!project_) return {nullptr, ""};
+        for (const auto& one : project_->objects()) {
+            if (one.id != object || !one.data) continue;
+            const auto found = outfits_.find({scene_, one.data->name});
+            return {found == outfits_.end() ? nullptr : &found->second, one.name};
+        }
+        return {nullptr, ""};
+    }
+    // What the player of this computer wears.
+    void showWorn() {
+        std::string all;
+        for (const auto& place : equipment_->places()) {
+            if (const std::string thing = equipment_->worn(place); looks_->knowsWorn(thing)) all += (all.empty() ? "" : "/") + thing;
+        }
+        if (all == shown_) return;
+        shown_ = all;
+        looks_->setWorn(all);
+    }
     // By the name that it has at the host, so that everybody sees the same.
     [[nodiscard]] std::string chosen(const Outfit& outfit, const std::string& name) const {
-        std::uint32_t luck = 2166136261u;
-        for (const char c : network_->role() == NetworkRole::guest ? network_->nameThere(name) : name) luck = (luck ^ static_cast<unsigned char>(c)) * 16777619u;
-        const auto next = [&](std::size_t count) {
-            luck = (luck ^ (luck >> 15)) * 2246822519u + 2654435769u;
-            return static_cast<std::size_t>(luck ^ (luck >> 13)) % count;
-        };
+        NameLuck luck(nameAtHost(name));
         const auto all = looks_->choices();
         std::string line;
         for (const auto& [look, titles] : outfit.looks) {
             const auto found = std::find_if(all.begin(), all.end(), [&wanted = look](const auto& one) { return one.first == wanted; });
             if (found == all.end() || found->second.empty()) continue;
             const auto& from = titles.empty() ? found->second : titles;
-            line += (line.empty() ? "" : ";") + look + "=" + from[next(from.size())];
+            line += (line.empty() ? "" : ";") + look + "=" + from[luck.below(from.size())];
         }
+        std::string worn;
+        for (const auto& [place, thing] : equipped(outfit, name)) {
+            if (!isHand(place)) worn += (worn.empty() ? "" : "/") + thing;
+        }
+        if (!worn.empty()) line += (line.empty() ? "" : ";") + ("worn=" + worn);
         return line;
     }
+    // Places and what is there, without those where nothing is.
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> equipped(const Outfit& outfit, const std::string& name) const {
+        NameLuck luck("worn " + nameAtHost(name));
+        std::vector<std::pair<std::string, std::string>> all;
+        for (const auto& [place, things] : outfit.equips) {
+            const std::string& thing = things.at(luck.below(things.size()));
+            if (thing != "nothing") all.push_back({place, thing});
+        }
+        return all;
+    }
+    [[nodiscard]] std::string nameAtHost(const std::string& name) const { return network_->role() == NetworkRole::guest ? network_->nameThere(name) : name; }
 
     std::map<std::pair<std::string, std::string>, Outfit> outfits_; // by scene and object
     std::set<ObjectId> dressed_;
-    std::string scene_;
+    std::string scene_, shown_;
+    std::mt19937 random_{std::random_device{}()};
+    Commands* commands_ = nullptr;
+    Equipment* equipment_ = nullptr;
+    Gameplay* gameplay_ = nullptr;
+    Holding* holding_ = nullptr;
     Looks* looks_ = nullptr;
     Network* network_ = nullptr;
     GameParts* parts_ = nullptr;

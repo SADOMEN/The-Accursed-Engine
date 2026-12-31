@@ -182,6 +182,7 @@ PersonalKind readPersonal(const Section& section) {
         made.hiring = hiringOf(from);
         made.mainHand = from.text("holds main hand");
         made.offHand = from.text("holds off hand");
+        made.equips = from.looks("equips");
         made.nights = from.yes("up at night", false);
         made.fights = from.text("fights");
         made.fightsEvery = from.number("fights every", made.fightsEvery, 0.1, 1000);

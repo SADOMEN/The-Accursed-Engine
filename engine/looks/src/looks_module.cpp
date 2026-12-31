@@ -54,6 +54,11 @@ struct LookKind {
     std::set<std::string> parts;
     std::vector<LookChoice> choices; // the first one is what the body looks like by itself
 };
+// One [worn], with the name of an item: what it looks like on somebody.
+struct WornKind {
+    std::vector<std::shared_ptr<const Model>> models;
+    std::set<std::string> insteadOf; // each [look] that does not show then, such as hair under a helmet
+};
 // One [form]: another body instead of the player's own.
 struct FormKind {
     std::string name, title, whenStarts, whenEnds;
@@ -63,6 +68,7 @@ struct FormKind {
     int line = 0;
 };
 const std::string formKey = "form";
+const std::string wornKey = "worn";
 struct LooksKind {
     bool there = false, starts = true;
     std::string title = "Your character", text;
@@ -86,7 +92,7 @@ std::vector<std::string> listed(const std::string& text, char by = ',') {
 class LooksModule final : public Module, public Looks, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 2}}},
+        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 3}}},
                 {{"world", {1, 0}}, {"rendering", {1, 11}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 5}}}};
     }
 
@@ -148,11 +154,20 @@ public:
     std::string chosen() const override { return written(now_); }
     std::string shown() const override {
         const std::string text = written(now_);
-        return form_.empty() ? text : text + (text.empty() ? "" : ";") + formKey + "=" + form_;
+        const std::string all = worn_.empty() ? text : text + (text.empty() ? "" : ";") + wornKey + "=" + worn_;
+        return form_.empty() ? all : all + (all.empty() ? "" : ";") + formKey + "=" + form_;
     }
+    void setWorn(const std::string& worn) override {
+        const std::string next = known(worn);
+        if (next == worn_) return;
+        worn_ = next;
+        dressPlayer();
+    }
+    bool knowsWorn(const std::string& name) const override { return wears_.contains(name); }
     void choose(const std::string& looks) override {
         now_ = read(looks);
         now_.erase(formKey);
+        now_.erase(wornKey);
         asked_ = true;
         dressPlayer();
     }
@@ -175,14 +190,15 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"looks", "look", "form"}; }
+    std::vector<std::string> sections() const override { return {"looks", "look", "form", "worn"}; }
 
     void load(const GameData& game) override {
         LooksKind kind;
         std::vector<LookKind> kinds;
         std::vector<FormKind> forms;
+        std::map<std::string, WornKind> wears;
         for (const auto& [scene, section] : game.others) {
-            if (section.kind != "looks" && section.kind != "look" && section.kind != "form") continue;
+            if (section.kind != "looks" && section.kind != "look" && section.kind != "form" && section.kind != "worn") continue;
             const auto wrong = [&section = section](const std::string& what) { throw ProjectError(section.file, section.line, what); };
             if (!scene.empty()) wrong("This belongs in game.txt, because it is for the whole game");
             Fields fields(section);
@@ -207,8 +223,13 @@ public:
                     throw ProjectError(model->file, model->line, error.what());
                 }
                 forms.push_back(std::move(form));
+            } else if (section.kind == "worn") {
+                if (section.name.empty()) wrong("This needs the name of an item, such as [worn helmet]");
+                if (section.name.find_first_of("=;:|/") != std::string::npos) wrong("The name of a [worn] cannot have = ; : | or /");
+                if (wears.contains(section.name)) wrong("There already is a [worn " + section.name + "]");
+                wears[section.name] = readWorn(section, fields);
             } else {
-                if (section.name == formKey) wrong("A [look] cannot have the name 'form'");
+                if (section.name == formKey || section.name == wornKey) wrong("A [look] cannot have the name '" + section.name + "'");
                 if (section.name.empty()) wrong("This needs a name, such as [look hair]");
                 if (section.name.find_first_of("=;:|") != std::string::npos) wrong("The name of a [look] cannot have = ; : or |");
                 if (std::any_of(kinds.begin(), kinds.end(), [&section = section](const LookKind& one) { return one.name == section.name; })) wrong("There already is a [look " + section.name + "]");
@@ -220,6 +241,13 @@ public:
         kind_ = std::move(kind);
         kinds_ = std::move(kinds);
         forms_ = std::move(forms);
+        wears_ = std::move(wears);
+        for (const auto& [name, one] : wears_) {
+            for (const auto& look : one.insteadOf) {
+                if (!find(look)) throw ProjectError("game.txt", 1, "[worn " + name + "] is instead of '" + look + "', but there is no [look " + look + "]");
+            }
+        }
+        worn_ = known(worn_);
         if (!formNamed(form_)) form_.clear();
     }
 
@@ -274,6 +302,41 @@ public:
 
 private:
     using Chosen = std::map<std::string, std::string>; // [look] to the title of a choice
+
+    WornKind readWorn(const Section& section, Fields& fields) const {
+        WornKind made;
+        const auto* models = fields.find("model");
+        if (!models) throw ProjectError(section.file, section.line, "This needs a 'model', with the names of the parts of the body that it is on");
+        // The same thing out of another metal, such as: colors = #A0A4AC is #D8B040
+        std::vector<Recolor> colors;
+        if (const auto* setting = fields.find("colors")) {
+            for (const auto& one : listed(setting->value)) {
+                const auto is = one.find(" is ");
+                if (is == std::string::npos) throw ProjectError(setting->file, setting->line, "'colors' has pairs such as: #A0A4AC is #D8B040");
+                const auto read = [&](const std::string& text) {
+                    const Section small{"", "", setting->file, setting->line, {{"color", trimmed(text), setting->file, setting->line}}};
+                    return Fields(small).color("color", {});
+                };
+                colors.push_back({read(one.substr(0, is)), read(one.substr(is + 4)), {}});
+            }
+        }
+        for (const auto& name : listed(models->value)) try {
+            made.models.push_back(std::make_shared<const Model>(dressed(*assets_->model(name), {}, colors)));
+        } catch (const std::exception& error) {
+            throw ProjectError(models->file, models->line, error.what());
+        }
+        for (const auto& look : listed(fields.text("instead of", ""))) made.insteadOf.insert(look);
+        return made;
+    }
+    // Only what there is, each once.
+    [[nodiscard]] std::string known(const std::string& worn) const {
+        std::string all;
+        std::set<std::string> had;
+        for (const auto& name : listed(worn, '/')) {
+            if (wears_.contains(name) && had.insert(name).second) all += (all.empty() ? "" : "/") + name;
+        }
+        return all;
+    }
 
     LookKind readLook(const Section& section, Fields& fields) const {
         LookKind kind{.name = section.name, .title = fields.text("title", titled(section.name)), .replaces = {}, .parts = {}, .choices = {}};
@@ -390,6 +453,10 @@ private:
             const auto equals = one.find('=');
             if (equals == std::string::npos) continue;
             if (one.substr(0, equals) == formKey && formNamed(one.substr(equals + 1))) all[formKey] = one.substr(equals + 1);
+            if (one.substr(0, equals) == wornKey) {
+                if (const std::string worn = known(one.substr(equals + 1)); !worn.empty()) all[wornKey] = worn;
+                continue;
+            }
             const LookKind* kind = find(one.substr(0, equals));
             if (kind && choiceOf(*kind, one.substr(equals + 1))) all[kind->name] = one.substr(equals + 1);
         }
@@ -410,12 +477,26 @@ private:
         if (const FormKind* other = form == looks.end() ? nullptr : formNamed(form->second)) return rigLike(body, dressed(*other->model, {}, {}, body.scale), zIsHeight);
         std::vector<std::shared_ptr<const Model>> worn;
         std::vector<Recolor> colors;
+        std::vector<const WornKind*> over;
+        std::set<std::string> hidden;
+        if (const auto wears = looks.find(wornKey); wears != looks.end()) {
+            for (const auto& name : listed(wears->second, '/')) {
+                const auto found = wears_.find(name);
+                if (found == wears_.end()) continue;
+                over.push_back(&found->second);
+                hidden.insert(found->second.insteadOf.begin(), found->second.insteadOf.end());
+            }
+        }
         for (const auto& kind : kinds_) {
-            const LookChoice& choice = kind.choices[indexOf(kind, looks)];
+            const LookChoice& choice = kind.choices[hidden.contains(kind.name) ? 0 : indexOf(kind, looks)];
             worn.insert(worn.end(), choice.models.begin(), choice.models.end());
             if (kind.replaces) colors.push_back({*kind.replaces, choice.color.value_or(*kind.replaces), kind.parts, !choice.color});
         }
-        return rigLike(body, dressed(*body.model, worn, colors, body.scale), zIsHeight);
+        if (over.empty()) return rigLike(body, dressed(*body.model, worn, colors, body.scale), zIsHeight);
+        // What is worn keeps its own colors, whatever those of the body are.
+        std::vector<std::shared_ptr<const Model>> last;
+        for (const WornKind* one : over) last.insert(last.end(), one->models.begin(), one->models.end());
+        return rigLike(body, dressed(dressed(*body.model, worn, colors, body.scale), last, {}, body.scale), zIsHeight);
     }
 
     void dressLike(const std::string& scene, ObjectId object, const ObjectData& body, const Chosen& looks) {
@@ -430,6 +511,7 @@ private:
     void dressPlayer() {
         if (!project_ || (!kind_.there && forms_.empty())) return;
         Chosen now = now_;
+        if (!worn_.empty()) now[wornKey] = worn_;
         if (!form_.empty()) now[formKey] = form_;
         for (const auto& object : project_->objects()) {
             if (object.data->player && object.data->rig && object.data->model) dressLike(project_->currentScene(), object.id, *object.data, now);
@@ -504,6 +586,8 @@ private:
     LooksKind kind_;
     std::vector<LookKind> kinds_;
     std::vector<FormKind> forms_;
+    std::map<std::string, WornKind> wears_;
+    std::string worn_; // by the player, with a / between them
     std::string form_; // the name of the one that the player has now, or empty
     Chosen now_;
     ObjectId figure_ = 0;
