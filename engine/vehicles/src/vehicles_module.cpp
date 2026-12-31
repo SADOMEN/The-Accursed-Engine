@@ -81,8 +81,12 @@ struct HelmKind {
     std::vector<Fuel> fuel;
     std::string whenOn, tooHeavy;
 };
+constexpr double turnSteps = 3;    // degrees, so that not every move of the mouse is sent to others
+constexpr double turnsToLook = 2; // times as fast as its 'turns' when an animal goes where its rider looks
+
 struct Controls {
     double along = 0, across = 0, rise = 0;
+    std::optional<double> toward = {}; // degrees. An animal turns there by itself, where its rider looks and walks
     bool operator==(const Controls&) const = default;
 };
 struct Vehicle {
@@ -723,6 +727,8 @@ private:
         physics_->setBody(scene_, me, body);
         project_->hold(me, Project::Held{one.kind->clip, [this] { getOff(); }});
         lastHeading_ = one.heading;
+        // From behind, so that left is left.
+        if (one.kind->moves != Moves::walks && project_->cameraTurns()) project_->turnCamera(std::remainder(one.heading - lookHeading(), 360), 0);
         said_ = {};
         saidAgain_ = 0;
         run(one.kind->whenOn);
@@ -773,6 +779,11 @@ private:
         const Vec3 half{size.x / 2 - 0.02, size.y / 2 - 0.02, size.z / 2 - 0.02};
         return !physics_->solidIn(scene_, geometry::minus(at, half), geometry::plus(at, half));
     }
+    // Which way the camera looks, as a heading. Those of the camera begin at the other side.
+    [[nodiscard]] double lookHeading() const {
+        const auto orbit = rendering_->orbit();
+        return orbit ? orbit->across + 180 : 0;
+    }
     static Vec3 ahead(double heading) {
         const double a = heading * std::numbers::pi / 180;
         return {-std::sin(a), 0, -std::cos(a)};
@@ -800,10 +811,10 @@ private:
         scene().place(me, at);
         physics_->setVelocity(scene_, me, physics_->body(scene_, one.id).velocity);
         if (rigging_->rig(scene_, me)) rigging_->turnTo(scene_, me, {.across = one.heading, .up = 0});
-        // The camera turns along.
+        // The camera turns along, but an animal goes where the camera looks.
         double turn = std::remainder(one.heading - lastHeading_, 360);
         lastHeading_ = one.heading;
-        if (std::abs(turn) > 1e-9) project_->turnCamera(turn, 0);
+        if (std::abs(turn) > 1e-9 && !(animal && project_->cameraTurns())) project_->turnCamera(turn, 0);
     }
 
     // What the player of this computer does in the first seat.
@@ -812,13 +823,20 @@ private:
         if (found == vehicles_.end() || found->second.riders.front() != network_->number()) return;
         Vehicle& one = found->second;
         const auto between = [&](const char* less, const char* more) { return input_->amount(more) - input_->amount(less); };
-        const Controls now{std::clamp(between("walk down", "walk up"), -1.0, 1.0), std::clamp(between("walk left", "walk right"), -1.0, 1.0), std::clamp(between("sprint", "jump"), -1.0, 1.0)};
+        Controls now{std::clamp(between("walk down", "walk up"), -1.0, 1.0), std::clamp(between("walk left", "walk right"), -1.0, 1.0), std::clamp(between("sprint", "jump"), -1.0, 1.0)};
+        // Animals go where one would walk oneself, whichever way the camera looks. Back is slow, with the head in front.
+        if (one.kind->moves == Moves::walks && project_->cameraTurns()) {
+            const bool back = now.along < 0;
+            if (now.along != 0 || now.across != 0) now.toward = std::remainder(std::round((lookHeading() + std::atan2(back ? -now.across : now.across, std::abs(now.along)) * 180 / std::numbers::pi) / turnSteps) * turnSteps, 360);
+            now.along = std::min(std::hypot(now.along, now.across), 1.0) * (back ? -1 : 1);
+            now.across = 0;
+        }
         if (guest()) {
             // Again now and then, because the host lets go of the ones it does not hear.
             if (!(now == said_) || ++saidAgain_ > 30) {
                 said_ = now;
                 saidAgain_ = 0;
-                tellHost("drive " + textOf(now.along) + " " + textOf(now.across) + " " + textOf(now.rise));
+                tellHost("drive " + textOf(now.along) + " " + textOf(now.across) + " " + textOf(now.rise) + (now.toward ? " " + textOf(*now.toward) : ""));
             }
         } else one.controls = now;
         // One more piece of what it burns.
@@ -898,6 +916,8 @@ private:
             one.power = ridden ? std::clamp(one.power + go.along * throttle * seconds, 0.0, 1.0) : 0;
             wanted = one.power > 0 || !ground ? one.power : std::min(wanted, 0.0) * 0.4;
         }
+        const double still = go.toward ? std::remainder(*go.toward - one.heading, 360) : 0;
+        if (go.toward) wanted *= std::max(std::cos(still * std::numbers::pi / 180), 0.15); // it turns first
         wanted *= kind.speed * (home ? 1 : offItsPlace);
         const bool slower = std::abs(wanted) < std::abs(one.speed) || wanted * one.speed < 0;
         one.speed = near_(one.speed, wanted, kind.gains * (!home || (slower && kind.moves != Moves::flies) ? brakes : 1) * seconds);
@@ -906,7 +926,8 @@ private:
         const bool rolls = kind.moves == Moves::land || kind.moves == Moves::water || (kind.moves == Moves::flies);
         const double grip = rolls ? std::min(1.0, share * 4) * (one.speed < -0.01 ? -1 : 1) : 1;
         const double headingBefore = one.heading;
-        one.heading = std::remainder(one.heading - go.across * kind.turns * grip * seconds, 360);
+        if (go.toward) one.heading = std::remainder(near_(one.heading, one.heading + still, kind.turns * turnsToLook * seconds), 360);
+        else one.heading = std::remainder(one.heading + go.across * kind.turns * grip * seconds, 360);
         if (one.own && one.heading != headingBefore && ships::hits(*grid(), one.outside, at.position, one.heading)) one.heading = headingBefore;
         const Vec3 way = ahead(one.heading);
         velocity.x = way.x * one.speed;
@@ -971,7 +992,7 @@ private:
         const bool leans = kind.moves == Moves::water || kind.moves == Moves::dives || (kind.moves == Moves::flies && !ground);
         const double most = one.own ? tilts * 0.3 : kind.moves == Moves::flies ? 2 * tilts : tilts * 0.6;
         one.up += (nose - one.up) * std::min(1.0, tiltSpeed * seconds);
-        one.lean += ((leans ? -go.across * most * std::min(1.0, share * 1.5) : 0) - one.lean) * std::min(1.0, tiltSpeed * seconds);
+        one.lean += ((leans ? go.across * most * std::min(1.0, share * 1.5) : 0) - one.lean) * std::min(1.0, tiltSpeed * seconds);
         show(one);
     }
     // How it is turned. Its nose goes up and it leans before it turns around.
@@ -1070,10 +1091,11 @@ private:
         if (one == vehicles_.end()) return;
         if (what == "drive") {
             std::istringstream words(rest);
-            std::string along, across, rise;
-            words >> along >> across >> rise;
+            std::string along, across, rise, toward;
+            words >> along >> across >> rise >> toward;
             const auto part = [](const std::string& text) { return std::clamp(numberIn(text).value_or(0), -1.0, 1.0); };
-            one->second.controls = {part(along), part(across), part(rise)};
+            one->second.controls = {part(along), part(across), part(rise), numberIn(toward)};
+            if (auto& way = one->second.controls.toward) way = std::remainder(std::clamp(*way, -360.0, 360.0), 360);
         } else if (what == "fuel") {
             for (const auto& fuel : one->second.kind->fuel) {
                 if (fuel.item == rest) one->second.fuel = std::max(0.0, one->second.fuel) + fuel.seconds;

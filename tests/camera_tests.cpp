@@ -105,7 +105,7 @@ int main() {
         CHECK(game.middle().direction.y > 0.99);
         game->run(1);
         const Facing facing = game->kernel.get<Rigging>().facing("field", game->project().player());
-        CHECK(near(std::remainder(facing.across + 90, 360), 0, 1) && std::remainder(facing.up, 360) > 60); // others see it
+        CHECK(near(std::remainder(facing.across - 90, 360), 0, 1) && std::remainder(facing.up, 360) > 60); // others see it
         const WindowSize size = game->kernel.get<Platform>().windowSize();
         game->kernel.messages().publish(MouseMoved{3, 3});
         game->run(0.1);

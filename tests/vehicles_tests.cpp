@@ -390,7 +390,7 @@ int main() {
         Trip trip;
         trip.on("horse", {2, 0.75, 0});
         trip.hold("w", 2);
-        CHECK(trip.playing->at("horse").z < -9);
+        CHECK(std::abs(trip.playing->at("horse").z) > 5); // where the camera looks
         trip.playing->key("space", true);
         trip.playing->run(0.25);
         trip.playing->key("space", false);
@@ -423,6 +423,42 @@ int main() {
             CHECK(wild.vehicles().riding().empty() == thrown);
         }
         CHECK(thrown);
+    });
+
+    test("an animal goes where its rider looks, and other vehicles are seen from behind", [] {
+        const auto way = [](const Vec3& from, const Vec3& to) { return std::atan2(-(to.x - from.x), -(to.z - from.z)) * 180 / std::numbers::pi; };
+        const auto near = [](double a, double b) { return std::abs(std::remainder(a - b, 360)) < 25; };
+        for (const double turned : {0.0, 70.0, 180.0}) {
+            for (const auto& [key, side] : std::map<std::string, double>{{"w", 0}, {"a", -90}, {"d", 90}, {"s", 180}}) {
+                Trip trip;
+                trip.on("horse", {2, 0.75, 0});
+                trip.playing->project().turnCamera(turned, 0);
+                trip.playing->run(0.1);
+                CHECK(trip.playing->project().cameraTurns());
+                const WindowSize window = trip.playing->kernel.get<Platform>().windowSize();
+                const double wide = window.width, tall = window.height;
+                const Vec3 looks = trip.playing->kernel.get<Rendering>().sightAt(wide / 2, tall / 2).direction;
+                trip.hold(key, 0.6);
+                const Vec3 from = trip.playing->at("horse");
+                trip.hold(key, 0.4);
+                CHECK(near(way(from, trip.playing->at("horse")), way({}, looks) + side));
+            }
+        }
+        Trip trip;
+        trip.playing->project().turnCamera(120, 0);
+        trip.on("car", {2, 0.55, 0});
+        const WindowSize window = trip.playing->kernel.get<Platform>().windowSize();
+        const double wide = window.width, tall = window.height;
+        const Rendering& rendering = trip.playing->kernel.get<Rendering>();
+        CHECK(near(way({}, rendering.sightAt(wide / 2, tall / 2).direction), 0));
+        // Right is where the right of the picture is.
+        trip.playing->say("give 1 coal");
+        const Vec3 right = rendering.sightAt(wide * 0.9, tall / 2).direction, left = rendering.sightAt(wide * 0.1, tall / 2).direction, from = trip.playing->at("car");
+        trip.playing->key("d", true);
+        trip.hold("w", 0.8);
+        trip.playing->key("d", false);
+        const Vec3 to = trip.playing->at("car");
+        CHECK(std::hypot(to.x - from.x, to.z - from.z) > 1 && (to.x - from.x) * (right.x - left.x) + (to.z - from.z) * (right.z - left.z) > 0.5);
     });
 
     test("a vehicle is an item, and is saved with its fuel", [] {

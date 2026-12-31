@@ -298,6 +298,30 @@ int main(int count, char** arguments) {
         CHECK(side && (side->block == BlockPlace{-4, 2, 0}) && (side->before == BlockPlace{-3, 2, 0}));
     });
 
+    test("a line hits what one sees of a block, as it is turned", [] {
+        BlockKinds kinds = *threeKinds();
+        BlockKind shelf{.name = "shelf"}; // at the back, which is +z
+        shelf.parts.push_back({.position = {0, 0.5, 0.4}, .size = {1, 1, 0.2}});
+        const BlockId id = kinds.add(shelf);
+        BlockGrid grid(std::make_shared<BlockKinds>(kinds), makeLandscape(shaped("level")), false);
+        grid.set({0, 5, 0}, id);
+        CHECK(std::abs(grid.shapeAt({0, 5, 0}).middle.z - 0.4) < 1e-9 && std::abs(grid.shapeAt({0, 5, 0}).size.z - 0.2) < 1e-9);
+        // Past its front, and onto its side from the front.
+        CHECK(!firstBlock(grid, {-3, 5.5, 0}, {1, 0, 0}, 6));
+        const auto front = firstBlock(grid, {0, 5.5, -3}, {0, 0, 1}, 6);
+        CHECK(front && front->block == BlockPlace(0, 5, 0) && front->before == BlockPlace(0, 5, -1));
+        // A quarter turn puts it at one of the other sides.
+        grid.set({0, 5, 0}, id, blockTurn(Turn{0, 90, 0}));
+        const SolidBox turned_ = grid.shapeAt({0, 5, 0});
+        CHECK(std::abs(std::abs(turned_.middle.x) - 0.4) < 1e-6 && std::abs(turned_.middle.z) < 1e-6 && std::abs(turned_.size.x - 0.2) < 1e-6 && std::abs(turned_.size.z - 1) < 1e-6);
+        CHECK(firstBlock(grid, {-3, 5.5, 0}, {1, 0, 0}, 6) && !firstBlock(grid, {0, 5.5, -3}, {0, 0, 1}, 6));
+        // Nothing can be built where something else is already.
+        grid.set({0, 5, -1}, id, blockTurn(Turn{0, 0, 0}));
+        grid.set({0, 5, 0}, 1);
+        const auto between = firstBlock(grid, {0, 5.05, -0.7}, {0, 0, 1}, 6);
+        CHECK(between && between->block == BlockPlace(0, 5, -1));
+    });
+
     test("bodies stand on blocks, slabs and each other's ground", [] {
         Kernel kernel;
         kernel.add(makePlatform({.width = 320, .height = 240, .visible = false}));

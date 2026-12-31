@@ -107,6 +107,8 @@ public:
     // Whether nothing is seen between two of these, such as two blocks of glass or of the same water.
     [[nodiscard]] bool alike(BlockId a, BlockId b) const { return a == b || (!kind(a).fluid.empty() && kind(a).fluid == kind(b).fluid); }
     [[nodiscard]] const std::vector<SolidBox>& boxes(BlockId id) const { return kinds_.at(id - 1u).boxes; }
+    // The same around everything there is to see of it, also when it is not solid.
+    [[nodiscard]] const std::vector<SolidBox>& looks(BlockId id) const { return kinds_.at(id - 1u).looks; }
 
     // Whether a block joins with another one that lies at one of its sides, with these sides turned already.
     [[nodiscard]] bool joins(BlockId id, BlockId other, int side, BlockTurn otherTurn) const;
@@ -121,7 +123,7 @@ private:
     struct Known {
         BlockKind kind;
         std::vector<Face> faces;
-        std::vector<SolidBox> boxes;
+        std::vector<SolidBox> boxes, looks;
         int covered = 0, filled = 0;
     };
     std::vector<Known> kinds_;
@@ -217,6 +219,9 @@ public:
     void set(const BlockPlace& place, BlockId block, BlockTurn turn = {});
     // The rules of the block there that are so now, one bit for each.
     [[nodiscard]] std::uint32_t rulesAt(const BlockPlace& place) const;
+    // The box around what one sees of the block there, as it is turned and joined, and never outside of its own place.
+    // Its middle is meters from the middle of the underside, as in SolidBox.
+    [[nodiscard]] SolidBox shapeAt(const BlockPlace& place) const;
 
     // Every place that someone changed, and what is there now. For saved games.
     struct Change {
@@ -284,7 +289,8 @@ private:
 
 [[nodiscard]] inline bool isShown(int rule, std::uint32_t rules) { return rule < 0 || (rules >> rule & 1) != 0; }
 
-// The first block along a line, and the empty place just before it.
+// The first block along a line, and the empty place at the side that it hits. Only what one sees of a block is hit, but
+// thin ones count as a little thicker. before is the block itself when there is no empty place.
 struct BlockHit {
     BlockPlace block, before;
 };

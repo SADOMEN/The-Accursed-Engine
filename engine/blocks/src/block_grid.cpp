@@ -294,7 +294,59 @@ void BlockGrid::forget(const BlockPlace& near_, int further) {
     });
 }
 
+SolidBox BlockGrid::shapeAt(const BlockPlace& place) const {
+    constexpr SolidBox whole{{0, 0.5, 0}, {1, 1, 1}};
+    const BlockId id = at(place);
+    if (id == air || flat() || !kinds_->kind(id).fluid.empty()) return whole;
+    const BlockTurn turn = turnAt(place);
+    const std::uint32_t rules = rulesAt(place);
+    Vec3 low{1e9, 1e9, 1e9}, high{-1e9, -1e9, -1e9};
+    for (const auto& box : kinds_->looks(id)) {
+        if (!isShown(box.rule, rules)) continue;
+        const Vec3 middle = turned(box.middle, turn), half = times(turnedSize(box.size, turn), 0.5);
+        for (int d = 0; d < 3; ++d) {
+            const double least = d == 1 ? 0 : -0.5;
+            part(low, d) = std::clamp(std::min(part(low, d), part(middle, d) - part(half, d)), least, least + 1);
+            part(high, d) = std::clamp(std::max(part(high, d), part(middle, d) + part(half, d)), least, least + 1);
+        }
+    }
+    return low.x > high.x || low.y > high.y || low.z > high.z ? whole : SolidBox{times(plus(low, high), 0.5), minus(high, low)};
+}
+
+namespace {
+
+constexpr double leastToHit = 0.25; // meters. Thinner ones would be hard to point at
+
+// Which side of a box in this place a line hits first, 0 to 5 as elsewhere, or -1 when it begins inside. from is moved
+// by half a block, as in firstBlock.
+std::optional<int> sideHit(const SolidBox& box, const BlockPlace& at, const Vec3& from, const Vec3& direction, double furthest) {
+    double first = 0, last = furthest;
+    int side = -1;
+    for (int d = 0; d < 3; ++d) {
+        const double start = d == 0 ? at.x : d == 1 ? at.y : at.z, wide = std::max(part(box.size, d), leastToHit);
+        const double low = start + std::clamp(part(box.middle, d) + (d == 1 ? 0 : 0.5) - wide / 2, 0.0, 1 - wide), high = low + wide;
+        const double here = part(from, d), speed = part(direction, d);
+        if (speed == 0) {
+            if (here < low || here > high) return std::nullopt;
+            continue;
+        }
+        const double in = ((speed > 0 ? low : high) - here) / speed, out = ((speed > 0 ? high : low) - here) / speed;
+        if (in > first) {
+            first = in;
+            side = 2 * d + (speed > 0 ? 0 : 1);
+        }
+        last = std::min(last, out);
+    }
+    return first > last ? std::nullopt : std::optional(side);
+}
+
+} // namespace
+
 std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direction, double furthest, bool fluidsToo) {
+    const auto isEmpty = [&](const BlockPlace& place) {
+        const BlockId id = grid.at(place);
+        return id == air || !grid.kinds().kind(id).fluid.empty();
+    };
     // Moves from one block's edge to the next, so none can be skipped.
     from.x += 0.5; // now every block starts at a whole number
     from.z += 0.5;
@@ -311,7 +363,14 @@ std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direct
         next[i] = speed == 0 ? never : (speed > 0 ? whole + 1 - part(from, d) : part(from, d) - whole) * step[i];
     }
     for (double distance = 0; distance <= furthest;) {
-        if (const BlockId id = grid.at(at); id != air && (fluidsToo || grid.kinds().kind(id).fluid.empty())) return BlockHit{at, before};
+        if (const BlockId id = grid.at(at); id != air && (fluidsToo || grid.kinds().kind(id).fluid.empty())) {
+            if (const auto side = sideHit(grid.shapeAt(at), at, from, direction, furthest)) {
+                if (*side < 0) return BlockHit{at, at}; // it begins inside
+                BlockPlace next_ = at;
+                (*side / 2 == 0 ? next_.x : *side / 2 == 1 ? next_.y : next_.z) += *side % 2 == 0 ? -1 : 1;
+                return BlockHit{at, isEmpty(next_) ? next_ : isEmpty(before) ? before : at};
+            }
+        }
         before = at;
         const auto d = static_cast<std::size_t>(std::min_element(next.begin(), next.end()) - next.begin());
         distance = next[d];

@@ -959,7 +959,7 @@ The first one who gets on steers, with the keys for walking. Up and down go fast
 - `land` drives up steps of one block. `water` floats, and is slow on land. `under water` stays as deep as it is.
 - A `plane` needs about half of its speed to fly. Its power stays as it was set, and without power it comes down.
 - A `balloon` stays in the air while someone steers it, and sinks slowly without anyone.
-- An `animal` needs `controls = npc` in its `[object]`. After 3 seconds it throws its rider off, or becomes tame. A tame one waits where it was left, and never disappears.
+- An `animal` needs `controls = npc` in its `[object]`. After 3 seconds it throws its rider off, or becomes tame. A tame one waits where it was left, and never disappears. It goes where its rider looks, with the same keys as on foot.
 - Commands: `ride` gets on and off, `get off`, `launch <vehicle>` puts one where the player points, and `pack up` takes one along when nobody is in it.
 - `riding` is the name of what the player rides, or `None`. `ride speed` is in kilometers each hour, and `ride fuel` in seconds.
 - In a shared game everyone can steer and ride along. The host's computer moves all vehicles.

@@ -1778,24 +1778,10 @@ private:
             outline_ = 0;
             return;
         }
-        // Around what there is to see of it, because a flower is not a whole block.
-        Vec3 low{-0.5, 0, -0.5}, high{0.5, 1, 0.5};
-        const BlockKind& kind = grid->kinds().kind(block);
-        if (!grid->changes().contains(*place) && !kind.parts.empty()) {
-            low = {0.5, 1, 0.5};
-            high = {-0.5, 0, -0.5};
-            for (const auto& part : kind.parts) {
-                if (part.turn != Turn{}) { // the whole block is close enough
-                    low = {-0.5, 0, -0.5};
-                    high = {0.5, 1, 0.5};
-                    break;
-                }
-                low = {std::min(low.x, part.position.x - part.size.x / 2), std::min(low.y, part.position.y - part.size.y / 2), std::min(low.z, part.position.z - part.size.z / 2)};
-                high = {std::max(high.x, part.position.x + part.size.x / 2), std::max(high.y, part.position.y + part.size.y / 2), std::max(high.z, part.position.z + part.size.z / 2)};
-            }
-        }
-        const Vec3 middle = geometry::times(geometry::plus(low, high), 0.5), size = geometry::plus(geometry::minus(high, low), {outlineOut, outlineOut, outlineOut});
-        const Placement at{geometry::plus(geometry::minus(middleOf(*place), {0, 0.5, 0}), middle), {}};
+        // Around what there is to see of it, because a flower is not a whole block, and a bookshelf can be turned.
+        const SolidBox shape = grid->shapeAt(*place);
+        const Vec3 size = geometry::plus(shape.size, {outlineOut, outlineOut, outlineOut});
+        const Placement at{geometry::plus(geometry::minus(middleOf(*place), {0, 0.5, 0}), shape.middle), {}};
         if (outline_ == 0 || !scene.has(outline_)) outline_ = scene.add(at);
         else {
             if (scene.placement(outline_).position != at.position) scene.place(outline_, at);
@@ -2100,8 +2086,8 @@ private:
     void lookAround(const Character& player, const Vec3& walking) {
         Facing wanted = rigging_->facing(current_, player.id);
         if (orbit_ && player.id == this->player() && firstPerson()) {
-            // Others see where this player looks.
-            wanted.across = goal_[player.id] = orbit_->across;
+            // Others see where this player looks. The camera counts from larger z, and models from smaller z.
+            wanted.across = goal_[player.id] = orbit_->across + 180;
             wanted.up = -orbit_->down;
             return rigging_->turnTo(current_, player.id, wanted);
         }

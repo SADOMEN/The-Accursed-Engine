@@ -175,7 +175,8 @@ BlockId BlockKinds::add(BlockKind kind) {
                 part(high, d) = std::clamp(part(high, d), lowest, lowest + 1);
             }
         }
-        if (kind.solid && !points.empty()) known.boxes.push_back({times(plus(low, high), 0.5), minus(high, low), rule});
+        if (!points.empty()) known.looks.push_back({times(plus(low, high), 0.5), minus(high, low), rule});
+        if (kind.solid && !points.empty()) known.boxes.push_back(known.looks.back());
     }
     const auto whole = [&](int side, double area, bool clearToo) {
         if (area <= 1 - closeEnough) return false;
