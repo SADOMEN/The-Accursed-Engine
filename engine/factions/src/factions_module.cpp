@@ -64,7 +64,7 @@ struct Own { // what an [object] says itself
 class FactionsModule final : public Module, public Factions, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-factions", {0, 1}, {{"factions", {1, 0}}},
+        return {"AI_accursed-factions", {0, 1}, {{"factions", {1, 1}}},
                 {{"world", {1, 0}}, {"physics", {1, 0}}, {"commands", {1, 0}}, {"gameplay", {1, 0}}, {"creatures", {1, 2}}, {"network", {1, 3}}, {"people", {1, 6}}, {"game parts", {1, 2}}}};
     }
 
@@ -125,6 +125,15 @@ public:
             return found == belongs_.end() ? "" : found->second;
         }
         return "";
+    }
+    std::string ofPerson(const Person& person) const override { return sideOf(person); }
+    std::string title(const std::string& faction) const override {
+        const auto found = factions_.find(faction);
+        return found == factions_.end() ? faction : found->second.title;
+    }
+    bool fighting(ObjectId object) const override {
+        const auto found = fighters_.find(object);
+        return found != fighters_.end() && found->second.enemy != 0;
     }
     bool attacks(const std::string& faction, const std::string& other) const override {
         const auto found = factions_.find(faction);

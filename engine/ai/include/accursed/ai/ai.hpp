@@ -57,6 +57,9 @@ struct PathAsk {
     double deepestDrop = 3; // meters it dares to go down at once
     // Whether something is in the way in the space from low to high.
     std::function<bool(const Vec3& low, const Vec3& high)> solid;
+    // For somebody who has to get there from far away: looks for longer, and when that finds no way, the answer is one
+    // to the nearest place that was found.
+    bool determined = false;
 };
 
 // The "ai" contract. Objects use it with the setting 'mind'.

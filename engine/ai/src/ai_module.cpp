@@ -21,6 +21,8 @@ constexpr double shortestRest = 1, longestRest = 4; // seconds between two walks
 constexpr double longestWalk = 12;                  // seconds before an NPC picks another place
 constexpr double givesUp = 1.5;                     // times how near a player had to come, before an NPC stops chasing
 constexpr double followsTo = 2.5;                   // meters between a follower and the player
+constexpr std::size_t determinedSteps = 2000;       // the same for those who are determined
+constexpr double worthIt = 1.5;                      // meters nearer that they have to get for that
 constexpr std::size_t mostSteps = 500;              // places a path looks at before it gives up
 
 // Walks around its home, and comes after a player who is near.
@@ -155,19 +157,25 @@ public:
         using Entry = std::pair<double, Key>;
         std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
         open.push({guess(Key{}), Key{}});
-        for (std::size_t looked = 0; !open.empty() && looked < mostSteps;) {
+        const auto wayTo = [&](const Key& last) {
+            std::vector<Vec3> path;
+            for (Key at = last; at != Key{}; at = known.at(at).before) path.push_back(placeOf(at));
+            std::reverse(path.begin(), path.end());
+            return path;
+        };
+        Key nearest{};
+        for (std::size_t looked = 0; !open.empty() && looked < (ask.determined ? determinedSteps : mostSteps);) {
             const Key now = open.top().second;
             open.pop();
             Known& here = known.at(now);
             if (std::exchange(here.done, true)) continue;
             ++looked;
             if (guess(now) < 0.8) {
-                std::vector<Vec3> path;
-                for (Key at = now; at != Key{}; at = known.at(at).before) path.push_back(placeOf(at));
-                std::reverse(path.begin(), path.end());
+                std::vector<Vec3> path = wayTo(now);
                 if (path.empty() || std::abs(ask.to.y - path.back().y) < 1.5) path.push_back(ask.to);
                 return path;
             }
+            if (guess(now) < guess(nearest)) nearest = now;
             const Vec3 from = placeOf(now);
             const double cost = here.cost;
             for (int dx = -1; dx <= 1; ++dx) {
@@ -195,7 +203,7 @@ public:
                 }
             }
         }
-        return {};
+        return ask.determined && guess(nearest) < guess(Key{}) - worthIt ? wayTo(nearest) : std::vector<Vec3>{};
     }
 
 private:

@@ -50,6 +50,8 @@ struct Maker {
     // Of a village.
     std::vector<Maker> houses;
     std::vector<Drawn> middle, beside; // in its middle, and next to the road
+    std::vector<Drawn> laterMiddle;    // instead of that, in land from a version on
+    int laterSince = 0;
     BlockId road = air;
     int many = 8, streets = 1;
 
@@ -97,7 +99,7 @@ inline Maker inLocal(Maker maker, const Substances& all, const std::map<std::str
     if (maker.corner != air) maker.corner = other(maker.corner).value_or(air); // then it is like the walls
     for (BlockId* one : {&maker.floor, &maker.roof, &maker.stairs, &maker.roofStairs, &maker.ridge, &maker.foundation, &maker.pillar, &maker.road}) change(*one);
     for (auto& theme : maker.themes) change(theme.floor), change(theme.pillar);
-    for (auto* drawings : {&maker.middle, &maker.beside}) {
+    for (auto* drawings : {&maker.middle, &maker.beside, &maker.laterMiddle}) {
         for (auto& drawing : *drawings) {
             for (auto& [place, blocks] : drawing.columns) {
                 for (auto& block : blocks) change(block.made.block);

@@ -60,6 +60,7 @@ constexpr double hopReach = 2.0 / 25;        // seconds in the air for each mete
 constexpr double hopRest = 0.45;             // seconds that a hopping NPC stays on the ground
 constexpr double hopTurnSpeed = 150;         // degrees per second, slower so that a soft body does not twist
 constexpr double npcTurnSpeed = 270;         // degrees per second
+constexpr double determinedRests = 3;       // times as long between two of those that look further
 constexpr double pathEvery = 0.8;            // seconds between two looks for a way
 constexpr double callReach = 20;             // meters an NPC can call others of its group
 constexpr double deepestDrop = 3;            // meters an NPC dares to go down at once
@@ -526,7 +527,7 @@ private:
     }
     // Everything else in a saved game belongs to its player.
     static bool ofWorld(const std::string& group) {
-        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts", "towns", "families", "graves", "builders", "birthdays"};
+        static const std::set<std::string> worlds{"game", "gone", "made", "places", "blocks", "placed", "spawned", "values of objects", "machines", "machines waiting", "stations", "looted", "world", "day", "land", "people", "people here", "hearts", "towns", "families", "graves", "builders", "birthdays", "raids"};
         return worlds.contains(group) || group.starts_with("kept ") || group.starts_with("growing ") || group.starts_with("character ");
     }
 
@@ -2296,7 +2297,10 @@ private:
                 const Vec3 there = geometry::plus(at, geometry::times({way.x, 0, way.z}, along / distance));
                 blocked = solid({there.x - size.x / 2, at.y - size.y / 2 + 1.05, there.z - size.z / 2}, {there.x + size.x / 2, at.y + size.y / 2, there.z + size.z / 2});
             }
-            if (blocked) npc.path = ai_->findPath({at, *npc.goal, size, npc.jump > 0, deepestDrop, solid});
+            const auto errand = errands_.find(npc.id);
+            const bool determined = errand != errands_.end() && errand->second.determined;
+            if (blocked) npc.path = ai_->findPath({at, *npc.goal, size, npc.jump > 0, deepestDrop, solid, determined});
+            if (determined && blocked) npc.pathLeft *= determinedRests;
         }
         while (!npc.path.empty() && std::hypot(npc.path.front().x - at.x, npc.path.front().z - at.z) < 0.35) npc.path.erase(npc.path.begin());
         return npc.path.empty() ? *npc.goal : npc.path.front();

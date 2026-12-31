@@ -1633,6 +1633,42 @@ looks = skin: Green, Grey; hair; shirt: Torn
 
 There is a `;` between the looks. One without choices after its name can be any of them, and one that is not there is the usual one. Those who turned with `[sickness]` look like they did before, with the `looks` of the sickness.
 
+Larger villages can have a totem in their middle, which another side can take. `[village]` has `later middle` and `later since version`: a drawing that is in its middle, instead of `middle`, in land from that `[landscape]` version on, so that villages of older worlds stay as they are. A player can also build a totem in the middle of a village that has none:
+
+```
+[raids]
+villages = town
+totem = totem
+players = villagers
+chance = 0.1
+when coming = say {raiders} are coming to {raid village}
+when saved = say {raid village} is saved; add 50 coins
+
+[raid vampires]
+totem = red totem
+creatures = vampire, vampire, bat
+leader = old vampire
+comes = 1
+```
+
+A totem belongs to the `[faction]` of those who live there. It is taken by another one, whose creatures stand near it when nobody of the village who fights is there, and no player who helps them. Then the raid begins: more of them come in waves. When all of them are beaten the village is saved. When the time is over they keep it, and some of them stay. A player takes it back with the command `claim totem`, such as in `when used` of the block, and stays there for a while. Those who lose it then come to get it back. Players can take the totem of any other side in this way.
+
+| `[raids]` | What it does | Without it |
+| --- | --- | --- |
+| `villages` | The kinds that can have a totem | All |
+| `totem` | The block. A `[raid]` can have another one, which shows whose it is | Needed |
+| `players` | The `[faction]` that players count as | They can not take one |
+| `reach`, `takes`, `fewest` | How many blocks around it count, how many seconds it takes, and how many creatures have to be there | `8`, `25`, `1` |
+| `chance`, `hour` | How likely some come each night by themselves while a player is near, and when | `0`, `21` |
+| `comes from` | Blocks from the totem where they appear | `34` |
+| `many`, `more`, `waves`, `every` | How many come each time, how many more for each further player, how many times, and the most seconds in between | `4`, `1`, `3`, `50` |
+| `lasts` | Seconds until the raid is over, or until they give up on the way there | `420` |
+| `keeps`, `keeps every` | How many stay in a village that they have, and seconds until new ones come | `3`, `600` |
+| `hearts`, `cheer` | How much more those who live there like the players who saved them, and how much happier they are | `0` |
+| `when coming`, `when taken`, `when wave`, `when driven off`, `when saved`, `when claimed`, `when lost` | Commands for each player who is near | Nothing |
+
+`[raid <faction>]` has `creatures`, which take turns, a `leader` for the last wave, `totem`, and `comes`: how often it is them who come by themselves, compared with the others, or `0` for never. The command `raid vampires` lets them come to the nearest village now. Texts and conditions can have `raiders`, `raid village`, `raid wave`, `raid waves`, `raid left`, `totem holder`, `totem taker` and `totem taken`, which goes from 0 to 100.
+
 What somebody wears can show on them, for players, for creatures, and for villagers with a `[job]`. A `[worn]` with the name of an item says how:
 
 ```

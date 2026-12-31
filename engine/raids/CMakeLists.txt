@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_raids STATIC src/raids_module.cpp)
+target_include_directories(accursed_raids PUBLIC include)
+target_link_libraries(accursed_raids PUBLIC accursed_project PRIVATE accursed_blocks accursed_building accursed_day accursed_factions accursed_gameplay accursed_interface accursed_network accursed_people)

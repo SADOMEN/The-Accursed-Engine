@@ -136,7 +136,7 @@ struct CaveData {
 struct MakerData {
     std::string scene;
     Maker maker; // without its blocks
-    std::vector<std::string> walls, treasure, furniture, themes, houses, middle, beside;
+    std::vector<std::string> walls, treasure, furniture, themes, houses, middle, beside, laterMiddle;
     std::string floor, roof, lamp, window, stairs, roofStairs, ridge, corner, foundation, door, secretDoor, torch, sign, pillar, road;
     std::vector<std::string> called, after; // together the name of each one
     std::string file;
@@ -624,16 +624,18 @@ private:
         const Dice dice(s_.seed, what + 500000, x, z);
         const int low = lowest() + s_.coreDepth + 1;
         // Where players were before, it stays as they know it.
-        const bool changes = one.maker->localSince > 0 && [&] {
+        const auto isSince = [&](int since) {
+            if (since <= 0) return false;
             const int reach = one.maker->reach, step = LandscapeSettings::partSize;
             for (int dx = -reach; dx < reach + step; dx += step) {
                 for (int dz = -reach; dz < reach + step; dz += step) {
-                    if (s_.versionAt(x + std::min(dx, reach), z + std::min(dz, reach)) < one.maker->localSince) return false;
+                    if (s_.versionAt(x + std::min(dx, reach), z + std::min(dz, reach)) < since) return false;
                 }
             }
             return true;
-        }();
-        const Maker maker = changes ? local(*one.maker, x, z) : *one.maker;
+        };
+        Maker maker = isSince(one.maker->localSince) ? local(*one.maker, x, z) : *one.maker;
+        if (!maker.laterMiddle.empty() && isSince(maker.laterSince)) maker.middle = maker.laterMiddle;
         auto now = std::make_shared<const Made>(maker.kind == Maker::Kind::dungeon ? makeDungeon(maker, dice, x, z, low, height) : maker.kind == Maker::Kind::village ? makeVillage(maker, dice, x, z, low, height) : makeBuilding(maker, dice, x, z, low, height));
         if (made_.size() > mostMade) made_.clear(); // those in use stay until nobody needs them
         made_[{what, x, z}] = now;
@@ -1314,7 +1316,7 @@ public:
                 const auto found = makers.find(house);
                 if (found == makers.end() || found->second.maker.kind != Maker::Kind::building) wrong("There is no [building " + house + "]");
             }
-            for (const auto* drawings : {&maker.middle, &maker.beside}) {
+            for (const auto* drawings : {&maker.middle, &maker.beside, &maker.laterMiddle}) {
                 for (const auto& drawing : *drawings) {
                     if (!structures.contains(drawing)) wrong("There is no structures/" + drawing + ".txt");
                 }
@@ -1621,6 +1623,8 @@ private:
             if (made.road.empty()) wrong("Say what the road is made of, such as: road = gravel");
             made.middle = namesIn(fields.text("middle", ""));
             made.beside = namesIn(fields.text("beside", ""));
+            made.laterMiddle = namesIn(fields.text("later middle", ""));
+            maker.laterSince = whole("later since version", 1, 1, 1000000);
             maker.many = whole("many", 8, 1, 40);
             maker.streets = whole("streets", 1, 1, 2);
             maker.reach = whole("reach", 60, 20, 120);
@@ -2180,6 +2184,7 @@ private:
                                 return made;
                             };
                             for (const auto& drawing : from.middle) one.maker->middle.push_back(draw(drawing));
+                            for (const auto& drawing : from.laterMiddle) one.maker->laterMiddle.push_back(draw(drawing));
                             for (const auto& drawing : from.beside) one.maker->beside.push_back(draw(drawing));
                         }
                         one.reach = one.maker->reach;
