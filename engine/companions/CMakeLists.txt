@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_companions STATIC src/companions_module.cpp)
+target_include_directories(accursed_companions PUBLIC include)
+target_link_libraries(accursed_companions PUBLIC accursed_project PRIVATE accursed_blocks accursed_creatures accursed_factions accursed_gameplay accursed_interface accursed_names accursed_network accursed_people accursed_physics)

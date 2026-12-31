@@ -1959,6 +1959,52 @@ senses = hearing 18
 
 A creature goes to where it noticed somebody last, and gives up when nobody is there. Animals with `mind = coward` run away from whom they notice. Creatures of a `[faction]` find their enemies with the same senses.
 
+**Companions.** A `[companion]` makes an NPC into one that can belong to a player, such as a tamed wolf or a golem. The object needs `when used = companion`, which opens its menu:
+
+```
+[companions]
+most = 2+taming/25
+trust = taming
+damage = 100+taming/2
+
+[companion wolf]
+eats = meat, bone
+chance = 0.25
+life = 45
+hits = 9
+hits every = 1.1
+young = pup
+feast = 4
+
+[companion pup]
+eats = meat
+grows into = wolf
+grows after = 1200
+
+[companion golem]
+life = 200
+hits = 15
+room = 2
+item = golem
+
+[limb hammer arm]
+slot = right arm
+fits = golem
+hits = 22
+quicker = -25
+```
+
+- A wild one takes one of the items that it `eats`, and trusts the player with that `chance`. `needs` is a condition for trying. `heals` is how much life the same food gives later. Give a creature that attacks players `chases when = tame = no`, so that a tame one does not.
+- It comes along, stays, guards a place or walks around there. With `hits` it fights whoever comes after its player, once each `hits every` seconds within its `reach`, and loses `takes` for each blow from close by. `mends` is life each second after a fight.
+- `gives = 2 wool` with `gives every` is for wool, milk and eggs. `when tamed`, `when taken` and `when young` are commands for the player.
+- Two of the same kind with `young` can have one when both have rested for `rests` seconds. `feast` is how much food that takes. A young one `grows into` another `[companion]` after `grows after` seconds.
+- An `[item]` with `used up = no` and `when used = new companion golem for golem` becomes one, and with `item = golem` the menu makes it an item again. `free = yes` is for one that joins whoever asks first.
+- `room` is for so many `[limb <item>]`: items that change its `life`, `hits`, `reach`, `armor`, `mends` and `carries`, and make it `faster` or its blows `quicker` by so many percent. There is only one for each `slot`.
+- `[companions]` has sums for each player: `most` for how many there can be, `flock` for those with `counts = no`, `trust` for more percent of the chance, and `damage` and `harm` for the percent that they do and take.
+- `villages of = human, elf` puts them in villages where most people are of those `[race]`s, one for each `one for` people and at most `most`. They belong to nobody and walk around there. Put them in a `[faction]`, so that they fight its enemies. A new one comes 10 minutes after one is lost.
+
+The command `companions` lists all that a player has, and calls the one that is chosen. For texts and conditions there are `tame`, `tame by me`, `companions` and `companions carry`, which is the sum of `carries` of those that come along: `most = strength+companions carry` in `[carrying]`.
+
 `{sneaking}`, `{noticed}` from 0 to 100 and `{noticed word}` are for the screen. `noticed by this = no` in the `needs` of an ability makes sneak attacks possible. The command `noise 3` makes a noise. The movements are the animations `crouch` and `sneak`. Running ends it.
 
 **Improving gear.** Players make their weapons and armor better at a workbench, as well as their skill allows:

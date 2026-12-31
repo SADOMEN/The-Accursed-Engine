@@ -372,7 +372,6 @@ public:
             }
             fields.finish();
         }
-        if (all.carrying && !all.carrying->mostValue.empty() && !all.values.contains(all.carrying->mostValue)) throw ProjectError("[carrying]: There is no [value " + all.carrying->mostValue + "]");
         for (const auto& [name, item] : all.items) {
             for (const auto& group : item.counts) {
                 if (!all.items.contains(group)) throw ProjectError("[item " + name + "]: There is no [group " + group + "]");
@@ -427,6 +426,7 @@ public:
     }
 
     void check(const GameData&) override {
+        if (kinds_.carrying && !kinds_.carrying->mostValue.empty() && !amountIn(kinds_.carrying->mostValue)) throw ProjectError("[carrying]: There is no [value " + kinds_.carrying->mostValue + "], and it is no sum of numbers, values and skills either");
         // Only now everybody knows which worked items there can be.
         for (const auto& [name, recipe] : kinds_.recipes) {
             for (const auto* list : {&recipe.needs, &recipe.makes}) {
@@ -505,7 +505,7 @@ public:
     }
     [[nodiscard]] double mostWeight() const {
         if (!kinds_.carrying) return 0;
-        return kinds_.carrying->mostValue.empty() ? kinds_.carrying->most : value(kinds_.carrying->mostValue, "");
+        return kinds_.carrying->mostValue.empty() ? kinds_.carrying->most : amountIn(kinds_.carrying->mostValue).value_or(0);
     }
 
     // Counts the meters that the player walks with a heavy load. A jump to another place is not walking.
