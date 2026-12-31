@@ -149,6 +149,10 @@ public:
             if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
         }});
         commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
+            if (name == "friends" && !files_.people.objects.empty()) {
+                const auto many = std::count_if(hearts_.begin(), hearts_.end(), [this](const auto& one) { return one.first.second == me() && one.second >= files_.people.friends; });
+                return std::to_string(many);
+            }
             if (name != "person" && name != "job" && name != "hearts" && name != "personality") return std::nullopt;
             const Person* person = personOf(doer.object);
             if (!person) return std::nullopt;

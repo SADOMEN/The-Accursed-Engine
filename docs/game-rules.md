@@ -15,7 +15,7 @@ when touched = effect sparks; wait 2; restart
 ```
 
 - `;` puts one after the other.
-- `if ...:` only does the rest of the line when it is so. Use `=`, `!=`, `<`, `<=`, `>` and `>=`, and `and` when more than one thing has to be so.
+- `if ...:` only does the rest of the line when it is so. Use `=`, `!=`, `<`, `<=`, `>` and `>=`, and `and` when more than one thing has to be so. With `or`, one of the parts is enough: `a = 1 and b = 1 or c = 1`.
 - `wait 2` does the rest of the line two seconds later.
 - `by chance give 1 gem | give 1 coin | ` does one of these. Each is as likely as the others, and nothing between two `|` is a chance of nothing.
 - `{coins}` in a text shows a value.
@@ -204,7 +204,7 @@ when least = gain experience worth of this; loot; disappear
 
 `gain experience 5` gives some, and so does `gain experience worth of this`, with a value of a creature. `buy perk point` pays for one, and the menu has a line for it. Texts can show `levels left`, `experience` in percent, and `rank of miner`.
 
-`train 5 mining` trains a skill, `skills` opens the menu, and `take perk miner` takes a perk. Conditions and texts can use `mining` for its level, `progress of mining` in percent, `level`, `perk points`, and `perk miner`, which is `yes` or `no`.
+`train 5 mining` trains a skill, `skills` opens the menu, and `take perk miner` takes a perk. Conditions and texts can use `mining` for its level, or `skill mining` when something else in the game has that name too, such as `fighting`, `progress of mining` in percent, `level`, `perk points`, `perks` for how many were taken, and `perk miner`, which is `yes` or `no`.
 
 ### Magic
 
@@ -2137,6 +2137,52 @@ The command `map` opens it. Pull it along with the left or right mouse button, a
 | `[landmark]` | `kinds`, names from `[structures]` pools. `title` and `color` | Its own name, red |
 
 To translate a game, make `languages/dutch.txt` with lines such as `Coins: {coins} = Munten: {coins}`. Write `use = dutch` under `[language]`, or do `language dutch`.
+
+## A guide in the game
+
+A guide is a book with goals, and with pages about everything that there is. The command `guide` opens it, such as from a `[rule]` with a `key`.
+
+```
+[guide]
+title = Guide
+begins with = wood
+
+[chapter first days]
+title = Your first days
+
+[goal wood]
+chapter = first days
+title = Collect wood
+text = Hit a tree until it falls. | You need wood for nearly everything.
+done when = log >= 4
+gives = gain experience 5
+
+[goal bench]
+chapter = first days
+title = Make a workbench
+after = wood
+done when = bench > 0
+
+[page wolf]
+title = Wolf
+tab = Creatures
+in = Forest / Hunters
+text = A wolf hunts in packs. | # Taming | + It takes meat. | - It bites back when you miss.
+```
+
+| `[goal]` | What it does |
+| --- | --- |
+| `chapter` | The `[chapter]` that it is in. Goals and chapters stay in the order of the files |
+| `title`, `text` | What it is called, and how to do it |
+| `done when` | A [condition](#commands). Without it, only the command `reach goal <goal>` does it |
+| `after` | Goals that come first, with a comma between them. Until then this one is dim, but it can be done already |
+| `gives` | Commands for when it is done |
+
+A player can follow one goal, and the next one takes its place when it is done. `begins with` in `[guide]` is the first one of a new world, and `goals` is what the tab with the goals is called. Texts and conditions can have `goal` (the title of the one that is followed, or nothing), `goals done`, `goals` and `reached <goal>` (`yes` or `no`), so `text = Next: {goal}` with `shown when = goal != ` shows it on the screen. `follow goal <goal>` follows another one. Each player of a shared game has goals of their own.
+
+The guide is saved with the world. When a world from before the guide is opened, everything that is done already is ticked off together.
+
+A `[page]` is under the tab `tab`, and in the categories of `in`, with a `/` between them. In a `text`, each `|` begins a new line. A line that begins with `#` is a title, `+` is green, `-` is red, and `=` alone leaves some room. A page that is too long for the screen moves with the wheel, or with Page up and Page down.
 
 ## How things look
 

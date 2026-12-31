@@ -94,6 +94,8 @@ int main() {
         CHECK_FAILS(commands.check("wait long; say a"), "number of seconds");
         CHECK(commands.fill("You have {coins} of {gold}.", {}) == "You have 3 of {gold}.");
         CHECK(commands.isSo("coins != 4 and red = Red", {}) && !commands.isSo("coins = 4", {}));
+        CHECK(commands.isSo("coins = 4 or coins = 3", {}) && commands.isSo("coins = 3 and red = blue or red = red", {}) && !commands.isSo("coins = 4 and red = red or red = blue", {}));
+        CHECK_FAILS(commands.check("if coins = 3 or coins: say a"), "should compare");
     });
 
     test("a part adds sections and settings, and others are still mistakes", [] {

@@ -540,6 +540,7 @@ private:
         commands_->add({"give up challenge", "give up challenge: ends the one that the player tries now", [this](const std::string&, const Doer&) { giveUp(); }, {}});
         commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
             if (kinds_.skills.contains(name)) return std::to_string(level(name));
+            if (name.starts_with("skill ") && kinds_.skills.contains(name.substr(6))) return std::to_string(level(name.substr(6))); // for a skill called like something else
             if (kinds_.skills.empty()) return std::nullopt;
             if (name == "challenge") return standOf();
             if (name == "challenge done") {
@@ -548,6 +549,7 @@ private:
             }
             if (name.starts_with("won ") && kinds_.challenges.contains(name.substr(4))) return won_.contains(name.substr(4)) ? "yes" : "no";
             if (name == "level") return std::to_string(level());
+            if (name == "perks") return std::to_string(taken_.size());
             if (name == "perk points") return std::to_string(points());
             if (name == "levels left") return std::to_string(levelsLeft());
             if (name == "experience") return textOf(std::floor(kinds_.leveling.earned ? experience_ / neededNext() * 100 : 0)); // in percent

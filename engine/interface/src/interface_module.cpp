@@ -304,6 +304,10 @@ private:
         std::string name; // of a [menu], or empty
         std::size_t chosen = 0, first = 0;
         std::vector<std::string> path = {}; // the open category
+        // The text at the side: whose it is, and how many of its lines are above what shows.
+        std::pair<std::vector<std::string>, std::size_t> reads = {};
+        std::size_t readsTab = 0;
+        int skipped = 0;
     };
     struct Choice {
         std::string text;
@@ -398,6 +402,11 @@ private:
         const std::size_t count = choices(open_.back()).size();
         open_.back().chosen = std::min(open_.back().chosen, count == 0 ? 0 : count - 1);
     }
+    // Text that is too long for its box moves up and down.
+    void scrollDetails(int by) {
+        if (by > 0 && !moreDetails_) return;
+        open_.back().skipped = std::max(open_.back().skipped + by, 0);
+    }
 
     [[nodiscard]] std::vector<Choice> choices(const Open& menu) const { return choices(menu, menu.path); }
 
@@ -458,6 +467,7 @@ private:
         rows_.clear();
         otherRows_.clear();
         tabs_.clear();
+        detailsArea_ = {};
         const bool pauses = std::any_of(open_.begin(), open_.end(), [](const Open& one) { return one.data.pauses; });
         if (project_ && !pauses) project_->pause(false);
         if (open_.empty() && !lent_ && !(controls_ && controls_->isOpen())) input_->onlyPresses(false);
@@ -524,6 +534,11 @@ private:
             if (is({"w", "s", "e", "space", "backspace"}) || (named && named->key == key)) return;
         }
         const std::size_t tabs = open_.back().data.tabs.size();
+        if (detailsArea_.width > 0) {
+            const bool over = pointer && detailsArea_.has(pointer->x, pointer->y);
+            if (is({"page down"}) || (over && key == "wheel down")) return scrollDetails(1);
+            if (is({"page up"}) || (over && key == "wheel up")) return scrollDetails(-1);
+        }
         if (isTree(open_.back())) {
             const bool up = is({"up", "w", "pad up", "pad left stick up"}), down = is({"down", "s", "pad down", "pad left stick down"});
             const bool left = is({"left", "a", "pad left", "pad left stick left"}), right = is({"right", "d", "pad right", "pad left stick right"});
@@ -868,7 +883,10 @@ private:
 
         // ---- The details ----
         const int wide = width - pad - along;
-        if (menu.chosen < all.size() && all[menu.chosen].details && wide > letters_ * 4) drawDetails(paints, all[menu.chosen], {along, top, wide, end - top});
+        if (menu.chosen < all.size() && all[menu.chosen].details && wide > letters_ * 4) {
+            detailsArea_ = {left + along, down + top, wide, end - top};
+            drawDetails(paints, all[menu.chosen], {along, top, wide, end - top});
+        }
         show(menuName, left, down, width, height, paints);
     }
 
@@ -876,8 +894,16 @@ private:
     void drawDetails(std::vector<Paint>& paints, const Choice& choice, const Area& area) {
         const int pad = letters_, between = letters_ / 2, end = area.top + area.height;
         paints.push_back({Paint::Kind::box, area.left, area.top, area.width, area.height, theme_.button, 0.5});
-        int at = area.top + between;
+        Open& menu = open_.back();
+        if (std::pair now{menu.path, menu.chosen}; menu.data.tab != menu.readsTab || now != menu.reads) {
+            menu.reads = std::move(now);
+            menu.readsTab = menu.data.tab;
+            menu.skipped = 0;
+        }
+        moreDetails_ = false;
+        int at = area.top + between, skip = menu.skipped;
         for (const auto& detail : choice.details()) {
+            if (skip-- > 0) continue;
             const int size = detail.look == MenuDetail::Look::title ? letters_ * 5 / 4 : letters_;
             const std::string words = written(detail.text);
             if (words.empty()) {
@@ -885,11 +911,17 @@ private:
                 continue;
             }
             const int tall = painter().measure(words, theme_.font, size, area.width - pad).second;
-            if (at + tall > end) break;
+            if (at + tall > end) {
+                moreDetails_ = at > area.top + between; // one that is too long by itself cannot be helped
+                break;
+            }
             const Color color = detail.look == MenuDetail::Look::title ? theme_.title : detail.look == MenuDetail::Look::good ? goodColor : detail.look == MenuDetail::Look::bad ? badColor : theme_.text;
             paints.push_back({Paint::Kind::text, area.left + pad / 2, at, area.width - pad, tall, color, 1, nullptr, words, size, false, true});
             at += tall + letters_ / 5;
         }
+        const auto arrow = [&](int top, const char* shape) { paints.push_back({Paint::Kind::text, area.left + area.width - pad, top, pad, between, theme_.title, 1, nullptr, shape, letters_ / 2, true}); };
+        if (menu.skipped > 0) arrow(area.top, "\xE2\x96\xB2");
+        if (moreDetails_) arrow(end - between, "\xE2\x96\xBC");
     }
 
     // Boxes with lines between them, details at the right, and the choices that are not in the tree below it.
@@ -967,11 +999,15 @@ private:
             rows_.push_back({{left + along, down + height - pad - row, size, row}, i});
             along += size + between;
         }
-        if (menu.chosen < all.size() && all[menu.chosen].details) drawDetails(paints, all[menu.chosen], {pad + wide + between, top, width - 2 * pad - wide - between, bottom - top});
+        if (menu.chosen < all.size() && all[menu.chosen].details) {
+            detailsArea_ = {left + pad + wide + between, down + top, width - 2 * pad - wide - between, bottom - top};
+            drawDetails(paints, all[menu.chosen], {pad + wide + between, top, width - 2 * pad - wide - between, bottom - top});
+        }
         show(menuName, left, down, width, height, paints);
     }
 
     void drawMenu(const WindowSize& window) {
+        detailsArea_ = {};
         Open& menu = open_.back();
         const auto all = choices(menu);
         menu.chosen = std::min(menu.chosen, all.empty() ? 0 : all.size() - 1);
@@ -1199,6 +1235,8 @@ private:
     std::pair<std::size_t, std::size_t> lastChosen_{};
     bool canType_ = false;
     std::pair<double, double> pointed_{-1, -1};
+    Area detailsArea_;                      // of the text at the side, likewise. Without any it is empty
+    bool moreDetails_ = false;              // and whether some of it did not fit
     Area imageArea_;                        // of the picture in the open menu, on the screen
     std::string pullsWith_;                 // the mouse button that is down on it, or empty
     std::pair<double, double> pulled_{0, 0}; // where the mouse was then

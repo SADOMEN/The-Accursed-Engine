@@ -24,7 +24,7 @@ int main() {
         game.write("game.txt", rules).write("scenes/a.txt", flatScene);
         Playing playing(game.folder);
         const auto& skills = playing.kernel.get<Skills>();
-        CHECK(playing.value("mining") == "1" && playing.value("level") == "1" && playing.value("perk points") == "0");
+        CHECK(playing.value("mining") == "1" && playing.value("skill mining") == "1" && playing.value("perks") == "0" && playing.value("level") == "1" && playing.value("perk points") == "0");
         CHECK(playing.say("train 9 mining") && playing.value("mining") == "1" && playing.value("progress of mining") == "90");
         CHECK(playing.say("train 11 mining") && playing.value("mining") == "2" && playing.value("progress of mining") == "50"); // 10 of 20
         CHECK(playing.say("train 1000 mining") && playing.value("mining") == "5" && skills.progress("mining") == 0);         // no further

@@ -106,7 +106,7 @@ public:
         if (left.empty()) throw CommandError("There is no command here");
         while (!left.empty()) {
             if (const auto condition = ifAt(left)) {
-                for (const auto& one : comparisons(condition->first)) (void)one;
+                (void)comparisons(condition->first);
                 left = condition->second;
                 if (left.empty()) throw CommandError("There is nothing to do after 'if " + condition->first + ":'");
                 continue;
@@ -139,8 +139,16 @@ public:
         return std::nullopt;
     }
 
+    struct Comparison {
+        std::string left, sign, right;
+    };
     bool isSo(const std::string& condition, const Doer& doer) const override {
-        for (const auto& one : comparisons(condition)) {
+        // One of the parts between 'or' is enough.
+        const auto all = comparisons(condition);
+        return std::any_of(all.begin(), all.end(), [&](const auto& part) { return allSo(part, doer); });
+    }
+    bool allSo(const std::vector<Comparison>& part, const Doer& doer) const {
+        for (const auto& one : part) {
             const std::string a = meaning(one.left, doer), b = meaning(one.right, doer);
             const auto x = numberIn(a), y = numberIn(b);
             bool so = false;
@@ -174,9 +182,6 @@ private:
         std::string line;
         Doer doer;
     };
-    struct Comparison {
-        std::string left, sign, right;
-    };
 
     // "give 1 gem | | say Nothing" is three of them.
     static std::vector<std::string> choices(const std::string& text) {
@@ -205,7 +210,17 @@ private:
         return seconds;
     }
 
-    static std::vector<Comparison> comparisons(const std::string& condition) {
+    // "a = 1 and b = 2 or c = 3" is two parts, the first with two comparisons.
+    static std::vector<std::vector<Comparison>> comparisons(const std::string& condition) {
+        std::vector<std::vector<Comparison>> all;
+        for (std::size_t from = 0;;) {
+            const auto to = small(condition).find(" or ", from);
+            all.push_back(togetherIn(condition.substr(from, to == std::string::npos ? to : to - from)));
+            if (to == std::string::npos) return all;
+            from = to + 4;
+        }
+    }
+    static std::vector<Comparison> togetherIn(const std::string& condition) {
         std::vector<Comparison> all;
         for (std::string left = condition; !left.empty();) {
             const auto more = small(left).find(" and ");
