@@ -58,6 +58,7 @@
 #include "accursed/tools/tools.hpp"
 #include "accursed/attributes/attributes.hpp"
 #include "accursed/equipment/equipment.hpp"
+#include "accursed/factions/factions.hpp"
 #include "accursed/families/families.hpp"
 #include "accursed/graves/graves.hpp"
 #include "accursed/sky/sky.hpp"
@@ -146,6 +147,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeTowns());
     kernel.add(makeFamilies());
     kernel.add(makeGraves());
+    kernel.add(makeFactions());
     kernel.add(makeBosses());
     kernel.add(makeErrands());
     kernel.add(makeBuilders());

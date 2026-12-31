@@ -54,7 +54,15 @@ const ModelPart& partOf(const Model& model, const std::string& name) {
 }
 
 // A game in a temporary folder that is removed afterwards.
+// A window waits for the screen with each picture, so only tests that look at pictures draw them.
+class NoPictures final : public GraphicsBackend {
+public:
+    void start(void*) override {}
+    Image draw(const Frame&, bool) override { return {}; }
+};
+
 struct Game {
+    bool draws = false;
     fs::path folder;
     std::unique_ptr<Kernel> kernel;
     explicit Game(const std::string& scene, const std::string& top = "") {
@@ -79,7 +87,7 @@ struct Game {
         kernel->add(makePlatform({.width = 320, .height = 240, .visible = false}));
         kernel->add(std::make_unique<WorldModule>(EnvironmentChoice{.environment = "3D"}));
         kernel->add(makePhysics());
-        kernel->add(makeRendering());
+        kernel->add(draws ? makeRendering() : makeRendering([] { return std::make_unique<NoPictures>(); }));
         kernel->add(makeBlocks());
         kernel->add(makeRigging());
         kernel->add(makeAnimation());
@@ -460,6 +468,7 @@ int main(int count, char** arguments) {
     test("soft and loose parts move by themselves in a game, and an animation can make a model fall", [] {
         for (const std::string world : {"environment = 2D", "environment = 2.5D\nstyle = angled-view", "environment = 3D"}) {
             Game game(world + "\n[object n]\nmodel = six\nposition = 0, 0\nanimation = drop\n[object still]\nmodel = hard\nposition = 3, 0\n");
+            game.draws = true;
             fs::copy_file(root / "base-models/player/AI_Block_Base_Model_6.txt", game.folder / "models/hard.txt");
             Model model = loadModel(game.folder / "models/six.txt", "six");
             for (auto& part : model.parts) {

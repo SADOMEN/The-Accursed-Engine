@@ -589,7 +589,17 @@ private:
     // Whether spells hit it.
     [[nodiscard]] const PlacedObject* target(ObjectId id) const {
         const PlacedObject* object = id != 0 && scene().has(id) ? objectOf(id) : nullptr;
-        return object && object->data->npc && !creature(*object).friendly ? object : nullptr;
+        return object && object->data->npc && (!creature(*object).friendly || angry(*object)) ? object : nullptr;
+    }
+    // A friendly one can come after the player for a reason, and then spells hit it.
+    [[nodiscard]] bool angry(const PlacedObject& object) const {
+        const std::string& when = object.data->chasesWhen.text;
+        if (object.data->chases <= 0 || when.empty()) return false;
+        try {
+            return commands_->isSo(when, {scene_, project_->player(), object.id});
+        } catch (const std::exception&) {
+            return false;
+        }
     }
     [[nodiscard]] std::vector<ObjectId> targetsNear(const Vec3& at, double radius) const {
         std::vector<ObjectId> all;

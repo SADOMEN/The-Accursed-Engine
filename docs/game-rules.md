@@ -288,7 +288,7 @@ In `[magic]`, four more settings take a number or a value, in percent: `saves he
 | `streams`, `stream every` | It goes on by itself for so many seconds, such as a flame out of the hand, and does and costs the same again every so often. `0.25` when left out. Casting it again ends it |
 | `by`, `scroll` | `by = book` is too much for bare hands: it needs a scroll. `scroll` is the item that it is written on |
 
-Creatures are NPCs. An `[object]` can have `weak to = fire`, `resists = frost`, and `friendly = yes` for one that spells do not hit.
+Creatures are NPCs. An `[object]` can have `weak to = fire`, `resists = frost`, and `friendly = yes` for one that spells do not hit, unless its `chases when` is so.
 
 | `[status]` | What it does |
 | --- | --- |
@@ -1614,6 +1614,43 @@ start = 10
 least = 0
 when least = loot; disappear
 ```
+
+### Factions
+
+With a `[faction]` or more, creatures and people take sides. Each goes after the nearest enemy that it sees, unless a player whom it hunts is nearer:
+
+```
+[factions]
+life = life
+when hit = effect blood
+when beaten = effect puff; disappear
+angry for = 90
+
+[faction undead]
+title = The undead
+members = ghoul, skeleton
+attacks = villagers, wolves
+hits = 9
+
+[faction villagers]
+people = yes
+attacks = undead
+
+[faction traders]
+members = trader
+```
+
+| Section | Settings | Without it |
+| --- | --- | --- |
+| `[factions]` | `life`, the value that goes down. `when hit` and `when beaten`, commands for the one who was hit. Nobody gets what `when least` of that value gives, because no player did it | `life`, nothing, `disappear` |
+| | `angry for`, how many seconds a faction remembers who hurt it | 60 |
+| | `hits people = no` leaves the wounds of people in villages to [graves](#graves-and-sickness), which has its own list of monsters | `yes` |
+| `[faction]` | `members`, names of objects, and `attacks`, other factions | None |
+| | `people = yes` for those who live in villages. Only those with a `[job]` that `fights` do so, against the enemies of this faction | `no` |
+| | `hits`, `every`, `reach` and `sees`: life, seconds, and meters | 5, 1, 1.2, 16 |
+| `[object]` | `faction hits`, `faction every`, `faction reach`, for one kind of member | Those of its faction |
+
+A faction that attacks nobody is neutral. When one of its members is hurt, all of them fight back against that side for a while. For players, use `when hit = provoke`, with `chases when = provoked = yes` and an `attack` that begins with `if provoked = yes:`. `{faction}` is the title of the faction of `this`.
 
 ### What the mouse points at
 

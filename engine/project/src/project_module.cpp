@@ -2171,7 +2171,7 @@ private:
             const Body& body = physics_->body(current_, npc.id);
             if (body.kind != BodyKind::moving) continue;
             const Vec3 at = upright(scene.placement(npc.id).position);
-            if (!npc.mind) {
+            if (!npc.mind && !errands_.contains(npc.id)) {
                 Vec3 floating = body.velocity;
                 if (floats(at, body.size.y, floating)) physics_->setVelocity(current_, npc.id, floating);
                 continue;

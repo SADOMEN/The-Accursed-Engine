@@ -123,6 +123,20 @@ int main() {
         CHECK(playing.value("health") == "10" && playing.life("rat") == 20);
     });
 
+    test("spells do not hit friendly ones, until those come after the player", [&] {
+        TestFolder game;
+        std::string calm = field;
+        const std::string rat = "[object rat]\n";
+        calm.insert(calm.find(rat) + rat.size(), "friendly = yes\nchases = 0.1\nchases when = strong >= 1\nspeed = 0\n");
+        game.write("game.txt", usual).write("models/npc/a.txt", smallModel).write("scenes/a.txt", calm);
+        Casting playing(game.folder);
+        playing.say("give 2 ash; cast blood beam");
+        CHECK(playing.life("rat") == 100);
+        playing.run(5.1);
+        playing.say("add 1 strong; cast blood beam");
+        CHECK(playing.life("rat") < 100);
+    });
+
     test("some spells have a condition", [&] {
         TestFolder files;
         files.write("game.txt", usual).write("models/npc/a.txt", smallModel).write("scenes/a.txt", field);

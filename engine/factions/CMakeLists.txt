@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_factions STATIC src/factions_module.cpp)
+target_include_directories(accursed_factions PUBLIC include)
+target_link_libraries(accursed_factions PUBLIC accursed_project PRIVATE accursed_creatures accursed_gameplay accursed_network accursed_people)

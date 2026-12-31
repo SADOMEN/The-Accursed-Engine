@@ -139,6 +139,8 @@ public:
     virtual void setTrip(const std::string& id, const std::optional<Trip>& trip) = 0;
     // On this computer: what they have in their hand for their work, a [held], and whether they swing it. Empty for the usual.
     virtual void setTool(const std::string& id, const std::string& held, bool swings) = 0;
+    // Says whether those whose job is to fight go after an object. Without an answer they do when it comes after players.
+    virtual void useEnemies(std::function<std::optional<bool>(ObjectId object)> isEnemy) = 0;
     // Whether their job is one that goes after monsters.
     [[nodiscard]] virtual bool fights(const std::string& id) const = 0;
     virtual void cheerOne(const std::string& id, double by) = 0; // the mood

@@ -109,7 +109,7 @@ double away(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-people", {0, 1}, {{"people", {1, 5}}},
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 6}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"holding", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -153,6 +153,8 @@ public:
         });
         kernel.provide<People>(*this);
     }
+
+    void useEnemies(std::function<std::optional<bool>(ObjectId object)> isEnemy) override { isEnemy_ = std::move(isEnemy); }
 
     void stop() noexcept override {
         heard_.reset();
@@ -1094,6 +1096,7 @@ private:
         return job && job->nights;
     }
 
+    std::function<std::optional<bool>(ObjectId)> isEnemy_;
     struct Fighter {
         ObjectId enemy = 0;
         std::string player; // whose figure that is
@@ -1113,9 +1116,11 @@ private:
             return found;
         }
         for (const auto& one : project_->objects()) {
-            if (!one.data || !one.data->npc || one.data->chases <= 0 || objects_.contains(one.name) || !scene()->has(one.id)) continue;
+            if (!one.data || !one.data->npc || objects_.contains(one.name) || !scene()->has(one.id)) continue;
             const double far = away(at, scene()->placement(one.id).position);
             if (far > sees) continue;
+            const auto known = isEnemy_ ? isEnemy_(one.id) : std::nullopt;
+            if (!known.value_or(one.data->chases > 0)) continue;
             sees = far;
             found.enemy = one.id;
         }
