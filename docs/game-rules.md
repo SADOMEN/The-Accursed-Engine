@@ -1158,6 +1158,49 @@ bad = I do not get it.
 
 `[race elf]` can have all of what those have in common, an `object` for its grown-ups, such as a smaller one, and `shown = no` for the one that need not be mentioned. When there is any, everybody has one: most houses of a village have the same, by `same race` of `[people]` (`0.7`), and children have that of a parent. With `villages = 0.1`, one of ten villages has only people of that race, in land from `since version` on, and `share = 0` keeps them out of all others. `nights = yes` lets them sleep by day and be up at night.
 
+#### Races for players, and layers on top of them
+
+A `[race]` with `players = yes` can be chosen by players too, on a page of its own in [the menu for looks](#what-the-player-looks-like). One with `layer = yes` goes on top of another race instead, such as vampire, so an elf and a dwarf can both be one. A `[blend]` says what is special about the two together.
+
+```
+[race elf]
+players = yes
+text = Light feet and a deep well of magic
+wears = ears: Pointed; hair: Long, Braids
+marks = ears
+players wear = height: Tall
+gives = 30 mana pool, 8 swiftness, -10 toughness
+when chosen = learn wood step
+when left = forget spell wood step
+
+[race vampire]
+layer = yes
+players when = bitten >= 1
+wears = skin: Pale; eyes: Red
+marks = skin, eyes
+gives = 15 shadow resist
+
+[blend elf vampire]
+title = Night elf
+gives = 20 mana pool
+says = I had forever before. Now I have forever, and no mornings.
+```
+
+| `[race]` | What it does | Without it |
+| --- | --- | --- |
+| `players` | Players can choose it. The first one in the files is what they are without choosing | `no` |
+| `gives` | Numbers and values that a player has more or less of, for as long as it lasts | Nothing |
+| `marks` | Each look of `wears` that makes them who they are. A layer does not change it, and players get the first choice | None |
+| `players wear` | More looks that players begin with. They can change these, and the marks as well | None |
+| `when chosen`, `when left` | Commands for the player | Nothing |
+| `layer`, `layer since version` | It goes on top of another race. Villages of such a race, see `villages`, also have a race below it, in land from that version on | `no`, `0` |
+| `players when` | A condition for a layer. A player has it for as long as this is so | Players never have it |
+| `creatures` | Values that a creature with this race has more or less of, such as `20 life` | None |
+
+`since version` also keeps a race with a `share` out of older land. A `[blend]` can have `title`, `text`, `gives`, `wears`, `says`, `likes`, `dislikes`, `pace` and `mood`. An `[object]` with `races = yes` gets a race as well, as often as villagers do, with its marks over the `looks` of that object. So there are also undead dwarves.
+
+`choose race elf` is a command, `{race}` is the name of the race, `{race title}` is what people call it, such as `Night elf`, and `{layer vampire}` is `yes` or `no`.
+
 `[age 60]` is for everybody from that age on, until the next one. Its `wears` go over the looks that they were born with, and it can have `pace`, `says` and `holds main hand`. With `stops working = 0.5` and `works as = retired`, half of them get that `[job]` instead of their own.
 
 A `[way]` of talking has a `chance`, the `hearts` it brings or takes when it `fails`, how much it changes the `mood`, the hearts it `needs`, and `fits` for those who like it more or less. With `tells of places = yes` they tell about a place nearby. Talking again and again bores them, and the same gift counts less each time.

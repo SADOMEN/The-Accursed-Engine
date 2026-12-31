@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "accursed/interface/interface.hpp"
 #include "accursed/kernel/module.hpp"
 #include <functional>
 
@@ -16,6 +17,13 @@ namespace accursed {
 
 // Sent when the player looks different.
 struct LooksChanged {};
+
+// One more page of the menu where players choose what they look like, from another module.
+struct LooksPage {
+    std::string title;
+    std::function<void(MenuData&)> fill; // the choices, each time that the menu shows it. Can change the text too
+    std::function<void()> mixed;         // after "Surprise me" or "Start over" changed everything
+};
 
 // The "looks" contract: players choose what their character looks like. The body stays the one in the game's
 // files. Games use [looks], [look] and [worn], and the commands "looks" and "wear". With [form] and the command "become" they
@@ -37,6 +45,11 @@ public:
     [[nodiscard]] virtual std::string chosen() const = 0;
     // The same with what the player wears, and the form that they have now, such as "hair=Long;form=wolf". Only for showing them to others.
     [[nodiscard]] virtual std::string shown() const = 0;
+    // Before the other pages of the menu, but not when it is about somebody else.
+    virtual void addPage(const std::string& name, LooksPage page) = 0;
+    virtual void removePage(const std::string& name) = 0;
+    // Shows over what was chosen and stays when that changes, such as red eyes. Written as in chosen(). Empty for nothing.
+    virtual void setOver(const std::string& looks) = 0;
     // What it does not know, such as from another version of the game, is left out.
     virtual void choose(const std::string& looks) = 0;
     // What the player wears over that, as names of [worn] with a / between them. What it does not know is left out.

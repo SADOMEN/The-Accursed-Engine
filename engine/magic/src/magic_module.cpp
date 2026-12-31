@@ -1294,7 +1294,7 @@ private:
             if (!files_.schools.contains(rest)) throw CommandError("There is no [school " + rest + "]");
         }});
         commands_->add({"learn", "learn <spell>: the player knows it from now on. Also for a [rune]", [this](const std::string& rest, const Doer&) { learn(rest); }, needsAny});
-        commands_->add({"forget spell", "forget spell <name>: takes away one that the player made", [this](const std::string& rest, const Doer&) { forget(rest); }, {}});
+        commands_->add({"forget spell", "forget spell <name>: takes away one that the player made or learned", [this](const std::string& rest, const Doer&) { forget(rest); }, {}});
         commands_->add({"spells", "spells: shows the spells that the player knows", [this](const std::string&, const Doer&) { showSpells(); }, {}});
         commands_->add({"make spell", "make spell: opens the menu where runes become a spell", [this](const std::string&, const Doer&) { showMaking(); }, {}});
         commands_->add({"afflict", "afflict <status> to <this, player, nearest or an object>: starts a [status]. Add 'for 5' for so many seconds", [this](const std::string& rest, const Doer& who) {
@@ -1637,7 +1637,8 @@ private:
         interface_->open(std::move(menu));
     }
     void forget(const std::string& name) {
-        if (own_.erase(name) == 0) throw CommandError("The player made no spell named '" + name + "'");
+        if (own_.erase(name) == 0 && !files_.spells.contains(name)) throw CommandError("There is no spell named '" + name + "'");
+        known_.erase(name);
         std::erase(recent_, name);
         std::erase(pages_, name);
         if (page_ == name) page_ = pages_.empty() ? "" : pages_.front();

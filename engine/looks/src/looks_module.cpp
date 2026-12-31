@@ -126,7 +126,7 @@ std::vector<std::string> listed(const std::string& text, char by = ',') {
 class LooksModule final : public Module, public Looks, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 5}}},
+        return {"AI_accursed-looks", {0, 1}, {{"looks", {1, 6}}},
                 {{"world", {1, 0}}, {"rendering", {1, 11}}, {"rigging", {1, 0}}, {"animation", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 5}}}};
     }
 
@@ -206,11 +206,27 @@ public:
             menu.again = 0.1;
             menu.refill = [this](MenuData& data) { data.choices = lines(pages_.empty() ? "" : pages_.front()); };
         }
+        const auto extra = edits_ ? std::vector<std::string>{} : [&] {
+            std::vector<std::string> names;
+            for (const auto& [name, page] : added_) names.push_back(name);
+            return names;
+        }();
         const bool mixes = kind_.mixes && std::any_of(kinds_.begin(), kinds_.end(), [](const LookKind& one) { return one.replaces.has_value(); });
-        if (pages_.size() > 1 || mixes) {
+        if (pages_.size() > 1 || mixes || !extra.empty()) {
+            for (const auto& name : extra) menu.tabs.push_back(interface_->translate(added_.at(name).title));
             for (const auto& page : pages_) menu.tabs.push_back(interface_->translate(page.empty() ? "Looks" : page));
             if (mixes) menu.tabs.push_back(interface_->translate("Own colors"));
-            menu.refill = [this](MenuData& data) { data.choices = data.tab < pages_.size() ? lines(pages_[data.tab]) : mixingLines(); };
+            menu.refill = [this, extra, text](MenuData& data) {
+                data.text = text;
+                if (data.tab < extra.size()) {
+                    data.choices.clear();
+                    if (const auto page = added_.find(extra[data.tab]); page != added_.end()) page->second.fill(data);
+                    addLast(data.choices);
+                    return;
+                }
+                const std::size_t page = data.tab - extra.size();
+                data.choices = page < pages_.size() ? lines(pages_[page]) : mixingLines();
+            };
         }
         menu.choices = lines(pages_.empty() ? "" : pages_.front());
         interface_->open(std::move(menu));
@@ -219,9 +235,19 @@ public:
 
     std::string chosen() const override { return written(now_); }
     std::string shown() const override {
-        const std::string text = written(now_);
+        const std::string text = written(withOver());
         const std::string all = worn_.empty() ? text : text + (text.empty() ? "" : ";") + wornKey + "=" + worn_;
         return form_.empty() ? all : all + (all.empty() ? "" : ";") + formKey + "=" + form_;
+    }
+    void addPage(const std::string& name, LooksPage page) override { added_[name] = std::move(page); }
+    void removePage(const std::string& name) override { added_.erase(name); }
+    void setOver(const std::string& looks) override {
+        Chosen next = read(looks);
+        next.erase(formKey);
+        next.erase(wornKey);
+        if (next == over_) return;
+        over_ = std::move(next);
+        dressPlayer();
     }
     void setWorn(const std::string& worn) override {
         const std::string next = known(worn);
@@ -235,6 +261,7 @@ public:
         now_.erase(formKey);
         now_.erase(wornKey);
         asked_ = true;
+        if (open_ && !edits_) showFigure();
         dressPlayer();
     }
     void dress(ObjectId object, const std::string& looks) override {
@@ -641,7 +668,7 @@ private:
 
     void dressPlayer() {
         if (!project_ || (!kind_.there && forms_.empty())) return;
-        Chosen now = now_;
+        Chosen now = withOver();
         if (!worn_.empty()) now[wornKey] = worn_;
         if (!form_.empty()) now[formKey] = form_;
         for (const auto& object : project_->objects()) {
@@ -650,6 +677,11 @@ private:
         messages_->publish(LooksChanged{});
     }
 
+    [[nodiscard]] Chosen withOver() const {
+        Chosen all = now_;
+        for (const auto& [look, title] : over_) all[look] = title;
+        return all;
+    }
     // Of whoever is in the menu now.
     [[nodiscard]] Chosen& mine() { return edits_ ? edits_->looks : now_; }
     [[nodiscard]] bool isFor(const LookKind& kind) const { return !edits_ || (!kind.playersOnly && !edits_->without.contains(kind.name)); }
@@ -737,13 +769,21 @@ private:
         all.push_back(std::move(turn));
         all.push_back({"Surprise me", [this] {
             for (const auto& kind : kinds_) if (isFor(kind)) mine()[kind.name] = kind.choices[std::uniform_int_distribution<std::size_t>(0, kind.choices.size() - 1)(luck_)].title;
+            tellPages();
             showFigure();
         }, false});
         all.push_back({"Start over", [this] {
             std::erase_if(mine(), [&](const auto& one) { const LookKind* kind = find(one.first); return !kind || isFor(*kind); });
+            tellPages();
             showFigure();
         }, false});
         all.push_back({"Done", {}});
+    }
+
+    void tellPages() {
+        for (const auto& [name, page] : added_) {
+            if (!edits_ && page.mixed) page.mixed();
+        }
     }
 
     void finish() {
@@ -772,7 +812,8 @@ private:
     std::map<std::string, WornKind> wears_;
     std::string worn_; // by the player, with a / between them
     std::string form_; // the name of the one that the player has now, or empty
-    Chosen now_;
+    Chosen now_, over_;
+    std::map<std::string, LooksPage> added_;
     struct Edit { // for somebody else than the player
         ObjectId object = 0;
         Chosen looks;

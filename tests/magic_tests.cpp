@@ -220,6 +220,8 @@ int main() {
         Casting playing(game.folder);
         auto& interface_ = playing.kernel.get<Interface>();
         CHECK(!playing.magic().knows("chain") && playing.magic().known().size() == 2);
+        playing.say("learn chain; forget spell chain");
+        CHECK(!playing.magic().knows("chain") && playing.magic().ready() != "chain");
         playing.say("learn chain; learn more");
         CHECK(playing.magic().knows("chain") && playing.magic().ready() == "chain" && playing.value("knows more") == "yes");
         CHECK(!playing.magic().make("Zap", {"fast"}) && !playing.magic().make("Zap", {"heat"}) && !playing.magic().make("chain", {"fast", "heat"}));

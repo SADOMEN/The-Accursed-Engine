@@ -14,6 +14,7 @@
 #include "accursed/kernel/kernel.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
+#include "accursed/people/people.hpp"
 #include "accursed/outfits/outfits.hpp"
 #include "accursed/project/game_part.hpp"
 #include "accursed/project/project.hpp"
@@ -26,6 +27,7 @@ namespace {
 using Pools = std::vector<std::pair<std::string, std::vector<std::string>>>;
 struct Outfit {
     Pools looks;  // the name of a [look], and what it can be. Without any it is all of them
+    bool races = false; // each has one of the races of people, with the marks of it
     Pools equips; // the same with places and what is there, such as a [worn], a [held] for a hand, or nothing
     std::string file;
     int line = 0;
@@ -67,7 +69,7 @@ private:
 class OutfitsModule final : public Module, public Outfits, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-outfits", {0, 1}, {{"outfits", {1, 0}}}, {{"commands", {1, 0}}, {"equipment", {1, 0}}, {"gameplay", {1, 0}}, {"holding", {1, 0}}, {"looks", {1, 3}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-outfits", {0, 1}, {{"outfits", {1, 0}}}, {{"commands", {1, 0}}, {"equipment", {1, 0}}, {"gameplay", {1, 0}}, {"holding", {1, 0}}, {"looks", {1, 3}}, {"people", {1, 8}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
     void start(Kernel& kernel) override {
         looks_ = &kernel.get<Looks>();
@@ -76,6 +78,7 @@ public:
         equipment_ = &kernel.get<Equipment>();
         gameplay_ = &kernel.get<Gameplay>();
         holding_ = &kernel.get<Holding>();
+        people_ = &kernel.get<People>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
         const auto chance = [](const std::string& text) {
@@ -110,20 +113,28 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> objectSettings() const override { return {"looks", "equips"}; }
+    std::vector<std::string> objectSettings() const override { return {"looks", "equips", "races"}; }
     void load(const GameData& game) override {
         std::map<std::pair<std::string, std::string>, Outfit> outfits;
         for (const auto& [name, scene] : game.scenes) {
             for (const auto& object : scene.objects) {
                 const Section section = othersOf(object);
                 Fields fields(section);
-                if (!fields.find("looks") && !fields.find("equips")) continue;
-                outfits[{name, object.name}] = {.looks = poolsIn(fields.text("looks", "")), .equips = poolsIn(fields.text("equips", "")), .file = section.file, .line = section.line};
+                const bool races = fields.yes("races", false);
+                if (!fields.find("looks") && !fields.find("equips") && !races) continue;
+                outfits[{name, object.name}] = {.looks = poolsIn(fields.text("looks", "")), .races = races, .equips = poolsIn(fields.text("equips", "")), .file = section.file, .line = section.line};
             }
         }
         outfits_ = std::move(outfits);
     }
     void check(const GameData& /*game*/) override {
+        races_ = people_->races();
+        std::erase_if(races_, [](const RaceKind& one) { return one.layer || one.share <= 0; });
+        for (const auto& race : races_) {
+            for (const auto& [value, number] : race.creatures) {
+                if (!gameplay_->values().contains(value)) throw ProjectError(race.file, race.line, "There is no [value " + value + "]");
+            }
+        }
         if (outfits_.empty()) return;
         const auto all = looks_->choices();
         for (const auto& [name, outfit] : outfits_) {
@@ -146,10 +157,22 @@ public:
         project_ = &project;
         scene_ = scene.name;
         dressed_.clear();
+        raced_.clear();
     }
     void leave() override {
         project_ = nullptr;
         dressed_.clear();
+    }
+    void removed(const PlacedObject& object) override { raced_.erase(object.name); }
+    // Their values are saved with what the race adds, which is only once.
+    void save(SaveData& to) const override {
+        for (const auto& name : raced_) to["raced"][name] = "yes";
+    }
+    void restore(const SaveData& from) override {
+        raced_.clear();
+        if (const auto found = from.find("raced"); found != from.end()) {
+            for (const auto& [name, yes] : found->second) raced_.insert(name);
+        }
     }
     void tick(double /*seconds*/) override {
         if (!project_) return;
@@ -163,6 +186,9 @@ public:
             there.insert(one.id);
             if (dressed_.contains(one.id)) continue;
             looks_->dress(one.id, chosen(found->second, one.name));
+            if (const RaceKind* race = raceOf(found->second, one.name); race && network_->role() != NetworkRole::guest && raced_.insert(one.name).second) {
+                for (const auto& [value, number] : race->creatures) gameplay_->setValue(value, gameplay_->value(value, one.name) + number, one.name);
+            }
             std::string held;
             for (const auto& [place, thing] : equipped(found->second, one.name)) {
                 if (isHand(place)) held += (held.empty() ? "" : ";") + place + "=" + thing;
@@ -197,7 +223,14 @@ private:
         NameLuck luck(nameAtHost(name));
         const auto all = looks_->choices();
         std::string line;
+        // The marks of a race stay, such as horns, also on the undead.
+        const RaceKind* race = raceOf(outfit, name);
+        NameLuck own("marks " + nameAtHost(name));
+        if (race) {
+            for (const auto& [look, titles] : race->looks) line += (line.empty() ? "" : ";") + look + "=" + titles[own.below(titles.size())];
+        }
         for (const auto& [look, titles] : outfit.looks) {
+            if (race && race->looks.contains(look)) continue;
             const auto found = std::find_if(all.begin(), all.end(), [&wanted = look](const auto& one) { return one.first == wanted; });
             if (found == all.end() || found->second.empty()) continue;
             const auto& from = titles.empty() ? found->second : titles;
@@ -209,6 +242,17 @@ private:
         }
         if (!worn.empty()) line += (line.empty() ? "" : ";") + ("worn=" + worn);
         return line;
+    }
+    [[nodiscard]] const RaceKind* raceOf(const Outfit& outfit, const std::string& name) const {
+        if (!outfit.races || races_.empty()) return nullptr;
+        double sum = 0;
+        for (const auto& one : races_) sum += one.share;
+        NameLuck luck("race " + nameAtHost(name));
+        double left = static_cast<double>(luck.below(10000)) / 10000 * sum;
+        for (const auto& one : races_) {
+            if ((left -= one.share) < 0) return &one;
+        }
+        return &races_.back();
     }
     // Places and what is there, without those where nothing is.
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> equipped(const Outfit& outfit, const std::string& name) const {
@@ -224,6 +268,8 @@ private:
 
     std::map<std::pair<std::string, std::string>, Outfit> outfits_; // by scene and object
     std::set<ObjectId> dressed_;
+    std::vector<RaceKind> races_;
+    std::set<std::string> raced_; // objects whose values have what their race adds
     std::string scene_, shown_;
     std::mt19937 random_{std::random_device{}()};
     Commands* commands_ = nullptr;
@@ -232,6 +278,7 @@ private:
     Holding* holding_ = nullptr;
     Looks* looks_ = nullptr;
     Network* network_ = nullptr;
+    People* people_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;
 };

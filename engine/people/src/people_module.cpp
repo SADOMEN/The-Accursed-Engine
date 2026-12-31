@@ -7,6 +7,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 #include "accursed/building/building.hpp"
@@ -113,7 +114,7 @@ bool isIn(const std::string& name, const std::vector<std::string>& all) { return
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-people", {0, 1}, {{"people", {1, 7}}},
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 8}}},
                 {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 4}}, {"holding", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
@@ -246,6 +247,7 @@ public:
             if (person.age < 18) person.job.clear();
             person.looks = settler.looks;
             person.race = raceIn(person.looks);
+            person.kin = kinIn(person);
             dressForJob(person);
             show(person);
             person.mood = usualMood(person);
@@ -265,6 +267,23 @@ public:
         made.age = age;
         made.looks = looksOf(person, luck);
         return made;
+    }
+    std::vector<RaceKind> races() const override {
+        std::vector<RaceKind> all;
+        for (const auto& one : files_.races) {
+            RaceKind made{.name = one.name, .title = one.title, .text = one.text, .layer = one.layer, .forPlayers = one.forPlayers, .when = one.playersWhen, .looks = {}, .marks = one.marks, .gives = one.gives, .whenChosen = one.whenChosen, .whenLeft = one.whenLeft, .share = one.share, .creatures = one.creatures, .file = one.file, .line = one.line};
+            for (const auto& look : one.marks) made.looks[look] = one.wears.at(look);
+            for (const auto& [look, titles] : one.playersWear) {
+                if (!titles.empty()) made.looks[look] = titles;
+            }
+            all.push_back(std::move(made));
+        }
+        return all;
+    }
+    std::vector<BlendKind> blends() const override {
+        std::vector<BlendKind> all;
+        for (const auto& one : files_.blends) all.push_back({one.blendRace, one.blendLayer, one.title, one.text, one.gives, one.file, one.line});
+        return all;
     }
     void moveOut(const std::string& village, int number) override {
         const auto from = villages_.find(village);
@@ -416,24 +435,29 @@ public:
 
     // ---- As a part of the game ----
 
-    std::vector<std::string> sections() const override { return {"people", "job", "personality", "trait", "race", "age", "mood", "way"}; }
+    std::vector<std::string> sections() const override { return {"people", "job", "personality", "trait", "race", "blend", "age", "mood", "way"}; }
 
+    static void checkLooks(const std::vector<std::pair<std::string, std::vector<std::string>>>& all, const LookPools& pools, const std::string& file, int line) {
+        for (const auto& [look, titles] : pools) {
+            const auto found = std::find_if(all.begin(), all.end(), [&wanted = look](const auto& one) { return one.first == wanted; });
+            if (found == all.end()) throw ProjectError(file, line, "There is no [look " + look + "]");
+            for (const auto& title : titles) {
+                if (std::find(found->second.begin(), found->second.end(), title) == found->second.end()) throw ProjectError(file, line, "'" + look + "' has no choice named '" + title + "'");
+            }
+        }
+    }
     void load(const GameData& game) override {
         PeopleFiles files = readPeople(game);
         if (files.there) {
             const auto all = looks_->choices();
-            const auto known = [&](const LookPools& pools, const std::string& file, int line) {
-                for (const auto& [look, titles] : pools) {
-                    const auto found = std::find_if(all.begin(), all.end(), [&wanted = look](const auto& one) { return one.first == wanted; });
-                    if (found == all.end()) throw ProjectError(file, line, "There is no [look " + look + "]");
-                    for (const auto& title : titles) {
-                        if (std::find(found->second.begin(), found->second.end(), title) == found->second.end()) throw ProjectError(file, line, "'" + look + "' has no choice named '" + title + "'");
-                    }
-                }
-            };
+            const auto known = [&](const LookPools& pools, const std::string& file, int line) { checkLooks(all, pools, file, line); };
             for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.childrenNever, &files.people.womenWear, &files.people.menWear, &files.people.old, &files.people.later}) known(*pools, files.people.file, files.people.line);
-            for (const auto* kinds : {&files.jobs, &files.personalities, &files.traits, &files.races, &files.ages}) {
-                for (const auto& one : *kinds) known(one.wears, one.file, one.line);
+        }
+        {
+            const auto all = looks_->choices();
+            const auto known = [&](const LookPools& pools, const std::string& file, int line) { checkLooks(all, pools, file, line); };
+            for (const auto* kinds : {&files.jobs, &files.personalities, &files.traits, &files.races, &files.blends, &files.ages}) {
+                for (const auto& one : *kinds) known(one.wears, one.file, one.line), known(one.playersWear, one.file, one.line);
             }
         }
         files_ = std::move(files);
@@ -472,7 +496,7 @@ public:
             if (!age.mainHand.empty() && !holding_->knows(age.mainHand)) throw ProjectError(age.file, age.line, "There is no [held " + age.mainHand + "]");
         }
         const auto& items = gameplay_->items();
-        for (const auto* kinds : {&files_.jobs, &files_.personalities, &files_.traits, &files_.races, &files_.ages}) {
+        for (const auto* kinds : {&files_.jobs, &files_.personalities, &files_.traits, &files_.races, &files_.blends, &files_.ages}) {
             for (const auto& one : *kinds) {
                 for (const auto* list : {&one.races, &one.notRaces}) {
                     for (const auto& race : *list) {
@@ -643,12 +667,25 @@ private:
         for (const auto& name : person.traits) {
             if (const auto* trait = named(files_.traits, name)) all.push_back(trait);
         }
+        if (const auto* kin = named(files_.races, person.kin)) all.push_back(kin);
         if (const auto* race = named(files_.races, person.race)) all.push_back(race);
+        if (const auto* blend = named(files_.blends, person.kin + " " + person.race)) all.push_back(blend);
         if (const auto* stage = stageOf(person)) all.push_back(stage);
         return all;
     }
 
     // ---- Races and ages ----
+
+    // The one that says how large somebody is.
+    [[nodiscard]] const PersonalKind* bodyOf(const Person& person) const { return named(files_.races, person.kin.empty() ? person.race : person.kin); }
+    [[nodiscard]] std::string kinIn(const Person& person) const {
+        const auto* race = named(files_.races, person.race);
+        const auto all = looksIn(person.looks);
+        const auto found = all.find("kin");
+        if (!race || !race->layer || found == all.end()) return "";
+        const auto* kin = named(files_.races, found->second);
+        return kin && !kin->layer ? kin->name : "";
+    }
 
     // The last [age] that they reached.
     [[nodiscard]] const PersonalKind* stageOf(const Person& person) const {
@@ -828,7 +865,7 @@ private:
         }
         if (!kind.families.empty()) made.family = family.oneOf(kind.families);
         const bool child = kind.objects.size() > 1 && canBeChild && luck.roll() < kind.children;
-        made.race = raceOf(of, house);
+        std::tie(made.race, made.kin) = raceOf(of, house);
         made.age = child ? 5 + static_cast<int>(luck.below(9)) : 18 + static_cast<int>(std::pow(luck.roll(), 1.4) * 60);
         const auto byShare = [&](const std::vector<PersonalKind>& all, const auto& share) -> std::string {
             double sum = 0;
@@ -862,27 +899,35 @@ private:
         made.mood = usualMood(made);
         return made;
     }
-    // Most houses of a village are of the same race, and everybody in a house is.
-    [[nodiscard]] std::string raceOf(const Settlement& of, std::size_t house) const {
-        if (files_.races.empty()) return "";
-        const auto any = [&](Luck& luck) {
+    // Most houses of a village are of the same race, and everybody in a house is. The second one is below a layer.
+    [[nodiscard]] std::pair<std::string, std::string> raceOf(const Settlement& of, std::size_t house) const {
+        if (files_.races.empty()) return {};
+        const auto any = [&](Luck& luck, bool below) {
+            const auto part = [&](const PersonalKind& one) { return of.version < one.since || (below && one.layer) ? 0 : one.share; };
             double sum = 0;
-            for (const auto& one : files_.races) sum += one.share;
+            for (const auto& one : files_.races) sum += part(one);
             double left = luck.roll() * sum;
             for (const auto& one : files_.races) {
-                if (one.share > 0 && (left -= one.share) < 0) return one.name;
+                if (part(one) > 0 && (left -= part(one)) < 0) return one.name;
             }
-            return files_.races.front().name;
+            return below ? std::string() : files_.races.front().name;
+        };
+        const auto here = [&](bool below) {
+            Luck own(of.seed + 15485863u * static_cast<std::uint32_t>(house + 1)), all(of.seed + 32452843u);
+            return own.roll() < files_.people.together ? any(all, below) : any(own, below);
+        };
+        const auto with = [&](const std::string& race) -> std::pair<std::string, std::string> {
+            const auto* kind = named(files_.races, race);
+            return {race, kind && kind->layer && of.version >= kind->layerSince ? here(true) : ""};
         };
         // Some races have villages of their own, but not where somebody was before there were any.
         double left = Luck(of.seed + 49979687u).roll();
         for (const auto& one : files_.races) {
             if (one.villages <= 0 || (left -= one.villages) >= 0) continue;
-            if (of.version >= one.since) return one.name;
+            if (of.version >= one.since) return with(one.name);
             break;
         }
-        Luck own(of.seed + 15485863u * static_cast<std::uint32_t>(house + 1)), all(of.seed + 32452843u);
-        return own.roll() < files_.people.together ? any(all) : any(own);
+        return with(here(false));
     }
 
     [[nodiscard]] std::string looksOf(const Person& person, Luck& luck, int version = 1000000) const {
@@ -906,17 +951,19 @@ private:
             const std::string title = counted ? titles[1 + luck.below(titles.size() - 1)] : luck.oneOf(titles);
             chosen[look] = counted && first < usually->second ? usual : title;
         }
-        const auto wear = [&](const LookPools& pools) {
+        const auto wear = [&](const LookPools& pools, const std::vector<std::string>& stays = {}) {
             for (const auto& [look, titles] : pools) {
-                if (!titles.empty()) chosen[look] = luck.oneOf(titles);
+                if (!titles.empty() && !isIn(look, stays)) chosen[look] = luck.oneOf(titles);
             }
         };
+        const auto* kin = named(files_.races, person.kin);
         if (person.age < 16 && chosen.contains("beard")) chosen.erase("beard");
         for (const auto* one : kindsOf(person)) {
-            if (one != stageOf(person)) wear(one->wears); // see show
+            if (one != stageOf(person)) wear(one->wears, kin && one->name == person.race ? kin->marks : std::vector<std::string>{}); // see show
         }
         if (person.age > 60) wear(kind.old);
         if (!person.race.empty()) chosen["race"] = person.race;
+        if (!person.kin.empty()) chosen["kin"] = person.kin;
         return lineOf(chosen);
     }
 
@@ -933,7 +980,7 @@ private:
     }
     [[nodiscard]] const std::string& objectFor(const Person& person) const {
         const auto& all = files_.people.objects;
-        if (const auto* race = named(files_.races, person.race); race && person.age >= 18 && !race->object.empty()) return race->object;
+        if (const auto* race = bodyOf(person); race && person.age >= 18 && !race->object.empty()) return race->object;
         return all[person.age >= 18 || all.size() < 2 ? 0 : person.age < 3 && all.size() > 2 ? 2 : 1];
     }
     // Their object goes away. When they still live there, they come back a moment later.
@@ -1573,6 +1620,7 @@ private:
         const auto translated = [this](const std::string& text) { return interface_->translate(text); };
         const auto *job = named(files_.jobs, person->job), *personality = named(files_.personalities, person->personality), *mood = moodOf(*person);
         std::string about = (job ? translated(job->title) : translated(person->age < 18 ? "Child" : "Villager")) + ", " + std::to_string(person->age);
+        if (const auto* kin = named(files_.races, person->kin); kin && kin->shown) about = translated(kin->title) + ", " + about;
         if (const auto* race = named(files_.races, person->race); race && race->shown) about = translated(race->title) + ", " + about;
         if (personality) about += ", " + translated(personality->title);
         for (const auto& name : person->traits) {
