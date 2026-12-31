@@ -693,12 +693,14 @@ private:
     }
     // Before age and work change anything about them, or as a player wanted it.
     [[nodiscard]] std::string usualLooks(const Person& person, bool styled = true) const {
-        const bool own = !styled || person.styled.empty();
-        auto looks = looksIn(own ? person.looks : person.styled);
+        auto looks = looksIn(!styled || person.styled.empty() ? person.looks : person.styled);
         for (const auto& look : notFor(person)) looks.erase(look);
-        if (own && person.age >= 18) {
+        const LookPools& pools = person.woman ? files_.people.womenWear : files_.people.menWear;
+        // What a player chose for them from before there were such looks has none.
+        const bool none = std::none_of(pools.begin(), pools.end(), [&](const auto& one) { return looks.contains(one.first); });
+        if (none && person.age >= 18) {
             Luck luck = luckOf(person, 53);
-            for (const auto& [look, titles] : person.woman ? files_.people.womenWear : files_.people.menWear) {
+            for (const auto& [look, titles] : pools) {
                 if (!titles.empty()) looks[look] = luck.oneOf(titles);
             }
         }

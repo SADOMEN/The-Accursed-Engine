@@ -59,6 +59,10 @@ struct LookKind {
     std::vector<LookChoice> choices; // the first one is what the body looks like by itself
     bool underClothes = false;       // the choices are shapes of the body, with the clothes over them
     std::string bare;                // the [look] whose color never shows on them
+    std::size_t usual = 0;           // the choice of whoever has not chosen
+    std::string onlyWith;            // it is only there when this [look] has one of these choices, or empty for always
+    std::vector<std::string> onlyTitles;
+    bool playersOnly = false;        // cannot be changed for somebody else
 };
 // One [worn], with the name of an item: what it looks like on somebody.
 struct WornKind {
@@ -197,6 +201,11 @@ public:
         for (const auto& kind : kinds_) {
             if (std::find(pages_.begin(), pages_.end(), kind.page) == pages_.end()) pages_.push_back(kind.page);
         }
+        if (std::any_of(kinds_.begin(), kinds_.end(), [](const LookKind& one) { return !one.onlyWith.empty(); })) {
+            // Lines come and go with the choices of others.
+            menu.again = 0.1;
+            menu.refill = [this](MenuData& data) { data.choices = lines(pages_.empty() ? "" : pages_.front()); };
+        }
         const bool mixes = kind_.mixes && std::any_of(kinds_.begin(), kinds_.end(), [](const LookKind& one) { return one.replaces.has_value(); });
         if (pages_.size() > 1 || mixes) {
             for (const auto& page : pages_) menu.tabs.push_back(interface_->translate(page.empty() ? "Looks" : page));
@@ -241,6 +250,8 @@ public:
         for (const auto& kind : kinds_) {
             all.push_back({kind.name, {}});
             for (const auto& choice : kind.choices) all.back().second.push_back(choice.title);
+            auto& titles = all.back().second;
+            std::rotate(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(kind.usual), titles.begin() + static_cast<std::ptrdiff_t>(kind.usual) + 1);
         }
         return all;
     }
@@ -306,6 +317,13 @@ public:
             }
         }
         for (const auto& one : kinds_) {
+            if (!one.onlyWith.empty()) {
+                const LookKind* other = find(one.onlyWith);
+                if (!other || !other->onlyWith.empty()) throw ProjectError("game.txt", 1, "[look " + one.name + "] is only with '" + one.onlyWith + "', which should be a [look] that is always there");
+                for (const auto& title : one.onlyTitles) {
+                    if (!choiceOf(*other, title)) throw ProjectError("game.txt", 1, "[look " + one.name + "] is only with '" + title + "', but [look " + one.onlyWith + "] has no such choice");
+                }
+            }
             if (const LookKind* bare = one.bare.empty() ? nullptr : find(one.bare); !one.bare.empty() && (!bare || !bare->replaces)) throw ProjectError("game.txt", 1, "[look " + one.name + "] never shows '" + one.bare + "', but there is no [look " + one.bare + "] that replaces a color");
         }
         worn_ = known(worn_);
@@ -403,6 +421,13 @@ private:
         LookKind kind{.name = section.name, .title = fields.text("title", titled(section.name)), .page = fields.text("page", ""), .replaces = {}, .parts = {}, .choices = {}};
         kind.underClothes = fields.yes("under clothes", false);
         kind.bare = fields.text("never shows", "");
+        kind.playersOnly = fields.yes("players only", false);
+        if (const auto* only = fields.find("only with")) {
+            const auto colon = only->value.find(':');
+            kind.onlyWith = trimmed(only->value.substr(0, colon));
+            if (colon != std::string::npos) kind.onlyTitles = listed(only->value.substr(colon + 1));
+            if (kind.onlyWith.empty() || kind.onlyTitles.empty()) throw ProjectError(only->file, only->line, "'only with' needs a [look] and its choices, such as: only with = gender: Woman");
+        }
         if (!kind.bare.empty() && !kind.underClothes) throw ProjectError(section.file, section.line, "'never shows' is only for a [look] with under clothes = yes");
         for (const auto& part : listed(fields.text("parts", ""))) kind.parts.insert(part);
         const auto wrong = [](const Setting& setting, const std::string& what) { throw ProjectError(setting.file, setting.line, what); };
@@ -455,6 +480,11 @@ private:
                 }
             }
             add(*setting, std::move(choice));
+        }
+        if (const auto* usual = fields.find("usual"); usual && !kind.choices.empty()) {
+            const auto* choice = choiceOf(kind, usual->value);
+            if (!choice) wrong(*usual, "There is no choice named '" + usual->value + "'");
+            kind.usual = static_cast<std::size_t>(choice - kind.choices.data());
         }
         if (kind.choices.empty()) throw ProjectError(section.file, section.line, "This needs choices, such as: choice 1 = Long: looks/long hair. Or 'replaces' and 'colors'");
         return kind;
@@ -517,7 +547,11 @@ private:
     static std::size_t indexOf(const LookKind& kind, const Chosen& from) {
         const auto found = from.find(kind.name);
         const LookChoice* choice = found == from.end() ? nullptr : choiceOf(kind, found->second);
-        return choice ? static_cast<std::size_t>(choice - kind.choices.data()) : 0;
+        return choice ? static_cast<std::size_t>(choice - kind.choices.data()) : kind.usual;
+    }
+    [[nodiscard]] bool isThere(const LookKind& kind, const Chosen& from) const {
+        const LookKind* other = kind.onlyWith.empty() ? nullptr : find(kind.onlyWith);
+        return !other || std::find(kind.onlyTitles.begin(), kind.onlyTitles.end(), titleIn(*other, from)) != kind.onlyTitles.end();
     }
 
     // The color that somebody mixed for it, or nothing.
@@ -529,7 +563,7 @@ private:
     [[nodiscard]] std::string written(const Chosen& from) const {
         std::string text;
         for (const auto& kind : kinds_) {
-            if (mixedFor(kind, from) || indexOf(kind, from) > 0) text += (text.empty() ? "" : ";") + kind.name + "=" + titleIn(kind, from);
+            if (mixedFor(kind, from) || indexOf(kind, from) != kind.usual) text += (text.empty() ? "" : ";") + kind.name + "=" + titleIn(kind, from);
         }
         return text;
     }
@@ -577,6 +611,10 @@ private:
             }
         }
         for (const auto& kind : kinds_) {
+            if (!isThere(kind, looks)) {
+                if (kind.replaces) colors.push_back({*kind.replaces, *kind.replaces, kind.parts, true});
+                continue;
+            }
             const LookChoice& choice = kind.choices[hidden.contains(kind.name) ? 0 : indexOf(kind, looks)];
             auto& models = kind.underClothes ? shapes : worn;
             models.insert(models.end(), choice.models.begin(), choice.models.end());
@@ -614,7 +652,7 @@ private:
 
     // Of whoever is in the menu now.
     [[nodiscard]] Chosen& mine() { return edits_ ? edits_->looks : now_; }
-    [[nodiscard]] bool isFor(const LookKind& kind) const { return !edits_ || !edits_->without.contains(kind.name); }
+    [[nodiscard]] bool isFor(const LookKind& kind) const { return !edits_ || (!kind.playersOnly && !edits_->without.contains(kind.name)); }
     void showFigure() {
         const PlacedObject* like = edits_ ? nullptr : playerObject();
         for (const auto& one : project_->objects()) {
@@ -630,7 +668,7 @@ private:
     [[nodiscard]] std::vector<MenuChoice> lines(const std::string& page) {
         std::vector<MenuChoice> all;
         for (const auto& kind : kinds_) {
-            if (kind.page != page || !isFor(kind)) continue;
+            if (kind.page != page || !isFor(kind) || !isThere(kind, mine())) continue;
             MenuChoice line{kind.title};
             line.value = [this, name = kind.name]() -> std::string {
                 const LookKind* now = find(name);
@@ -702,7 +740,7 @@ private:
             showFigure();
         }, false});
         all.push_back({"Start over", [this] {
-            mine().clear();
+            std::erase_if(mine(), [&](const auto& one) { const LookKind* kind = find(one.first); return !kind || isFor(*kind); });
             showFigure();
         }, false});
         all.push_back({"Done", {}});

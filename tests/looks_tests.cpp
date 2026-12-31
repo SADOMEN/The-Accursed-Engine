@@ -202,6 +202,45 @@ int main() {
         const Model armored = dressed(aproned, {std::make_shared<const Model>(Model{"", {armor}})}, {});
         CHECK(seen(armored, -0.2, 1.2) == "green" && seen(armored, -0.2, 0.6) == "green" && seen(armored, 0.2, 1.2) == "red");
     });
+    test("a look can be there only with a choice of another one", [] {
+        Game files("[look gender]\nplayers only = yes\nchoice 1 = Man\nchoice 2 = Woman\n[look size]\nonly with = gender: Woman\nusual = Medium\nchoice 1 = Small: looks/hat\nchoice 2 = Medium: looks/hat, looks/hat\nchoice 3 = Large: looks/hat, looks/hat, looks/hat\n");
+        Playing game(files.folder.folder);
+        game.run(0.2);
+        auto& looks = game.kernel.get<Looks>();
+        auto& menus = game.kernel.get<Interface>();
+        const auto line = [&](const std::string& title) {
+            const auto& all = menus.menu()->choices;
+            const auto found = std::find_if(all.begin(), all.end(), [&](const MenuChoice& one) { return one.text == title; });
+            return found == all.end() ? nullptr : &*found;
+        };
+        CHECK(menus.menu() && line("Gender") && !line("Size"));
+        const auto turn = [&](const std::string& title, int by) {
+            const auto turned = line(title)->turned;
+            turned(by);
+            game.run(0.3);
+        };
+        turn("Gender", 1);
+        CHECK(line("Size") && line("Size")->value() == "Medium" && looks.chosen() == "gender=Woman");
+        turn("Size", 1);
+        CHECK(looks.chosen() == "gender=Woman;size=Large");
+        turn("Gender", 1);
+        CHECK(!line("Size") && line("Gender")->value() == "Man");
+        menus.close();
+        game.run(0.2);
+        const std::size_t man = rigOfPlayer(game).pieces.size();
+        CHECK(game.say("wear gender: Woman") && rigOfPlayer(game).pieces.size() == man + 3);
+        CHECK(game.say("wear size: Medium") && rigOfPlayer(game).pieces.size() == man + 2 && looks.chosen() == "gender=Woman");
+        // Somebody else keeps it, whatever happens in the menu.
+        std::string made;
+        looks.edit(game.project().player(), "Ada", "gender=Woman;size=Small;hat=Green", [&](const std::string& now) { made = now; }, {"hat"});
+        game.run(0.3);
+        CHECK(menus.menu() && !line("Gender") && !line("Hat") && line("Size") && line("Size")->value() == "Small");
+        const auto over = line("Start over")->chosen;
+        over();
+        menus.close();
+        game.run(0.2);
+        CHECK(made == "gender=Woman");
+    });
     test("a new game asks, and the player sees each change", [] {
         Game files;
         Playing game(files.folder.folder);
@@ -337,7 +376,7 @@ int main() {
         CHECK(game.at("hero").y < low + 0.1);
     });
     test("mistakes in the files are named", [] {
-        for (const std::string more : {"[look eyes]\n", "[look eyes]\nreplaces = #FFFFFF\n", "[look eyes]\nreplaces = #FFFFFF\ncolors = Red\n", "[look eyes]\nchoice 1 = A: looks/nothing\n", "[look hat]\nchoice 1 = A\n", "[look form]\nchoice 1 = A\n", "[look chest]\nunder clothes = yes\nnever shows = hat\nchoice 1 = A\n", "[look chest]\nnever shows = skin\nchoice 1 = A\n", "[look eyes]\nchoice 1 = A\nchoice 2 = A\n", "[form wolf]\n", "[form wolf]\nmodel = hero\nflies = -1\n", "[form wolf]\nmodel = hero\nwhen ends = dance\n"}) {
+        for (const std::string more : {"[look eyes]\n", "[look eyes]\nreplaces = #FFFFFF\n", "[look eyes]\nreplaces = #FFFFFF\ncolors = Red\n", "[look eyes]\nchoice 1 = A: looks/nothing\n", "[look hat]\nchoice 1 = A\n", "[look form]\nchoice 1 = A\n", "[look chest]\nunder clothes = yes\nnever shows = hat\nchoice 1 = A\n", "[look chest]\nnever shows = skin\nchoice 1 = A\n", "[look chest]\nonly with = hat: Blue\nchoice 1 = A\n", "[look chest]\nonly with = hat\nchoice 1 = A\n", "[look chest]\nusual = B\nchoice 1 = A\n", "[look eyes]\nchoice 1 = A\nchoice 2 = A\n", "[form wolf]\n", "[form wolf]\nmodel = hero\nflies = -1\n", "[form wolf]\nmodel = hero\nwhen ends = dance\n"}) {
             Game files(more);
             bool said = false;
             try {

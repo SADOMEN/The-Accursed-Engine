@@ -2443,6 +2443,8 @@ choice 2 = Wide hat: looks/wide hat
 - In such a model, a part with the name of a part of the body is only there to hold on to. When it has a skin, that is painted over the body, and clear pixels change nothing. All other parts are worn: `attached to = head` lets them move along with the head.
 - `sizes = Broad 1.15 1 1.1, Short 0.95 0.9 0.95` instead has how wide, tall and deep the whole body is, with everything it wears. The feet stay on the ground, and what the player bumps into stays the same.
 - `under clothes = yes` is for shapes of the body itself, such as a chest or a belly. Their models have a smooth part `attached to = torso` that comes out of the front. Whatever is in front of the body there goes over it, with its pattern: shirts, aprons and armor. `never shows = skin` leaves out the color of `[look skin]`, so that a hole in a shirt does not show there.
+- `only with = gender: Woman` is for a look that is only there with one of those choices of another one. Otherwise it is not in the menu, and nothing of it shows.
+- `usual = Medium` is the choice of whoever has not chosen, when that is not the first one. `players only = yes` keeps players from changing it for somebody else.
 - `page = Head` puts a look under a tab with that name. The tabs are there from two pages on.
 - `own colors = yes` in `[looks]` adds a tab where players mix a color from red, green and blue for each look that `replaces` one. It is saved as `#E0A478`, and `wear skin: #E0A478` works too.
 - Looks are painted in the order of the file, so marks on the skin should come before the shirt.
