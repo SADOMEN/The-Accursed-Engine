@@ -113,8 +113,8 @@ bool isIn(const std::string& name, const std::vector<std::string>& all) { return
 class PeopleModule final : public Module, public People, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-people", {0, 1}, {{"people", {1, 6}}},
-                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 1}}, {"holding", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-people", {0, 1}, {{"people", {1, 7}}},
+                {{"world", {1, 0}}, {"blocks", {1, 1}}, {"world building", {2, 7}}, {"commands", {1, 0}}, {"interface", {1, 0}}, {"gameplay", {1, 0}}, {"looks", {1, 4}}, {"holding", {1, 1}}, {"names", {1, 2}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -427,7 +427,7 @@ public:
                     }
                 }
             };
-            for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.childrenNever, &files.people.old}) known(*pools, files.people.file, files.people.line);
+            for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.childrenNever, &files.people.old, &files.people.later}) known(*pools, files.people.file, files.people.line);
             for (const auto* kinds : {&files.jobs, &files.personalities, &files.traits, &files.races, &files.ages}) {
                 for (const auto& one : *kinds) known(one.wears, one.file, one.line);
             }
@@ -679,7 +679,7 @@ private:
     // What age changes about their looks goes over those that they were born with, which their children can have.
     void show(Person& person) const {
         const auto* stage = stageOf(person);
-        person.shown = person.looks;
+        person.shown = person.styled.empty() ? person.looks : person.styled;
         const auto* job = named(files_.jobs, person.job);
         std::string worn;
         if (job && !job->equips.empty()) {
@@ -689,7 +689,7 @@ private:
                 if (looks_->knowsWorn(thing)) worn += (worn.empty() ? ";worn=" : "/") + thing;
             }
         }
-        if (!stage || stage->wears.empty()) {
+        if (!stage || stage->wears.empty() || !person.styled.empty()) {
             person.shown += worn;
             return;
         }
@@ -826,7 +826,7 @@ private:
             if (std::string trait = byShare(files_.traits, [](const PersonalKind& one) { return one.share; }); !trait.empty()) made.traits.push_back(std::move(trait));
         }
         made.startAge = made.age;
-        made.looks = looksOf(made, luck);
+        made.looks = looksOf(made, luck, of.version);
         if (job.empty()) grownOld(made);
         show(made);
         made.mood = usualMood(made);
@@ -855,13 +855,15 @@ private:
         return own.roll() < files_.people.together ? any(all) : any(own);
     }
 
-    [[nodiscard]] std::string looksOf(const Person& person, Luck& luck) const {
+    [[nodiscard]] std::string looksOf(const Person& person, Luck& luck, int version = 1000000) const {
         const PeopleKind& kind = files_.people;
         std::map<std::string, std::string> chosen;
         for (auto [look, titles] : looks_->choices()) {
             const std::string usual = titles.front();
             static const LookPools nothing;
-            for (const auto* never : {&kind.never, person.woman ? &kind.womenNever : &kind.menNever, person.age < 18 ? &kind.childrenNever : &nothing}) {
+            const LookPools& later = version < kind.laterSince ? kind.later : nothing;
+            if (const auto found = later.find(look); found != later.end() && found->second.empty()) continue;
+            for (const auto* never : {&later, &kind.never, person.woman ? &kind.womenNever : &kind.menNever, person.age < 18 ? &kind.childrenNever : &nothing}) {
                 const auto found = never->find(look);
                 if (found == never->end()) continue;
                 std::erase_if(titles, [&](const std::string& title) { return title != usual && (found->second.empty() || std::find(found->second.begin(), found->second.end(), title) != found->second.end()); });
@@ -920,21 +922,32 @@ private:
 
     // ---- What changed about them, as text ----
 
-    [[nodiscard]] static std::string written(const Person& person) { return textOf(std::round(person.mood)) + ";" + person.order + ";" + textOf(std::ceil(person.hired)) + ";" + (person.moved ? std::to_string(person.home.x) + " " + std::to_string(person.home.y) + " " + std::to_string(person.home.z) : "") + ";" + person.follows; }
+    [[nodiscard]] static std::string written(const Person& person) { return textOf(std::round(person.mood)) + ";" + person.order + ";" + textOf(std::ceil(person.hired)) + ";" + (person.moved ? std::to_string(person.home.x) + " " + std::to_string(person.home.y) + " " + std::to_string(person.home.z) : "") + ";" + person.follows + ";" + inOneWord(person.styled); }
+    // Without a ;, which is between the others.
+    [[nodiscard]] static std::string inOneWord(std::string looks) {
+        std::replace(looks.begin(), looks.end(), ';', '|');
+        return looks;
+    }
     static std::optional<BlockPlace> homeIn(const std::string& line) {
-        const auto parts = split(line, ';', 5);
+        const auto parts = split(line, ';', 6);
         const auto at = split(parts.size() > 4 ? parts[3] : "", ' ');
         const auto x = numberIn(at.front()), y = numberIn(partOf(at, 1)), z = numberIn(partOf(at, 2));
         if (!x || !y || !z || std::max({std::abs(*x), std::abs(*y), std::abs(*z)}) > 1e6) return std::nullopt;
         return BlockPlace{static_cast<int>(*x), static_cast<int>(*y), static_cast<int>(*z)};
     }
-    static void read(const std::string& line, Person& person) {
-        const auto parts = split(line, ';', 5);
+    void read(const std::string& line, Person& person) const {
+        const auto parts = split(line, ';', 6);
         person.mood = std::clamp(numberIn(parts.front()).value_or(0), -mostMood, mostMood);
         person.order = partOf(parts, 1) == "stay" || partOf(parts, 1) == "follow" ? parts[1] : "";
         // Games from before anybody could be hired have the name there.
         person.hired = parts.size() > 4 ? std::clamp(numberIn(parts[2]).value_or(0), 0.0, 1e6) : 0;
-        person.follows = person.order == "follow" || person.hired > 0 ? parts.back() : "";
+        person.follows = person.order == "follow" || person.hired > 0 ? partOf(parts, std::min<std::size_t>(parts.size() - 1, 4)) : "";
+        std::string styled = partOf(parts, 5);
+        std::replace(styled.begin(), styled.end(), '|', ';');
+        if (styled = looks_->cleaned(styled); styled != person.styled) {
+            person.styled = styled;
+            show(person);
+        }
         if (const auto home = homeIn(line)) {
             person.home = *home;
             person.moved = true;
@@ -944,7 +957,7 @@ private:
         if (guest()) return {};
         std::map<std::string, std::string> all = kept_;
         for (const auto& [id, person] : persons_) {
-            if (!person.order.empty() || person.moved || std::abs(person.mood - usualMood(person)) >= 1) all[id] = written(person);
+            if (!person.order.empty() || person.moved || !person.styled.empty() || std::abs(person.mood - usualMood(person)) >= 1) all[id] = written(person);
             else all.erase(id);
         }
         return all;
@@ -1431,7 +1444,14 @@ private:
             tellAbout(object, 0);
             return reply;
         }
-        if (what == "meet") reply = meets(person->second, player);
+        if (what == "style") {
+            if (!canStyle(person->second, heartsOf(person->first, player))) return {};
+            const std::string looks = looks_->cleaned(about);
+            person->second.styled = looks == looks_->cleaned(person->second.looks) ? "" : looks;
+            show(person->second);
+            dressAgain(person->first);
+            reply.said = pick(files_.people.thanks);
+        } else if (what == "meet") reply = meets(person->second, player);
         else if (const auto* way = named(files_.ways, about); what == "talk" && way) reply = talks(person->second, player, *way);
         else if (what == "give" && gameplay_->items().contains(about)) reply = takes(person->second, player, about);
         else if (what == "ask") reply = asked(person->second, player, about);
@@ -1481,15 +1501,19 @@ private:
         network_->send(channel, "said;" + object + ";" + textOf(std::round(heartsOf(objects_.at(object), player))) + ";" + std::to_string(reply.present) + ";" + reply.takes + ";" + reply.said, number);
     }
     void fromHost(const std::string& text) {
-        const auto parts = split(text, ';', text.starts_with("is;") ? 8 : 6);
+        const auto parts = split(text, ';', text.starts_with("is;") ? 9 : 6);
         const std::string object = network_->nameHere(partOf(parts, 1));
         if (parts.front() == "ray") {
             if (const PlacedObject* enemy = project_ ? project_->find(network_->nameHere(partOf(parts, 3))) : nullptr) messages_->publish(ObjectAttacks{object, true, enemy->id, partOf(parts, 2)});
         } else if (parts.front() == "is") {
             const std::string& id = parts.size() > 2 ? parts[2] : "";
             objects_[object] = id;
-            told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5) + ";" + partOf(parts, 6) + ";" + partOf(parts, 7);
-            if (const auto person = persons_.find(id); person != persons_.end()) read(told_[id], person->second);
+            told_[id] = partOf(parts, 3) + ";" + partOf(parts, 4) + ";" + partOf(parts, 5) + ";" + partOf(parts, 6) + ";" + partOf(parts, 7) + ";" + partOf(parts, 8);
+            if (const auto person = persons_.find(id); person != persons_.end()) {
+                const std::string before = person->second.styled;
+                read(told_[id], person->second);
+                if (person->second.styled != before) dressAgain(id);
+            }
         } else if (parts.front() == "loud") {
             interface_->say(text.substr(5));
         } else if (parts.front() == "punished") {
@@ -1546,6 +1570,15 @@ private:
             }, false});
             menu.choices.back().dim = !can;
         }
+        if (canStyle(*person, now)) {
+            menu.choices.push_back({"Change what they look like", [this, whom] {
+                const Person* one = personOf(whom);
+                if (!one) return;
+                looks_->edit(whom, one->first, one->styled.empty() ? one->looks : one->styled, [this, whom](const std::string& looks) {
+                    if (project_ && scene() && personOf(whom)) say("style", whom, looks);
+                });
+            }, false});
+        }
         menu.choices.push_back({"Give something", [this, whom] { openGifts(whom); }, false});
         if (person->age >= 18) {
             const auto order = [&](const std::string& title, const std::string& what) {
@@ -1569,6 +1602,8 @@ private:
         if (job && !job->trade.empty()) menu.choices.push_back({job->tradeTitle, [this, whom, trade = job->trade] { (void)commands_->run(trade, {scene_, project_->player(), whom}); }});
         menu.choices.push_back({"Goodbye", {}});
     }
+
+    [[nodiscard]] bool canStyle(const Person& person, double hearts) const { return files_.people.styles > 0 && person.age >= 3 && hearts >= files_.people.styles; }
 
     void openGifts(ObjectId whom) {
         MenuData menu{.title = interface_->translate("Give something"), .text = "", .choices = {}, .name = menuName};

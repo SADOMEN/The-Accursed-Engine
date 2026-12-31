@@ -1144,6 +1144,8 @@ bad = I do not get it.
 | `never`, `women never`, `men never` | Looks they do not have. Without choices after the name, it is all but the first one | All looks |
 | `usually` | How many have the first choice of a look | As many as each other choice |
 | `old` | Looks of those over 60 | |
+| `later`, `later since version` | Looks, written as in `never`, that nobody has in land from before that `version` of the `[landscape]`. A name without choices is a whole new look. So everybody in older worlds stays as they were | None |
+| `style from` | The hearts from which a player can change what somebody looks like, in the menu for talking | Never |
 | `children`, `traits` | How many are children, and how many have a trait | `0.15`, `0.25` |
 | `friends from`, `follow from` | The hearts of a friend, and of one who comes along or stays when asked | `40`, `15` |
 | `reach` | Meters from a player at which they are there | `64` |
@@ -2209,6 +2211,10 @@ choice 2 = Wide hat: looks/wide hat
 - `replaces` is a color of the body. Every pixel near it gets the new color, and keeps its light and dark spots. With `parts = head, left arm`, only those parts change. `usual` is the name of the body's own color.
 - A choice can have models, with a comma between them. A choice without any leaves the body as it is.
 - In such a model, a part with the name of a part of the body is only there to hold on to. When it has a skin, that is painted over the body, and clear pixels change nothing. All other parts are worn: `attached to = head` lets them move along with the head.
+- `sizes = Broad 1.15 1 1.1, Short 0.95 0.9 0.95` instead has how wide, tall and deep the whole body is, with everything it wears. The feet stay on the ground, and what the player bumps into stays the same.
+- `page = Head` puts a look under a tab with that name. The tabs are there from two pages on.
+- `own colors = yes` in `[looks]` adds a tab where players mix a color from red, green and blue for each look that `replaces` one. It is saved as `#E0A478`, and `wear skin: #E0A478` works too.
+- Looks are painted in the order of the file, so marks on the skin should come before the shirt.
 - What is worn can have the colors of the body too, so hair in the color of the body's hair changes with it.
 - `wear hat: Wide hat` changes one thing, and `look hat` is what it is now, in a text or a condition.
 - The choices are saved with the world. Players of a shared game see each other's.

@@ -22,6 +22,7 @@ struct Person {
     int age = 30;       // years
     int startAge = 30;  // how old they were at first, whatever happened since
     std::string looks;  // those they were born with, see Looks::chosen. Their race is there too, such as "race=elf"
+    std::string styled; // what a player chose for them instead, or empty
     std::string shown;  // what they look like now, such as with gray hair
     std::string race;   // the name of a [race], or empty
     std::string job, personality; // names of a [job] and a [personality], or empty

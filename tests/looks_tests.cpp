@@ -181,6 +181,38 @@ int main() {
         CHECK(std::abs(rigOfPlayer(game).pieces.at(1).look.position.y - head.y) < 1e-9);
         CHECK(!game.say("wear hat: Blue") || !game.failed.empty());
     });
+    test("players mix colors of their own, and have another size", [] {
+        Game files;
+        files.folder.write("game.txt", "start = field\n[looks]\nown colors = yes\n[look skin]\npage = Head\nreplaces = #D8A47F\ncolors = Dark #503020\n[look build]\npage = Body\nsizes = Broad 1.5 1 1.2, Very small 0.8 0.5 0.8\n");
+        Playing game(files.folder.folder);
+        game.run(0.1);
+        auto& looks = game.kernel.get<Looks>();
+        auto& menus = game.kernel.get<Interface>();
+        CHECK(menus.menu() && menus.menu()->tabs == std::vector<std::string>({"Head", "Body", "Own colors"}));
+        const auto page = [&](std::size_t tab) {
+            MenuData data = *menus.menu();
+            data.tab = tab;
+            data.refill(data);
+            return data.choices;
+        };
+        CHECK(page(0)[0].value() == "Usual" && page(1)[0].text == "Build" && page(2)[0].value() == "Skin" && page(2)[1].value() == "216");
+        page(2)[1].turned(1);
+        CHECK(looks.chosen() == "skin=#E0A47F" && page(0)[0].value() == "#E0A47F");
+        page(2)[3].turned(-1);
+        CHECK(looks.chosen() == "skin=#E0A478" && game.value("look skin") == "#E0A478");
+        page(1)[0].turned(1);
+        menus.close();
+        game.run(0.1);
+        const Rig& rig = rigOfPlayer(game);
+        CHECK(std::abs(rig.pieces.at(0).look.size.x - 0.75) < 1e-6 && std::abs(rig.pieces.at(0).look.size.y - 1) < 1e-6 && std::abs(rig.pieces.at(1).look.color.red - 224.0f / 255) < 0.02f);
+        const std::string all = looks.chosen();
+        looks.choose("");
+        looks.choose(all + ";skin=#12;build=#FFFFFF");
+        CHECK(looks.chosen() == all && all == "skin=#E0A478;build=Broad");
+        // Feet stay where they were.
+        looks.choose("build=Very small");
+        CHECK(std::abs(rigOfPlayer(game).pieces.at(0).look.size.y - 0.5) < 1e-6);
+    });
     test("looks are saved, and nonsense is left out", [] {
         Game files;
         Playing game(files.folder.folder);

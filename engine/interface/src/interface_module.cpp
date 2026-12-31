@@ -976,7 +976,7 @@ private:
         const auto all = choices(menu);
         menu.chosen = std::min(menu.chosen, all.empty() ? 0 : all.size() - 1);
         if (isTree(menu)) return drawTree(window, menu, all);
-        if (menu.data.tabs.size() > 1 || std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return !one.path.empty() || one.details; })) return drawLists(window, menu, all);
+        if ((menu.data.tabs.size() > 1 && !menu.data.atSide) || std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return !one.path.empty() || one.details; })) return drawLists(window, menu, all);
         otherRows_.clear();
         tabs_.clear();
         const int pad = letters_, row = menu.data.atSide ? letters_ * 7 / 5 : letters_ * 2, high = row - (menu.data.atSide ? std::max(letters_ / 12, 1) : letters_ / 4), most = static_cast<int>(window.width * (menu.data.image ? besideImage : widestMenu)), large = menu.data.alone ? letters_ * 5 / 2 : letters_ * 3 / 2;
@@ -999,6 +999,14 @@ private:
             }
         }
         inside = std::max(inside, std::min(names + things, most));
+        // Tabs of a menu at the side are small, and it stays where it is for each of them.
+        const bool tabbed = menu.data.atSide && menu.data.tabs.size() > 1;
+        std::vector<int> tabWidths;
+        if (tabbed) {
+            int total = 0;
+            for (const auto& one : menu.data.tabs) total += tabWidths.emplace_back(painter().measure(written(one), theme_.font, letters_).first + pad) + pad / 4;
+            inside = std::max({inside, total - pad / 4, letters_ * 22});
+        }
         int width = inside + 2 * pad;
 
         std::vector<Paint> paints(1);
@@ -1010,6 +1018,16 @@ private:
             paints.push_back({Paint::Kind::text, pad, top, inside, textSize.second, theme_.text, 1, nullptr, text, letters_, menu.data.alone, true});
             top += textSize.second + pad / 2;
         }
+        const int fromLeft = letters_, fromTop = letters_ * 2;
+        for (std::size_t i = 0, along = 0; i < tabWidths.size(); ++i) {
+            const int from = pad + static_cast<int>(along);
+            const bool now = i == menu.data.tab;
+            paints.push_back({Paint::Kind::box, from, top, tabWidths[i], row, now ? theme_.chosen : theme_.button, 1});
+            paints.push_back({Paint::Kind::text, from, top, tabWidths[i], row, now ? theme_.title : theme_.text, 1, nullptr, written(menu.data.tabs[i]), letters_, true});
+            tabs_.push_back({{fromLeft + from, fromTop + top, tabWidths[i], row}, i});
+            along += static_cast<std::size_t>(tabWidths[i] + pad / 4);
+        }
+        if (tabbed) top += row + pad / 2;
         // Long lists show the part around the choice.
         const std::size_t fits = std::min(all.size(), static_cast<std::size_t>(std::max((static_cast<int>(window.height * (menu.data.atSide ? tallestSide : tallestMenu)) - top - pad) / row, 1)));
         menu.first = std::min(menu.first, all.size() - fits);
@@ -1055,7 +1073,7 @@ private:
             showImage(menuImageName, image, imageArea_.left, imageArea_.top, wide, tall);
         }
         paints.front() = {Paint::Kind::box, 0, 0, width, height, theme_.back, theme_.solid};
-        const int left = menu.data.atSide ? letters_ : (window.width - width) / 2, down = menu.data.atBottom ? window.height - height - letters_ : (window.height - height) / 2;
+        const int left = menu.data.atSide ? fromLeft : (window.width - width) / 2, down = tabbed ? fromTop : menu.data.atBottom ? window.height - height - letters_ : (window.height - height) / 2;
         show(menuName, left, std::max(down, 0), width, height, paints);
         for (auto& [area, index] : rows_) {
             area.left += left;

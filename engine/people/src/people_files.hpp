@@ -32,6 +32,9 @@ struct PeopleKind {
     std::vector<std::string> women, men, families; // names
     LookPools never, womenNever, menNever, childrenNever; // looks that they do not have. An empty list is all but the first choice
     LookPools old;                        // looks of those over 60
+    LookPools later;                      // looks that nobody has in land from before laterSince, so that everybody there stays as they were
+    int laterSince = 0;
+    double styles = 0;                    // hearts from which a player can change what they look like, or 0 for never
     double together = 0.7;                // how many houses of a village have its usual race
     std::map<std::string, double> usually; // how many have the first choice of a [look], such as no hat
     double children = 0.15, traits = 0.25; // parts of all

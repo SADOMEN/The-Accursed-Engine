@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "accursed/kernel/module.hpp"
+#include <functional>
+
 #include "accursed/world/scene.hpp"
 
 namespace accursed {
@@ -24,6 +26,10 @@ public:
     // The menu where the player chooses, next to a picture of the character.
     virtual void open() = 0;
     [[nodiscard]] virtual bool isOpen() const = 0;
+    // The same menu for somebody else, who has the body of this object. 'done' gets what was chosen, as in chosen().
+    virtual void edit(ObjectId object, const std::string& title, const std::string& looks, std::function<void(const std::string&)> done) = 0;
+    // Only what this game knows, as in chosen(). For text from elsewhere.
+    [[nodiscard]] virtual std::string cleaned(const std::string& looks) const = 0;
 
     // Everything that was chosen, as one line of text, such as "hair=Long;skin=Dark".
     [[nodiscard]] virtual std::string chosen() const = 0;

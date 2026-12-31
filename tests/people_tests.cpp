@@ -157,6 +157,49 @@ int main() {
         CHECK(all.who(object)->order.empty());
     });
 
+    test("a friend lets the player change what they look like, and it lasts", [] {
+        TestFolder files;
+        write(files);
+        std::string text = rules;
+        text.replace(text.find("friends from"), 0, "style from = 30\nlater = hat: Tall\nlater since version = 5\n");
+        files.write("game.txt", "start = a\n" + blocks + village + text);
+        SaveData saved;
+        std::string id;
+        {
+            Playing game(files.folder);
+            game.run(3);
+            const auto [object, person] = grownUp(game);
+            id = person.id;
+            for (const auto& [who, one] : people(game).here()) CHECK(one.looks.find("Tall") == std::string::npos); // this land is older
+            Interface& interface = game.kernel.get<Interface>();
+            const auto offers = [&] {
+                CHECK(game.kernel.get<Commands>().run("meet", {"a", game.project().player(), object}));
+                game.run(0.1);
+                for (const auto& one : interface.menu()->choices) {
+                    if (one.text != "Change what they look like") continue;
+                    const auto chosen = one.chosen;
+                    chosen();
+                    return true;
+                }
+                interface.closeAll();
+                return false;
+            };
+            CHECK(!offers());
+            people(game).addHearts(id, 33);
+            beside(game, object);
+            CHECK(offers() && interface.menu()->title == person.first);
+            interface.menu()->choices.at(0).turned(1);
+            interface.close();
+            game.run(0.2);
+            CHECK(people(game).who(object)->shown == "hat=Tall" && people(game).who(object)->looks == person.looks);
+            CHECK(game.kernel.get<Looks>().chosen().empty());
+            saved = game.project().save();
+        }
+        Playing game(files.folder);
+        game.project().restore(saved);
+        game.run(3);
+        CHECK(people(game).person(id) && people(game).person(id)->shown == "hat=Tall" && people(game).person(id)->order.empty());
+    });
     test("a saved world keeps hearts, moods and orders, and everybody is there once", [] {
         TestFolder files;
         write(files);
