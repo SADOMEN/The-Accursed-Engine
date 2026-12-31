@@ -31,6 +31,7 @@ struct PeopleKind {
     int least = 4, most = 16;             // in one place
     std::vector<std::string> women, men, families; // names
     LookPools never, womenNever, menNever, childrenNever; // looks that they do not have. An empty list is all but the first choice
+    LookPools womenWear, menWear;         // looks of grown-ups only, that change nothing about the others that they have
     LookPools old;                        // looks of those over 60
     LookPools later;                      // looks that nobody has in land from before laterSince, so that everybody there stays as they were
     int laterSince = 0;

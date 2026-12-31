@@ -1142,6 +1142,7 @@ bad = I do not get it.
 | `beds` | The blocks that are beds. People live near one, and those who share a house share a family name | None |
 | `for each bed`, `least`, `most` | How many there are | `0.7`, `4`, `16` |
 | `never`, `women never`, `men never` | Looks they do not have. Without choices after the name, it is all but the first one | All looks |
+| `women wear`, `men wear` | Looks that only grown-ups have, on top of their others, such as `figure: Small, Medium`. Each one keeps theirs. Children never have them, and nobody else changes, also in older worlds | None |
 | `usually` | How many have the first choice of a look | As many as each other choice |
 | `old` | Looks of those over 60 | |
 | `later`, `later since version` | Looks, written as in `never`, that nobody has in land from before that `version` of the `[landscape]`. A name without choices is a whole new look. So everybody in older worlds stays as they were | None |
@@ -2441,6 +2442,7 @@ choice 2 = Wide hat: looks/wide hat
 - A choice can have models, with a comma between them. A choice without any leaves the body as it is.
 - In such a model, a part with the name of a part of the body is only there to hold on to. When it has a skin, that is painted over the body, and clear pixels change nothing. All other parts are worn: `attached to = head` lets them move along with the head.
 - `sizes = Broad 1.15 1 1.1, Short 0.95 0.9 0.95` instead has how wide, tall and deep the whole body is, with everything it wears. The feet stay on the ground, and what the player bumps into stays the same.
+- `under clothes = yes` is for shapes of the body itself, such as a chest or a belly. Their models have a smooth part `attached to = torso` that comes out of the front. Whatever is in front of the body there goes over it, with its pattern: shirts, aprons and armor. `never shows = skin` leaves out the color of `[look skin]`, so that a hole in a shirt does not show there.
 - `page = Head` puts a look under a tab with that name. The tabs are there from two pages on.
 - `own colors = yes` in `[looks]` adds a tab where players mix a color from red, green and blue for each look that `replaces` one. It is saved as `#E0A478`, and `wear skin: #E0A478` works too.
 - Looks are painted in the order of the file, so marks on the skin should come before the shirt.

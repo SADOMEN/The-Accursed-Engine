@@ -112,6 +112,8 @@ PeopleKind readEverybody(const Section& section) {
     made.womenNever = from.looks("women never");
     made.menNever = from.looks("men never");
     made.childrenNever = from.looks("children never");
+    made.womenWear = from.looks("women wear");
+    made.menWear = from.looks("men wear");
     made.old = from.looks("old");
     made.later = from.looks("later");
     made.laterSince = static_cast<int>(from.number("later since version", 0, 0, 1000000));

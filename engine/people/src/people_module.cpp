@@ -431,7 +431,7 @@ public:
                     }
                 }
             };
-            for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.childrenNever, &files.people.old, &files.people.later}) known(*pools, files.people.file, files.people.line);
+            for (const auto* pools : {&files.people.never, &files.people.womenNever, &files.people.menNever, &files.people.childrenNever, &files.people.womenWear, &files.people.menWear, &files.people.old, &files.people.later}) known(*pools, files.people.file, files.people.line);
             for (const auto* kinds : {&files.jobs, &files.personalities, &files.traits, &files.races, &files.ages}) {
                 for (const auto& one : *kinds) known(one.wears, one.file, one.line);
             }
@@ -680,10 +680,34 @@ private:
         for (const char c : person.id) reason = reason * 31 + static_cast<unsigned char>(c);
         return Luck(reason);
     }
+    // Looks that only grown women or men have. They are not a part of what somebody is born with, so everybody in
+    // older worlds has them too, and stays the same otherwise.
+    [[nodiscard]] bool forGrownUps(const std::string& look) const { return files_.people.womenWear.contains(look) || files_.people.menWear.contains(look); }
+    [[nodiscard]] std::set<std::string> notFor(const Person& person) const {
+        std::set<std::string> all;
+        if (person.age >= 18) return all;
+        for (const auto* pools : {&files_.people.womenWear, &files_.people.menWear}) {
+            for (const auto& [look, titles] : *pools) all.insert(look);
+        }
+        return all;
+    }
+    // Before age and work change anything about them, or as a player wanted it.
+    [[nodiscard]] std::string usualLooks(const Person& person, bool styled = true) const {
+        const bool own = !styled || person.styled.empty();
+        auto looks = looksIn(own ? person.looks : person.styled);
+        for (const auto& look : notFor(person)) looks.erase(look);
+        if (own && person.age >= 18) {
+            Luck luck = luckOf(person, 53);
+            for (const auto& [look, titles] : person.woman ? files_.people.womenWear : files_.people.menWear) {
+                if (!titles.empty()) looks[look] = luck.oneOf(titles);
+            }
+        }
+        return lineOf(looks);
+    }
     // What age changes about their looks goes over those that they were born with, which their children can have.
     void show(Person& person) const {
         const auto* stage = stageOf(person);
-        person.shown = person.styled.empty() ? person.looks : person.styled;
+        person.shown = usualLooks(person);
         const auto* job = named(files_.jobs, person.job);
         std::string worn;
         if (job && !job->equips.empty()) {
@@ -697,7 +721,7 @@ private:
             person.shown += worn;
             return;
         }
-        auto looks = looksIn(person.looks);
+        auto looks = looksIn(person.shown);
         Luck luck = luckOf(person, 11);
         for (const auto& [look, titles] : stage->wears) {
             if (!titles.empty()) looks[look] = luck.oneOf(titles);
@@ -863,6 +887,7 @@ private:
         const PeopleKind& kind = files_.people;
         std::map<std::string, std::string> chosen;
         for (auto [look, titles] : looks_->choices()) {
+            if (forGrownUps(look)) continue; // see usualLooks
             const std::string usual = titles.front();
             static const LookPools nothing;
             const LookPools& later = version < kind.laterSince ? kind.later : nothing;
@@ -1451,7 +1476,7 @@ private:
         if (what == "style") {
             if (!canStyle(person->second, heartsOf(person->first, player))) return {};
             const std::string looks = looks_->cleaned(about);
-            person->second.styled = looks == looks_->cleaned(person->second.looks) ? "" : looks;
+            person->second.styled = looks == looks_->cleaned(usualLooks(person->second, false)) ? "" : looks;
             show(person->second);
             dressAgain(person->first);
             reply.said = pick(files_.people.thanks);
@@ -1578,9 +1603,9 @@ private:
             menu.choices.push_back({"Change what they look like", [this, whom] {
                 const Person* one = personOf(whom);
                 if (!one) return;
-                looks_->edit(whom, one->first, one->styled.empty() ? one->looks : one->styled, [this, whom](const std::string& looks) {
+                looks_->edit(whom, one->first, usualLooks(*one), [this, whom](const std::string& looks) {
                     if (project_ && scene() && personOf(whom)) say("style", whom, looks);
-                });
+                }, notFor(*one));
             }, false});
         }
         menu.choices.push_back({"Give something", [this, whom] { openGifts(whom); }, false});

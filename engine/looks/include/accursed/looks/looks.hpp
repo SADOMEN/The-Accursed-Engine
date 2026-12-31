@@ -2,6 +2,7 @@
 #pragma once
 
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,7 +28,8 @@ public:
     virtual void open() = 0;
     [[nodiscard]] virtual bool isOpen() const = 0;
     // The same menu for somebody else, who has the body of this object. 'done' gets what was chosen, as in chosen().
-    virtual void edit(ObjectId object, const std::string& title, const std::string& looks, std::function<void(const std::string&)> done) = 0;
+    // Each [look] in 'without' is not for them, and not in the menu.
+    virtual void edit(ObjectId object, const std::string& title, const std::string& looks, std::function<void(const std::string&)> done, const std::set<std::string>& without = {}) = 0;
     // Only what this game knows, as in chosen(). For text from elsewhere.
     [[nodiscard]] virtual std::string cleaned(const std::string& looks) const = 0;
 
