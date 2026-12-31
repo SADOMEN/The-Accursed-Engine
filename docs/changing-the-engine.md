@@ -63,6 +63,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Growing older, and birthdays | `engine/birthdays/src/birthdays_module.cpp` |
 | The map | `engine/map/src/map_module.cpp` |
 | Totems of villages, and raids | `engine/raids/src/raids_module.cpp` |
+| Bands who roam the land, for hire or against you | `engine/bands/src/bands_module.cpp` |
 | Moves of bosses, and rites | `engine/bosses/src/bosses_module.cpp` |
 | Day and night, and what is in the sky | `engine/day/src/day_module.cpp` |
 | Weather and lightning | `engine/weather/src/weather_module.cpp` |

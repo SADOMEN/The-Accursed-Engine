@@ -1669,6 +1669,55 @@ A totem belongs to the `[faction]` of those who live there. It is taken by anoth
 
 `[raid <faction>]` has `creatures`, which take turns, a `leader` for the last wave, `totem`, and `comes`: how often it is them who come by themselves, compared with the others, or `0` for never. The command `raid vampires` lets them come to the nearest village now. Texts and conditions can have `raiders`, `raid village`, `raid wave`, `raid waves`, `raid left`, `totem holder`, `totem taker` and `totem taken`, which goes from 0 to 100.
 
+Bands roam the land, for hire, after a creature, or after the coins of a player:
+
+```
+[band mercenaries]
+title = Mercenaries
+members = swordsman, archer
+many = 3
+every = 240
+hunts = bear, wolf
+says = Good roads to you
+says hunting = Somebody pays us for the {band target}. Help us, and you get a part
+when done = add 20 coins
+hire title = Hire them for 60 coins
+hire needs = coins >= 60
+hire pays = add -60 coins
+
+[band robbers]
+members = robber
+demand says = Your coins, or your life
+demand title = Give them 25 coins
+demand needs = coins >= 25
+demand pays = add -25 coins
+
+[object robber]
+model = hero
+controls = npc
+starts = no
+chases = 20
+chases when = band hostile = yes
+attack = if band hostile = yes: add -5 health
+when used = talk to band
+when hit = anger band
+```
+
+| `[band]` | What it does | Without it |
+| --- | --- | --- |
+| `members` | Objects, which take turns | Needed |
+| `fewest`, `many` | How many they are | `1`, `3` |
+| `every`, `most`, `when` | Seconds until the next one comes, how many there are at once, and a condition. With `most = 0` they only come with the command `band robbers` | `200`, `1`, always |
+| `nearest`, `furthest`, `leaves` | Blocks from a player where they appear, and at which they are gone | `28`, `45`, `110` |
+| `hunts`, `hunts chance` | Creatures that they are paid for. One that is near, or else one more of them, and how likely that is | They only roam, `1` |
+| `says`, `says hunting` | What they say, with a \| in between | Nothing |
+| `when done` | Commands for each player who is near when that creature is dead | Nothing |
+| `hire title`, `hire needs`, `hire pays`, `hire lasts` | Whoever hires them has them along, and they fight what comes after that player. The last one is in seconds | They can not be hired, `1200` |
+| `demand says`, `demand title`, `demand needs`, `demand pays` | They come to a player and want this. Whoever does not pay, runs away or waits too long has to fight | They want nothing |
+| `hits`, `hits every`, `reach` | How hard they hit creatures, how often, and from how far | `5`, `1.2`, `1.4` |
+
+`band hostile` is `yes` for one whose band fights the player, `band target` is the title of who they are after, and `band followers` is how many the player has hired. In a game with `[faction]`s they also fight as those say.
+
 What somebody wears can show on them, for players, for creatures, and for villagers with a `[job]`. A `[worn]` with the name of an item says how:
 
 ```

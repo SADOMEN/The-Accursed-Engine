@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/blocks/ground.hpp"
 #include "accursed/building/building.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/day/day.hpp"
@@ -606,19 +607,7 @@ private:
     }
     [[nodiscard]] std::optional<Vec3> groundAt(double x, double z, int near) const {
         const BlockGrid* grid = blocks_->find(scene_);
-        const BlockPlace at = blockAt({x, static_cast<double>(near), z});
-        const auto isAir = [&](int y) { return grid->at({at.x, y, at.z}) == air; };
-        // From above, so that nobody comes out of a cave.
-        for (int y = near + 24; grid && y > near - 24; --y) {
-            const BlockId below = grid->at({at.x, y - 1, at.z});
-            if (below == air) continue;
-            const BlockKind& kind = grid->kinds().kind(below);
-            if (!kind.fluid.empty()) return std::nullopt;
-            if (!kind.solid) continue;
-            if (isAir(y + 1) && isAir(y + 2) && (isAir(y) || !grid->kinds().kind(grid->at({at.x, y, at.z})).solid)) return Vec3{static_cast<double>(at.x), static_cast<double>(y), static_cast<double>(at.z)};
-            return std::nullopt;
-        }
-        return std::nullopt;
+        return grid ? openGround(*grid, x, z, near) : std::nullopt;
     }
 
     // Somebody who found no way for a while, such as at the bottom of a hole, gets out of there.

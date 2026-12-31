@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_bands STATIC src/bands_module.cpp)
+target_include_directories(accursed_bands PUBLIC include)
+target_link_libraries(accursed_bands PUBLIC accursed_project PRIVATE accursed_blocks accursed_creatures accursed_factions accursed_gameplay accursed_interface accursed_network)
