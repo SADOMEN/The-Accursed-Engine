@@ -364,7 +364,7 @@ private:
         due_.insert({now_ + seconds, at});
     }
 
-    void grow(const BlockPlace& at) {
+    void grow(const BlockPlace at) { // a copy, because forgetting the plant takes away the place that it was called with
         const std::string name = plants_.at(scene_).at(at).block;
         const GrowingKind kind = kinds_.contains(name) ? kinds_.at(name) : GrowingKind{};
         const BlockGrid* grid = blocks_->find(scene_);
