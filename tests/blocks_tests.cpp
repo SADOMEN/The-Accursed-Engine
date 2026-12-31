@@ -235,6 +235,33 @@ int main(int count, char** arguments) {
         CHECK(three.clear->faces.size() == 7 && three.solid && three.solid->faces.size() == 5);
     });
 
+    test("water goes on around what grows in it", [] {
+        auto kinds = threeKinds();
+        BlockKind water = plainBlock("water", {0, 0, 1}), weed = plainBlock("weed", {0, 1, 0});
+        water.parts[0].clear = 0.5f;
+        water.fluid = "water";
+        water.amount = mostFluid;
+        water.solid = weed.solid = false;
+        weed.parts[0].size = {0.2, 1, 0.2};
+        const BlockId wet = kinds->add(water), green = kinds->add(weed);
+        LandscapeSettings settings = shaped("level");
+        settings.caves = false;
+        BlockGrid grid(kinds, makeLandscape(settings), false);
+        for (int x = 3; x < 6; ++x) {
+            for (int y = 0; y < 3; ++y) {
+                for (int z = 3; z < 6; ++z) grid.set({x, y, z}, wet);
+            }
+        }
+        const auto sides = [&] { return grid.chunkShape({0, 0, 0}, false).clear->faces.size(); };
+        CHECK(sides() == 9 * 5); // the top and four sides, for the ground hides the bottom
+        grid.set({4, 0, 4}, green);
+        grid.set({4, 1, 4}, green);
+        CHECK(sides() == 9 * 5);
+        CHECK(aboveWeeds(grid, {4, 0, 4}) == (BlockPlace{4, 2, 4}) && aboveWeeds(grid, {3, 0, 4}) == (BlockPlace{3, 0, 4}));
+        grid.set({4, 2, 4}, green); // up to the air: there is no water in it
+        CHECK(sides() == 9 * 5 - 1 + 3 * 4);
+    });
+
     test("parts that overlap do not hide what is next to them, unless they cover all of it", [] {
         BlockKinds kinds;
         const auto low = [](double x, double wide, double deep) { return LookPart{.position = {x, 0.05, 0}, .size = {wide, 0.1, deep}, .color = {1, 1, 1}}; };

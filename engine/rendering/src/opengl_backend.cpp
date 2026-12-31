@@ -14,11 +14,13 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "accursed/platform/linux_window.hpp"
 #include "accursed/rendering/backend.hpp"
+#include "draw_order.hpp"
 
 namespace accursed {
 
@@ -402,6 +404,7 @@ public:
         std::erase_if(loaded_, [](const auto& entry) {
             if (!entry.second.mesh.expired()) return false;
             glDeleteBuffers(1, &entry.second.buffer);
+            glDeleteBuffers(1, &entry.second.inOrder); // 0 is fine
             return true;
         });
         std::erase_if(skins_, [](const auto& entry) {
@@ -445,7 +448,7 @@ public:
                 } else glDisable(GL_BLEND);
                 glDepthMask(mixes ? GL_FALSE : GL_TRUE); // so that it hides nothing
             }
-            const Loaded* shape = box.mesh ? &load(box.mesh) : nullptr;
+            Loaded* shape = box.mesh ? &load(box.mesh) : nullptr;
             if (first || wasMesh != (shape != nullptr)) {
                 glBindVertexArray(shape ? meshInputs_ : noInputs_);
                 glUseProgram(shape ? meshProgram_ : boxProgram_);
@@ -468,7 +471,11 @@ public:
             if (shape && shape->corners == 0) continue;
             send(boxData_, data);
             if (shape) glBindVertexBuffer(0, shape->buffer, 0, sizeof(MeshCorner));
-            glDrawArrays(GL_TRIANGLES, 0, shape ? shape->corners : 36);
+            if (shape && shape->order && mixes) {
+                if (shape->order->look(box.place)) glNamedBufferSubData(shape->inOrder, 0, static_cast<GLsizeiptr>(shape->order->corners().size() * sizeof(std::uint32_t)), shape->order->corners().data());
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, shape->inOrder);
+                glDrawElements(GL_TRIANGLES, shape->corners, GL_UNSIGNED_INT, nullptr);
+            } else glDrawArrays(GL_TRIANGLES, 0, shape ? shape->corners : 36);
         }
 
         glDisable(GL_BLEND);
@@ -497,6 +504,8 @@ private:
         GLuint buffer = 0;
         GLsizei corners = 0;
         bool round = false; // has directions of its own at its corners
+        std::optional<DrawOrder> order; // when one can see through it
+        GLuint inOrder = 0;
     };
     struct LoadedSkin {
         std::weak_ptr<const Image> image;
@@ -767,7 +776,7 @@ private:
     }
 
     // Sends a shape to the graphics card the first time it is drawn.
-    const Loaded& load(const std::shared_ptr<const Mesh>& mesh) {
+    Loaded& load(const std::shared_ptr<const Mesh>& mesh) {
         const auto found = loaded_.find(mesh.get());
         if (found != loaded_.end()) return found->second;
         std::vector<MeshCorner> corners;
@@ -793,7 +802,12 @@ private:
                 add(i);
             }
         }
-        Loaded made{mesh, 0, static_cast<GLsizei>(corners.size()), !mesh->cornerNormals.empty()};
+        Loaded made{mesh, 0, static_cast<GLsizei>(corners.size()), !mesh->cornerNormals.empty(), std::nullopt, 0};
+        if (!corners.empty() && !mesh->faceClear.empty()) {
+            made.order.emplace(*mesh);
+            glCreateBuffers(1, &made.inOrder);
+            glNamedBufferData(made.inOrder, static_cast<GLsizeiptr>(corners.size() * sizeof(std::uint32_t)), nullptr, GL_DYNAMIC_DRAW);
+        }
         if (!corners.empty()) {
             glCreateBuffers(1, &made.buffer);
             glNamedBufferStorage(made.buffer, static_cast<GLsizeiptr>(corners.size() * sizeof(MeshCorner)), corners.data(), 0);

@@ -121,6 +121,7 @@ public:
         for (int x = area.low.x; x <= area.high.x; ++x) {
             for (int z = area.low.z; z <= area.high.z; ++z) {
                 const int ground = grid->landscape().surface(x, z);
+                if (grid->landscape().top(x, z) > ground) return "There is water here";
                 low = std::min(low, ground);
                 high = std::max(high, ground);
             }

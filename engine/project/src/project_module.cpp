@@ -101,6 +101,8 @@ struct Character {
     std::optional<Vec3> goal = {};   // where it is going. Directions are the model's own: y is up
     std::vector<Vec3> path = {};     // the places on the way there, or empty to go straight
     double pathLeft = 0;             // seconds until it looks for the way again
+    bool swims = false;              // lives in a fluid, and never leaves it
+    double drift = 0;                // seconds it has swum, for going up and down
     double hops = 0, hopLeft = 0;    // how fast it hops up, or 0 to walk, and seconds until the next hop
 };
 
@@ -1091,6 +1093,7 @@ private:
                                                                            object.mind, object.group, object.needsToSee, object.chasesWhen.text});
             if (Character& one = object.player ? made.players.back() : made.npcs.back(); object.npc) {
                 one.hops = object.hops;
+                one.swims = object.swims;
                 if (!one.mindName.empty() || one.wanders > 0 || one.chases > 0) one.mind = ai_->minds().make(one.mindName.empty() ? "roamer" : one.mindName);
             }
         }
@@ -2044,7 +2047,7 @@ private:
     [[nodiscard]] bool inFluid(const Vec3& at) const {
         const BlockGrid* grid = blocks_->find(current_);
         if (!grid) return false;
-        const BlockPlace place = blockAt(at);
+        const BlockPlace place = aboveWeeds(*grid, blockAt(at));
         const BlockId block = grid->at(place);
         if (block == air) return false;
         const BlockKind& kind = grid->kinds().kind(block);
@@ -2202,9 +2205,29 @@ private:
                     }
                 }
             }
-            floats(at, body.size.y, velocity);
+            if (npc.swims) swim(npc, at, upright(body.size), thought, seconds, velocity);
+            else floats(at, body.size.y, velocity);
             physics_->setVelocity(current_, npc.id, upright(velocity));
         }
+    }
+    // One that lives in the water goes up and down in it, and turns around at its edges.
+    void swim(Character& npc, const Vec3& at, const Vec3& size, const Thought& thought, double seconds, Vec3& velocity) const {
+        if (!inFluid(at)) { // on land it can not go anywhere
+            velocity.x = velocity.z = 0;
+            return;
+        }
+        npc.drift += seconds;
+        const double speed = npc.speed * std::clamp(thought.speed, 0.0, 10.0), half = std::max(size.x, size.z) / 2 + 0.3;
+        if (thought.goal && !npc.arrived) {
+            const Vec3 way{thought.goal->x - at.x, 0, thought.goal->z - at.z};
+            const double distance = std::hypot(way.x, way.z);
+            const Vec3 step = distance > 0.25 ? geometry::times(way, speed / distance) : Vec3{};
+            npc.stuck = distance > 0.25 && !inFluid(geometry::plus(at, geometry::times(way, half / distance)));
+            velocity.x = npc.stuck ? 0 : step.x;
+            velocity.z = npc.stuck ? 0 : step.z;
+        }
+        velocity.y = thought.hunting && thought.goal ? std::clamp(thought.goal->y - at.y, -1.0, 1.0) * speed : std::sin(npc.drift * 0.5 + static_cast<double>(npc.id)) * speed * 0.25;
+        if (velocity.y > -0.2 && !inFluid({at.x, at.y + size.y / 2 + 0.2, at.z})) velocity.y = -0.2;
     }
 
     // An empty condition is always so, and one about something that is not there never is.

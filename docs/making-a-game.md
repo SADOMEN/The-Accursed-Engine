@@ -145,6 +145,7 @@ watches = 8
 | `watches` | How near a player has to be, in meters, before an NPC looks at them. `0` is never | `8` |
 | `wanders` | NPCs: how many meters it walks around from where it starts. `0` is never | `0` |
 | `hops` | NPCs: get around by hopping instead of walking, such as a slime. The number is how fast it goes up, in meters per second: `5` is about half a meter high. `speed` is how fast it goes through the air | `0`, which walks |
+| `swims` | NPCs: `yes` for one that lives in the water. It swims up and down in it, and never leaves it | `no` |
 | `chases` | NPCs: how near a player has to be, in meters, before it comes after them. `0` is never | `0` |
 | `tilts` | What tilts when it looks up or down: `head` or `body` | `head` |
 

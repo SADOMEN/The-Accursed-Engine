@@ -3,6 +3,7 @@
 
 #include <array>
 
+#include "accursed/blocks/blocks.hpp"
 #include "accursed/audio/audio.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/music/music.hpp"
@@ -94,6 +95,29 @@ int main() {
         playing.run(0.6);
         const Pixel gray = at(picture(playing), 0.5, 0.5);
         CHECK(gray[0] == gray[1] && gray[1] == gray[2] && gray[0] > 20);
+    });
+
+    test("everything has the color of the water that the camera is in", [] {
+        TestFolder game;
+        game.write("game.txt", "[block stone]\n[fluid water]\n[block water]\ncolor = #0000FF\n");
+        game.write("scenes/a.txt", "environment = 3D\nbackground = #C0C0C0\n[landscape]\nsurface = stone\nhills = 0\ncaves = no\n[object hero]\ncontrols = player\nposition = 0, 0, 0\n");
+        Playing playing(game.folder, {}, true);
+        playing.run(0.2);
+        const Pixel before = at(picture(playing), 0.5, 0.05);
+        auto& blocks = playing.kernel.get<Blocks>();
+        const BlockPlace eye = blockAt(playing.kernel.get<Rendering>().sightAt(0, 0).from);
+        blocks.setBlock("a", eye, *blocks.find("a")->kinds().find("water 8"));
+        playing.run(1.0 / 60);
+        const Pixel in = at(picture(playing), 0.5, 0.05);
+        CHECK(in[0] < before[0] * 3 / 4 && in[1] < before[1] * 3 / 4 && in[2] > in[0] * 3 / 2);
+        blocks.setBlock("a", eye, air);
+        for (int y = 0; y < 12; ++y) {
+            for (int x = -8; x <= 8; ++x) {
+                for (int z = -8; z <= 8; ++z) blocks.setBlock("a", {eye.x + x, y, eye.z + z}, air);
+            }
+        }
+        playing.run(1.0 / 60);
+        CHECK(close(at(picture(playing), 0.5, 0.05), before));
     });
 
     test("shiny things mirror the light", [] {

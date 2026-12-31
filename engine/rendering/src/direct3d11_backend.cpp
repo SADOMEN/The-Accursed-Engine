@@ -15,10 +15,12 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "accursed/rendering/backend.hpp"
+#include "draw_order.hpp"
 
 namespace accursed {
 
@@ -466,7 +468,7 @@ public:
                 context_->OMSetBlendState(mixes ? mixed_.Get() : nullptr, nullptr, 0xFFFFFFFF);
                 if (!frame.flat && !onTop) context_->OMSetDepthStencilState(mixes ? hidesNothing_.Get() : nearerWins_.Get(), 0);
             }
-            const Loaded* shape = box.mesh ? &load(box.mesh) : nullptr;
+            Loaded* shape = box.mesh ? &load(box.mesh) : nullptr;
             if (first || wasMesh != (shape != nullptr)) {
                 context_->IASetInputLayout(shape ? meshLayout_.Get() : nullptr);
                 context_->VSSetShader(shape ? meshShader_.Get() : vertexShader_.Get(), nullptr, 0);
@@ -494,6 +496,12 @@ public:
                 if (shape->corners == 0) continue;
                 const UINT stride = sizeof(MeshCorner), offset = 0;
                 context_->IASetVertexBuffers(0, 1, shape->buffer.GetAddressOf(), &stride, &offset);
+                if (shape->order && mixes) {
+                    putInOrder(*shape, box.place);
+                    context_->IASetIndexBuffer(shape->inOrder.Get(), DXGI_FORMAT_R32_UINT, 0);
+                    context_->DrawIndexed(shape->corners, 0, 0);
+                    continue;
+                }
             }
             context_->Draw(shape ? shape->corners : 36, 0);
         }
@@ -514,6 +522,8 @@ private:
         ComPtr<ID3D11Buffer> buffer;
         UINT corners = 0;
         bool round = false; // has directions of its own at its corners
+        std::optional<DrawOrder> order; // when one can see through it
+        ComPtr<ID3D11Buffer> inOrder;
     };
     struct LoadedSkin {
         std::weak_ptr<const Image> image;
@@ -783,7 +793,7 @@ private:
     }
 
     // Sends a shape to the graphics card the first time it is drawn.
-    const Loaded& load(const std::shared_ptr<const Mesh>& mesh) {
+    Loaded& load(const std::shared_ptr<const Mesh>& mesh) {
         const auto found = loaded_.find(mesh.get());
         if (found != loaded_.end()) return found->second;
         std::vector<MeshCorner> corners;
@@ -809,7 +819,12 @@ private:
                 add(i);
             }
         }
-        Loaded made{mesh, nullptr, static_cast<UINT>(corners.size()), !mesh->cornerNormals.empty()};
+        Loaded made{mesh, nullptr, static_cast<UINT>(corners.size()), !mesh->cornerNormals.empty(), std::nullopt, nullptr};
+        if (!corners.empty() && !mesh->faceClear.empty()) {
+            made.order.emplace(*mesh);
+            const CD3D11_BUFFER_DESC inOrder(static_cast<UINT>(corners.size() * sizeof(std::uint32_t)), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+            check(device_->CreateBuffer(&inOrder, nullptr, &made.inOrder), "loading a shape");
+        }
         if (!corners.empty()) {
             const CD3D11_BUFFER_DESC description(static_cast<UINT>(corners.size() * sizeof(MeshCorner)),
                                                  D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE);
@@ -817,6 +832,14 @@ private:
             check(device_->CreateBuffer(&description, &contents, &made.buffer), "loading a shape");
         }
         return loaded_[mesh.get()] = std::move(made);
+    }
+
+    void putInOrder(Loaded& shape, const Matrix& place) {
+        if (!shape.order->look(place)) return;
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(context_->Map(shape.inOrder.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "sending the order of a shape");
+        std::memcpy(mapped.pData, shape.order->corners().data(), shape.order->corners().size() * sizeof(std::uint32_t));
+        context_->Unmap(shape.inOrder.Get(), 0);
     }
 
     void resize(int width, int height) {

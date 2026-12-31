@@ -212,7 +212,7 @@ Write a class based on `Module` that provides the same contract, such as `"rende
 ## What is basic on purpose
 
 - Everything is drawn as boxes and other shapes with flat sides, each in one color or with a skin. Only the 8 lights nearest to the player cast shadows, and there are none in 2D.
-- Things that one sees through are drawn after the others, the furthest one first, going by their middle. A chunk of blocks counts as one thing, so where several kinds overlap, the colors can mix in the wrong order.
+- Things that one sees through are drawn after the others, the furthest one first, going by their middle. Within one thing, such as a chunk of blocks, the sides are put in that order as well, again whenever the camera has moved half a block.
 - Each box or shape is drawn on its own, which is simple but will be slow with many thousands of them. Worlds of blocks avoid this by drawing 16 x 16 x 16 blocks as one shape.
 - The 3D camera does not turn or move out of the way, so hills and tunnels can hide the player.
 - An object's look is kept by Rendering. It should move into World once objects can be made of parts.

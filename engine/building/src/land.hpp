@@ -2,7 +2,8 @@
 #pragma once
 
 // Which biome is where, and how high the ground is there. Biomes can have a land of their own, such as
-// mountains or a plain, and neighbors go over into each other. Everything only depends on the seed and the place.
+// mountains or a plain, and neighbors go over into each other. Oceans, beaches and rivers have biomes too.
+// Everything only depends on the seed and the place.
 
 #include <algorithm>
 #include <array>
@@ -19,6 +20,7 @@
 #include "accursed/blocks/block_grid.hpp"
 #include "climate.hpp"
 #include "volcano.hpp"
+#include "waters.hpp"
 
 namespace accursed {
 
@@ -26,6 +28,7 @@ namespace accursed {
 constexpr int blendStep = 8;      // meters between the places where the biomes around are looked at
 constexpr int blendReach = 3;     // in those steps: how far one land goes over into the next
 constexpr double raggedFoot = 14; // meters that the foot of a volcano goes in and out
+constexpr int waterRoom = 24;     // blocks that the land around water can always go up
 constexpr double cliffPart = 0.3; // of a step: how much of it is the cliff, and not the level part
 
 // Smooth from 0 to 1, about 1 unit wide.
@@ -72,21 +75,31 @@ struct Biome {
     double pondShare = 0.2;
     int pondDepth = 1;
     std::vector<std::string> groups;
+    bool ofWater = false;               // it is only there with an [ocean] or [river]
 };
 
 class Land {
 public:
-    Land(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::shared_ptr<const Volcanoes> volcanoes)
-        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), volcanoes_(std::move(volcanoes)) {
+    Land(std::shared_ptr<const Landscape> base, const LandscapeSettings& settings, std::vector<Biome> biomes, double biomeSize, std::shared_ptr<const Climate> climate, std::shared_ptr<const Volcanoes> volcanoes, std::shared_ptr<const Waters> waters)
+        : base_(std::move(base)), s_(settings), biomes_(std::move(biomes)), biomeSize_(biomeSize), climate_(std::move(climate)), volcanoes_(std::move(volcanoes)), waters_(std::move(waters)) {
         zones_.resize(climateNames.size());
         for (std::size_t i = 0; i < biomes_.size(); ++i) {
-            if (biomes_[i].climate) zones_[*biomes_[i].climate].push_back(i);
+            if (biomes_[i].climate && !biomes_[i].ofWater) zones_[*biomes_[i].climate].push_back(i);
+            if (!biomes_[i].ofWater) dry_.push_back(i);
             shaped_ = shaped_ || biomes_[i].land != LandShape{};
             above_ = std::max(above_, static_cast<int>(std::ceil(biomes_[i].land.highest())));
         }
         if (!volcanoes_->empty()) {
             shaped_ = true;
             above_ += volcanoes_->highest() + 1;
+        }
+        if (!waters_->empty()) {
+            shaped_ = true;
+            above_ = std::max(above_, waters_->rules().level + waterRoom + waters_->highestIsland() - base_->highest());
+            for (const auto& kind : waters_->kinds()) {
+                wet_.push_back(byClimate(kind.biomes));
+                beaches_.push_back(byClimate(kind.beaches));
+            }
         }
         inZones_ = !biomes_.empty() && biomes_.front().climate.has_value();
     }
@@ -100,7 +113,11 @@ public:
         [[nodiscard]] static std::size_t slot(int x, int z) { return static_cast<std::size_t>((x - cellOf(x, wide) * wide) * wide + (z - cellOf(z, wide) * wide)); }
         std::array<int, wide * wide> tops{};
         std::array<std::size_t, wide * wide> biomes{};
+        // How deep the water is there, in blocks. Next to water it is -1, and everywhere else 0.
+        std::array<std::int16_t, wide * wide> water{};
     };
+    [[nodiscard]] int water(int x, int z) const { return waters_->empty() ? 0 : tileAt(x, z)->water[Tile::slot(x, z)]; }
+    [[nodiscard]] const Waters& waters() const { return *waters_; }
     [[nodiscard]] int surface(int x, int z) const { return biomes_.empty() ? base_->surface(x, z) : tileAt(x, z)->tops[Tile::slot(x, z)]; }
     [[nodiscard]] std::size_t biome(int x, int z) const { return biomes_.empty() ? 0 : tileAt(x, z)->biomes[Tile::slot(x, z)]; }
 
@@ -137,7 +154,7 @@ public:
     }
 
 private:
-    using Known = std::map<std::tuple<std::size_t, int, int>, std::size_t>; // the biome of a zone and a cell
+    using Known = std::map<std::tuple<std::size_t, int, int>, std::size_t>; // the biome of a zone and a cell, for each list
 
     [[nodiscard]] std::shared_ptr<const Tile> make(int fromX, int fromZ) const {
         auto made = std::make_shared<Tile>();
@@ -146,22 +163,26 @@ private:
         for (int dx = 0; dx < Tile::wide; ++dx) {
             for (int dz = 0; dz < deep; ++dz) {
                 const std::size_t slot = Tile::slot(fromX + dx, fromZ + dz);
-                if (!biomes_.empty()) made->biomes[slot] = onVolcano(fromX + dx, fromZ + dz).value_or(find(fromX + dx, fromZ + dz, known));
+                made->biomes[slot] = onVolcano(fromX + dx, fromZ + dz).value_or(find(fromX + dx, fromZ + dz, known, dry_, zones_, 0));
                 if (!shaped_) made->tops[slot] = base_->surface(fromX + dx, fromZ + dz);
             }
         }
-        if (shaped_) shape(*made, fromX, fromZ, deep, known);
+        std::optional<Waters::Square> square;
+        if (!waters_->empty()) square = waters_->square(fromX, fromZ);
+        if (square && !square->reaches) square.reset();
+        if (shaped_) shape(*made, fromX, fromZ, deep, square, known);
+        if (square) flood(*made, fromX, fromZ, *square, known);
         return made;
     }
 
     // Each biome around has a say in the height, and more of it the more there is of that biome.
-    void shape(Tile& tile, int fromX, int fromZ, int deep, Known& known) const {
+    void shape(Tile& tile, int fromX, int fromZ, int deep, const std::optional<Waters::Square>& square, Known& known) const {
         constexpr int corners = Tile::wide / blendStep + 1, looks = corners + 2 * blendReach;
         std::vector<std::size_t> kinds; // the different lands around, by a biome that has them
         std::array<std::size_t, looks * looks> seen{};
         for (int i = 0; i < looks; ++i) {
             for (int j = 0; j < (s_.flat ? 1 : looks); ++j) {
-                const std::size_t biome = find(fromX + (i - blendReach) * blendStep, s_.flat ? 0 : fromZ + (j - blendReach) * blendStep, known);
+                const std::size_t biome = find(fromX + (i - blendReach) * blendStep, s_.flat ? 0 : fromZ + (j - blendReach) * blendStep, known, dry_, zones_, 0);
                 const auto same = std::find_if(kinds.begin(), kinds.end(), [&](std::size_t one) { return biomes_[one].land == biomes_[biome].land; });
                 seen[static_cast<std::size_t>(i * looks + j)] = static_cast<std::size_t>(same - kinds.begin());
                 if (same == kinds.end()) kinds.push_back(biome);
@@ -184,6 +205,7 @@ private:
                 for (std::size_t k = 0; k < kinds.size(); ++k) own[k] /= all;
             }
         }
+        std::array<double, Tile::wide * Tile::wide> heights{};
         for (int dx = 0; dx < Tile::wide; ++dx) {
             for (int dz = 0; dz < deep; ++dz) {
                 const int x = fromX + dx, z = fromZ + dz, usual = base_->surface(x, z);
@@ -199,10 +221,66 @@ private:
                         if (part > 0) height += part * heightOf(biomes_[kinds[k]].land, usual, x, z);
                     }
                 }
-                height = volcanoes_->height(height, x, z);
-                tile.tops[Tile::slot(x, z)] = std::clamp(static_cast<int>(std::lround(height)), base_->lowest() + s_.coreDepth + s_.topsoil + 4, highest());
+                heights[Tile::slot(x, z)] = height;
             }
         }
+        for (int dx = 0; dx < Tile::wide; ++dx) {
+            for (int dz = 0; dz < deep; ++dz) {
+                const int x = fromX + dx, z = fromZ + dz;
+                double height = heights[Tile::slot(x, z)];
+                Waters::Into in{};
+                if (square) {
+                    in = waters_->in(*square, dx, dz);
+                    height = waters_->height(height, in, x, z);
+                }
+                height = volcanoes_->height(height, x, z);
+                int top = std::clamp(static_cast<int>(std::lround(height)), base_->lowest() + s_.coreDepth + s_.topsoil + 4, highest());
+                if (square) {
+                    const int level = waters_->rules().level;
+                    std::int16_t& water = tile.water[Tile::slot(x, z)];
+                    if (waters_->wet(in)) water = static_cast<std::int16_t>(std::max(level - top, 0));
+                    else if (waters_->wet(waters_->in(*square, dx + 1, dz)) || waters_->wet(waters_->in(*square, dx - 1, dz)) || waters_->wet(waters_->in(*square, dx, dz + 1)) || waters_->wet(waters_->in(*square, dx, dz - 1))) {
+                        // The bank is never lower than the water, so that it stays where it is.
+                        water = -1;
+                        top = std::max(top, level);
+                    }
+                }
+                tile.tops[Tile::slot(x, z)] = top;
+            }
+        }
+    }
+    // The biomes of oceans, islands, beaches, lakes and rivers.
+    void flood(Tile& tile, int fromX, int fromZ, const Waters::Square& square, Known& known) const {
+        for (int dx = 0; dx < Tile::wide; ++dx) {
+            for (int dz = 0; dz < Tile::wide; ++dz) {
+                const int x = fromX + dx, z = fromZ + dz;
+                if (onVolcano(x, z)) continue;
+                const auto in = waters_->in(square, dx, dz);
+                std::optional<std::size_t> of, beside, island;
+                for (std::size_t k = 0; k < waters_->kinds().size(); ++k) {
+                    const WaterKind& kind = waters_->kinds()[k];
+                    if (kind.island) {
+                        if (in[k] > 0) island = k;
+                    } else if (in[k] > 0 && (!of || kind.ocean)) of = of && waters_->kinds()[*of].ocean ? of : std::optional(k);
+                    else if (in[k] > -kind.beach * (0.55 + 0.45 * softly(s_.seed, 4602, x / 7.0, z / 7.0)) && !kind.beaches.empty()) beside = beside.value_or(k);
+                }
+                std::size_t& biome = tile.biomes[Tile::slot(x, z)];
+                if (of) biome = find(x, z, known, waters_->kinds()[*of].biomes, wet_[*of], 1 + 2 * *of);
+                else if (beside) biome = find(x, z, known, waters_->kinds()[*beside].beaches, beaches_[*beside], 2 + 2 * *beside);
+                else if (island) biome = find(x, z, known, waters_->kinds()[*island].biomes, wet_[*island], 1 + 2 * *island);
+            }
+        }
+    }
+    // The ones of each climate, or all of them for a climate that has none.
+    [[nodiscard]] std::vector<std::vector<std::size_t>> byClimate(const std::vector<std::size_t>& all) const {
+        std::vector<std::vector<std::size_t>> made(climateNames.size());
+        for (const std::size_t one : all) {
+            if (biomes_[one].climate) made[*biomes_[one].climate].push_back(one);
+        }
+        for (auto& zone : made) {
+            if (zone.empty()) zone = all;
+        }
+        return made;
     }
     // The biome of the mountain, whatever would be there without it.
     [[nodiscard]] std::optional<std::size_t> onVolcano(int x, int z) const {
@@ -227,7 +305,8 @@ private:
 
     // The world is split between places spread around it, each with a biome. When biomes have a
     // climate, the climate of each block decides which of them it can be.
-    [[nodiscard]] std::size_t find(int x, int z, Known& known) const {
+    // It is one of the list 'all', or of the one in 'zones' for the climate. which is another number for each list.
+    [[nodiscard]] std::size_t find(int x, int z, Known& known, const std::vector<std::size_t>& all, const std::vector<std::vector<std::size_t>>& zones, std::size_t which) const {
         const int size = static_cast<int>(biomeSize_), cx = cellOf(x, size), cz = cellOf(z, size);
         double nearest = 1e30;
         int bestX = cx, bestZ = cz;
@@ -242,10 +321,10 @@ private:
                 bestZ = az;
             }
         }
-        if (!inZones_) return std::min(static_cast<std::size_t>(chance(s_.seed, bestX, bestZ, 1003) * static_cast<double>(biomes_.size())), biomes_.size() - 1);
+        if (!inZones_) return all[std::min(static_cast<std::size_t>(chance(s_.seed, bestX, bestZ, 1003) * static_cast<double>(all.size())), all.size() - 1)];
         const std::size_t zone = climate_->zone(x, z);
-        const auto [found, isNew] = known.try_emplace({zone, bestX, bestZ}, 0);
-        if (isNew) found->second = zones_[zone][Rotation(s_.seed, 3001 + static_cast<std::uint32_t>(zone), zones_[zone].size(), s_.flat).at(bestX, bestZ)];
+        const auto [found, isNew] = known.try_emplace({which * climateNames.size() + zone, bestX, bestZ}, 0);
+        if (isNew) found->second = zones[zone][Rotation(s_.seed, 3001 + static_cast<std::uint32_t>(which * 16 + zone), zones[zone].size(), s_.flat).at(bestX, bestZ)];
         return found->second;
     }
 
@@ -255,7 +334,10 @@ private:
     double biomeSize_;
     std::shared_ptr<const Climate> climate_;
     std::shared_ptr<const Volcanoes> volcanoes_;
-    std::vector<std::vector<std::size_t>> zones_; // the biomes of each climate
+    std::shared_ptr<const Waters> waters_;
+    std::vector<std::size_t> dry_;                // the biomes of the land
+    std::vector<std::vector<std::size_t>> zones_; // the same, for each climate
+    std::vector<std::vector<std::vector<std::size_t>>> wet_, beaches_; // for each ocean or river, by climate
     bool inZones_ = false, shaped_ = false;
     int above_ = 0;
     static constexpr std::size_t most = 6000;

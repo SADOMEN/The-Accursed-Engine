@@ -35,6 +35,7 @@ constexpr int nearParts = 3;           // parts around the player that are there
 constexpr double drawsEvery = 0.25;    // seconds
 constexpr int largePixels = 512, smallPixels = 160;
 constexpr std::size_t mostListed = 8;  // landmarks in the menu
+constexpr double marksShowFrom = 300; // meters away that a mark is on the edge of the small map
 constexpr int partWide = chunkSize;
 constexpr const char* menuName = "map";
 constexpr const char* smallName = "map"; // of the picture for [image]
@@ -88,6 +89,10 @@ public:
         changed_ = kernel.messages().subscribe<BlockChanged>([this](const BlockChanged& message) {
             if (message.scene == scene_ && parts_.contains(partOf(message.place.x, message.place.z))) columns_.insert({message.place.x, message.place.z});
         });
+        marked_ = kernel.messages().subscribe<MapMarked>([this](const MapMarked& message) {
+            marks_[{message.scene, message.from}] = message.marks;
+            spotsFor_ = {};
+        });
         commands_->add({"map", "map: opens the map of where the player was", [this](const std::string&, const Doer&) { open(); }, [](const std::string& rest) {
             if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
         }});
@@ -95,6 +100,8 @@ public:
     }
     void stop() noexcept override {
         changed_.reset();
+        marked_.reset();
+        marks_.clear();
         game_->remove(*this);
         kind_ = {};
         project_ = nullptr;
@@ -381,51 +388,14 @@ private:
             look.fluid = !kind.fluid.empty();
             look.seen = kind.solid || look.fluid;
             if (!look.seen) continue;
-            std::array<double, 3> sum{};
-            double weight = 0;
-            for (const bool any : {false, true}) {
-                if (weight > 0) break;
-                for (const auto& face : kinds.faces(id)) {
-                    if (any || face.side == 3) addTo(sum, weight, face, kinds.picture().get());
-                }
-            }
-            if (weight > 0) look.color = {static_cast<float>(sum[0] / weight), static_cast<float>(sum[1] / weight), static_cast<float>(sum[2] / weight)};
+            look.color = colorFromAbove(kinds, id);
         }
-    }
-    static void addTo(std::array<double, 3>& sum, double& weight, const BlockKinds::Face& face, const Image* skins) {
-        const std::array<double, 3> plain{face.color.red, face.color.green, face.color.blue};
-        if (face.skin.empty() || !skins) {
-            for (std::size_t i = 0; i < 3; ++i) sum[i] += plain[i];
-            weight += 1;
-            return;
-        }
-        float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
-        for (const auto& at : face.skin) {
-            left = std::min(left, at.x);
-            right = std::max(right, at.x);
-            top = std::min(top, at.y);
-            bottom = std::max(bottom, at.y);
-        }
-        const int x0 = std::clamp(static_cast<int>(std::floor(left)), 0, skins->width - 1), x1 = std::clamp(static_cast<int>(std::ceil(right)), x0 + 1, skins->width);
-        const int y0 = std::clamp(static_cast<int>(std::floor(top)), 0, skins->height - 1), y1 = std::clamp(static_cast<int>(std::ceil(bottom)), y0 + 1, skins->height);
-        std::array<double, 3> own{};
-        double all = 0;
-        for (int y = y0; y < y1; ++y) {
-            for (int x = x0; x < x1; ++x) {
-                const std::uint8_t* pixel = &skins->pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(skins->width) + static_cast<std::size_t>(x)) * 4];
-                const double covers = pixel[3] / 255.0;
-                for (std::size_t i = 0; i < 3; ++i) own[i] += covers * pixel[i] / 255.0 + (1 - covers) * plain[i];
-                all += 1;
-            }
-        }
-        for (std::size_t i = 0; i < 3; ++i) sum[i] += own[i] / all;
-        weight += 1;
     }
 
     // The highest block of a column, and its color.
     void readColumn(const BlockGrid& grid, Part& part, int x, int z, bool near) const {
         const Landscape& land = grid.landscape();
-        const int from = std::min(land.surface(x, z) + above, grid.highest());
+        const int from = std::min(land.top(x, z) + above, grid.highest());
         std::array<BlockId, chunkSize> made{};
         std::optional<int> low;
         const auto at = [&](int y) -> BlockId {
@@ -502,14 +472,33 @@ private:
                 if (marks.emplace(kind, &mark).second) kinds.push_back(kind);
             }
         }
-        if (kinds.empty()) return spots_;
-        for (const auto& one : building_->settlements(scene_, {x, 0, z}, reach, kinds)) {
+        const auto settlements = kinds.empty() ? std::vector<Settlement>{} : building_->settlements(scene_, {x, 0, z}, reach, kinds);
+        for (const auto& one : settlements) {
             const Landmark& mark = *marks.at(one.kind);
             if (isKnown(one.middle.x, one.middle.z)) spots_.push_back({mark.title, one.name, mark.color, one.middle.x, one.middle.z});
+        }
+        for (const MapMark& one : markedHere()) {
+            if (std::max(std::abs(one.x - x), std::abs(one.z - z)) <= reach) spots_.push_back({one.title, "", one.color, one.x, one.z});
         }
         const auto far = [&](const Spot& one) { return std::hypot(one.x - x, one.z - z); };
         std::stable_sort(spots_.begin(), spots_.end(), [&](const Spot& a, const Spot& b) { return far(a) < far(b); });
         return spots_;
+    }
+    // What other parts of the game have marked in this scene.
+    [[nodiscard]] std::vector<MapMark> markedHere() const {
+        std::vector<MapMark> all;
+        for (const auto& [from, some] : marks_) {
+            if (from.first == scene_) all.insert(all.end(), some.begin(), some.end());
+        }
+        return all;
+    }
+    static void diamond(Image& image, double x, double y, int size, const Color& color) {
+        for (int i = -size - 2; i <= size + 2; ++i) {
+            for (int j = -size - 2; j <= size + 2; ++j) {
+                const int far = std::abs(i) + std::abs(j);
+                if (far <= size + 2) put(image, static_cast<int>(x) + i, static_cast<int>(y) + j, far > size ? Color{0, 0, 0} : color);
+            }
+        }
     }
     [[nodiscard]] Image drawn(int x, int z, int wide, int pixels, bool withSpots) const {
         Image image = picture(x, z, wide, pixels);
@@ -518,14 +507,14 @@ private:
         const auto toY = [&](double at) { return (z - at) * scale + pixels / 2.0; };
         const int size = std::max(pixels / 80, 3);
         if (withSpots) {
-            for (const auto& one : spots(x, z, wide / 2)) {
-                const int middleX = static_cast<int>(toX(one.x)), middleY = static_cast<int>(toY(one.z));
-                for (int i = -size - 2; i <= size + 2; ++i) {
-                    for (int j = -size - 2; j <= size + 2; ++j) {
-                        const int far = std::abs(i) + std::abs(j);
-                        if (far <= size + 2) put(image, middleX + i, middleY + j, far > size ? Color{0, 0, 0} : one.color);
-                    }
-                }
+            for (const auto& one : spots(x, z, wide / 2)) diamond(image, toX(one.x), toY(one.z), size, one.color);
+        } else {
+            // On the small map those that are near are at its edge, so that one knows where to go.
+            for (const MapMark& one : markedHere()) {
+                const double most = std::max(std::abs(one.x - x), std::abs(one.z - z)), edge = wide / 2.0 - (size + 2) / scale;
+                if (most > marksShowFrom) continue;
+                const double part = most > edge ? edge / most : 1;
+                diamond(image, toX(x + (one.x - x) * part), toY(z + (one.z - z) * part), size, one.color);
             }
         }
         // Every player is an arrow, the own one white.
@@ -622,7 +611,8 @@ private:
     Rigging* rigging_ = nullptr;
     GameParts* game_ = nullptr;
     Project* project_ = nullptr;
-    Subscription changed_;
+    Subscription changed_, marked_;
+    std::map<std::pair<std::string, std::string>, std::vector<MapMark>> marks_; // by scene and who sent them
 
     MapKind kind_;
     std::vector<Landmark> landmarks_;

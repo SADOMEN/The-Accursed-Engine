@@ -191,7 +191,7 @@ public:
 
     int top(int x, int z) const override {
         const BlockGrid& grid = *blocks_->find(scene_);
-        const int ground = grid.landscape().surface(x, z);
+        const int ground = grid.landscape().top(x, z);
         int y = ground + roofsUpTo;
         while (y > ground - roofsUpTo && grid.at({x, y, z}) == air) --y;
         return y + 1;
@@ -199,7 +199,7 @@ public:
     bool outside(const BlockPlace& place) const override {
         const BlockGrid* grid = blocks_->find(scene_);
         if (!grid) return true;
-        const int high = std::max(grid->landscape().surface(place.x, place.z) + roofsUpTo, place.y);
+        const int high = std::max(grid->landscape().top(place.x, place.z) + roofsUpTo, place.y);
         // What one stands in, such as grass, is no roof.
         for (int y = place.y + 1; y <= high; ++y) {
             if (grid->at({place.x, y, place.z}) != air) return false;
@@ -402,7 +402,7 @@ private:
     }
     // Under the ground it is the weather of what is above.
     [[nodiscard]] BlockPlace ground(BlockPlace place) const {
-        place.y = std::max(place.y, blocks_->find(scene_)->landscape().surface(place.x, place.z));
+        place.y = std::max(place.y, blocks_->find(scene_)->landscape().top(place.x, place.z));
         return place;
     }
 

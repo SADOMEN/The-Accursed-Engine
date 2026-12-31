@@ -15,6 +15,8 @@
 #include "accursed/commands/commands.hpp"
 #include "accursed/effects/effects.hpp"
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/map/map.hpp"
+#include "accursed/network/network.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/world/geometry.hpp"
@@ -29,6 +31,8 @@ constexpr double fromAbove = 90, fromAside = 60; // meters away that they start
 constexpr int tries = 16;                        // places to look at before giving up
 constexpr int spare = 3;                         // blocks around a crater that have to be free as well
 constexpr double puddlePart = 0.6;               // of the crater that is its flat lowest part
+constexpr std::size_t mostMarks = 40;            // that are on the map, and then the oldest one goes
+const std::string channel = "sky";               // on which guests hear where something is
 constexpr int treesUpTo = 10;                    // blocks above the ground that are cleared
 
 struct MeteorKind {
@@ -39,6 +43,8 @@ struct MeteorKind {
     double speed = 45;
     Color color{0.35f, 0.3f, 0.3f};
     std::string trail, crash, landed;      // two effects, and commands
+    std::string title;
+    bool onMap = true;
     std::string file;
     int line = 0;
 };
@@ -48,6 +54,12 @@ struct Shower {
     double every = 1200, nearest = 40, furthest = 100;
     std::vector<std::string> bag; // still to come before the pool starts again
     double left = 0;              // seconds until the next one
+};
+// It stays on the map until somebody has dug up what it brought.
+struct Landed {
+    std::string meteor;
+    BlockPlace place; // the middle of its core
+    bool operator==(const Landed&) const = default;
 };
 struct Falling {
     std::string meteor;
@@ -67,7 +79,7 @@ std::vector<std::string> namesIn(const std::string& text) {
 class SkyModule final : public Module, public Sky, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-sky", {0, 1}, {{"sky", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}, {"blocks", {1, 3}}, {"world building", {2, 2}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-sky", {0, 1}, {{"sky", {1, 0}}}, {{"world", {1, 0}}, {"rendering", {1, 7}}, {"blocks", {1, 3}}, {"world building", {2, 2}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -79,6 +91,14 @@ public:
         commands_ = &kernel.get<Commands>();
         parts_ = &kernel.get<GameParts>();
         messages_ = &kernel.messages();
+        network_ = &kernel.get<Network>();
+        heard_ = messages_->subscribe<ChannelHeard>([this](const ChannelHeard& message) {
+            if (message.channel == channel && !scene_.empty() && network_->role() == NetworkRole::guest) fromHost(message.text);
+        });
+        arrived_ = messages_->subscribe<GuestArrived>([this](const GuestArrived& message) { tell(message.number); });
+        changed_ = messages_->subscribe<BlockChanged>([this](const BlockChanged& message) {
+            if (message.scene == scene_) lookAgain_.insert(message.place);
+        });
         parts_->add(*this);
         commands_->add({"meteor", "meteor <name>: lets one fall near the player, where nothing was built", [this](const std::string& rest, const Doer&) {
             if (!drop(rest)) throw CommandError("There is no free place near the player for it");
@@ -90,6 +110,11 @@ public:
 
     void stop() noexcept override {
         parts_->remove(*this);
+        heard_.reset();
+        arrived_.reset();
+        changed_.reset();
+        landed_.clear();
+        lookAgain_.clear();
         kinds_.clear();
         showers_.clear();
         falling_.clear();
@@ -136,6 +161,8 @@ public:
                 made.trail = fields.text("trail", "");
                 made.crash = fields.text("crash", "");
                 made.landed = fields.text("when landed", "");
+                made.title = fields.text("title", section.name);
+                made.onMap = fields.yes("on map", true);
                 fields.finish();
                 if (made.core.empty() && made.puddle.empty()) wrong("Say what it leaves, such as: core = iron");
                 if (made.size < 0.5 || made.size > 8) wrong("'size' should be from 0.5 to 8");
@@ -192,16 +219,38 @@ public:
         project_ = &project;
         scene_ = scene.name;
         falling_.clear();
+        lookAgain_.clear();
+        show();
     }
     void leave() override {
         scene_.clear();
         falling_.clear();
     }
 
+    void save(SaveData& to) const override {
+        for (const auto& [scene, all] : landed_) {
+            for (std::size_t i = 0; i < all.size(); ++i) to["meteors"][scene + "/" + std::to_string(i)] = lineOf(all[i]);
+        }
+    }
+    void restore(const SaveData& from) override {
+        landed_.clear();
+        if (const auto group = from.find("meteors"); group != from.end()) {
+            std::map<std::pair<std::string, double>, Landed> all; // in the order they came
+            for (const auto& [key, line] : group->second) {
+                const auto slash = key.rfind('/');
+                const auto one = readLine(line);
+                if (slash != std::string::npos && one) all[{key.substr(0, slash), numberIn(key.substr(slash + 1)).value_or(0)}] = *one;
+            }
+            for (const auto& [key, one] : all) landed_[key.first].push_back(one);
+        }
+        show();
+    }
+
     void tick(double seconds) override {
         if (!project_ || project_->paused() || !blocks_->find(scene_)) return;
         // The host of a shared game does it for everybody.
-        if (commands_->read("network", {}).value_or("") == "guest") return;
+        if (network_->role() == NetworkRole::guest) return;
+        if (!lookAgain_.empty()) dugUp();
         for (auto& shower : showers_) {
             if (!here(shower) || (shower.left -= seconds) > 0) continue;
             shower.left = waitFor(shower);
@@ -227,6 +276,66 @@ public:
     }
 
 private:
+    // ---- Where they are ----
+
+    [[nodiscard]] static std::string lineOf(const Landed& one) { return std::to_string(one.place.x) + " " + std::to_string(one.place.y) + " " + std::to_string(one.place.z) + " " + one.meteor; }
+    [[nodiscard]] static std::optional<Landed> readLine(const std::string& line) {
+        std::istringstream from(line);
+        Landed one;
+        if (!(from >> one.place.x >> one.place.y >> one.place.z)) return std::nullopt;
+        std::getline(from, one.meteor);
+        one.meteor = trimmed(one.meteor);
+        return one;
+    }
+    // Tells the map, and with it the guests.
+    void show() {
+        if (scene_.empty()) return;
+        MapMarked message{"sky", scene_, {}};
+        for (const Landed& one : landed_[scene_]) {
+            const auto kind = kinds_.find(one.meteor);
+            if (kind != kinds_.end() && kind->second.onMap) message.marks.push_back({kind->second.title, kind->second.color, one.place.x, one.place.z});
+        }
+        messages_->publish(message);
+        tell(0);
+    }
+    void tell(int to) {
+        if (network_->role() != NetworkRole::host || scene_.empty()) return;
+        network_->send(channel, "none", to);
+        for (const Landed& one : landed_[scene_]) network_->send(channel, lineOf(one), to);
+    }
+    void fromHost(const std::string& text) {
+        auto& all = landed_[scene_];
+        if (text == "none") all.clear();
+        else if (const auto one = readLine(text)) all.push_back(*one);
+        show();
+    }
+    // Forgets those that have nothing left.
+    void dugUp() {
+        const BlockGrid& grid = *blocks_->find(scene_);
+        const auto changed = std::exchange(lookAgain_, {});
+        const auto gone = std::erase_if(landed_[scene_], [&](const Landed& one) {
+            const auto found = kinds_.find(one.meteor);
+            if (found == kinds_.end()) return false;
+            const MeteorKind& kind = found->second;
+            const int wide = kind.core.empty() ? kind.crater : static_cast<int>(std::ceil(kind.size)), high = kind.core.empty() ? 0 : wide;
+            const auto near = [&](const BlockPlace& at) { return std::abs(at.x - one.place.x) <= wide && std::abs(at.y - one.place.y) <= high && std::abs(at.z - one.place.z) <= wide; };
+            if (std::none_of(changed.begin(), changed.end(), near)) return false;
+            for (int dx = -wide; dx <= wide; ++dx) {
+                for (int dy = -high; dy <= high; ++dy) {
+                    for (int dz = grid.flat() ? 0 : -wide; dz <= (grid.flat() ? 0 : wide); ++dz) {
+                        const BlockId block = grid.at({one.place.x + dx, one.place.y + dy, one.place.z + dz});
+                        if (block == air) continue;
+                        // Of what melts, all that is there counts.
+                        const auto& names = kind.core.empty() ? kind.puddle : kind.core;
+                        if (std::find(names.begin(), names.end(), grid.kinds().kind(block).name) != names.end() || (kind.core.empty() && !grid.kinds().kind(block).fluid.empty())) return false;
+                    }
+                }
+            }
+            return true;
+        });
+        if (gone > 0) show();
+    }
+
     [[nodiscard]] const MeteorKind& named(const std::string& name) const {
         const auto found = kinds_.find(name);
         if (found == kinds_.end()) throw BlocksError("There is no [meteor " + name + "]");
@@ -253,7 +362,7 @@ private:
             const double angle = between(0, 2 * 3.14159265358979), away = between(shower.nearest, shower.furthest);
             BlockPlace at = blockAt({around.x + std::cos(angle) * away, 0, grid->flat() ? 0 : around.z + std::sin(angle) * away});
             at.y = grid->landscape().surface(at.x, at.z);
-            if (!free(kind, at)) continue;
+            if (!free(kind, at) || grid->landscape().top(at.x, at.z) > at.y) continue; // nobody finds it below a sea
             fall(kind, at);
             return true;
         }
@@ -281,12 +390,18 @@ private:
         const bool lands = free(kind, one.place);
         if (!kind.crash.empty()) effects_->burst(kind.crash, {static_cast<double>(one.place.x), one.place.y + (lands ? 1.0 : 20.0), static_cast<double>(one.place.z)});
         if (!lands) return;
-        dig(kind, one.place);
+        const int floor = dig(kind, one.place);
+        lookAgain_.clear();
+        auto& all = landed_[scene_];
+        all.push_back({kind.name, {one.place.x, floor, one.place.z}});
+        if (all.size() > mostMarks) all.erase(all.begin());
+        show();
         messages_->publish(MeteorLanded{scene_, kind.name, one.place});
         if (!kind.landed.empty()) (void)commands_->run(kind.landed, {scene_, project_->player(), 0});
     }
 
-    void dig(const MeteorKind& kind, const BlockPlace& at) {
+    // Gives the height of the middle of its core.
+    int dig(const MeteorKind& kind, const BlockPlace& at) {
         const BlockGrid& grid = *blocks_->find(scene_);
         const int wide = kind.crater, deepest = std::max(wide / 2, 1);
         // Below all of the ground around it, so that nothing runs out where it lands on a slope.
@@ -322,6 +437,7 @@ private:
                 }
             }
         }
+        return floor;
     }
 
     World* world_ = nullptr;
@@ -332,6 +448,10 @@ private:
     Commands* commands_ = nullptr;
     GameParts* parts_ = nullptr;
     MessageBus* messages_ = nullptr;
+    Network* network_ = nullptr;
+    Subscription heard_, arrived_, changed_;
+    std::map<std::string, std::vector<Landed>> landed_; // by scene
+    std::set<BlockPlace> lookAgain_;                    // blocks that changed
     Project* project_ = nullptr;
     std::string scene_;
     std::map<std::string, MeteorKind> kinds_;

@@ -7,6 +7,8 @@
 #include "accursed/building/building.hpp"
 #include "accursed/fluids/fluids.hpp"
 #include "accursed/rendering/rendering.hpp"
+#include "accursed/interface/interface.hpp"
+#include "accursed/map/map.hpp"
 #include "accursed/sky/sky.hpp"
 #include "playing.hpp"
 
@@ -216,6 +218,51 @@ int main() {
         CHECK_FAILS(above.drop("moon"), "no [meteor moon]");
         game.write("game.txt", "[block stone]\n[meteor a]\ncore = gold\n");
         CHECK_FAILS(checkGame(game.folder), "no block named 'gold'");
+    });
+
+    test("where one came down is on the map until its core is dug up, also after a save", [] {
+        TestFolder game;
+        game.write("game.txt", "[block stone]\n[block iron]\n[block ice]\n[meteor rock]\ntitle = Star iron\ncore = iron\nsize = 1\ncrater = 4\nspeed = 200\ncolor = #FF00FF\n[meteor quiet]\ncore = iron\ncrater = 4\nspeed = 200\non map = no\n[map]\nsizes = 256\nsmall = 64\n").write("scenes/a.txt", ground);
+        const auto marks = [](Playing& playing, int within) { // how much of the map around the player has the color
+            playing.kernel.get<WorldMap>().open();
+            playing.run(0.6);
+            const auto image = playing.kernel.get<Interface>().menu()->image();
+            int count = 0;
+            for (int y = 256 - within; y < 256 + within; ++y) {
+                for (int x = 256 - within; x < 256 + within; ++x) {
+                    const std::uint8_t* pixel = &image->pixels[static_cast<std::size_t>(y * image->width + x) * 4];
+                    count += pixel[0] == 255 && pixel[1] == 0 && pixel[2] == 255;
+                }
+            }
+            return count;
+        };
+        SaveData saved;
+        {
+            Playing playing(game.folder);
+            playing.run(0.2);
+            CHECK(marks(playing, 250) == 0);
+            CHECK(playing.kernel.get<Sky>().drop("rock", {60, 0, 20}) && playing.kernel.get<Sky>().drop("quiet", {-60, 0, 20}));
+            playing.run(2);
+            CHECK(marks(playing, 250) > 20 && marks(playing, 250) < 200);
+            const auto& choices = playing.kernel.get<Interface>().menu()->choices;
+            CHECK(std::count_if(choices.begin(), choices.end(), [](const MenuChoice& one) { return one.text == "Star iron"; }) == 1);
+            saved = playing.project().save();
+        }
+        Playing playing(game.folder);
+        playing.project().restore(saved);
+        playing.run(0.2);
+        CHECK(marks(playing, 250) > 20);
+        // All but one block of it, and then that one.
+        std::vector<BlockPlace> core;
+        for (const auto& [place, change] : grid(playing).changes()) {
+            if (place.x > 0 && change.block == *grid(playing).kinds().find("iron")) core.push_back(place);
+        }
+        CHECK(core.size() > 3);
+        for (std::size_t i = 0; i + 1 < core.size(); ++i) set(playing, core[i], "air");
+        CHECK(marks(playing, 250) > 20);
+        set(playing, core.back(), "air");
+        CHECK(marks(playing, 250) == 0);
+        CHECK(!playing.project().save().contains("meteors") || playing.project().save().at("meteors").size() == 1); // the quiet one is still known
     });
 
     test("a puddle stays where it is when it melts, also on a slope", [] {

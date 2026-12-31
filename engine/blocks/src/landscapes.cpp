@@ -103,6 +103,7 @@ public:
         return found == all_.end() ? *first_ : *found->second;
     }
     int surface(int x, int z) const override { return part(x).surface(x, z); }
+    int top(int x, int z) const override { return part(x).top(x, z); }
     void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const override { part(x).column(x, z, lowY, blocks); }
     int lowest() const override { return lowest_; }
     int highest() const override { return highest_; }

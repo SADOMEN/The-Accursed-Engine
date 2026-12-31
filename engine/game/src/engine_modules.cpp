@@ -121,7 +121,6 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeScripts());
     kernel.add(makeWorldBuilding());
     kernel.add(makeFluids());
-    kernel.add(makeSky());
     kernel.add(makeDay());
     kernel.add(makeCreatures());
     kernel.add(makeGameplay());
@@ -138,6 +137,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeProcessing());
     kernel.add(makeLooks());
     kernel.add(makeNetwork());
+    kernel.add(makeSky());
     kernel.add(makeMachines());
     kernel.add(makeNames());
     kernel.add(makePeople());

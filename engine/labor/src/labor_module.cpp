@@ -612,7 +612,7 @@ private:
         } while (std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() < looksFor);
     }
     void lookAt(Around& all, const BlockGrid& grid, int x, int z) {
-        const int top = grid.landscape().surface(x, z);
+        const int top = grid.landscape().top(x, z);
         for (int y = top - 1; y <= top + 2; ++y) {
             const BlockId id = grid.at({x, y, z});
             if (id == air) continue;

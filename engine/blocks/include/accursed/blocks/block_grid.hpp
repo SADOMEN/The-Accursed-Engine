@@ -145,6 +145,8 @@ public:
     virtual ~Landscape() = default;
     // The height of the ground's top.
     [[nodiscard]] virtual int surface(int x, int z) const = 0;
+    // The same, or the top of the water where an ocean or river covers the ground.
+    [[nodiscard]] virtual int top(int x, int z) const { return surface(x, z); }
     // Fills in blocks going up from lowY. They start as air.
     virtual void column(int x, int z, int lowY, std::span<BlockId, chunkSize> blocks) const = 0;
     // Nothing is made below lowest or above highest.
@@ -294,6 +296,11 @@ private:
 struct BlockHit {
     BlockPlace block, before;
 };
+// The average color of what one sees of a block from above, or of all its sides when it has none there. Before any light.
+[[nodiscard]] Color colorFromAbove(const BlockKinds& kinds, BlockId id);
+// What grows in the water has none in its own block, but there is some above it. The first place from this one up that has
+// something else than a plant or the like.
+[[nodiscard]] BlockPlace aboveWeeds(const BlockGrid& grid, BlockPlace place);
 [[nodiscard]] std::optional<BlockHit> firstBlock(const BlockGrid& grid, Vec3 from, Vec3 direction, double furthest, bool fluidsToo = false);
 
 } // namespace accursed

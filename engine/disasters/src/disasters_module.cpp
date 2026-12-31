@@ -411,7 +411,7 @@ private:
     // What a stone coming from above falls onto, also when somebody built it.
     [[nodiscard]] int top(int x, int z) const {
         const BlockGrid& grid = *blocks_->find(scene_);
-        const int ground = grid.landscape().surface(x, z);
+        const int ground = grid.landscape().top(x, z);
         for (int y = ground + 24; y > ground; --y) {
             const BlockId id = grid.at({x, y - 1, z});
             if (id != air && grid.kinds().kind(id).solid) return y;
@@ -489,7 +489,7 @@ private:
             at_ = geometry::plus(at_, geometry::times(way_, kind.speed * seconds));
         }
         const BlockPlace below = blockAt(at_);
-        const double ground = grid ? grid->landscape().surface(below.x, below.z) : 0;
+        const double ground = grid ? grid->landscape().top(below.x, below.z) : 0;
         at_.y = at_.y == 0 ? ground : at_.y + (ground - at_.y) * std::min(seconds * 3, 1.0);
         const double grown = std::clamp(std::min(passed_, left_) / 3, 0.0, 1.0);
         if (bits_.empty()) {

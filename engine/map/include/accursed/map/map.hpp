@@ -3,11 +3,24 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "accursed/kernel/module.hpp"
 #include "accursed/rendering/backend.hpp"
 
 namespace accursed {
+
+// A place that another part of the game wants on the map, also where the player never was.
+struct MapMark {
+    std::string title;
+    Color color;
+    int x = 0, z = 0;
+};
+// Sent by such a part. 'from' is a name for all of its marks, and these are used instead of the ones it had before.
+struct MapMarked {
+    std::string from, scene;
+    std::vector<MapMark> marks;
+};
 
 // The "map" contract: a picture of the world from above. Each pixel is the average color of the highest block there.
 // Only shows where the player was. Games use [map] and [landmark].

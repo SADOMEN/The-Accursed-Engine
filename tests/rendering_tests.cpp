@@ -176,6 +176,31 @@ int main() {
         CHECK(look(flat.rendering().capture(), false).pixels > 100);
     });
 
+    test("clear sides of one shape mix in the right order from wherever one looks", [] {
+        // Two squares behind each other, a red one and a green one, both to be seen from either side.
+        Mesh both;
+        for (const double z : {-0.4, 0.4}) {
+            const auto first = static_cast<std::uint32_t>(both.points.size());
+            both.points.insert(both.points.end(), {{-0.5, -0.5, z}, {0.5, -0.5, z}, {0.5, 0.5, z}, {-0.5, 0.5, z}});
+            both.faces.push_back({first, first + 1, first + 2, first + 3});
+            both.faces.push_back({first + 3, first + 2, first + 1, first});
+            for (int i = 0; i < 2; ++i) {
+                both.faceColors.push_back(z < 0 ? red : green);
+                both.faceClear.push_back(0.5f);
+            }
+        }
+        Running engine{{.environment = "3D"}};
+        engine.rendering().setLook("a", engine.scene().add({}), Look{.parts = {{.size = {4, 4, 4}, .color = {1, 1, 1}, .mesh = std::make_shared<const Mesh>(both), .light = false}}});
+        for (const double across : {0.0, 180.0, 0.0}) {
+            engine.rendering().lookAt({});
+            engine.rendering().setOrbit(CameraOrbit{across, 0, 8});
+            const Image image = engine.rendering().capture();
+            const auto* middle = &image.pixels[static_cast<std::size_t>(image.width * (image.height / 2) + image.width / 2) * 4];
+            const int near_ = middle[across == 0 ? 0 : 1], behind = middle[across == 0 ? 1 : 0]; // it looks to +z at first
+            CHECK(near_ > 180 && near_ < 200 && behind > 40 && behind < 55); // each square is there twice
+        }
+    });
+
     test("one sees through clear things, whichever comes first", [] {
         for (const char* environment : {"2D", "3D"}) {
             for (const bool clearFirst : {false, true}) {

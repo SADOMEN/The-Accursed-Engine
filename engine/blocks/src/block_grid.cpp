@@ -120,6 +120,15 @@ std::uint32_t BlockGrid::rulesAt(const BlockPlace& place) const {
     return so;
 }
 
+BlockPlace aboveWeeds(const BlockGrid& grid, BlockPlace place) {
+    constexpr int tallest = 24; // blocks that something can grow up in the water
+    for (int up = 0; up < tallest; ++up, ++place.y) {
+        const BlockId id = grid.at(place);
+        if (id == air || grid.kinds().kind(id).solid || !grid.kinds().kind(id).fluid.empty()) break;
+    }
+    return place;
+}
+
 int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y, int z) const {
     int hidden = 0;
     const BlockId id = own.blocks[slot(x, y, z)];
@@ -132,6 +141,11 @@ int BlockGrid::hiddenSides(const Chunk& own, const BlockPlace& at, int x, int y,
         if (other == air) continue;
         const BlockTurn turn = here ? own.turn(slot(nx, ny, nz)) : turnAt(there);
         if (kinds_->covers(other, side ^ 1, turn) || (kinds_->alike(id, other) && kinds_->fills(other, side ^ 1, turn))) hidden |= 1 << side;
+        else if (!kinds_->kind(id).fluid.empty() && !kinds_->kind(other).solid && kinds_->kind(other).fluid.empty()) {
+            // The water goes on around a plant in it, also right below the ice.
+            const BlockId above = this->at(aboveWeeds(*this, there));
+            if (above != air) hidden |= 1 << side;
+        }
     }
     return hidden;
 }

@@ -23,6 +23,7 @@ namespace {
 // ---- Numbers worth changing ----
 constexpr std::size_t mostBits = 2000; // flying around at the same time. New ones wait
 constexpr double usualFade = 1;        // seconds
+constexpr double usualInFluid = 0.45;  // how much of the color of a fluid one sees with the camera in it
 constexpr int roofsUpTo = 40;          // blocks above a bit that is outside where something can be over it
 constexpr double roofsFor = 1;         // seconds until roofs are looked for again
 
@@ -30,6 +31,10 @@ struct Bit {
     const EffectKind* kind = nullptr;
     Vec3 position, velocity;
     double age = 0;
+};
+
+struct OwnScreen : ScreenLook {
+    double inFluid = usualInFluid;
 };
 
 // An object that an effect comes out of.
@@ -130,7 +135,7 @@ public:
     void load(const GameData& game) override {
         std::map<std::string, EffectKind> kinds;
         std::map<std::string, Material> materials;
-        std::map<std::string, ScreenLook> screens;
+        std::map<std::string, OwnScreen> screens;
         // The one of the whole game first, because the others start from it.
         for (const bool whole : {true, false}) {
             for (const auto& [scene, section] : game.others) {
@@ -152,6 +157,7 @@ public:
             }
         }
         bits_.clear();
+        around_ = {};
         kinds_ = std::move(kinds);
         materials_ = std::move(materials);
         screens_ = std::move(screens);
@@ -190,6 +196,15 @@ public:
         ScreenLook now = screen_;
         now.cover = fading_;
         now.covered = faded_;
+        if (const auto fluid = colorAround(); fluid && screen_.inFluid > 0) {
+            // Everything has some of the color of the fluid that the camera is in.
+            const auto mixed = [&](float usual, float own) { return static_cast<float>(usual * (1 - screen_.inFluid * (1 - own))); };
+            now.tint = {mixed(now.tint.red, fluid->red), mixed(now.tint.green, fluid->green), mixed(now.tint.blue, fluid->blue)};
+            if (now.covered <= 0) {
+                now.cover = *fluid;
+                now.covered = screen_.inFluid * 0.4;
+            }
+        }
         rendering_->setScreen(now);
 
         if (!project_ || project_->paused()) return;
@@ -254,7 +269,7 @@ private:
         const BlockPlace place = blockAt(at);
         const auto [found, fresh] = roofs_.try_emplace({place.x, place.z}, 0);
         if (fresh) {
-            const int ground = grid->landscape().surface(place.x, place.z), top = std::max(place.y, ground) + roofsUpTo;
+            const int ground = grid->landscape().top(place.x, place.z), top = std::max(place.y, ground) + roofsUpTo;
             int y = top;
             while (y > ground - roofsUpTo && grid->at({place.x, y, place.z}) == air) --y;
             found->second = y + 1;
@@ -308,14 +323,31 @@ private:
         return made;
     }
 
-    static ScreenLook readScreen(const Section& section, ScreenLook made) {
+    // The color of the fluid that the camera is in, if it is in any.
+    [[nodiscard]] std::optional<Color> colorAround() {
+        if (!project_ || !rendering_->orbit()) return std::nullopt;
+        const BlockGrid* grid = blocks_->find(scene_);
+        if (!grid || grid->flat()) return std::nullopt;
+        const Vec3 eye = rendering_->sightAt(0, 0).from;
+        const BlockPlace place = aboveWeeds(*grid, blockAt(eye));
+        const BlockId id = grid->at(place);
+        if (id == air) return std::nullopt;
+        const BlockKind& kind = grid->kinds().kind(id);
+        if (kind.fluid.empty() || eye.y >= place.y + static_cast<double>(kind.amount) / mostFluid) return std::nullopt;
+        if (id != around_.first) around_ = {id, colorFromAbove(grid->kinds(), id)};
+        return around_.second;
+    }
+
+    static OwnScreen readScreen(const Section& section, OwnScreen made) {
         Fields fields(section);
         made.brightness = fields.number("brightness", made.brightness);
         made.contrast = fields.number("contrast", made.contrast);
         made.colorful = fields.number("colorful", made.colorful);
         made.darkEdges = fields.number("dark edges", made.darkEdges);
         made.tint = fields.color("tint", made.tint);
+        made.inFluid = fields.number("in fluids", made.inFluid);
         fields.finish();
+        demand(section, made.inFluid >= 0 && made.inFluid <= 1, "'in fluids' should be from 0 to 1");
         demand(section, made.brightness >= 0 && made.brightness <= 10 && made.contrast >= 0 && made.contrast <= 10 && made.colorful >= 0 && made.colorful <= 10, "'brightness', 'contrast' and 'colorful' should be from 0 to 10, and 1 is normal");
         demand(section, made.darkEdges >= 0 && made.darkEdges <= 1, "'dark edges' should be from 0 to 1");
         return made;
@@ -323,8 +355,9 @@ private:
 
     std::map<std::string, EffectKind> kinds_;
     std::map<std::string, Material> materials_;
-    std::map<std::string, ScreenLook> screens_; // by scene. Without a name is for the whole game
-    ScreenLook screen_;
+    std::map<std::string, OwnScreen> screens_; // by scene. Without a name is for the whole game
+    OwnScreen screen_;
+    std::pair<BlockId, Color> around_{}; // the fluid that the camera was in last
     std::vector<Bit> bits_;
     std::map<ObjectId, Source> sources_;
     std::map<std::string, double> waiting_;         // the same as Source::waiting, for effects around a place

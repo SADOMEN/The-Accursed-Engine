@@ -1757,7 +1757,7 @@ place = bottom right
 size = 5
 ```
 
-The command `map` opens it. Each pixel is the average color of the highest block there, with light and shadow for slopes, and darker where water is deep. Only places where the player was near enough are on it, and that is saved. North is at the top. Choosing a landmark in the list goes there on the map. It is for 3D worlds of blocks.
+The command `map` opens it. Each pixel is the average color of the highest block there, with light and shadow for slopes, and darker where water is deep. Only places where the player was near enough are on it, and that is saved. North is at the top. Choosing a landmark in the list goes there on the map. Places where [meteorites](#meteorites-and-comets) came down are marked too, also on the small map: those within 300 meters are at its edge when they do not fit on it. It is for 3D worlds of blocks.
 
 | Section | Settings | Without it |
 | --- | --- | --- |
@@ -1775,7 +1775,7 @@ To translate a game, make `languages/dutch.txt` with lines such as `Coins: {coin
 | --- | --- | --- |
 | `[material shiny]` | `color`, `shine` from 0 to 1, `glow` | `material = shiny` for an object |
 | `[effect sparks]` | `count` for one burst or `each second` for a stream, `life`, `speed`, `direction`, `spread`, `gravity`, `size`, `end size`, `color`, `end color`, `area`, `tall` for how many times as high as wide, and `outside = yes` for what only falls under the open sky, such as rain | `effect = sparks` for an object, or the command `effect sparks` |
-| `[screen]` | `brightness`, `contrast`, `colorful`, `dark edges`, `tint` | In the file of a scene, or in `game.txt` for all of them |
+| `[screen]` | `brightness`, `contrast`, `colorful`, `dark edges`, `tint`, and `in fluids` from 0 to 1 for how much of its color one sees while the camera is in water or another fluid, usually `0.45` | In the file of a scene, or in `game.txt` for all of them |
 
 `fade out 1`, `fade in 1` and `flash 0.3` are commands.
 
@@ -1892,6 +1892,7 @@ These are for plants, so that a forest looks like one instead of like a field of
 | `apart` | Meters between two of them that are always free | `0` |
 | `steepest` | How many meters the ground can go up or down next to it | `0`, for any |
 | `near pond` | Only this many meters from a pond, up to `8` | `0`, for anywhere |
+| `water from`, `water to` | For something in an ocean or river: how many meters of water there are above it | Any |
 | `coldest`, `hottest` | In degrees, such as for a line on a mountain above which no trees grow | Any |
 | `since version`, `until version` | See below | |
 
@@ -1980,6 +1981,58 @@ warms = 560
 | `since version` | The `version` of the `[landscape]` that has it. Saved worlds get none close to where somebody built or is | `0` |
 
 The world never starts next to one, and no village stands on its side. For eruptions, see [natural disasters](#natural-disasters).
+
+### Oceans, islands, lakes and rivers
+
+Oceans with islands, beaches, lakes and rivers go through the land, with biomes that are only there. Write them into a scene with a `[landscape]`:
+
+```
+[waters]
+fluid = water
+ice = ice
+level = -4
+
+[ocean blue]
+biomes = warm ocean, frozen ocean
+beaches = beach, snowy beach
+share = 0.3
+
+[island green]
+biomes = palm island
+
+[lake small]
+biomes = lake
+
+[river long]
+biomes = river, frozen river
+```
+
+| `[waters]` | What it does | Without it |
+| --- | --- | --- |
+| `fluid` | What is in all of them | Needed |
+| `level` | How high the water stands, in meters. The usual height of the ground is 0 | `0` |
+| `ice`, `ice below` | A block for the top of the water where it is colder than this, in degrees | None, `-2` |
+| `since version` | The `version` of the `[landscape]` that has them. In saved worlds, the land around everything that was built, and around players, stays as it was | `0` |
+
+| `[ocean]`, `[lake]` and `[river]` | What it does | Without it |
+| --- | --- | --- |
+| `biomes` | Each a `[biome]` of its own. With a `climate`, each place has one that fits | Needed |
+| `beaches`, `beach` | Biomes for the shore, and how many meters wide that is at most | None, `14`, `4` and `3` |
+| `size` | About how many meters it is from one to the next | `1800`, `260` and `700` |
+| `share` | `[ocean]` and `[lake]`: how much of the world has them | `0.3` and `0.06` |
+| `width` | `[river]`: in meters | `14` |
+| `depth` | At the deepest, in meters | `24`, `9` and `4` |
+| `slope` | `[ocean]` and `[lake]`: how many meters it is from the shore to where it is that deep | `90` and `30` |
+| `valley` | How many meters from the water the land begins to go down to it | `70`, `50` and `45` |
+
+| `[island]` | What it does | Without it |
+| --- | --- | --- |
+| `biomes` | Biomes that are only on islands. Around them is a beach of the ocean | Needed |
+| `size`, `share` | About how many meters it is from one to the next, and how much of the open sea they take | `420`, `0.15` |
+| `away` | Meters to other land at least | `40` |
+| `height` | About how many meters high its hills are | `14` |
+
+The world never starts in or next to water. No building stands in it, no cave opens into it, and only a `[plant]` with one of its biomes in `biomes` grows there. Let fish live there with [`[spawns]`](#creatures-that-appear-by-themselves) and `where = water`, and give them `swims = yes`. A scene can have eight of these sections in all.
 
 ### Caves
 
@@ -2513,8 +2566,12 @@ They never land where someone built or dug, or on a structure. When someone buil
 | `speed`, `color` | How it falls | `45`, dark |
 | `trail`, `crash` | The names of effects | None |
 | `when landed` | Commands | Nothing |
+| `title` | What it is called on the [map](#a-map) | Its name |
+| `on map` | `no`: nobody is shown where it came down | `yes` |
 
 `[meteors]` lets them fall by themselves, about `every` so many seconds, between `nearest` and `furthest` meters from the player. Those are 40 and 100 when left out. The ones in the `pool` take turns in a shuffled order. `meteor comet` lets one fall right away.
+
+Each one that came down is marked on the map, in its own color, until somebody has dug up all of its `core`, or its `puddle` when it has no core. The last 40 are saved with the game. None falls by itself into an ocean or river.
 
 ## A main menu, and making worlds
 

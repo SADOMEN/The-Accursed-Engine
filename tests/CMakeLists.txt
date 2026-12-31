@@ -206,6 +206,10 @@ add_executable(volcano_tests volcano_tests.cpp)
 target_link_libraries(volcano_tests PRIVATE accursed_game)
 add_test(NAME volcano_tests COMMAND volcano_tests)
 
+add_executable(waters_tests waters_tests.cpp)
+target_link_libraries(waters_tests PRIVATE accursed_game)
+add_test(NAME waters_tests COMMAND waters_tests)
+
 add_executable(motion_tests motion_tests.cpp)
 target_link_libraries(motion_tests PRIVATE accursed_game)
 add_test(NAME motion_tests COMMAND motion_tests)
