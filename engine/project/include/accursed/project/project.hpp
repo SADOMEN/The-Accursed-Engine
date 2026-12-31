@@ -23,6 +23,10 @@ struct SceneEntered {
 
 // Sent right before the program closes, while everything still runs. For a last save.
 struct GameEnds {};
+// The player hit an object that has 'when hit'. Sent before its commands are done.
+struct Struck {
+    ObjectId by = 0, object = 0;
+};
 
 // The "project" contract: plays a game made of text files.
 // How a player digs one block.

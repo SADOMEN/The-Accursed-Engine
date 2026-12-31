@@ -51,6 +51,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Tabs, categories and details in menus | `drawLists` in `engine/interface/src/interface_module.cpp` |
 | Crafting stations and their shapes | `engine/stations/src/stations_module.cpp` |
 | What is in the hands of players and NPCs | `engine/holding/src/holding_module.cpp` |
+| How they move when they attack or cast | `engine/gestures/src/gestures_module.cpp`, `engine/animation/src/usual_clips.cpp` |
 | Buildings, ranks and laws of villages | `engine/towns/src/towns_module.cpp`, `room_search.cpp` |
 | Marriage, children and family trees | `engine/families/src/families_module.cpp` |
 | Death, graves, sickness and coming back | `engine/graves/src/graves_module.cpp` |

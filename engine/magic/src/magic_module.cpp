@@ -88,7 +88,7 @@ struct Helper {
 class MagicModule final : public Module, public Magic, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-magic", {0, 1}, {{"magic", {1, 1}}}, {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 7}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}, {"interface", {1, 5}}, {"gameplay", {1, 0}}, {"skills", {1, 0}}}};
+        return {"AI_accursed-magic", {0, 1}, {{"magic", {1, 2}}}, {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 7}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}, {"interface", {1, 5}}, {"gameplay", {1, 0}}, {"skills", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -106,6 +106,7 @@ public:
         skills_ = &kernel.get<Skills>();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
+        messages_ = &kernel.messages();
         changes_ = kernel.messages().subscribe<ValueChanged>([this](const ValueChanged& change) { onValue(change); });
         addCommands();
         kernel.provide<Magic>(*this);
@@ -729,6 +730,7 @@ private:
         if (!spell->castFlash.empty() && spell->castTime == 0) effects_->burst(spell->castFlash, chest());
         if (!spell->sound.empty()) audio_->playAt(spell->sound, scene_, chest());
         tell(factor);
+        messages_->publish(SpellCast{spell->name, spell->from == "page" ? SpellCast::By::book : spell->from == "both" || spell->hands == 2 ? SpellCast::By::both : spell->from == "off" ? SpellCast::By::offHand : SpellCast::By::mainHand, spell->shape == SpellShape::touch});
         run(spell->whenCast, "", chest());
         if (!here()) return;
         const Aim to = aimFrom(spell->from);
@@ -1704,6 +1706,7 @@ private:
     Skills* skills_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;
+    MessageBus* messages_ = nullptr;
     Subscription changes_;
 };
 

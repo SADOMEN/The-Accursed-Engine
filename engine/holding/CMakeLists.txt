@@ -1,4 +1,4 @@
 # Made by AI
 add_library(accursed_holding STATIC src/holding_module.cpp)
 target_include_directories(accursed_holding PUBLIC include)
-target_link_libraries(accursed_holding PUBLIC accursed_project accursed_rigging PRIVATE accursed_blocks accursed_equipment accursed_magic accursed_tools accursed_input accursed_platform)
+target_link_libraries(accursed_holding PUBLIC accursed_project accursed_rigging PRIVATE accursed_animation accursed_blocks accursed_equipment accursed_magic accursed_tools accursed_input accursed_platform)

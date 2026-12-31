@@ -56,7 +56,7 @@ std::vector<std::string> namesIn(const std::string& text) {
 class CreaturesModule final : public Module, public Creatures, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-creatures", {0, 1}, {{"creatures", {1, 1}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"world building", {2, 6}}, {"commands", {1, 0}}, {"game parts", {1, 3}}}};
+        return {"AI_accursed-creatures", {0, 1}, {{"creatures", {1, 2}}}, {{"world", {1, 0}}, {"blocks", {1, 3}}, {"world building", {2, 6}}, {"commands", {1, 0}}, {"game parts", {1, 3}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -410,6 +410,7 @@ private:
             attacks.push_back({{one.whom, one.object->name}, one.object->id});
         }
         for (std::size_t i = 0; i < now.size(); ++i) {
+            messages_->publish(ObjectAttacks{attacks[i].first.object, now[i].how->reach > byHand});
             if (now[i].whom == project_->player()) (void)commands_->run(now[i].how->commands, {scene_, project_->player(), attacks[i].second});
             else messages_->publish(attacks[i].first);
         }

@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_gestures STATIC src/gestures_module.cpp)
+target_include_directories(accursed_gestures PUBLIC include)
+target_link_libraries(accursed_gestures PUBLIC accursed_project accursed_animation PRIVATE accursed_creatures accursed_equipment accursed_holding accursed_magic accursed_rigging)

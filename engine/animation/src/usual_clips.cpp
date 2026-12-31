@@ -121,10 +121,51 @@ Clip wave() {
     return clip;
 }
 
+// Attacks. They are made for the left arm of the model, which is its right hand when one looks through its eyes.
+void arm(Clip& clip, const std::string& side, const std::vector<ClipKey>& keys, double bends = 5) {
+    both(clip, side, "arm", keys);
+    clip.joints[side + " lower arm"] = {key(0, {bends, 0, 0})};
+}
+// Down from above the shoulder, across to the other side.
+Clip strike() {
+    Clip clip{.name = "swing", .length = 0.5, .repeat = false};
+    arm(clip, "left", {key(0, {120, 0, -15}), key(0.12, {165, 10, -20}), key(0.28, {40, -30, 0}), key(0.5, {15, -25, 0})}, 10);
+    clip.joints["torso"] = {key(0, {}), key(0.12, {0, 12, 0}), key(0.28, {0, -14, 0}), key(0.5, {})};
+    return clip;
+}
+Clip punch() {
+    Clip clip{.name = "punch", .length = 0.4, .repeat = false};
+    arm(clip, "left", {key(0, {20, 0, -5}), key(0.1, {-25, 0, -8}), key(0.2, {92, -14, 0}, {0, 0, -0.12}), key(0.28, {90, -14, 0}, {0, 0, -0.1}), key(0.4, {30, 0, 0})});
+    clip.joints["torso"] = {key(0, {}), key(0.1, {0, 10, 0}), key(0.2, {0, -18, 0}), key(0.4, {})};
+    return clip;
+}
+// The open hand goes from the outside to the front, and stays there for a moment.
+Clip swipe() {
+    Clip clip{.name = "swipe", .length = 0.55, .repeat = false};
+    arm(clip, "left", {key(0, {70, 40, 0}), key(0.1, {85, 65, 0}), key(0.26, {95, -28, 0}), key(0.38, {95, -20, 0}), key(0.55, {50, 0, 0})});
+    clip.joints["torso"] = {key(0, {}), key(0.1, {0, 10, 0}), key(0.26, {0, -10, 0}), key(0.55, {})};
+    return clip;
+}
+Clip clap() {
+    Clip clip{.name = "clap", .length = 0.65, .repeat = false};
+    for (const double side : {-1.0, 1.0}) {
+        arm(clip, side < 0 ? "left" : "right", {key(0, {75, -side * 45, 0}), key(0.14, {85, -side * 65, 0}), key(0.27, {92, side * 27, 0}, {0, 0, -0.05}), key(0.42, {92, side * 25, 0}, {0, 0, -0.08}), key(0.65, {50, 0, 0})});
+    }
+    return clip;
+}
+// For what has no arms: the whole body jumps at the other one, with the head first.
+Clip bite() {
+    Clip clip{.name = "bite", .length = 0.45, .repeat = false};
+    clip.joints["everything"] = {key(0, {}), key(0.12, {}, {0, 0, 0.1}), key(0.24, {}, {0, 0.06, -0.3}), key(0.45, {})};
+    clip.joints["head"] = {key(0, {}), key(0.12, {18, 0, 0}), key(0.24, {-14, 0, 0}), key(0.45, {})};
+    clip.joints["tail"] = {key(0, {}), key(0.24, {25, 0, 0}), key(0.45, {})};
+    return clip;
+}
+
 } // namespace
 
 const std::vector<Clip>& usualClips() {
-    static const std::vector<Clip> clips{stand(), walk(), jump(), fall(), wave(), sit("sit", 85, 4), sit("ride", 30, 28)};
+    static const std::vector<Clip> clips{stand(), walk(), jump(), fall(), wave(), sit("sit", 85, 4), sit("ride", 30, 28), strike(), punch(), swipe(), clap(), bite()};
     return clips;
 }
 

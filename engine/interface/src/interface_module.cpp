@@ -81,6 +81,7 @@ public:
         parts_->add(*this);
         presses_ = kernel.messages().subscribe<InputPress>([this](const InputPress& press) {
             if (press.down) this->press(press.key);
+            else if (press.key == pullsWith_) pullsWith_.clear();
         });
         typed_ = kernel.messages().subscribe<TextTyped>([this](const TextTyped& text) { type(text.text); });
         addCommands();
@@ -442,12 +443,18 @@ private:
     }
 
     void opened() {
+        letGo();
         input_->onlyPresses(true);
         if (project_ && open_.back().data.pauses) project_->pause(true);
         const auto pointer = input_->pointer();
         if (pointer) pointed_ = {pointer->x, pointer->y}; // only a mouse that moves chooses
     }
+    void letGo() {
+        imageArea_ = {}; // until it is drawn
+        pullsWith_.clear();
+    }
     void closed() {
+        letGo();
         rows_.clear();
         otherRows_.clear();
         tabs_.clear();
@@ -492,6 +499,15 @@ private:
                 return;
             }
             return;
+        }
+        // The picture of a menu can be pulled along, such as a map.
+        if (pointer && imageArea_.has(pointer->x, pointer->y)) {
+            if (open_.back().data.dragged && is({"mouse left", "mouse right"})) {
+                pullsWith_ = key;
+                pulled_ = {pointer->x, pointer->y};
+                return;
+            }
+            if (open_.back().data.scrolled && is({"wheel up", "wheel down"})) return open_.back().data.scrolled(key == "wheel up" ? 1 : -1);
         }
         const NamedMenu* named = open_.back().name.empty() ? nullptr : findMenu(open_.back().name);
         // In a text box, the letters are for writing.
@@ -579,6 +595,11 @@ private:
         const auto pointer = input_->pointer();
         if (!pointer || open_.empty() || pointed_ == std::pair{pointer->x, pointer->y}) return;
         pointed_ = {pointer->x, pointer->y};
+        if (!pullsWith_.empty() && open_.back().data.dragged && imageArea_.width > 0 && imageArea_.height > 0) {
+            const auto from = std::exchange(pulled_, pointed_);
+            const auto dragged = open_.back().data.dragged; // it can make the menu again
+            return dragged((pulled_.first - from.first) / imageArea_.width, (pulled_.second - from.second) / imageArea_.height);
+        }
         for (const auto& [area, index] : rows_) {
             if (area.has(pointer->x, pointer->y)) open_.back().chosen = index;
         }
@@ -1021,6 +1042,7 @@ private:
         if (menu.first + fits < all.size()) paints.push_back({Paint::Kind::text, width - pad, top - row / 2, pad, row / 2, theme_.title, 1, nullptr, "\xE2\x96\xBC", letters_ * 2 / 3, true});
         int height = top + pad * 3 / 4;
         // A picture has the left side, and everything else moves over.
+        imageArea_ = {};
         if (const auto image = menu.data.image ? menu.data.image() : nullptr; image && image->width > 0 && image->height > 0) {
             const double scale = std::min(static_cast<double>(window.height * tallestMenu - 2 * pad) / image->height, static_cast<double>(window.width) * widestImage / image->width);
             const int wide = std::max(static_cast<int>(image->width * scale), 1), tall = std::max(static_cast<int>(image->height * scale), 1), over = wide + pad;
@@ -1029,7 +1051,8 @@ private:
             for (auto& [index, area] : backArrows_) area.left += over;
             width += over;
             height = std::max(height, tall + 2 * pad);
-            showImage(menuImageName, image, (window.width - width) / 2 + pad, std::max((window.height - height) / 2, 0) + pad, wide, tall);
+            imageArea_ = {(window.width - width) / 2 + pad, std::max((window.height - height) / 2, 0) + pad, wide, tall};
+            showImage(menuImageName, image, imageArea_.left, imageArea_.top, wide, tall);
         }
         paints.front() = {Paint::Kind::box, 0, 0, width, height, theme_.back, theme_.solid};
         const int left = menu.data.atSide ? letters_ : (window.width - width) / 2, down = menu.data.atBottom ? window.height - height - letters_ : (window.height - height) / 2;
@@ -1158,6 +1181,9 @@ private:
     std::pair<std::size_t, std::size_t> lastChosen_{};
     bool canType_ = false;
     std::pair<double, double> pointed_{-1, -1};
+    Area imageArea_;                        // of the picture in the open menu, on the screen
+    std::string pullsWith_;                 // the mouse button that is down on it, or empty
+    std::pair<double, double> pulled_{0, 0}; // where the mouse was then
     bool lent_ = false;
     bool settingsOpen_ = false;
     int letters_ = 16;

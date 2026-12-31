@@ -1689,6 +1689,27 @@ do = fight
 
 `damage` is the value that your `when hit` commands use. `wait` is the time between two attacks with the same hand. Texts can show `{worn main hand}`, `{damage of off hand}` and `{fighting}`, which is yes or no.
 
+#### Movements of attacks
+
+Whoever attacks moves by themself, also while walking, and other players see it: a weapon swings, an empty hand punches, a spell swipes, one that touches punches, both hands clap for a spell that needs or empowers both, and what has no arms bites. Spells from a grimoire leave the hands still. In first person one sees the own hand. Other [animations](making-a-game.md#animations) can take their place, or `none`:
+
+```
+[gestures]
+weapon = swing
+empty hand = punch
+spell = swipe
+touch = punch
+both hands = clap
+no arms = bite
+
+[gear hammer]
+slot = main hand
+animation = slam
+
+[object golem]
+attack animation = slam
+```
+
 **Runes to carve.** Players learn a rune first, with `learn rune sharpness`, and can then carve it into gear from the equipment menu:
 
 ```
@@ -1757,7 +1778,7 @@ place = bottom right
 size = 5
 ```
 
-The command `map` opens it. Each pixel is the average color of the highest block there, with light and shadow for slopes, and darker where water is deep. Only places where the player was near enough are on it, and that is saved. North is at the top. Choosing a landmark in the list goes there on the map. Places where [meteorites](#meteorites-and-comets) came down are marked too, also on the small map: those within 300 meters are at its edge when they do not fit on it. It is for 3D worlds of blocks.
+The command `map` opens it. Pull it along with the left or right mouse button, and turn the wheel over it to see more or less of the world. Each pixel is the average color of the highest block there, with light and shadow for slopes, and darker where water is deep. Only places where the player was near enough are on it, and that is saved. North is at the top. Choosing a landmark in the list goes there on the map. Places where [meteorites](#meteorites-and-comets) came down are marked too, also on the small map: those within 300 meters are at its edge when they do not fit on it. It is for 3D worlds of blocks.
 
 | Section | Settings | Without it |
 | --- | --- | --- |

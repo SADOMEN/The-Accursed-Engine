@@ -6,12 +6,14 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <utility>
 #include <vector>
 
+#include "accursed/animation/animation.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/equipment/equipment.hpp"
@@ -42,6 +44,10 @@ constexpr Vec3 beforeHand{0, -0.06, -0.16}; // where a block is, compared with o
 constexpr double plainSpell = 0.16;      // of a spell that has no [held]
 constexpr double swings = 38, swingsEach = 0.32; // degrees that a tool swings while it digs, and seconds for one time
 constexpr double ownEyes = 0.5;          // how large things are in first person, where they are close
+constexpr double shoulderAside = 0.4, shoulderDown = -0.42, shoulderBack = -0.12; // of the own arms in first person, compared with the eyes
+constexpr Vec3 armFrom{0.3, -0.23, -0.45}; // where such an arm begins when nothing is in the hand, so that the fist is in view
+constexpr double armRests = 70, armFollows = 0.5; // degrees an arm is raised when it does nothing there, and how much of a blow things in the hand go along with
+constexpr double armReaches = 0.22, armInward = 0.3; // meters, for a blow that is straight ahead, and that goes to the middle
 constexpr std::size_t longestHeld = 1000;
 
 std::vector<std::string> namesIn(const std::string& text) {
@@ -94,8 +100,8 @@ struct Holder {
 class HoldingModule final : public Module, public Holding, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-holding", {0, 1}, {{"holding", {1, 1}}},
-                {{"platform", {1, 0}}, {"world", {1, 0}}, {"rendering", {1, 7}}, {"rigging", {1, 3}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"game parts", {1, 2}}, {"magic", {1, 1}}, {"equipment", {1, 0}}, {"tools", {1, 0}}, {"commands", {1, 0}}}};
+        return {"AI_accursed-holding", {0, 1}, {{"holding", {1, 2}}},
+                {{"platform", {1, 0}}, {"world", {1, 0}}, {"rendering", {1, 7}}, {"rigging", {1, 3}}, {"animation", {1, 1}}, {"blocks", {1, 1}}, {"assets", {1, 0}}, {"game parts", {1, 2}}, {"magic", {1, 1}}, {"equipment", {1, 0}}, {"tools", {1, 0}}, {"commands", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -103,6 +109,7 @@ public:
         world_ = &kernel.get<World>();
         rendering_ = &kernel.get<Rendering>();
         rigging_ = &kernel.get<Rigging>();
+        animation_ = &kernel.get<Animation>();
         blocks_ = &kernel.get<Blocks>();
         assets_ = &kernel.get<Assets>();
         magic_ = &kernel.get<Magic>();
@@ -148,6 +155,10 @@ public:
     void swing(ObjectId object, bool now) override {
         if (now) swinging_.insert(object);
         else swinging_.erase(object);
+    }
+    bool armed(ObjectId object) const override {
+        const auto found = holders_.find(object);
+        return found != holders_.end() && found->second.things.contains(mainHand);
     }
     bool knows(const std::string& held) const override { return kinds_.contains(held); }
     int shown() const override {
@@ -222,6 +233,7 @@ public:
     void leave() override {
         for (auto& [object, holder] : holders_) drop(holder);
         holders_.clear();
+        arms_ = {};
         swinging_.clear();
         held_.clear(); // so that everyone hears of it again after this
         project_ = nullptr;
@@ -239,6 +251,7 @@ public:
             messages_->publish(HoldingChanged{});
         }
         if (player != 0) show(player, held_);
+        showArms(player != 0 && now->has(player) ? player : 0);
         for (auto one = holders_.begin(); one != holders_.end();) {
             if (now->has(one->first)) {
                 for (auto& [spot, thing] : one->second.things) put(one->first, spot, thing);
@@ -435,9 +448,21 @@ private:
             if (geometry::dot(right, right) < 1e-6) return;
             right = geometry::unit(right);
             const Vec3 back = times(sight.direction, -1);
-            const Vec3 up = geometry::cross(sight.direction, right), offset = plus(beforeEyes[at], times(aside, ownEyes));
+            const Vec3 up = geometry::cross(sight.direction, right);
+            Vec3 offset = beforeEyes[at];
+            Rotation blow = rotation({});
+            if (const auto hand = armPose(object, spot == mainHand || spot == mainSpell); hand && spot != book && spot != page) {
+                const double side = spot == mainHand || spot == mainSpell ? 1 : -1;
+                const Vec3 shoulder{side * shoulderAside, shoulderDown, shoulderBack};
+                const double raised = (hand->turn.x - armRests) * armFollows * hand->share;
+                blow = rotation({raised, 0, 0});
+                offset = plus(shoulder, apply(blow, geometry::minus(offset, shoulder)));
+                offset.z -= armReaches * hand->share * std::max(std::sin(hand->turn.x * std::numbers::pi / 180), 0.0);
+                offset.x -= side * armInward * hand->share * std::sin(hand->inward * std::numbers::pi / 180);
+            }
+            offset = plus(offset, times(aside, ownEyes));
             const Vec3 place = plus(plus(sight.from, times(right, offset.x)), plus(times(up, offset.y), times(back, offset.z)));
-            now.place(thing.object, {place, geometry::turnOf(combine(combine({times(right, -1), up, back}, swing), rotation(turn)))});
+            now.place(thing.object, {place, geometry::turnOf(combine(combine(combine({times(right, -1), up, back}, blow), swing), rotation(turn)))});
             return;
         }
         const Rig* rig = rigging_->rig(scene_, object);
@@ -461,6 +486,64 @@ private:
         now.place(thing.object, {plus(from, place), geometry::turnOf(held)});
     }
 
+    // How far an arm is from hanging down, in a movement that is made once.
+    struct ArmPose {
+        Turn turn;
+        double inward = 0; // degrees to the middle
+        double share = 0;
+    };
+    [[nodiscard]] std::optional<ArmPose> armPose(ObjectId object, bool main) const {
+        const Act* act = animation_->acting(scene_, object);
+        const std::string& joint = main ? kind_.right : kind_.left;
+        if (!act || !act->pose.contains(joint)) return std::nullopt;
+        const Turn turn = act->pose.at(joint).turn;
+        // Models name their sides as somebody sees them who stands before them.
+        return ArmPose{turn, joint.find("left") != std::string::npos ? -turn.y : turn.y, act->share};
+    }
+
+    // In first person one does not see the own body, but an empty hand that hits something should be seen.
+    void showArms(ObjectId player) {
+        for (const bool main : {true, false}) {
+            auto& arm = arms_[main ? 0 : 1];
+            const auto holder = holders_.find(player);
+            const bool full = holder != holders_.end() && holder->second.things.contains(main ? mainHand : offHand);
+            const auto pose = player != 0 && project_->firstPerson() && !full ? armPose(player, main) : std::nullopt;
+            const Rig* rig = pose ? rigging_->rig(scene_, player) : nullptr;
+            const auto joint = rig ? rig->find(main ? kind_.right : kind_.left) : std::nullopt;
+            Scene& now = *scene();
+            if (!joint) {
+                if (arm != 0 && now.has(arm)) now.remove(arm);
+                arm = 0;
+                continue;
+            }
+            const WindowSize window = platform_->windowSize();
+            const Sight sight = rendering_->sightAt(window.width / 2.0, window.height / 2.0);
+            Vec3 right = geometry::cross({0, 1, 0}, sight.direction);
+            if (geometry::dot(right, right) < 1e-6) continue;
+            right = geometry::unit(right);
+            const Vec3 back = times(sight.direction, -1), up = geometry::cross(sight.direction, right);
+            // It comes up from below, and goes down again.
+            const Vec3 offset{(main ? 1 : -1) * armFrom.x, armFrom.y - (1 - pose->share) * 0.4, armFrom.z};
+            const Vec3 place = plus(plus(sight.from, times(right, offset.x)), plus(times(up, offset.y), times(back, offset.z)));
+            const Placement at{place, geometry::turnOf(combine({times(right, -1), up, back}, rotation(pose->turn)))};
+            if (arm != 0 && now.has(arm)) {
+                now.place(arm, at);
+                continue;
+            }
+            arm = now.add(at);
+            Look look{.size = {}};
+            const Vec3 shoulder = rig->joints[*joint].place;
+            for (const auto& piece : rig->pieces) {
+                if (piece.joint != static_cast<int>(*joint) && rig->joints[static_cast<std::size_t>(piece.joint)].parent != static_cast<int>(*joint)) continue;
+                look.parts.push_back(piece.look);
+                look.parts.back().position = times(geometry::minus(piece.look.position, shoulder), ownEyes);
+                look.parts.back().size = times(piece.look.size, ownEyes);
+            }
+            rendering_->setLook(scene_, arm, look);
+        }
+    }
+
+    std::array<ObjectId, 2> arms_{}; // see showArms
     HoldingKind kind_;
     std::map<std::string, HeldKind> kinds_;
     std::map<std::pair<std::string, std::string>, std::string> creatures_; // by scene and object
@@ -472,6 +555,7 @@ private:
     World* world_ = nullptr;
     Rendering* rendering_ = nullptr;
     Rigging* rigging_ = nullptr;
+    Animation* animation_ = nullptr;
     Blocks* blocks_ = nullptr;
     Assets* assets_ = nullptr;
     Magic* magic_ = nullptr;

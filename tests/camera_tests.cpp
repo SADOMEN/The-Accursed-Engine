@@ -8,6 +8,7 @@
 #include "accursed/rendering/rendering.hpp"
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/blocks/blocks.hpp"
+#include "accursed/world/geometry.hpp"
 #include "playing.hpp"
 
 using namespace accursed;
@@ -18,9 +19,9 @@ const std::string field = "environment = 3D\n[landscape]\nsurface = grass\nunder
 const std::string blocks = "title = Turning\nstart = field\n[block grass]\ncolor = green\n[block stone]\ncolor = gray\n";
 
 struct Game {
-    explicit Game(const std::string& scene = field) {
+    explicit Game(const std::string& scene = field, bool draws = false) {
         files.write("game.txt", blocks).write("scenes/field.txt", scene).write("models/player/a.txt", "[part body]\nsize = 0.5, 1.2, 0.3\nposition = 0, 0.6, 0\n[part head]\nsize = 0.4, 0.4, 0.4\nposition = 0, 1.4, 0\n");
-        game = std::make_unique<Playing>(files.folder);
+        game = std::make_unique<Playing>(files.folder, std::function<void(Kernel&)>{}, draws);
         game->run(1.5);
     }
     TestFolder files;
@@ -120,6 +121,36 @@ int main() {
         game.button(MouseButton::left, true);
         game.button(MouseButton::left, false);
         CHECK(grid.at(hit->block) == air);
+    });
+    test("the reticle warns of who is hostile, and gets a box when they are close enough to hit", [] {
+        const auto someone = [](const std::string& name, const std::string& more) { return "[object " + name + "]\nmodel = player/a\ncontrols = npc\nposition = 0, 3, -60\nspeed = 0.01\nwhen hit = say hit\n" + more; };
+        Game game(field + someone("wolf", "chases = 1\n") + someone("deer", "") + someone("guard", "chases = 1\nchases when = 1 = 2\n"), true);
+        const auto redAt = [&](int away) { // from the middle, straight up
+            const Image image = game.rendering().capture();
+            const auto* pixel = &image.pixels[static_cast<std::size_t>((image.height / 2 - away) * image.width + image.width / 2) * 4];
+            return pixel[0] == 255 && pixel[1] == 60 && pixel[2] == 48;
+        };
+        const auto before = [&](const std::string& name, double meters) {
+            for (const std::string one : {"wolf", "deer", "guard"}) {
+                Placement at;
+                const Sight sight = game.middle();
+                at.position = one == name ? geometry::plus(sight.from, geometry::times(sight.direction, meters)) : Vec3{0, 3, -60};
+                game->scene().place(game->project().find(one)->id, at);
+            }
+            game->run(1.0 / 30);
+        };
+        constexpr int cross = 6, box = 15;
+        game.wheel(20);
+        game.mouse(0, -100);
+        CHECK(!redAt(cross) && !redAt(box));
+        before("wolf", 9);
+        CHECK(redAt(cross) && !redAt(box));
+        before("wolf", 2);
+        CHECK(redAt(cross) && redAt(box));
+        before("deer", 2);
+        CHECK(!redAt(cross) && !redAt(box));
+        before("guard", 2); // not angry now
+        CHECK(!redAt(cross) && !redAt(box));
     });
     test("menus get the mouse back", [] {
         Game game;

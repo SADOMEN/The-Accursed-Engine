@@ -46,6 +46,7 @@
 #include "accursed/rigging/rigging.hpp"
 #include "accursed/saves/saves.hpp"
 #include "accursed/log/log.hpp"
+#include "accursed/gestures/gestures.hpp"
 #include "accursed/holding/holding.hpp"
 #include "accursed/people/people.hpp"
 #include "accursed/towns/towns.hpp"
@@ -133,6 +134,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeAttributes());
     kernel.add(makeMagic());
     kernel.add(makeHolding());
+    kernel.add(makeGestures());
     kernel.add(makeStations());
     kernel.add(makeProcessing());
     kernel.add(makeLooks());

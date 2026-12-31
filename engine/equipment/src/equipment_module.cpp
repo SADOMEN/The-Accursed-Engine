@@ -41,7 +41,7 @@ std::vector<std::string> listIn(const std::string& text) {
 class EquipmentModule final : public Module, public Equipment, public GamePart, public Fighter {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-equipment", {0, 1}, {{"equipment", {1, 0}}},
+        return {"AI_accursed-equipment", {0, 1}, {{"equipment", {1, 1}}},
                 {{"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 2}}, {"gameplay", {1, 4}}, {"stations", {1, 0}}}};
     }
 
@@ -149,6 +149,7 @@ public:
         rests = fighting_->wait;
         const std::string item = worn(placeOf(*slot, 1));
         const auto kind = gear_.find(item);
+        messages_->publish(Attacked{left, item, kind == gear_.end() ? "" : kind->second.animation});
         if (kind != gear_.end() && !kind->second.whenSwung.empty()) (void)commands_->run(std::string(kind->second.whenSwung), doer());
         if (!project_) return;
         // The value is about this hand for as long as the attack takes. The rest of the time it is about the first one.
@@ -216,6 +217,7 @@ public:
             made.hits = fields.number("hits for", 0);
             made.runes = static_cast<int>(fields.number("runes", made.runes));
             made.whenSwung = fields.text("when swung", "");
+            made.animation = fields.text("animation", "");
             lines.emplace_back(made.whenSwung, section);
             if (!gear.emplace(section.name, std::move(made)).second) wrong("There are two of these named '" + section.name + "'");
         });

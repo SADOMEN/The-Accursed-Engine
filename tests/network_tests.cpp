@@ -4,6 +4,7 @@
 #include <chrono>
 #include <thread>
 
+#include "accursed/animation/animation.hpp"
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/creatures/creatures.hpp"
 #include "accursed/gameplay/gameplay.hpp"
@@ -114,6 +115,36 @@ int main() {
         CHECK(late.say("join 127.0.0.1"));
         run(0.7, {&host, &guest, &late});
         CHECK(shown(late) == 5 && shown(host) == 5);
+    });
+
+    test("players see how the others and the creatures attack", [] {
+        TestFolder game;
+        game.write("game.txt", settings("[value health]\nstart = 100\n[spell spark]\nshape = beam\nknown = yes\n[spell ember]\nshape = beam\nknown = yes\n"))
+            .write("models/hero.txt", "[part left arm]\nposition = -0.4, 0.5, 0\nsize = 0.2, 0.8, 0.2\n[part right arm]\nposition = 0.4, 0.5, 0\nsize = 0.2, 0.8, 0.2\n")
+            .write("scenes/a.txt", "environment = 3D\n[object floor]\nposition = 0, -1, 0\nsize = 60, 1, 60\nbody = still\n[object hero]\ncontrols = player\nmodel = hero\n[object foe]\ncontrols = npc\nmodel = hero\nposition = 3, 0, 0\nattack = add -1 health\nattack reach = 20\nattack every = 0.6\n");
+        Playing host(game.folder), guest(game.folder), late(game.folder);
+        const auto sees = [](Playing& at, const std::string& clip, bool mirrored, ObjectId but) { // on anyone else
+            const Scene& scene = at.scene();
+            for (ObjectId id = 1; id < 200; ++id) {
+                if (!scene.has(id)) continue;
+                const Act* act = id == but ? nullptr : at.kernel.get<Animation>().acting("a", id);
+                if (act && act->clip == clip && act->mirrored == mirrored && id != at.project().player()) return true;
+            }
+            return false;
+        };
+        together(host, guest);
+        CHECK(late.say("join 127.0.0.1"));
+        run(0.7, {&host, &guest, &late});
+        CHECK(guest.say("ready spark; ready off hand ember; cast off hand"));
+        bool atHost = false, atLate = false, foe = false;
+        for (int i = 0; i < 60; ++i) {
+            run(1.0 / 60 + 1e-6, {&host, &guest, &late});
+            atHost = atHost || sees(host, "swipe", true, host.project().find("foe")->id);
+            atLate = atLate || sees(late, "swipe", true, late.project().find("foe")->id);
+            const Act* act = late.kernel.get<Animation>().acting("a", late.project().find("foe")->id);
+            foe = foe || (act && act->clip == "swipe"); // from afar
+        }
+        CHECK(atHost && atLate && foe);
     });
 
     test("objects, values and blocks are the same for everybody", [] {

@@ -24,6 +24,8 @@ public:
     virtual void show(ObjectId object, const std::string& held) = 0;
     // Lets it swing what it has in its main hand, such as at work, until this is called with false.
     virtual void swing(ObjectId object, bool swings) = 0;
+    // Whether there is something in its main hand. A spell does not count.
+    [[nodiscard]] virtual bool armed(ObjectId object) const = 0;
     // Whether there is such a [held].
     [[nodiscard]] virtual bool knows(const std::string& held) const = 0;
     // How many things are shown now, of everyone together.

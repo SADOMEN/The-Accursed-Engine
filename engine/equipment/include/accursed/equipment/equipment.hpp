@@ -29,6 +29,7 @@ struct GearKind {
     double hits = 0;                // the damage of an attack with it, or 0 for what is no weapon
     int runes = 1;                  // how many different ones there is room for
     std::string whenSwung;          // commands for each attack with it, such as for a staff
+    std::string animation;          // of an attack with it, or empty for the usual one
 };
 
 // A sign that makes gear better. Players learn it first, and can then carve it into what they have. One [carving], because a [rune] is a part of a spell.
@@ -42,6 +43,13 @@ struct RuneKind {
     std::string station;            // that has to be near, or empty for anywhere
     std::string whenCarved;         // commands
     bool known = false;             // from the start
+};
+
+// Sent when the player attacks, also when there is nothing to hit.
+struct Attacked {
+    bool main = true;      // with the left mouse button
+    std::string item;      // in that hand, or empty
+    std::string animation; // that its [gear] wants, or empty for the usual one
 };
 
 // Sent when something else is worn, or a rune was carved or learned.

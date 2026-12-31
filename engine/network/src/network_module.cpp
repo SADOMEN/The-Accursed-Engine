@@ -36,6 +36,7 @@
 #include "accursed/gameplay/gameplay.hpp"
 #include "accursed/interface/interface.hpp"
 #include "accursed/kernel/kernel.hpp"
+#include "accursed/gestures/gestures.hpp"
 #include "accursed/holding/holding.hpp"
 #include "accursed/looks/looks.hpp"
 #include "accursed/network/network.hpp"
@@ -70,7 +71,7 @@ constexpr double keepsEvery = 5;         // seconds between two times that a gue
 constexpr std::size_t mostKept = 200;    // guests that one world remembers
 constexpr std::size_t longestMine = 200 * 1024; // bytes
 constexpr std::size_t longestName = 24;  // bytes
-constexpr const char* protocol = "9";    // change this when messages change, so old and new do not mix
+constexpr const char* protocol = "10";    // change this when messages change, so old and new do not mix
 constexpr int hoursEvery = 40;            // how many times something is sent before the time of the day goes along
 
 using Lines = std::vector<std::string>;
@@ -191,6 +192,18 @@ public:
                 }
             }
         });
+        gestures_ = &kernel.get<Gestures>();
+        gestureMade_ = messages_->subscribe<Gestured>([this](const Gestured& made) {
+            if (!connected() || !project_) return;
+            const bool own = made.object == project_->player();
+            std::string name;
+            if (!own && role_ == NetworkRole::host) {
+                for (const auto& object : project_->objects()) {
+                    if (object.id == made.object) name = object.name;
+                }
+            }
+            if (own || !name.empty()) tell({"gesture", scene_, own ? std::to_string(number_) : "", name, made.animation, made.mirrored ? "1" : "0"});
+        });
         blockChanges_ = messages_->subscribe<BlockChanged>([this](const BlockChanged& change) {
             if (applying_ || !connected() || change.scene != scene_) return;
             const BlockGrid* grid = blocks_->find(scene_);
@@ -206,6 +219,7 @@ public:
 
     void stop() noexcept override {
         attacks_.reset();
+        gestureMade_.reset();
         stores_.reset();
         processing_ = nullptr;
         day_ = nullptr;
@@ -597,6 +611,11 @@ private:
         else if (kind == "at") {
             const auto line = split(part(message, 2), '|');
             others_.at(peer.number).where = whereIn(line);
+        } else if (kind == "gesture") {
+            const std::string animation = plain(part(message, 4), longestPart);
+            const bool mirrored = part(message, 5) == "1";
+            gestures_->show(others_.at(peer.number).figure, animation, mirrored);
+            tell({"gesture", scene_, std::to_string(peer.number), "", animation, mirrored ? "1" : "0"}, connection);
         } else if (kind == "part") {
             messages_->publish(ChannelHeard{plain(part(message, 2)), plain(part(message, 3), longestPart), peer.number});
         } else if (kind == "store") {
@@ -707,6 +726,10 @@ private:
             for (const auto& [item, count] : thingsIn(part(message, 2))) (void)gameplay_->give(item, count);
         } else if (kind == "part") {
             messages_->publish(ChannelHeard{plain(part(message, 2)), plain(part(message, 3), longestPart), 1});
+        } else if (kind == "gesture") {
+            if (const std::string& number = part(message, 2); number.empty()) {
+                if (const PlacedObject* object = project_->find(here(part(message, 3)))) gestures_->show(object->id, part(message, 4), part(message, 5) == "1");
+            } else if (const auto other = others_.find(whole(numberOf(number))); other != others_.end()) gestures_->show(other->second.figure, part(message, 4), part(message, 5) == "1");
         } else if (kind == "attack") {
             attackedBy_.push_back(here(part(message, 2)));
         } else if (kind == "make") {
@@ -1391,7 +1414,8 @@ private:
     Looks* looks_ = nullptr;
     std::string toldLooks_;
     Holding* holding_ = nullptr;
-    Subscription holdingChanges_;
+    Subscription holdingChanges_, gestureMade_;
+    Gestures* gestures_ = nullptr;
     Subscription lookChanges_;
     Project* project_ = nullptr;
     Subscription blockChanges_, valueChanges_;

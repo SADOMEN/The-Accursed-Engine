@@ -70,6 +70,8 @@ struct MenuData {
     bool alone = false;       // hides everything else on the screen, with a large title, such as for a main menu
     std::string picture = {}; // fills the window behind it, from the folder pictures
     std::function<std::shared_ptr<const Image>()> image = {}; // at the left of the choices, as large as fits. Asked for each time, such as for a map
+    std::function<void(double x, double y)> dragged = {}; // the picture was pulled that far with a mouse button, to the right and down. 1 is all of its width or height
+    std::function<void(int by)> scrolled = {};            // the wheel was turned over the picture, 1 is up
 
     // ---- Tabs, and lists that change while the menu is open ----
     std::vector<std::string> tabs = {};

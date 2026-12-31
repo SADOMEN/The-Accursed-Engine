@@ -72,6 +72,7 @@ constexpr double betweenBlocks = 0.2;         // seconds between blocks that tak
 constexpr double knockEvery = 0.35;          // seconds between two sounds of digging
 constexpr Color crackColor{0.07f, 0.06f, 0.07f};
 constexpr Color outlineColor{0.93f, 0.92f, 0.85f}; // around the block that is pointed at
+constexpr std::array<std::uint8_t, 3> hostileColor{255, 60, 48}; // of the reticle
 constexpr double outlineThick = 0.018, outlineOut = 0.012; // meters
 constexpr std::size_t mostTrunk = 3000; // blocks of one trunk. Bigger ones do not come down
 constexpr int leavesReach = 6;          // blocks from a trunk to the leaves it holds
@@ -1487,26 +1488,43 @@ private:
 
     static Vec3 middleOf(const BlockPlace& place) { return {static_cast<double>(place.x), place.y + 0.5, static_cast<double>(place.z)}; }
 
-    // Hits the object that is pointed at. False when there is none, so that it can be a block instead.
-    bool hit() {
-        const auto pointer = input_->pointer();
+    // The object at a place on the screen that can be hit, and whether the player is close enough for that.
+    struct Target {
+        ObjectId id = 0;
+        Vec3 way; // from the player
+        bool near = false;
+    };
+    [[nodiscard]] std::optional<Target> targetAt(double x, double y) const {
         const Scene& scene = *world_->findScene(current_);
-        if (!pointer || running_.hit.empty() || running_.players.empty() || !scene.has(running_.players.front().id)) return false;
+        if (running_.hit.empty() || running_.players.empty() || !scene.has(running_.players.front().id)) return std::nullopt;
         const ObjectId by = running_.players.front().id;
-        const Sight sight = rendering_->sightAt(pointer->x, pointer->y);
+        const Sight sight = rendering_->sightAt(x, y);
         ObjectId best = 0;
         if (scene.environment().space->limit(Vec3{0, 0, 1}).z == 0) {
             for (const ObjectId id : physics_->bodiesIn(current_, {sight.from.x, sight.from.y, -0.1}, {sight.from.x, sight.from.y, 0.1})) {
                 if (running_.hit.contains(id)) best = id;
             }
         } else if (const auto first = physics_->firstHit(current_, sight.from, sight.direction, 200, by)) best = first->object;
-        if (!running_.hit.contains(best) || !scene.has(best)) return false;
+        if (!running_.hit.contains(best) || !scene.has(best)) return std::nullopt;
         const Vec3 way = geometry::minus(scene.placement(best).position, scene.placement(by).position), half = geometry::times(physics_->body(current_, best).size, 0.5);
-        if (std::hypot(std::max(std::abs(way.x) - half.x, 0.0), std::max(std::abs(way.y) - half.y, 0.0), std::max(std::abs(way.z) - half.z, 0.0)) > hitReach) return false;
-        rigging_->push(current_, best, way);
-        const std::string line = running_.hit.at(best); // a copy, because it may take the object away
-        (void)commands_->run(line, {current_, by, best});
+        const double away = std::hypot(std::max(std::abs(way.x) - half.x, 0.0), std::max(std::abs(way.y) - half.y, 0.0), std::max(std::abs(way.z) - half.z, 0.0));
+        return Target{best, way, away <= hitReach};
+    }
+    // Hits the object that is pointed at. False when there is none, so that it can be a block instead.
+    bool hit() {
+        const auto pointer = input_->pointer();
+        const auto target = pointer ? targetAt(pointer->x, pointer->y) : std::nullopt;
+        if (!target || !target->near) return false;
+        rigging_->push(current_, target->id, target->way);
+        const std::string line = running_.hit.at(target->id); // a copy, because it may take the object away
+        messages_->publish(Struck{running_.players.front().id, target->id});
+        (void)commands_->run(line, {current_, running_.players.front().id, target->id});
         return true;
+    }
+    // Whether someone would come after the player.
+    [[nodiscard]] bool isHostile(ObjectId object) const {
+        const auto npc = std::find_if(running_.npcs.begin(), running_.npcs.end(), [&](const Character& one) { return one.id == object; });
+        return npc != running_.npcs.end() && npc->chases > 0 && isSo(npc->chasesWhen, object);
     }
 
     // Digs up the block that is pointed at, or builds one there.
@@ -1936,8 +1954,9 @@ private:
         if (firstPerson()) {
             pointer_ = {size.width / 2.0, size.height / 2.0};
             pointed_ = true;
-            const int half = reticle()->width / 2;
-            if (steers_) rendering_->setPicture("pointer", reticle(), size.width / 2 - half, size.height / 2 - half);
+            const auto& picture = reticleAt(size.width / 2.0, size.height / 2.0).value_or(reticle());
+            const int half = picture->width / 2;
+            if (steers_) rendering_->setPicture("pointer", picture, size.width / 2 - half, size.height / 2 - half);
             return;
         }
         const double x = steers_ ? 0 : between("look left", "look right"), y = steers_ ? 0 : between("look up", "look down");
@@ -1951,10 +1970,20 @@ private:
             pointer_ = {now->x, now->y};
             pointed_ = true;
         }
-        if (now && now->byController) {
-            const int half = cross()->width / 2;
-            rendering_->setPicture("pointer", cross(), static_cast<int>(now->x) - half, static_cast<int>(now->y) - half);
+        const auto warns = now && cameraTurns() && !paused_ && input_->givesActions() ? reticleAt(now->x, now->y) : std::nullopt;
+        if (now && (now->byController || warns)) {
+            const auto& picture = warns.value_or(cross());
+            const int half = picture->width / 2;
+            rendering_->setPicture("pointer", picture, static_cast<int>(now->x) - half, static_cast<int>(now->y) - half);
         } else rendering_->setPicture("pointer", nullptr, 0, 0);
+    }
+
+    // Another reticle for someone hostile there: red, and with a box around it when they are close enough to hit.
+    [[nodiscard]] std::optional<std::shared_ptr<const Image>> reticleAt(double x, double y) const {
+        static const std::shared_ptr<const Image> far_ = drawnCross(21, 0, 3, hostileColor), near_ = drawnCross(21, 0, 3, hostileColor, 5);
+        const auto target = targetAt(x, y);
+        if (!target || !isHostile(target->id)) return std::nullopt;
+        return target->near ? near_ : far_;
     }
 
     // White with a dark edge, so it can be seen on anything. The reticle is smaller, and open in the middle.
@@ -1966,17 +1995,19 @@ private:
         static const std::shared_ptr<const Image> picture = drawnCross(21, 0, 3);
         return picture;
     }
-    static std::shared_ptr<const Image> drawnCross(int size, int thick, int open) {
-        const int middle = size / 2;
+    // With room, there is a box around it at that many pixels from its ends.
+    static std::shared_ptr<const Image> drawnCross(int length, int thick, int open, std::array<std::uint8_t, 3> color = {255, 255, 255}, int room = 0) {
+        const int size = length + (room > 0 ? 2 * (room + 1) : 0), middle = size / 2, end = length / 2, box = room > 0 ? middle - 1 : size;
         Image image{size, size, std::vector<std::uint8_t>(size * size * 4)};
         for (int y = 0; y < size; ++y) {
             for (int x = 0; x < size; ++x) {
                 const int thin = std::min(std::abs(x - middle), std::abs(y - middle));
                 const int out = std::max(std::abs(x - middle), std::abs(y - middle)); // from the middle
-                if (thin > thick + 1 || (out < open && out > 0)) continue;
+                const bool edge = std::abs(out - box) <= 1; // of the box
+                if (!edge && (out > end || thin > thick + 1 || (out < open && out > 0))) continue;
                 const auto at = static_cast<std::size_t>((y * size + x) * 4);
-                const bool inside = thin <= thick && (out == 0 || out > open) && x > 0 && y > 0 && x < size - 1 && y < size - 1;
-                for (std::size_t i = 0; i < 3; ++i) image.pixels[at + i] = inside ? 255 : 0;
+                const bool inside = edge ? out == box : thin <= thick && (out == 0 || out > open) && out < end;
+                for (std::size_t i = 0; i < 3; ++i) image.pixels[at + i] = inside ? color[i] : 0;
                 image.pixels[at + 3] = 255;
             }
         }

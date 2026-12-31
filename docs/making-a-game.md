@@ -198,6 +198,7 @@ repeat = yes
 - A line such as `0.5 move = 0, 0.1, 0` also moves the joint, in meters.
 - Joints have the names of the model's parts. Those a model does not have are left out, so one animation works for many models.
 - A file named `walk.txt` replaces the usual walk, and so on.
+- `swing`, `punch`, `swipe`, `clap` and `bite` are the movements of [attacks](game-rules.md#movements-of-attacks). They have `repeat = no`, and are made for the `left arm`, which is the right hand of the one who has it. For the other hand they are mirrored. In these, `[joint everything]` moves the whole model.
 
 An animation can also use [physics](model-editor.md#physics). These go at the top of its file:
 
@@ -364,7 +365,7 @@ To see how far each sound reaches, use [View in editor](model-editor.md#testing-
 
 Games work with the keyboard, the mouse and an Xbox controller, or one that works like it. With a controller, the left stick walks, A jumps, the right stick points, and the triggers dig and build.
 
-In 3D, players hold the middle mouse button to turn the camera, and zoom with the wheel. One step past the closest is first person: the player looks through their own eyes, the mouse looks around, and a reticle in the middle shows what they point at. The wheel zooms out again. On a controller, the right stick turns the camera while it is pressed, and always in first person. Up walks away from the camera, whichever way it looks.
+In 3D, players hold the middle mouse button to turn the camera, and zoom with the wheel. One step past the closest is first person: the player looks through their own eyes, the mouse looks around, and a reticle in the middle shows what they point at. It turns red for an NPC that would chase them and that has `when hit`, and gets a box around it when that one is close enough to hit. In third person, the same reticle comes at the mouse for as long as it points at one. The wheel zooms out again. On a controller, the right stick turns the camera while it is pressed, and always in first person. Up walks away from the camera, whichever way it looks.
 
 ### What players can change
 

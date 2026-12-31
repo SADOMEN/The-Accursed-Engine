@@ -103,6 +103,48 @@ int main() {
         CHECK(game.failed.empty());
     });
 
+    test("the map can be pulled along with the mouse, and the wheel changes how much one sees", [] {
+        TestFolder files;
+        write(files);
+        Playing game(files.folder);
+        game.run(1);
+        CHECK(game.say("map"));
+        game.run(0.6);
+        auto& input = game.kernel.get<Input>();
+        const auto value = [&](std::size_t which) { return std::stoi(game.kernel.get<Interface>().menu()->choices.at(which).value()); };
+        const auto [width, height] = game.kernel.get<Platform>().windowSize();
+        const double x = width * 0.3, y = height * 0.5; // on the picture, which is at the left
+        const int east = value(1), north = value(2);
+        for (const std::string button : {"mouse left", "mouse right"}) {
+            input.setPointer({x, y});
+            game.run(0.05);
+            game.kernel.messages().publish(InputPress{button, button, true});
+            input.setPointer({x + 40, y});
+            game.run(0.05);
+            CHECK(value(1) < east - 5 && value(2) == north); // the land goes to the right, so one looks further west
+            input.setPointer({x + 40, y + 40});
+            game.run(0.05);
+            CHECK(value(1) < east - 5 && value(2) > north + 5); // and down, further north
+            input.setPointer({x, y});
+            game.run(0.05);
+            CHECK(std::abs(value(1) - east) <= 1 && std::abs(value(2) - north) <= 1);
+            game.kernel.messages().publish(InputPress{button, button, false});
+            const int before = value(1);
+            input.setPointer({x + 40, y});
+            game.run(0.05);
+            CHECK(value(1) == before);
+        }
+        input.setPointer({x, y});
+        const int wide = value(0);
+        game.kernel.messages().publish(InputPress{"wheel up", "wheel up", true});
+        CHECK(value(0) < wide);
+        game.kernel.messages().publish(InputPress{"wheel down", "wheel down", true});
+        CHECK(value(0) == wide);
+        input.setPointer({2, 2}); // beside it, the wheel goes through the list
+        game.kernel.messages().publish(InputPress{"wheel down", "wheel down", true});
+        CHECK(value(0) == wide && game.kernel.get<Interface>().chosen() > 0);
+    });
+
     test("mistakes in the map say where they are", [] {
         const auto problem = [](const std::string& more) {
             TestFolder files;

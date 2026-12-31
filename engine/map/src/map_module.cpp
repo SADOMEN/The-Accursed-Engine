@@ -160,9 +160,12 @@ public:
         x_ = place.x;
         z_ = place.z;
         follows_ = true;
+        left_ = {0, 0};
         turnTo();
         MenuData menu{.title = interface_->translate(kind_.title), .text = "", .choices = {}, .pauses = false, .name = menuName};
         menu.image = [this] { return large_; };
+        menu.dragged = [this](double right, double down) { drag(right * across(), down * across()); };
+        menu.scrolled = [this](int by) { resize(-by); };
         menu.again = 0.5;
         menu.refill = [this](MenuData& data) { fill(data); };
         interface_->open(std::move(menu));
@@ -554,6 +557,22 @@ private:
         drawNow_ = true;
         renew(large_, drawn(x_, z_, across(), largePixels, true));
     }
+    void resize(int by) {
+        size_ = static_cast<std::size_t>(std::clamp(static_cast<int>(size_) + by, 0, static_cast<int>(kind_.sizes.size()) - 1));
+        turnTo();
+    }
+    // Pulls the land along by this many blocks, so that one looks at what is on the other side. What is less than a block is kept.
+    void drag(double right, double down) {
+        left_.first -= right;
+        left_.second += down;
+        const double x = std::trunc(left_.first), z = std::trunc(left_.second);
+        if (x == 0 && z == 0) return;
+        left_ = {left_.first - x, left_.second - z};
+        follows_ = false;
+        x_ += static_cast<int>(x);
+        z_ += static_cast<int>(z);
+        turnTo();
+    }
     void fill(MenuData& data) {
         data.choices.clear();
         const auto say = [this](const std::string& text) { return interface_->translate(text); };
@@ -565,10 +584,7 @@ private:
         };
         MenuChoice wide{.text = say("Width"), .chosen = {}, .closes = false};
         wide.value = [this] { return std::to_string(across()) + " m"; };
-        wide.turned = [this](int by) {
-            size_ = static_cast<std::size_t>(std::clamp(static_cast<int>(size_) + by, 0, static_cast<int>(kind_.sizes.size()) - 1));
-            turnTo();
-        };
+        wide.turned = [this](int by) { resize(by); };
         data.choices.push_back(std::move(wide));
         MenuChoice east{.text = say("West and east"), .chosen = {}, .closes = false};
         east.value = [this] { return std::to_string(x_); };
@@ -630,6 +646,7 @@ private:
     int x_ = 0, z_ = 0;                    // the middle of the open map
     std::size_t size_ = 0;
     bool follows_ = true, drawNow_ = false;
+    std::pair<double, double> left_{0, 0}; // blocks that were pulled, but are not a whole one yet
     double untilDraw_ = 0;
     std::shared_ptr<const Image> large_, small_;
     mutable std::vector<Spot> spots_;

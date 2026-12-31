@@ -18,6 +18,14 @@ struct SpellLook {
     bool operator==(const SpellLook&) const = default;
 };
 
+// Sent when the player casts a spell. One that goes on for a while sends it again and again.
+struct SpellCast {
+    enum class By { mainHand, offHand, both, book };
+    std::string spell;
+    By by = By::mainHand;
+    bool touches = false; // only what is close
+};
+
 // The "magic" contract: spells, with [spell], [school] and [magic], spells that players put together
 // from [rune]s, pools such as mana that grow with use, with [pool], and what lasts for a while on a
 // creature or the player, with [status].
