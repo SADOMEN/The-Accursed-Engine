@@ -1,0 +1,4 @@
+# Made by AI
+add_library(accursed_senses STATIC src/senses_module.cpp)
+target_include_directories(accursed_senses PUBLIC include)
+target_link_libraries(accursed_senses PUBLIC accursed_project PRIVATE accursed_blocks accursed_day accursed_gameplay accursed_interface accursed_network accursed_physics accursed_rigging accursed_weather)

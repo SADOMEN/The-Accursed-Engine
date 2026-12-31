@@ -139,7 +139,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 19}}},
+                {{"project", {1, 20}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 4}}}};
     }
 
@@ -227,6 +227,7 @@ public:
         }
         doings_.reset();
         fighter_ = nullptr;
+        noticer_ = nullptr;
         turns_.reset();
         orbit_.reset();
         away_ = 0;
@@ -392,6 +393,11 @@ public:
         if (part == 1) paces_.erase(object);
         else paces_[object] = std::max(part, 0.0);
     }
+    void setGait(ObjectId object, const std::optional<Gait>& gait) override {
+        if (gait) gaits_[object] = *gait;
+        else gaits_.erase(object);
+    }
+    void useNoticer(Noticer* noticer) override { noticer_ = noticer; }
     void hold(ObjectId object, std::optional<Held> held) override {
         if (held) held_[object] = std::move(*held);
         else held_.erase(object);
@@ -1157,6 +1163,7 @@ private:
         falling_.clear();
         wasGone_.clear();
         paces_.clear();
+        gaits_.clear();
         held_.clear();
         errands_.clear();
         placedHere_.clear();
@@ -2046,7 +2053,7 @@ private:
         for (const auto& player : running_.players) {
             if (!scene.has(player.id) || held_.contains(player.id)) continue;
             Vec3 velocity = physics_->body(current_, player.id).velocity;
-            const double speed = player.speed * pace_ * stride_ * paceOf(player.id) * (sprints_ && input_->held("sprint") ? player.sprint : 1);
+            const double speed = player.speed * pace_ * stride_ * paceOf(player.id) * (sprints_ && !gaits_.contains(player.id) && input_->held("sprint") ? player.sprint : 1);
             velocity.x = (deep ? walking.x : across) * speed;
             if (zIsHeight) velocity.y = along * speed;
             if (deep) velocity.z = walking.z * speed;
@@ -2199,13 +2206,24 @@ private:
             MindView view{.position = at, .home = upright(npc.start.position), .seconds = seconds, .wanders = npc.wanders, .chases = npc.chases, .deep = deep, .arrived = npc.arrived, .stuck = npc.stuck};
             view.chance = [this](double from, double to) { return chance(from, to); };
             if (!isSo(npc.chasesWhen, npc.id)) view.chases = 0;
+            const auto noticed = [&](ObjectId who) {
+                if (const auto found = noticer_->notices(npc.id, who, view.chases, seconds)) view.players.push_back({who, upright(found->place), found->distance});
+            };
             for (const auto& player : running_.players) {
+                if (noticer_ && scene.has(player.id)) {
+                    noticed(player.id);
+                    continue;
+                }
                 if (!scene.has(player.id) || (npc.needsToSee && !sees(npc, player))) continue;
                 const Vec3 there = upright(scene.placement(player.id).position), way = geometry::minus(there, at);
                 view.players.push_back({player.id, there, std::sqrt(geometry::dot(way, way))});
             }
             for (const ObjectId other : others_) {
                 if (!scene.has(other)) continue;
+                if (noticer_) {
+                    noticed(other);
+                    continue;
+                }
                 const Vec3 there = upright(scene.placement(other).position), way = geometry::minus(there, at);
                 if (npc.needsToSee && !sees(npc, geometry::plus(there, {0, upright(body.size).y * eyeHeight, 0}), other)) continue;
                 view.players.push_back({other, there, std::sqrt(geometry::dot(way, way))});
@@ -2383,7 +2401,10 @@ private:
                 rigging_->turnTo(current_, npc.id, towards(geometry::minus(*sent->second.looks, eyes), wanted), npcTurnSpeed);
                 continue;
             }
-            double nearest = npc.hunting ? 1000 : walks ? 0 : npc.watches;
+            // It looks for them where it thinks that they are.
+            const bool searches = noticer_ && npc.hunting && npc.goal;
+            if (searches) wanted = towards(geometry::minus(geometry::plus(*npc.goal, {0, 0.6, 0}), eyes), npc.facing);
+            double nearest = searches || (noticer_ && npc.mind && !walks && npc.chases > 0) ? 0 : npc.hunting ? 1000 : walks ? 0 : npc.watches;
             for (const auto& player : running_.players) {
                 if (!scene.has(player.id)) continue;
                 const Vec3 way = geometry::minus(eyesOf(player), eyes);
@@ -2404,6 +2425,11 @@ private:
         const Vec3 velocity = upright(physics_->body(current_, one.id).velocity);
         const double along = std::hypot(velocity.x, velocity.z);
         const bool ground = physics_->onGround(current_, one.id);
+        const auto gait = gaits_.find(one.id);
+        if (ground && gait != gaits_.end()) {
+            const std::string& clip = along > 0.3 ? gait->second.walks : gait->second.still;
+            if (!clip.empty()) return animation_->play(current_, one.id, clip, along > 0.3 ? std::clamp(along / walkSpeed * 1.6, 0.4, 2.0) : 1);
+        }
         if (!ground && velocity.y > 0.5) animation_->play(current_, one.id, "jump");
         else if (!ground && velocity.y < -3) animation_->play(current_, one.id, "fall"); // not for one small step down
         else if (ground && along > 0.3) animation_->play(current_, one.id, "walk", std::clamp(along / walkSpeed, 0.4, 2.0));
@@ -2487,10 +2513,12 @@ private:
     bool paused_ = false;
     [[nodiscard]] double paceOf(ObjectId object) const {
         const auto found = paces_.find(object);
-        return found == paces_.end() ? 1 : found->second;
+        const auto gait = gaits_.find(object);
+        return (found == paces_.end() ? 1 : found->second) * (gait == gaits_.end() ? 1 : gait->second.pace);
     }
     std::map<ObjectId, Errand> errands_;      // of NPCs that somebody sent
     std::map<ObjectId, Held> held_;           // those that another part moves
+    std::map<ObjectId, Gait> gaits_;
     std::map<ObjectId, double> paces_;        // of those that are not as fast as usual
     std::set<BlockPlace> placedHere_;         // ore and such that a player put there
     double stride_ = 1, leap_ = 1;            // on top of that, from attributes
@@ -2517,6 +2545,7 @@ private:
     double rest_ = 0;                         // seconds until the next block that takes no time
     Digger* digger_ = nullptr;
     Fighter* fighter_ = nullptr;
+    Noticer* noticer_ = nullptr;
     ObjectId cracks_ = 0;                     // shows how far that is, or 0
     int crackCount_ = 0;
     ObjectId outline_ = 0;                    // around the block that is pointed at, or 0

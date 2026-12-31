@@ -1929,6 +1929,38 @@ when used = learn rune sharpness
 
 Each level gives `hits for` and `gives` once more, and costs `needs` again. `runes` in a `[gear]` is how many different ones it has room for. `known = yes` is for a rune that everybody knows from the start. Runes belong to the item, so all swords of one kind share them, and they are gone when the player has none left.
 
+**Senses and sneaking.** With `[senses]`, creatures only come for players whom they notice. Without it they know about everybody within their `chases`:
+
+```
+[senses]
+usual = sight 1, hearing 0.7
+seen = 100-stealth/4
+noise = 100-stealth/4+armor
+scent = 100
+life = life
+when unnoticed = train 7 stealth
+
+[ability sneak]
+key = control
+do = sneak
+
+[object bat]
+controls = npc
+chases = 12
+senses = hearing 18
+```
+
+- **Sight** needs nothing in between, and only goes to the front. It is shorter in the dark, away from lamps, and for those who sneak. **Hearing** goes through walls, but not as far. Who stands still makes no noise, and who runs, digs or fights makes more. **Smell** goes through walls too, does not care about sneaking, and is weaker in bad weather.
+- `senses` of an `[object]` are in meters, for somebody who walks in the light. What is left out, it does not have. `usual` is for all the others, as a part of their `chases`. `sight angle` and `sees in the dark = yes` are for an object as well.
+- `seen`, `noise` and `scent` are sums in percent, for skills, potions and what somebody wears.
+- `life` is a value. Whoever loses some of it knows where the nearest player is.
+- `when unnoticed` happens every few seconds (`every`) while somebody sneaks past a creature, and `when noticed` when one notices them.
+- `dark`, `sneak pace`, `sneak seen` and `sneak noise` are parts from 0 to 1. `notices after` and `forgets after` are seconds. `rain` is what bad weather leaves of smell.
+
+A creature goes to where it noticed somebody last, and gives up when nobody is there. Animals with `mind = coward` run away from whom they notice. Creatures of a `[faction]` find their enemies with the same senses.
+
+`{sneaking}`, `{noticed}` from 0 to 100 and `{noticed word}` are for the screen. `noticed by this = no` in the `needs` of an ability makes sneak attacks possible. The command `noise 3` makes a noise. The movements are the animations `crouch` and `sneak`. Running ends it.
+
 **Improving gear.** Players make their weapons and armor better at a workbench, as well as their skill allows:
 
 ```

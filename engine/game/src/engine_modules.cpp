@@ -61,6 +61,7 @@
 #include "accursed/factions/factions.hpp"
 #include "accursed/raids/raids.hpp"
 #include "accursed/bands/bands.hpp"
+#include "accursed/senses/senses.hpp"
 #include "accursed/workmanship/workmanship.hpp"
 #include "accursed/lairs/lairs.hpp"
 #include "accursed/families/families.hpp"
@@ -153,6 +154,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeTowns());
     kernel.add(makeFamilies());
     kernel.add(makeGraves());
+    kernel.add(makeSenses());
     kernel.add(makeFactions());
     kernel.add(makeRaids());
     kernel.add(makeBands());

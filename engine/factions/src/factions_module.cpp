@@ -19,6 +19,7 @@
 #include "accursed/project/game_part.hpp"
 #include "accursed/project/project.hpp"
 #include "accursed/project/text_file.hpp"
+#include "accursed/senses/senses.hpp"
 #include "accursed/world/geometry.hpp"
 #include "accursed/world/world_module.hpp"
 
@@ -65,7 +66,7 @@ class FactionsModule final : public Module, public Factions, public GamePart {
 public:
     ModuleInfo info() const override {
         return {"AI_accursed-factions", {0, 1}, {{"factions", {1, 1}}},
-                {{"world", {1, 0}}, {"physics", {1, 0}}, {"commands", {1, 0}}, {"gameplay", {1, 0}}, {"creatures", {1, 2}}, {"network", {1, 3}}, {"people", {1, 6}}, {"game parts", {1, 2}}}};
+                {{"world", {1, 0}}, {"physics", {1, 0}}, {"commands", {1, 0}}, {"gameplay", {1, 0}}, {"creatures", {1, 2}}, {"network", {1, 3}}, {"people", {1, 6}}, {"senses", {1, 0}}, {"game parts", {1, 2}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -75,6 +76,7 @@ public:
         gameplay_ = &kernel.get<Gameplay>();
         network_ = &kernel.get<Network>();
         people_ = &kernel.get<People>();
+        senses_ = &kernel.get<Senses>();
         messages_ = &kernel.messages();
         parts_ = &kernel.get<GameParts>();
         parts_->add(*this);
@@ -339,10 +341,11 @@ private:
                     if (const double far = length(geometry::minus(now.placement(player).position, one.at)); far <= one.object->data->chases) playerAt = std::min(playerAt, far);
                 }
             }
-            fighter.enemy = 0;
+            const ObjectId before = std::exchange(fighter.enemy, 0);
             for (const auto& [far, enemy] : enemies) {
                 if (far >= playerAt) break;
-                if (!sees(one.object->id, one.at, enemy)) continue;
+                // One that it fights already does not get away by walking behind it.
+                if (senses_->here() && far > kind.reach && enemy != before ? !senses_->perceives(one.object->id, enemy, kind.sees) : !sees(one.object->id, one.at, enemy)) continue;
                 fighter.enemy = enemy;
                 break;
             }
@@ -409,6 +412,7 @@ private:
         provoke(theirs, mine);
         const Doer doer{scene_, project_->player(), to};
         if (!kind_.hitsPeople && people_->who(to)) return; // another part of the game does that
+        senses_->hurtByOther(to);
         const double life = gameplay_->value(kind_.life, other->name) - ownOf(*one).hits.value_or(factions_.at(mine).hits);
         const std::string name = other->name;
         if (!kind_.whenHit.empty()) (void)commands_->run(kind_.whenHit, doer);
@@ -445,6 +449,7 @@ private:
     Gameplay* gameplay_ = nullptr;
     Network* network_ = nullptr;
     People* people_ = nullptr;
+    Senses* senses_ = nullptr;
     MessageBus* messages_ = nullptr;
     GameParts* parts_ = nullptr;
     Project* project_ = nullptr;

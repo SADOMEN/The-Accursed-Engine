@@ -74,6 +74,24 @@ struct Errand {
     std::optional<Vec3> looks = {}; // turns to this place, instead of the way it goes
 };
 
+// How somebody goes, instead of the usual way.
+struct Gait {
+    double pace = 1;                    // a part of their own speed. There is no sprinting
+    std::string still = {}, walks = {}; // animations, or empty for the usual ones
+};
+
+// Decides which players an NPC knows about. Without one it knows all that are near.
+struct Noticed {
+    Vec3 place;          // where it thinks that the player is
+    double distance = 0; // it comes when this is less than its 'chases'
+};
+class Noticer {
+public:
+    virtual ~Noticer() = default;
+    // chases is 0 while the NPC does not come for anybody. It is asked every frame, also about players elsewhere.
+    [[nodiscard]] virtual std::optional<Noticed> notices(ObjectId npc, ObjectId player, double chases, double seconds) = 0;
+};
+
 class Project {
 public:
     virtual ~Project() = default;
@@ -143,6 +161,10 @@ public:
     virtual void zoomCamera(double steps) = 0;               // positive is closer, and past the closest is first person
     // The same for one player or NPC, on top of that. 1 is as usual. It lasts until the scene ends.
     virtual void setPaceOf(ObjectId object, double part) = 0;
+    // Until it is called again without one, or the scene ends.
+    virtual void setGait(ObjectId object, const std::optional<Gait>& gait) = 0;
+    // Null takes it away.
+    virtual void useNoticer(Noticer* noticer) = 0;
     // While this is on another part moves a player or NPC, such as someone who sits in a vehicle. It neither walks nor
     // thinks. clip is how it looks then, or empty for what fits its speed. letGo happens when a player presses the key
     // for using things. Nothing ends it, and so does the end of the scene.

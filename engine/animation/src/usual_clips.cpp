@@ -70,6 +70,23 @@ Clip walk() {
     return clip;
 }
 
+// Low, with bent knees and the head up.
+Clip low(const char* name, bool walks) {
+    const double length = walks ? 0.8 : 3;
+    Clip clip{.name = name, .length = length};
+    const double step = walks ? 24 : 0;
+    both(clip, "left", "leg", swing(length, {42 + step, 0, -3}, {42 - step, 0, -3}));
+    both(clip, "right", "leg", swing(length, {42 - step, 0, 3}, {42 + step, 0, 3}));
+    for (const std::string side : {"left", "right"}) {
+        const double way = side == "left" ? -1 : 1;
+        clip.joints[side + " lower leg"] = {key(0, {-78, 0, 0})};
+        both(clip, side, "arm", swing(length, {30 + way * step / 3, 0, way * 8}, {30 - way * step / 3, 0, way * 10}));
+        clip.joints[side + " lower arm"] = {key(0, {45, 0, 0})};
+    }
+    for (const char* body : {"torso", "body"}) clip.joints[body] = {key(0, {}, {0, -0.2, 0}), key(length / 2, {}, {0, -0.22, 0}), key(length, {}, {0, -0.2, 0})};
+    return clip;
+}
+
 Clip jump() {
     Clip clip{.name = "jump", .length = 0.2, .repeat = false};
     const auto go = [](Turn to) { return std::vector<ClipKey>{key(0, {}), key(0.2, to)}; };
@@ -165,7 +182,7 @@ Clip bite() {
 } // namespace
 
 const std::vector<Clip>& usualClips() {
-    static const std::vector<Clip> clips{stand(), walk(), jump(), fall(), wave(), sit("sit", 85, 4), sit("ride", 30, 28), strike(), punch(), swipe(), clap(), bite()};
+    static const std::vector<Clip> clips{stand(), walk(), jump(), fall(), wave(), sit("sit", 85, 4), sit("ride", 30, 28), strike(), punch(), swipe(), clap(), bite(), low("crouch", false), low("sneak", true)};
     return clips;
 }
 

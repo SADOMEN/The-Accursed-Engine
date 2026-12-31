@@ -64,6 +64,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | The map | `engine/map/src/map_module.cpp` |
 | Totems of villages, and raids | `engine/raids/src/raids_module.cpp` |
 | Bands who roam the land, for hire or against you | `engine/bands/src/bands_module.cpp` |
+| What creatures see, hear and smell, and sneaking | `engine/senses/src/senses_module.cpp` |
 | Improving and enchanting gear | `engine/workmanship/src/workmanship_module.cpp` |
 | Dragons and others who sleep in a lair | `engine/lairs/src/lairs_module.cpp` |
 | Rare parts of the land | `engine/building/src/rares.hpp` |
