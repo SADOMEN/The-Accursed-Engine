@@ -2143,7 +2143,7 @@ strength = 60
 - `gives` adds the strength to values while it is worn. `each = -1` takes it away instead. `known = yes` is for one that everybody knows.
 - `when hit` happens when the weapon hits something, which is `this`. The value in `power` is the strength meanwhile. Write the command `weapon enchantments` in the `when hit` of creatures, or in an ability that they use, after the damage.
 - Each hit takes `uses` from the charge of a weapon, and less with more skill. A gem charges it again.
-- `when enchanted`, `when unmade` and `when recharged` are commands. `two when` allows two enchantments on one thing.
+- `when enchanted`, `when unmade` and `when recharged` are commands. `when unmade known` happens instead of `when unmade` when it had nothing new to teach. `two when` allows two enchantments on one thing.
 
 `enchanting` opens the menu, and `learn enchantment flames` teaches one. `{charge of main hand}` and `{knows enchantment flames}` tell more.
 
@@ -2270,7 +2270,7 @@ A `[page]` is under the tab `tab`, and in the categories of `in`, with a `/` bet
 
 An object can be a flat picture with `picture = cat.png`, from the folder `pictures`. When the picture has more than one frame next to each other, `frames = 4` cuts it up and plays them. `walk frames = 2, 5` uses the second to the fifth while walking, and `stand frames` and `jump frames` work the same. In 3D, `faces camera = yes` turns it to whoever looks.
 
-## Tools and weapons made of parts
+## Tools, weapons and armor made of parts
 
 Players can make each part of a weapon or tool by itself, from a material of their choice, and then put the parts together. What comes out does all that its parts do.
 
@@ -2338,6 +2338,8 @@ model = parts/set_gem
 | `beyond` | After the last one, another step for each so much more skill | No more steps |
 | `hits`, `by` | Percent for each step: the damage of blades and heads, and everything else | `10`, `10` |
 | `power` | A `[value]` that has the `strength` during `when hit` | None |
+| `protects` | The `[value]` that armor made of parts gives | No armor of parts |
+| `protects by hits` | What a `[stuff]` without `protects` protects, for each of its `hits` | `0` |
 | `again` | How much the same enchantment counts on a second part, and again on a third | `0.5` |
 | `mending station` | Where parts are worked over, mended and honed | Anywhere |
 | `honed after`, `hone`, `hones` | Hits or blocks until something can be honed, percent for each time, and how many times | Never, `5`, `5` |
@@ -2349,6 +2351,9 @@ model = parts/set_gem
 | `kind` | One word or more, for the `kinds` of the parts | Has to be there |
 | `station`, `skill` | What working with it needs | Nothing |
 | `hits`, `level`, `times`, `lasts` | Of a blade or a head: damage, how hard it digs, how much faster, and for how many blocks. Without `hits` nothing that hits can be made of it, and without a `level` nothing that digs | `0`, `0`, `1`, `0` |
+| `protects` | Of the plates of armor made of it. Nothing that protects can be made of a material with `0` | `hits` times `protects by hits` |
+| `protects as chest` | The same in that place | `protects` |
+| `when made` | Commands for each part of it that a player makes or makes better | Nothing |
 | `bonus` | How many times as much the other parts help when they are made of it | `1` |
 | `weight` | Of each | `1` |
 | `gives`, `gives as grip` | Values, in any part, or something else in the place with that name. The name of an ornament works too | Nothing |
@@ -2362,6 +2367,10 @@ model = parts/set_gem
 | `place` | Which of the `parts` of an `[assembly]` it is | Has to be there |
 | `kinds`, `needs` | The kinds of material, and how many of it. With 2 or more, players can mix two materials, and get the average | Has to be there, `1` |
 | `hits`, `digs`, `times`, `lasts` | For blades and heads: how many times the damage of the material, tools that it is, and how many times as fast and lasting | `0`, nothing, `1`, `1` |
+| `protects`, `protects by` | For armor: how many times the protection of the material, and percent for the whole thing | `0`, `0` |
+| `weighs` | How many times the weight of its material | `1` |
+| `of its material` | How much of the `gives` of its material it has | `1` |
+| `worn` | The name of a `[worn]`: how this part looks on whoever wears it. Gray in its model becomes the color of the material | Nothing |
 | `hits by`, `digs by`, `lasts by`, `quicker` | Percent for the whole thing | `0` |
 | `reaches` | Meters | `0` |
 | `gives`, `when hit`, `strength`, `text` | As above | Nothing |
@@ -2385,6 +2394,8 @@ model = parts/set_gem
 - An ornament is no item. Players choose *Decorate a part* at its station. A part can have one of each kind, and gives the materials back when they are taken off. What a gem or a rune does as an ornament is in its `[stuff]`, such as `gives as set_gem = 2 luck`.
 - `makes = 8` in an `[assembly]` gives so many at once, such as arrows. Only so many together come apart again, and they cannot be worked over or honed.
 - The first of the `parts` gives
+- Armor is the same with a `[gear]` for the body, the head or the off hand, and plates that protect instead of blades that hit. It can be worked over where it is put together. Enchantments with a `when hit` only go on parts of what hits.
+- `group = Armor` in an `[assembly]` puts its parts under that name in the list of parts.
 - The first of the `parts` gives the thing its name, and cannot be missing. More than one part can dig, so a pick can have an axe at its back.
 - `assembling workbench` opens the menu of that station, for `when used` of its block. Everything is in it: making parts, putting together, taking apart, working over, mending and honing.
 - `weapon parts` does the `when hit` of all parts, so put it into the `when hit` of creatures, such as `when hit = add -damage life to this; weapon parts; weapon enchantments`.
@@ -2392,6 +2403,116 @@ model = parts/set_gem
 - Tools made of parts get blunt instead of breaking.
 - `made worked_sword` is how many a player carries, whatever they are made of, for goals and rules. `item in main hand` is `worked_sword` as well.
 - Items such as `curved_blade~steel.2` can be in recipes and chests: a part, its material and its quality. Two materials are `bronze+steel`, in the order of the alphabet. A whole weapon is `worked_sword~curved_blade.steel.2~plain_grip.board.0`, with its parts in the order of `parts`. Ornaments come after the quality, in the order of the alphabet: `round_pommel~gold.1.set_gem@ruby`.
+
+## Alchemy
+
+Players find out what plants and other things can do, and mix potions and poisons of their own. What two ingredients share goes into the bottle.
+
+```
+[alchemy]
+station = cauldron
+quality = alchemy
+power = brew_power
+potion = mixed_potion
+poison = mixed_poison
+needs = 1 glass_pane
+hits = 3
+
+[brew healing]
+title = Healing
+text = Gives {} health
+adds = health
+strength = 45
+
+[brew might]
+title = Might
+text = {} more damage
+gives = might
+strength = 5
+seconds = 60
+most = 50
+
+[brew venom]
+title = Venom
+text = Poisons for {}
+when hit = add -brew_power life to this
+strength = 4
+
+[ingredient daisy]
+brews = healing, might
+```
+
+| `[alchemy]` | What it does | If left out |
+| --- | --- | --- |
+| `station` | Where players mix | Anywhere |
+| `quality` | A sum. It chooses one of the [qualities of food](#food), which says how much stronger it gets | A plain one |
+| `luck` | How much better or worse the quality can turn out by chance | `10` |
+| `power` | A `[value]` that has the strength during `does` and `when hit` | None |
+| `potion`, `poison` | The items that come out. Their names get longer, such as `mixed_potion~fine~healing:60` | Has to be there |
+| `needs` | What each mix takes besides, such as a bottle | Nothing |
+| `hits`, `makes`, `tastes` | Sums: how many hits a poison lasts, how many come out of a mix, and how many effects tasting shows | `3`, `1`, `1` |
+| `when mixed`, `when failed`, `when tasted` | Commands | Nothing |
+
+| `[brew]`, something that a potion can do | What it does | If left out |
+| --- | --- | --- |
+| `title`, `text` | For players. `{}` is the strength | Its name, nothing |
+| `adds` | A value that gets that much more right away | |
+| `gives`, `seconds` | A value that is higher for so long | |
+| `does` | Commands | |
+| `when hit` | Makes it a poison: commands for what the weapon hits | |
+| `strength` | Of a plain one | `10` |
+| `stronger` | A value: how many percent stronger this player makes it | None |
+| `most` | The most that all potions together add to the value of `gives` | No limit |
+
+An `[ingredient]` has the name of an item, and up to four `brews`.
+
+- `alchemy` opens the menu, for `when used` of a block. `mix herb, daisy`, `taste herb`, `drink mixed_potion~fine~healing:60` and `coat <poison>` do one thing.
+- `weapon poison` does what the poison on the weapon does to `this`, and takes one of its hits. It goes next to `weapon enchantments`.
+- `brew might 30 120` gives the player an effect with a strength of 30 for 120 seconds. It counts for the same limit, so that an item with a recipe of its own cannot go past it.
+- `{brew might}` is how much of it the player has, and `{poison hits}` how many hits are left.
+
+## Prices
+
+Without this, each trade is a `[recipe]` with coins in it. With `[prices]`, the game knows what anything is worth, and traders buy and sell what players made: it follows the materials, and the strength and time of everything that it does.
+
+```
+[prices]
+coins = coins
+haggle = haggle
+bargain = bargain
+purse = 2000+trading*60
+market purse = 6000+trading*120
+
+[worth iron]
+coins = 7.5
+
+[worth bleeding]
+coins = 1.5
+
+[offer iron_sword~1~flames:5~x40]
+when = trading >= 20
+```
+
+| `[prices]` | What it does | If left out |
+| --- | --- | --- |
+| `coins` | The value that is money | Has to be there |
+| `asks`, `pays` | What traders ask and pay, times what it is worth. They always ask more than they pay | `1.8`, `0.55` |
+| `haggle`, `bargain` | Values: percent more when selling, and percent less when buying | None |
+| `most more`, `most less` | The most percent that these can do | `40`, `20` |
+| `purse`, `market purse` | Sums: what traders spend each day on things that players made, and on what `earn` is about | No limit |
+| `craft`, `quality` | Something made is worth this much more than what went into it, and percent more for each step of a part | `1.05`, `12` |
+| `plain` | How much of what a plain thing made of parts can do counts. Better work and enchantments count in full | `0.3` |
+| `full`, `point` | A usual enchantment is worth `full`. So one point of the value that it gives is worth `full` divided by its strength. Any other value is worth `point` | `90`, `4` |
+| `hits` | One damage | `1.6` |
+| `growth` | More than `1` makes strong effects dearer, and weak ones cheaper | `1.15` |
+| `blows`, `forever`, `pace` | How effects with each hit, and those with a time, are compared with the ones that stay | `10`, `300`, `0.5` |
+| `also buys` | Other items that traders buy like gear | Nothing |
+| `when sold`, `when bought` | Commands | Nothing |
+
+- `[worth name]` with `coins` says it for one thing: an item, one point of a value, one of the strength of an enchantment, or one time of a status. Without it, an item is worth what its recipe needs, and everything new gets a price of its own.
+- `selling` and `buying` open the menus, and `sell <item>` sells one. Each `[offer]` is something that traders have, and its price comes from the same sums.
+- `earn 20 coins` and `pay 20 coins` are for recipes that trade: with haggling, and out of the purse of the market. Such a recipe needs `when = market purse >= 1`.
+- `{worth of iron}`, `{price of iron}`, `{offer for iron}`, `{purse}` and `{market purse}` tell the numbers.
 
 ## Bows and arrows
 
@@ -2421,7 +2542,7 @@ when shot = train 3 fighting
 | `when shot` | Commands | Nothing |
 
 - When it hits a creature, the `when hit` of that creature runs, with the damage of both together. `weapon parts` and `weapon enchantments` work for the arrow and for the bow.
-- Both can be [made of parts](#tools-and-weapons-made-of-parts).
+- Both can be [made of parts](#tools-weapons-and-armor-made-of-parts).
 
 ## What is in the hands
 

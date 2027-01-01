@@ -62,7 +62,7 @@ std::vector<std::string> pathOf(const std::string& text, char between = '/') {
 class GameplayModule final : public Module, public Gameplay, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 7}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
+        return {"AI_accursed-gameplay", {0, 1}, {{"gameplay", {1, 8}}}, {{"world", {1, 0}}, {"input", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}, {"interface", {1, 4}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -126,13 +126,23 @@ public:
         ItemKind made = base->second;
         made.name = item;
         made.counts.clear(); // no recipe takes it by accident
-        if (worker_ && !worker_(made)) return false;
+        if (const auto own = ownWorkers_.find(base->first); own != ownWorkers_.end()) {
+            if (!own->second(made)) return false;
+        } else if (worker_ && !worker_(made)) return false;
         ++workedKinds_;
         kinds_.items.emplace(item, std::move(made));
         return true;
     }
     void useWorker(std::function<bool(ItemKind& item)> worker) override {
         worker_ = std::move(worker);
+        forgetWorked();
+    }
+    void useWorkerOf(const std::string& base, std::function<bool(ItemKind& item)> worker) override {
+        if (worker) ownWorkers_[base] = std::move(worker);
+        else ownWorkers_.erase(base);
+        forgetWorked();
+    }
+    void forgetWorked() {
         workedKinds_ = 0;
         std::erase_if(kinds_.items, [](const auto& one) { return one.first.find(workedMark) != std::string::npos; });
     }
@@ -1117,6 +1127,7 @@ private:
     mutable Kinds kinds_; // worked items are added when somebody asks for them
     mutable int workedKinds_ = 0;
     std::function<bool(ItemKind& item)> worker_;
+    std::map<std::string, std::function<bool(ItemKind& item)>> ownWorkers_; // by the base
     std::map<std::string, double> values_;                            // those that were changed
     std::map<std::pair<std::string, std::string>, double> own_;       // of objects, by object and value
     std::map<std::string, int> counts_;

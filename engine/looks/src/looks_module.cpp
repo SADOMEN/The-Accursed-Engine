@@ -79,6 +79,7 @@ struct FormKind {
 };
 const std::string formKey = "form";
 const std::string wornKey = "worn";
+constexpr std::size_t mostPainted = 2000; // colors of worn things that are remembered
 struct LooksKind {
     bool there = false, starts = true, mixes = false;
     std::string title = "Your character", text;
@@ -255,7 +256,7 @@ public:
         worn_ = next;
         dressPlayer();
     }
-    bool knowsWorn(const std::string& name) const override { return wears_.contains(name); }
+    bool knowsWorn(const std::string& name) const override { return wornNamed(name) != nullptr; }
     void choose(const std::string& looks) override {
         now_ = read(looks);
         now_.erase(formKey);
@@ -321,7 +322,7 @@ public:
                 forms.push_back(std::move(form));
             } else if (section.kind == "worn") {
                 if (section.name.empty()) wrong("This needs the name of an item, such as [worn helmet]");
-                if (section.name.find_first_of("=;:|/") != std::string::npos) wrong("The name of a [worn] cannot have = ; : | or /");
+                if (section.name.find_first_of("=;:|/+") != std::string::npos) wrong("The name of a [worn] cannot have = ; : | + or /");
                 if (wears.contains(section.name)) wrong("There already is a [worn " + section.name + "]");
                 wears[section.name] = readWorn(section, fields);
             } else {
@@ -338,6 +339,7 @@ public:
         kinds_ = std::move(kinds);
         forms_ = std::move(forms);
         wears_ = std::move(wears);
+        painted_.clear();
         for (const auto& [name, one] : wears_) {
             for (const auto& look : one.insteadOf) {
                 if (!find(look)) throw ProjectError("game.txt", 1, "[worn " + name + "] is instead of '" + look + "', but there is no [look " + look + "]");
@@ -434,12 +436,34 @@ private:
         for (const auto& look : listed(fields.text("instead of", ""))) made.insteadOf.insert(look);
         return made;
     }
+    // "iron plate+A0B0C0" is [worn iron plate] in another color: everything gray becomes that color, as bright as the gray is.
+    [[nodiscard]] const WornKind* wornNamed(const std::string& name) const {
+        if (const auto found = wears_.find(name); found != wears_.end()) return &found->second;
+        if (const auto found = painted_.find(name); found != painted_.end()) return &found->second;
+        const auto plus = name.rfind('+');
+        if (plus == std::string::npos || name.size() != plus + 7 || name.find_first_not_of("0123456789ABCDEF", plus + 1) != std::string::npos) return nullptr;
+        const auto found = wears_.find(name.substr(0, plus));
+        if (found == wears_.end()) return nullptr;
+        if (painted_.size() >= mostPainted) return &found->second;
+        const auto part = [&](std::size_t at) { return static_cast<float>(std::stoi(name.substr(plus + at, 2), nullptr, 16)) / 255.0f; };
+        const Color color{part(1), part(3), part(5)};
+        WornKind made = found->second;
+        for (auto& model : made.models) {
+            Model next = *model;
+            for (auto& one : next.parts) {
+                const float gray = one.color.red;
+                if (one.color.green == gray && one.color.blue == gray) one.color = {color.red * gray, color.green * gray, color.blue * gray};
+            }
+            model = std::make_shared<const Model>(std::move(next));
+        }
+        return &painted_.emplace(name, std::move(made)).first->second;
+    }
     // Only what there is, each once.
     [[nodiscard]] std::string known(const std::string& worn) const {
         std::string all;
         std::set<std::string> had;
         for (const auto& name : listed(worn, '/')) {
-            if (wears_.contains(name) && had.insert(name).second) all += (all.empty() ? "" : "/") + name;
+            if (wornNamed(name) && had.insert(name).second) all += (all.empty() ? "" : "/") + name;
         }
         return all;
     }
@@ -631,10 +655,10 @@ private:
         Vec3 size{1, 1, 1};
         if (const auto wears = looks.find(wornKey); wears != looks.end()) {
             for (const auto& name : listed(wears->second, '/')) {
-                const auto found = wears_.find(name);
-                if (found == wears_.end()) continue;
-                over.push_back(&found->second);
-                hidden.insert(found->second.insteadOf.begin(), found->second.insteadOf.end());
+                const WornKind* found = wornNamed(name);
+                if (!found) continue;
+                over.push_back(found);
+                hidden.insert(found->insteadOf.begin(), found->insteadOf.end());
             }
         }
         for (const auto& kind : kinds_) {
@@ -810,6 +834,7 @@ private:
     std::vector<LookKind> kinds_;
     std::vector<FormKind> forms_;
     std::map<std::string, WornKind> wears_;
+    mutable std::map<std::string, WornKind> painted_; // the same in other colors, once somebody wore them
     std::string worn_; // by the player, with a / between them
     std::string form_; // the name of the one that the player has now, or empty
     Chosen now_, over_;
