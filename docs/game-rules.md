@@ -18,6 +18,7 @@ when touched = effect sparks; wait 2; restart
 - `if ...:` only does the rest of the line when it is so. Use `=`, `!=`, `<`, `<=`, `>` and `>=`, and `and` when more than one thing has to be so. With `or`, one of the parts is enough: `a = 1 and b = 1 or c = 1`.
 - `wait 2` does the rest of the line two seconds later.
 - `by chance give 1 gem | give 1 coin | ` does one of these. Each is as likely as the others, and nothing between two `|` is a chance of nothing.
+- `dice` is another number from 1 to 100 each time, so `if dice <= luck: give 1 gem` has a chance of as many percent as the value `luck` says.
 - `{coins}` in a text shows a value.
 
 Press F1 in a game and type `help` for all of them. These are the ones every game has:
@@ -32,6 +33,7 @@ Press F1 in a game and type `help` for all of them. These are the ones every gam
 | `zoom <steps>` | Brings the camera closer. Past the closest is first person |
 | `push <x>, <y>, <z>` | Throws the player that way, in meters per second |
 | `shake <object> <speed>` | The soft parts of a model get a blow from the side of the player, in meters per second. The object can also be `this`, which is what was touched, or `player` |
+| `throw <object> <speed>` | Throws it away from the player, in meters per second. The object can be `this`, and the speed can be a value, such as `throw this knockback` |
 | `play <sound>`, `animate <object> <animation>` | Plays a sound or an animation |
 | `pause`, `go on` | Stops everything, and goes on again |
 
@@ -59,7 +61,7 @@ when least = restart
 | `each second` | How much it changes by itself |
 | `resets` | `yes` to start again with every scene |
 
-`add 1 coins`, `add -1 hearts` and `set coins to 0` change them. The number can be another value, or a few together: `add -damage-strength hearts to this`. Every object also has its own: `add -1 hearts to wolf`, or `to nearest`, `to this` and `to player`. A condition can ask for `hearts of wolf`.
+`add 1 coins`, `add -1 hearts` and `set coins to 0` change them. `set` can also copy a value, such as `set wounds to hearts of this`. The number can be another value, or a few together: `add -damage-strength hearts to this`. Every object also has its own: `add -1 hearts to wolf`, or `to nearest`, `to this` and `to player`. A condition can ask for `hearts of wolf`.
 
 Numbers can also be multiplied and divided: `add -0.25*hunger_rate/100 hunger`. There are no spaces inside such a number. Dividing by 0 gives 0.
 
@@ -91,7 +93,21 @@ jumps = leaping
 | `unit` | Comes after the number |
 | `shows` | A text for a number that is no value of its own. Without it, the name of the attribute is the name of its value. One that starts at 0 is shown with a `+` |
 
-`[movement]` holds values with percent that players walk faster, and that their jumps leave the ground faster. `[magic]`, `[school]`, `[pool]` and `[digging]` have settings for the others.
+`[movement]` holds values with percent that players walk faster, and that their jumps leave the ground faster. `quicker` in `[fighting]` is one for attacks that follow each other faster, and `faster` and `trains faster` in `[leveling]` are for more experience and for skills that grow faster. `[magic]`, `[school]`, `[pool]` and `[digging]` have settings for the others.
+
+Falls hurt when `[movement]` says so. `when fallen` has commands for landing after a fall from more than `safe fall` meters (`5`), and `fallen` is how many meters it was more than that. Who jumps higher can also fall from higher up, and water makes a fall softer:
+
+```
+[movement]
+jumps = leaping
+safe fall = 5
+when fallen = use ability land hard
+
+[value hurt]
+
+[ability land hard]
+do = set hurt to fallen; add -5*hurt health
+```
 
 | Section | Settings | Commands |
 | --- | --- | --- |
@@ -258,6 +274,8 @@ A **pool** is a value that comes back by itself. Using it trains its skill, and 
 | `more`, `faster` | Values that add to what fits in it, and percent to how quickly it comes back. Perks can change them | None |
 
 In `[magic]`, four more settings take a number or a value, in percent: `saves health` makes spells cost less health, `saves items` is the chance that an item for a spell is not used up, `casts faster` is about `cast time`, and `waits less` about `wait`.
+
+Three more are for what spells do to creatures: `critical chance` is how many percent of the hits are critical, `critical damage` how many percent more those do, and `pierces` how much of what a creature `resists` does not count.
 
 | `[school]` | What it does | When left out |
 | --- | --- | --- |
@@ -953,6 +971,7 @@ The first one who gets on steers, with the keys for walking. Up and down go fast
 | `rider` | The animation of riders, such as `sit` or `ride` | `sit`, or `ride` on an animal |
 | `item` | What it is as an item, for `launch` and `pack up` | It cannot be taken along |
 | `fuel` | What it burns: seconds and items, such as `60 coal, 240 oil`. It is taken from the one who steers | It needs nothing |
+| `faster` | For animals: a value with percent that they are faster with this rider | |
 | `throws off` | For animals: how often a wild one throws its rider off, from 0 to 1 | `0` |
 | `when on`, `when tamed`, `when thrown` | Commands for the rider | Nothing |
 
@@ -2539,6 +2558,7 @@ when shot = train 3 fighting
 | --- | --- | --- |
 | `ammo` | One item or more, and the first that the player has is taken. What is worn goes before the rest, so a slot can be a quiver | Has to be there |
 | `speed` | Meters per second | `30` |
+| `faster` | A value with percent that it flies faster | |
 | `when shot` | Commands | Nothing |
 
 - When it hits a creature, the `when hit` of that creature runs, with the damage of both together. `weapon parts` and `weapon enchantments` work for the arrow and for the bow.
