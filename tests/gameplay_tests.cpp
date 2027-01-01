@@ -193,6 +193,20 @@ int main() {
         CHECK(playing.at("wolf").x < 4);
     });
 
+    test("resistance that comes from several values has one limit", [] {
+        TestFolder game;
+        game.write("game.txt", "[value health]\nstart = 100\n[value magic]\n[value fire]\n[value blow]\nleast = 0\n[value shelter]\nmost = 95\n"
+            "[ability burn]\ndo = set blow to 40; set shelter to 0; add magic+fire shelter; add -1-blow+blow*shelter/100 health\n")
+            .write("scenes/a.txt", flatScene);
+        Playing playing(game.folder);
+        playing.say("use ability burn");
+        CHECK(playing.value("health") == "59");
+        playing.say("add 100 magic; add 100 fire; use ability burn"); // 200%, which must not heal
+        CHECK(playing.value("shelter") == "95" && playing.value("health") == "56");
+        playing.say("add -250 fire; use ability burn"); // less than none hurts more
+        CHECK(playing.value("shelter") == "-50" && playing.value("health") == "-5");
+    });
+
     test("mistakes say where they are", [] {
         TestFolder game;
         game.write("scenes/a.txt", flatScene);

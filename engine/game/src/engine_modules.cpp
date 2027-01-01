@@ -1,4 +1,5 @@
 // Made by AI
+#include "accursed/alchemy/alchemy.hpp"
 #include "accursed/game/engine_modules.hpp"
 
 #include <memory>
@@ -62,6 +63,7 @@
 #include "accursed/raids/raids.hpp"
 #include "accursed/bands/bands.hpp"
 #include "accursed/senses/senses.hpp"
+#include "accursed/prices/prices.hpp"
 #include "accursed/races/races.hpp"
 #include "accursed/dangers/dangers.hpp"
 #include "accursed/companions/companions.hpp"
@@ -152,6 +154,8 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeProcessing());
     kernel.add(makeAssembly());
     kernel.add(makeWorkmanship());
+    kernel.add(makeAlchemy());
+    kernel.add(makePrices());
     kernel.add(makeShooting());
     kernel.add(makeLooks());
     kernel.add(makeNetwork());
