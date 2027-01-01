@@ -1036,9 +1036,71 @@ A `[conveyor]` is a block that carries who stands on it towards its front, `spee
 
 - Conveyors one after the other are one belt. It takes things from the station or chest behind its start, and puts them into the one in front of its end. One that comes from the side puts its things onto the other.
 - A chest gives everything, and a station that works gives only what it made. A station only takes what its recipes need, so other things wait on the belt.
-- When there is no room at the end, the belt fills up and waits. Nothing gets lost.
+- When there is no room at the end, the belt fills up and waits. Nothing gets lost. What lies on a conveyor that somebody takes away is for them.
 - A guest sees no things on belts for now, only what is in the chests.
 - `things on conveyors` is how many there are.
+
+### Depots, funnels, presses and arms
+
+```
+[block depot]
+when used = handle
+
+[depot depot]
+holds = 16
+
+[block funnel]
+when used = handle
+faces builder = yes
+
+[handler funnel]
+is = funnel
+moves = out
+other way = funnel in
+
+[station press]
+
+[handler press]
+is = press
+head = 0.5, 0.2, 0.5
+
+[block arm]
+when used = handle
+
+[handler arm]
+is = arm
+reaches = 4
+```
+
+A `[depot]` is a block where things lie still, up to `holds` of them (16 when left out). `high` is the same as for a conveyor. Conveyors put things down on it, and only funnels, arms and people take them away.
+
+A `[handler]` works with what lies on conveyors and depots. The command `handle` opens the menu of a funnel, an arm or a depot, in the `when used` of its block.
+
+| `is` | What it does |
+|------|--------------|
+| `funnel` | Moves things between the chest or station behind it and the conveyor or depot in front of it, below it, or below the place in front of it. Without one of those, `moves = out` goes right into a chest in front of it |
+| `press` | A `[station]` with the same name that works on what comes by two blocks below it, with air between them. What it makes goes on along the belt. This is for deployers, saws and mixers too |
+| `arm` | Takes things from some places that it reaches and puts them into others. Players say in its menu which ones |
+
+| `[handler]` | What it does | When left out |
+|-------------|--------------|---------------|
+| `moves` | Of a funnel: `out` of the chest, or `in` to it | `out` |
+| `other way` | The block of a funnel for the other way. Its menu changes one into the other | None |
+| `seconds` | For each thing that a funnel puts out, or for each reach of an arm. For a press, how long a recipe takes that has no `seconds` itself | 0.4, 0.6 and 2 |
+| `reaches` | Of an arm, in meters, up to 8 | 4 |
+| `chooses` | `no` for a funnel or an arm that always moves everything | `yes` |
+| `turns` | Only works while its `[turning]` turns, and as fast as that does | `no` |
+| `stops with signal` | Stands still while its `[machine]` has a signal | `no` |
+| `head` | The size of what goes down from a press to the thing below it | Nothing is shown |
+| `head turns` | It stays down and turns around, such as a whisk | `no` |
+| `color`, `second color` | Of the head, or of the two halves of an arm | Gray and brass |
+
+- On a conveyor, a press takes one thing at a time, and what else a recipe needs comes from the chests that touch the press. On a depot, it takes as many as the recipe needs.
+- A thing only stops below a press when that has everything else it needs. All other things go by.
+- When more than one recipe fits, it does the one that needs the most different things. Players choose another one with "Go on by itself" in its menu, and then it does only that.
+- With `power` or turning, a press works as fast as its station does. A recipe without `seconds` needs `seconds` in the `[handler]`, and everything for it has to lie below the press.
+- Recipes one after the other, each with a thing that is not finished yet, make a whole line: `1 plate, 1 gear` gives a `half motor`, and the next deployer makes a `motor` of that.
+- A guest sees no things on depots and no moving heads for now, and can use all of the menus.
 
 ### Another body for a while
 
@@ -2465,7 +2527,7 @@ brews = healing, might
 | --- | --- | --- |
 | `station` | Where players mix | Anywhere |
 | `quality` | A sum. It chooses one of the [qualities of food](#food), which says how much stronger it gets | A plain one |
-| `luck` | How much better or worse the quality can turn out by chance | `10` |
+| `luck` | How much better or worse the quality can turn out by chance | `0` |
 | `power` | A `[value]` that has the strength during `does` and `when hit` | None |
 | `potion`, `poison` | The items that come out. Their names get longer, such as `mixed_potion~fine~healing:60` | Has to be there |
 | `needs` | What each mix takes besides, such as a bottle | Nothing |
@@ -2499,8 +2561,8 @@ Without this, each trade is a `[recipe]` with coins in it. With `[prices]`, the 
 coins = coins
 haggle = haggle
 bargain = bargain
-purse = 2000+trading*60
-market purse = 6000+trading*120
+purse = 500+trading*15
+market purse = 1500+trading*30
 
 [worth iron]
 coins = 7.5
@@ -2562,7 +2624,7 @@ when shot = train 3 fighting
 | `when shot` | Commands | Nothing |
 
 - When it hits a creature, the `when hit` of that creature runs, with the damage of both together. `weapon parts` and `weapon enchantments` work for the arrow and for the bow.
-- Both can be [made of parts](#tools-weapons-and-armor-made-of-parts).
+- Both can be [made of parts](#tools-and-weapons-made-of-parts).
 
 ## What is in the hands
 

@@ -87,6 +87,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Stations that work by themselves, power, and lines between them | `engine/processing/src/processing_module.cpp` |
 | Pistons, lifts and trains | `engine/motion/src/motion_module.cpp` |
 | Conveyors, and how wires hang between poles | `engine/belts/src/belts_module.cpp` |
+| Depots, funnels, arms, and presses that work on what lies on a belt | `engine/handling/src/handling_module.cpp` |
 | Traveling to other dimensions | `engine/travel/src/travel_module.cpp`, and `makeRegions` in `engine/blocks/src/landscapes.cpp` |
 | Shafts, cogwheels and what turns them | `engine/rotation/src/rotation_module.cpp` |
 | Vehicles and animals to ride | `engine/vehicles/src/vehicles_module.cpp` |

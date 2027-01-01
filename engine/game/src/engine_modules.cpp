@@ -19,6 +19,7 @@
 #include "accursed/creatures/creatures.hpp"
 #include "accursed/day/day.hpp"
 #include "accursed/belts/belts.hpp"
+#include "accursed/handling/handling.hpp"
 #include "accursed/disasters/disasters.hpp"
 #include "accursed/travel/travel.hpp"
 #include "accursed/motion/motion.hpp"
@@ -188,6 +189,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeMotion());
     kernel.add(makeVehicles());
     kernel.add(makeBelts());
+    kernel.add(makeHandling());
     kernel.add(makeWorldMap());
     kernel.add(makeLog());
     if (!options.still) kernel.add(makeConsole());
