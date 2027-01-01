@@ -61,6 +61,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Buildings that are put up block by block | `engine/builders/src/builders_module.cpp` |
 | What people of villages do at work, and what a village has | `engine/labor/src/labor_module.cpp` |
 | Growing older, and birthdays | `engine/birthdays/src/birthdays_module.cpp` |
+| Races of players, and what goes on top of them | `engine/races/src/races_module.cpp` |
 | The map | `engine/map/src/map_module.cpp` |
 | Totems of villages, and raids | `engine/raids/src/raids_module.cpp` |
 | Bands who roam the land, for hire or against you | `engine/bands/src/bands_module.cpp` |

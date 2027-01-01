@@ -1142,6 +1142,7 @@ bad = I do not get it.
 | `beds` | The blocks that are beds. People live near one, and those who share a house share a family name | None |
 | `for each bed`, `least`, `most` | How many there are | `0.7`, `4`, `16` |
 | `never`, `women never`, `men never` | Looks they do not have. Without choices after the name, it is all but the first one | All looks |
+| `women wear`, `men wear` | Looks that only grown-ups have, on top of their others, such as `figure: Small, Medium`. Each one keeps theirs. Children never have them, and nobody else changes, also in older worlds | None |
 | `usually` | How many have the first choice of a look | As many as each other choice |
 | `old` | Looks of those over 60 | |
 | `later`, `later since version` | Looks, written as in `never`, that nobody has in land from before that `version` of the `[landscape]`. A name without choices is a whole new look. So everybody in older worlds stays as they were | None |
@@ -1156,6 +1157,49 @@ bad = I do not get it.
 `[job]`, `[personality]` and `[trait]` can have `title`, `share` (how frequent it is), `likes` and `dislikes` (items or groups), `says`, `wears`, `mood`, `pace`, and `wins` and `loses`, which change how many hearts a good or a bad talk counts. A `[job]` also has `places`, the blocks in the village that make it more likely, `most` in one village, and `trade` with `trade title`. A `[mood]` has `from`, the mood at which it begins, from -100 to 100.
 
 `[race elf]` can have all of what those have in common, an `object` for its grown-ups, such as a smaller one, and `shown = no` for the one that need not be mentioned. When there is any, everybody has one: most houses of a village have the same, by `same race` of `[people]` (`0.7`), and children have that of a parent. With `villages = 0.1`, one of ten villages has only people of that race, in land from `since version` on, and `share = 0` keeps them out of all others. `nights = yes` lets them sleep by day and be up at night.
+
+#### Races for players, and layers on top of them
+
+A `[race]` with `players = yes` can be chosen by players too, on a page of its own in [the menu for looks](#what-the-player-looks-like). One with `layer = yes` goes on top of another race instead, such as vampire, so an elf and a dwarf can both be one. A `[blend]` says what is special about the two together.
+
+```
+[race elf]
+players = yes
+text = Light feet and a deep well of magic
+wears = ears: Pointed; hair: Long, Braids
+marks = ears
+players wear = height: Tall
+gives = 30 mana pool, 8 swiftness, -10 toughness
+when chosen = learn wood step
+when left = forget spell wood step
+
+[race vampire]
+layer = yes
+players when = bitten >= 1
+wears = skin: Pale; eyes: Red
+marks = skin, eyes
+gives = 15 shadow resist
+
+[blend elf vampire]
+title = Night elf
+gives = 20 mana pool
+says = I had forever before. Now I have forever, and no mornings.
+```
+
+| `[race]` | What it does | Without it |
+| --- | --- | --- |
+| `players` | Players can choose it. The first one in the files is what they are without choosing | `no` |
+| `gives` | Numbers and values that a player has more or less of, for as long as it lasts | Nothing |
+| `marks` | Each look of `wears` that makes them who they are. A layer does not change it, and players get the first choice | None |
+| `players wear` | More looks that players begin with. They can change these, and the marks as well | None |
+| `when chosen`, `when left` | Commands for the player | Nothing |
+| `layer`, `layer since version` | It goes on top of another race. Villages of such a race, see `villages`, also have a race below it, in land from that version on | `no`, `0` |
+| `players when` | A condition for a layer. A player has it for as long as this is so | Players never have it |
+| `creatures` | Values that a creature with this race has more or less of, such as `20 life` | None |
+
+`since version` also keeps a race with a `share` out of older land. A `[blend]` can have `title`, `text`, `gives`, `wears`, `says`, `likes`, `dislikes`, `pace` and `mood`. An `[object]` with `races = yes` gets a race as well, as often as villagers do, with its marks over the `looks` of that object. So there are also undead dwarves.
+
+`choose race elf` is a command, `{race}` is the name of the race, `{race title}` is what people call it, such as `Night elf`, and `{layer vampire}` is `yes` or `no`.
 
 `[age 60]` is for everybody from that age on, until the next one. Its `wears` go over the looks that they were born with, and it can have `pace`, `says` and `holds main hand`. With `stops working = 0.5` and `works as = retired`, half of them get that `[job]` instead of their own.
 
@@ -2441,6 +2485,9 @@ choice 2 = Wide hat: looks/wide hat
 - A choice can have models, with a comma between them. A choice without any leaves the body as it is.
 - In such a model, a part with the name of a part of the body is only there to hold on to. When it has a skin, that is painted over the body, and clear pixels change nothing. All other parts are worn: `attached to = head` lets them move along with the head.
 - `sizes = Broad 1.15 1 1.1, Short 0.95 0.9 0.95` instead has how wide, tall and deep the whole body is, with everything it wears. The feet stay on the ground, and what the player bumps into stays the same.
+- `under clothes = yes` is for shapes of the body itself, such as a chest or a belly. Their models have a smooth part `attached to = torso` that comes out of the front. Whatever is in front of the body there goes over it, with its pattern: shirts, aprons and armor. `never shows = skin` leaves out the color of `[look skin]`, so that a hole in a shirt does not show there.
+- `only with = gender: Woman` is for a look that is only there with one of those choices of another one. Otherwise it is not in the menu, and nothing of it shows.
+- `usual = Medium` is the choice of whoever has not chosen, when that is not the first one. `players only = yes` keeps players from changing it for somebody else.
 - `page = Head` puts a look under a tab with that name. The tabs are there from two pages on.
 - `own colors = yes` in `[looks]` adds a tab where players mix a color from red, green and blue for each look that `replaces` one. It is saved as `#E0A478`, and `wear skin: #E0A478` works too.
 - Looks are painted in the order of the file, so marks on the skin should come before the shirt.
