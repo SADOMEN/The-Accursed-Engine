@@ -1,5 +1,6 @@
 // Made by AI
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <random>
@@ -7,6 +8,7 @@
 #include <sstream>
 #include <vector>
 
+#include "accursed/assembly/assembly.hpp"
 #include "accursed/commands/commands.hpp"
 #include "accursed/equipment/equipment.hpp"
 #include "accursed/gameplay/gameplay.hpp"
@@ -69,13 +71,14 @@ private:
 class OutfitsModule final : public Module, public Outfits, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-outfits", {0, 1}, {{"outfits", {1, 0}}}, {{"commands", {1, 0}}, {"equipment", {1, 0}}, {"gameplay", {1, 0}}, {"holding", {1, 0}}, {"looks", {1, 3}}, {"people", {1, 8}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
+        return {"AI_accursed-outfits", {0, 1}, {{"outfits", {1, 0}}}, {{"commands", {1, 0}}, {"assembly", {1, 1}}, {"equipment", {1, 0}}, {"gameplay", {1, 0}}, {"holding", {1, 0}}, {"looks", {1, 3}}, {"people", {1, 8}}, {"network", {1, 3}}, {"game parts", {1, 2}}}};
     }
     void start(Kernel& kernel) override {
         looks_ = &kernel.get<Looks>();
         network_ = &kernel.get<Network>();
         commands_ = &kernel.get<Commands>();
         equipment_ = &kernel.get<Equipment>();
+        assembly_ = &kernel.get<Assembly>();
         gameplay_ = &kernel.get<Gameplay>();
         holding_ = &kernel.get<Holding>();
         people_ = &kernel.get<People>();
@@ -128,6 +131,9 @@ public:
         outfits_ = std::move(outfits);
     }
     void check(const GameData& /*game*/) override {
+        for (const auto& component : assembly_->components()) {
+            if (const std::string worn = assembly_->wornOf(component); !worn.empty() && !looks_->knowsWorn(worn)) throw ProjectError("game.txt", 1, "[component " + component + "] is worn as '" + worn + "', but there is no [worn " + worn + "]");
+        }
         races_ = people_->races();
         std::erase_if(races_, [](const RaceKind& one) { return one.layer || one.share <= 0; });
         for (const auto& race : races_) {
@@ -212,11 +218,33 @@ private:
     void showWorn() {
         std::string all;
         for (const auto& place : equipment_->places()) {
-            if (const std::string thing = itemBase(equipment_->worn(place)); looks_->knowsWorn(thing)) all += (all.empty() ? "" : "/") + thing;
+            for (const std::string& thing : wornLooks(equipment_->worn(place))) {
+                if (looks_->knowsWorn(thing)) all += (all.empty() ? "" : "/") + thing;
+            }
         }
         if (all == shown_) return;
         shown_ = all;
         looks_->setWorn(all);
+    }
+    // Something made of parts looks like all of them, each in the color of its material.
+    [[nodiscard]] std::vector<std::string> wornLooks(const std::string& item) const {
+        const auto made = item.empty() ? std::nullopt : assembly_->thing(item);
+        std::vector<std::string> all;
+        if (made) {
+            for (const auto& part : made->parts) {
+                const std::string worn = assembly_->wornOf(part.component);
+                if (worn.empty()) continue;
+                const Color color = assembly_->colorOf(part);
+                std::string text = worn + "+";
+                for (const float one : {color.red, color.green, color.blue}) {
+                    const int number = std::clamp(static_cast<int>(std::lround(one * 255)), 0, 255);
+                    for (const int digit : {number / 16, number % 16}) text += "0123456789ABCDEF"[digit];
+                }
+                all.push_back(std::move(text));
+            }
+        }
+        if (all.empty()) all.push_back(itemBase(item));
+        return all;
     }
     // By the name that it has at the host, so that everybody sees the same.
     [[nodiscard]] std::string chosen(const Outfit& outfit, const std::string& name) const {
@@ -274,6 +302,7 @@ private:
     std::mt19937 random_{std::random_device{}()};
     Commands* commands_ = nullptr;
     Equipment* equipment_ = nullptr;
+    Assembly* assembly_ = nullptr;
     Gameplay* gameplay_ = nullptr;
     Holding* holding_ = nullptr;
     Looks* looks_ = nullptr;

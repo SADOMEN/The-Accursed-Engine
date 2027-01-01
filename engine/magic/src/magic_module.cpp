@@ -1001,7 +1001,9 @@ private:
         const std::string name = object->name; // a copy, because it may be gone after this
         const CreatureMagic& own = creature(*object);
         const auto among = [&](const std::vector<std::string>& schools) { return std::find(schools.begin(), schools.end(), spell.school) != schools.end(); };
-        const double part = among(own.weak) ? weakPart : among(own.resists) ? resistPart : 1;
+        const double pierced = std::clamp(numberOf(files_.magic.pierces) / 100, 0.0, 1.0);
+        const bool critical = spell.damage > 0 && std::uniform_real_distribution<double>(0, 100)(random_) < numberOf(files_.magic.criticalChance);
+        const double part = (among(own.weak) ? weakPart : among(own.resists) ? resistPart + (1 - resistPart) * pierced : 1) * (critical ? std::max(1 + numberOf(files_.magic.criticalDamage) / 100, 1.0) : 1);
         const Vec3 at = scene().placement(id).position;
         if (spell.pushes != 0 && physics_->body(scene_, id).kind == BodyKind::moving) {
             Vec3 way = minus(at, from);
