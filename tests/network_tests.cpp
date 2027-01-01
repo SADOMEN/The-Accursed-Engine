@@ -44,6 +44,7 @@ int port() {
     return ++last;
 }
 std::string settings(const std::string& more = "") { return "start = a\n[network]\nport = " + std::to_string(port()) + "\nreach = this computer\n" + more; }
+std::string locked(const std::string& more = "") { return settings("guests may go = no\nguests may build = no\nguests may make = no\nguests may change = no\n" + more); }
 
 void run(double seconds, std::initializer_list<Playing*> all) {
     for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
@@ -661,7 +662,7 @@ int main() {
 
     test("a guest cannot move everybody to another scene", [] {
         TestFolder game;
-        const std::string text = settings();
+        const std::string text = locked();
         game.write("game.txt", text).write("scenes/a.txt", flatScene).write("scenes/b.txt", flatScene);
         Playing host(game.folder), guest(game.folder);
         together(host, guest);
@@ -677,7 +678,7 @@ int main() {
 
     test("a guest cannot change blocks or panels unless the game allows it", [] {
         TestFolder game;
-        const std::string text = settings();
+        const std::string text = locked();
         game.write("game.txt", text)
             .write("scenes/a.txt", "environment = 3D\n[block stone]\ncolor = gray\n[landscape]\nhills = 0\ncaves = no\n[object hero]\ncontrols = player\n");
         Playing host(game.folder), guest(game.folder);
@@ -699,7 +700,7 @@ int main() {
 
     test("a guest cannot remove or make objects unless the game allows it", [] {
         TestFolder game;
-        const std::string text = settings();
+        const std::string text = locked();
         game.write("game.txt", text)
             .write("scenes/a.txt", "environment = 2D\n[object floor]\nposition = 0, -1\nsize = 60, 1\nbody = still\n[object hero]\ncontrols = player\n[object coin]\nposition = 5, 1\n[object star]\nstarts = no\nposition = 0, 4\n");
         Playing host(game.folder), guest(game.folder);
@@ -720,7 +721,7 @@ int main() {
 
     test("a guest cannot change a shared value unless the game allows it", [] {
         TestFolder game;
-        const std::string text = settings("shared = coins\n[value coins]\n");
+        const std::string text = locked("shared = coins\n[value coins]\n");
         game.write("game.txt", text).write("scenes/a.txt", flatScene);
         Playing host(game.folder), guest(game.folder);
         together(host, guest);
@@ -754,10 +755,25 @@ int main() {
         CHECK(wrong.value("network") == "alone" && wrong.kernel.get<Interface>().said().find("password") != std::string::npos);
     });
 
-    test("by default the host listens only on this computer", [] {
+    test("without reach the host still listens on the network, and says what to add", [] {
         TestFolder game;
         const int door = port();
         game.write("game.txt", "start = a\n[network]\nport = " + std::to_string(door) + "\n").write("scenes/a.txt", flatScene);
+        Playing host(game.folder);
+        CHECK(host.say("host"));
+        host.run(0.2);
+        CHECK(canConnect(host, "127.0.0.1", door));
+        if (const std::string away = otherAddress(); !away.empty()) CHECK(canConnect(host, away, door));
+        host.run(3);
+        CHECK(host.kernel.get<Interface>().said().find("guests may build = no") != std::string::npos);
+        CHECK(host.kernel.get<Interface>().said().find("reach = this computer") != std::string::npos);
+        host.say("leave game");
+    });
+
+    test("with reach = this computer another address cannot join", [] {
+        TestFolder game;
+        const int door = port();
+        game.write("game.txt", "start = a\n[network]\nport = " + std::to_string(door) + "\nreach = this computer\n").write("scenes/a.txt", flatScene);
         Playing host(game.folder);
         CHECK(host.say("host"));
         host.run(0.2);
@@ -766,16 +782,21 @@ int main() {
         host.say("leave game");
     });
 
-    test("with reach = network another address can join, still on this computer", [] {
+    test("a large honest block edit stays the same for the host and the guest", [] {
         TestFolder game;
-        const int door = port();
-        game.write("game.txt", "start = a\n[network]\nport = " + std::to_string(door) + "\nreach = network\n").write("scenes/a.txt", flatScene);
-        Playing host(game.folder);
-        CHECK(host.say("host"));
-        host.run(0.2);
-        CHECK(canConnect(host, "127.0.0.1", door));
-        if (const std::string away = otherAddress(); !away.empty()) CHECK(canConnect(host, away, door));
-        host.say("leave game");
+        game.write("game.txt", settings("guests may build = yes\n[block stone]\ncolor = gray\n"))
+            .write("scenes/a.txt", "environment = 3D\n[landscape]\nhills = 0\ncaves = no\n[object hero]\ncontrols = player\n");
+        Playing host(game.folder), guest(game.folder);
+        together(host, guest);
+        const auto stone = *guest.kernel.get<Blocks>().find("a")->kinds().find("stone");
+        for (int i = 0; i < 120; ++i) guest.kernel.get<Blocks>().setBlock("a", {i % 20, 4, i / 20}, stone);
+        run(1.2, {&host, &guest});
+        int same = 0;
+        for (int i = 0; i < 120; ++i) {
+            const BlockPlace at{i % 20, 4, i / 20};
+            if (host.kernel.get<Blocks>().find("a")->at(at) == stone && guest.kernel.get<Blocks>().find("a")->at(at) == stone) ++same;
+        }
+        CHECK(same == 120);
     });
 
     return failures == 0 ? 0 : 1;

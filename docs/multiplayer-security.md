@@ -2,7 +2,7 @@
 
 This page explains how the host treats guest messages. It goes with [playing together](game-rules.md#playing-together).
 
-The host is in charge of the shared world. A guest can still walk, chat and look after their own player. Changing the scene, the blocks, the panels, the objects or the shared values needs a yes in `[network]`.
+The host is in charge of the shared world. A guest can still walk, chat and look after their own player. When `[network]` says `no`, changing the scene, the blocks, the panels, the objects or the shared values is refused.
 
 ## What was wrong
 
@@ -16,7 +16,7 @@ a
 coin
 ```
 
-On `claude/project-thread-y3aue1`, the host handled that in `fromGuest` and removed the object, then passed the same message on (`engine/network/src/network_module.cpp:650-652` before this change):
+On `claude/project-thread-y3aue1`, the host handled that in `fromGuest` and removed the object, then passed the same message on (`engine/network/src/network_module.cpp:650-652` on `0fa24af`):
 
 ```
 } else if (kind == "gone") {
@@ -27,10 +27,10 @@ On `claude/project-thread-y3aue1`, the host handled that in `fromGuest` and remo
 The same was true of the other world-changing messages:
 
 - `go` moved everybody to another scene (`:590-593`)
+- `change` added to a shared value (`:610-614`)
 - `block` changed blocks and told the others (`:633-646`)
 - `panel` changed thin walls and told the others (`:647-649`)
 - `make` created an object for everybody (`:653-657`)
-- `change` added to a shared value (`:610-614`)
 
 Joining checked the protocol number and a hash of the game files. There was no password. The host listened on every network unless the game said `reach = this computer`.
 
@@ -48,15 +48,15 @@ The host still believes each computer about where its own player stands. A chang
 
 ## What the fix does
 
-The host now checks each guest message before applying it. A refused message is dropped. The guest stays in the game. The host sees a line such as:
+The host now checks each guest message before applying it, when the game has locked that kind of change. A refused message is dropped. The guest stays in the game, and is sent what is really so. The host sees a line such as:
 
 ```
 Mallory was not allowed to remove objects (gone)
 ```
 
-That line comes from `refuse` in `engine/network/src/network_module.cpp`.
+That line comes from `refuse` in `engine/network/src/network_module.cpp`. The host says at most one such line for each guest every few seconds, so a flood of refused messages does not fill the screen.
 
-The same `gone` message as above, with the default settings, is refused here:
+The same `gone` message as above, when the game says `guests may make = no`, is refused here:
 
 ```
 } else if (kind == "gone") {
@@ -69,9 +69,9 @@ The same `gone` message as above, with the default settings, is refused here:
 
 The coin stays. The host sends the guest a `make` for that object, so the guest sees it again.
 
-If the game says `guests may make = yes`, the same `gone` is applied, as before.
+If the game leaves `guests may make` out, or says `yes`, the same `gone` is applied, as before.
 
-Other examples, with the default settings:
+Other examples, when the game has locked those changes:
 
 | Guest sends | Host does |
 | --- | --- |
@@ -83,13 +83,15 @@ Other examples, with the default settings:
 | `chat` / `hello` | still says it, because chat is about that guest |
 | `at` / ... | still takes that guest's own place |
 
-A guest who sends more than 80 messages in one second has the extra ones ignored. If the extra message is `at`, the log is `Mallory was not allowed to too many messages (at)`.
+Each changed block is its own message, so those lines are counted apart from the other messages. A guest may send 4000 block or panel lines in one second, and 80 other messages. Extra ones are ignored. The host then sends that guest the real blocks, panels, objects or values, so a large honest edit does not leave the two worlds different. If the extra message is `block`, the log is `Mallory sent too many messages (block)`.
 
 Joining now starts with `ask` and a challenge. The guest answers with a hash of the challenge and the password. The password itself is not sent. A wrong password gets `The password is wrong`.
 
-By default the host listens only on this computer. Another computer can join only when the game says `reach = network`.
+When `reach` is left out, another computer can still join, as before. `reach = this computer` keeps the host on this computer.
 
 ## How to configure it
+
+A game that keeps the old open behavior can leave the new settings out. When it hosts, it then says which lines to add.
 
 A game that wants LAN play, a password, and guests who may build:
 
@@ -105,19 +107,32 @@ guests may change = coins
 guests may store = yes
 ```
 
-- `reach = network` lets another computer join, and lets `play together` look for games nearby.
+A game that wants to lock the shared world down:
+
+```
+[network]
+reach = this computer
+guests may go = no
+guests may build = no
+guests may make = no
+guests may change = no
+```
+
+- `reach = this computer` keeps other computers from joining. `reach = network` lets them join, and lets `play together` look for games nearby.
 - `password = cave` is optional. Both computers can read it from the same game files. You can also type `password cave` before hosting or joining, or `join 192.168.1.20 cave`.
 - `guests may change` can be `yes`, `no`, or the names of values, such as `coins`.
 - `guests may store` is `yes` unless you say `no`.
 - The host can send a guest away with `kick Ann`.
 
+The constants at the top of `engine/network/src/network_module.cpp` choose what a missing setting means. They are `true`, and `reachUnlessSaid` is `"network"`, so a missing setting keeps the old behavior. Set a flag to `false`, or `reachUnlessSaid` to `"this computer"`, to lock a missing setting down.
+
 The village sample sets `reach = network` and lets guests go, build, make things, change shared values and use storage, so playing together there still works as before.
 
 The protocol number on this branch is now `11`, so an older engine and this one will not mix.
 
-## Default permission for each guest message
+## What a missing setting means
 
-| Guest message | Default | What it is |
+| Guest message | When the setting is left out | What it is |
 | --- | --- | --- |
 | `hello` | allowed, after `ask` | joining. Needs the password when one is set |
 | `enter` | allowed | asks for the current scene |
@@ -130,11 +145,11 @@ The protocol number on this branch is now `11`, so an older engine and this one 
 | `part` | allowed | a line from another part of the game |
 | `mine` | allowed, if the ticket matches | that guest's own saved things |
 | `store` | allowed, unless `guests may store = no` | using a chest |
-| `change` | refused, unless `guests may change` names that value or is `yes` | a shared value |
-| `go` | refused, unless `guests may go = yes` | moving everybody to another scene |
-| `block` | refused, unless `guests may build = yes` | changing a block |
-| `panel` | refused, unless `guests may build = yes` | changing a thin wall |
-| `gone` | refused, unless `guests may make = yes` | removing an object |
-| `make` | refused, unless `guests may make = yes` | creating an object |
+| `change` | allowed, unless `guests may change` says otherwise | a shared value |
+| `go` | allowed, unless `guests may go = no` | moving everybody to another scene |
+| `block` | allowed, unless `guests may build = no` | changing a block |
+| `panel` | allowed, unless `guests may build = no` | changing a thin wall |
+| `gone` | allowed, unless `guests may make = no` | removing an object |
+| `make` | allowed, unless `guests may make = no` | creating an object |
 
 Messages are still not encrypted. A later step could keep the current connection and add encryption, for example with libsodium or TLS. Encryption would hide chat and the password on the way. The host would still need these permission checks.

@@ -79,6 +79,15 @@ constexpr std::size_t mostKept = 200;    // guests that one world remembers
 constexpr std::size_t longestMine = 200 * 1024; // bytes
 constexpr std::size_t longestName = 24;  // bytes
 constexpr std::size_t mostHeard = 80;    // messages from one guest in a second, before the rest are ignored
+constexpr std::size_t mostBlockLines = 4000; // block and panel lines from one guest in a second
+constexpr double saysRefusalEvery = 3;   // seconds between two refusal lines for one guest
+// When [network] leaves a setting out, keep what games did before this change.
+// Set a flag to false, or reachUnlessSaid to "this computer", to lock a missing setting down.
+constexpr bool guestsMayGoUnlessSaid = true;
+constexpr bool guestsMayBuildUnlessSaid = true;
+constexpr bool guestsMayMakeUnlessSaid = true;
+constexpr bool guestsMayChangeUnlessSaid = true;
+constexpr const char* reachUnlessSaid = "network";
 constexpr const char* protocol = "11";    // change this when messages change, so old and new do not mix
 constexpr int hoursEvery = 40;            // how many times something is sent before the time of the day goes along
 
@@ -271,7 +280,8 @@ public:
         });
         panelChanges_ = messages_->subscribe<PanelChanged>([this](const PanelChanged& change) {
             if (applying_ || !connected() || change.scene != scene_) return;
-            if (const BlockGrid* grid = blocks_->find(scene_)) tell({"panel", scene_, panelLine(change.place, change.side, change.block, grid->kinds())});
+            const BlockGrid* grid = blocks_->find(scene_);
+            if (grid) tell({"panel", scene_, panelLine(change.place, change.side, change.block, grid->kinds())});
         });
         ends_ = messages_->subscribe<GameEnds>([this](const GameEnds&) {
             if (role_ == NetworkRole::guest) end(""); // so that the host has the last of it
@@ -321,6 +331,7 @@ public:
         serves_ = true;
         setRole(NetworkRole::host);
         if (project_) project_->setAbsent(true);
+        tellOpen();
     }
 
     void setOpenWindow(OpenWindow open) override { openWindow_ = std::move(open); }
@@ -344,6 +355,7 @@ public:
         number_ = 1;
         setRole(NetworkRole::host);
         interface_->say(interface_->translate("Others can join now"));
+        tellOpen();
     }
 
     void join(const std::string& address) override {
@@ -379,8 +391,10 @@ public:
     void load(const GameData& game) override {
         std::set<std::string> shared;
         int port = 47310, most = 8;
-        bool onlyHere = true, mayGo = false, mayBuild = false, mayMake = false, mayStore = true, mayChangeAll = false;
-        std::string transport = "tcp", password, guestsChange = "no";
+        bool onlyHere = std::string(reachUnlessSaid) == "this computer";
+        bool mayGo = guestsMayGoUnlessSaid, mayBuild = guestsMayBuildUnlessSaid, mayMake = guestsMayMakeUnlessSaid, mayStore = true, mayChangeAll = false;
+        bool saidReach = false, saidGo = false, saidBuild = false, saidMake = false, saidChange = false;
+        std::string transport = "tcp", password, guestsChange = guestsMayChangeUnlessSaid ? "yes" : "no";
         std::set<std::string> mayChange;
         for (const auto& [scene, section] : game.others) {
             if (section.kind != "network") continue;
@@ -391,7 +405,8 @@ public:
             if (people < 2 || people > 64 || people != std::floor(people)) wrong("'players' should be a whole number from 2 to 64");
             port = static_cast<int>(door);
             most = static_cast<int>(people);
-            const std::string reach = fields.text("reach", "this computer");
+            saidReach = saidReach || fields.find("reach");
+            const std::string reach = fields.text("reach", reachUnlessSaid);
             if (reach != "network" && reach != "this computer") wrong("'reach' should be network or this computer");
             onlyHere = reach == "this computer";
             transport = fields.text("transport", transport);
@@ -400,6 +415,10 @@ public:
                 if (!trimmed(name).empty()) shared.insert(trimmed(name));
             }
             password = plain(fields.text("password", password));
+            saidGo = saidGo || fields.find("guests may go");
+            saidBuild = saidBuild || fields.find("guests may build");
+            saidMake = saidMake || fields.find("guests may make");
+            saidChange = saidChange || fields.find("guests may change");
             mayGo = fields.yes("guests may go", mayGo);
             mayBuild = fields.yes("guests may build", mayBuild);
             mayMake = fields.yes("guests may make", mayMake);
@@ -428,6 +447,18 @@ public:
         mayStore_ = mayStore;
         mayChangeAll_ = mayChangeAll;
         mayChange_ = std::move(mayChange);
+        openNotice_.clear();
+        const auto missing = [&](bool said, bool open, const char* line) {
+            if (!said && open) openNotice_ += std::string(openNotice_.empty() ? "" : "\n") + line;
+        };
+        missing(saidReach, !onlyHere_, "reach = this computer");
+        missing(saidGo, mayGo_, "guests may go = no");
+        missing(saidBuild, mayBuild_, "guests may build = no");
+        missing(saidMake, mayMake_, "guests may make = no");
+        missing(saidChange, mayChangeAll_, "guests may change = no");
+        if (!openNotice_.empty()) {
+            openNotice_ = "This game leaves some [network] settings out, so playing together still works as it did before. To lock it down, add:\n" + openNotice_;
+        }
         title_ = plain(readGameInfo(assets_->folders().front()).title).substr(0, 60);
     }
 
@@ -502,7 +533,9 @@ public:
             if (peer.window >= 1) {
                 peer.window = 0;
                 peer.heard = 0;
+                peer.heardLines = 0;
             }
+            peer.sinceRefusal += seconds;
             if (peer.number == 0 && peer.silent > patience) transport_->drop(connection);
         }
         if (std::exchange(tellsScene_, false) && role_ == NetworkRole::host) {
@@ -548,8 +581,8 @@ private:
         bool here = false; // in the scene that the host is in
         bool named = false; // so what they have is kept
         int ticket = 0;     // for what they were given last. What they send about something older does not count
-        double silent = 0, window = 0;
-        std::size_t heard = 0;
+        double silent = 0, window = 0, sinceRefusal = saysRefusalEvery;
+        std::size_t heard = 0, heardLines = 0;
         std::string challenge;
     };
 
@@ -675,8 +708,12 @@ private:
             welcome(message, connection, peer);
             return;
         }
-        if (++peer.heard > mostHeard) {
-            refuse(peer, kind, "too many messages");
+        const bool blocks = kind == "block" || kind == "panel";
+        if (blocks) peer.heardLines += message.size() > 2 ? message.size() - 2 : 1;
+        else ++peer.heard;
+        if ((blocks && peer.heardLines > mostBlockLines) || (!blocks && peer.heard > mostHeard)) {
+            refuse(peer, kind, "");
+            correctDropped(connection, peer, message);
             return;
         }
         if (kind == "enter") {
@@ -1201,9 +1238,42 @@ private:
     }
     [[nodiscard]] bool mayChange(const std::string& name) const { return mayChangeAll_ || mayChange_.contains(name); }
 
-    void refuse(const Peer& peer, const std::string& kind, const std::string& why) {
+    void tellOpen() {
+        if (!openNotice_.empty()) interface_->say(openNotice_);
+    }
+
+    void refuse(Peer& peer, const std::string& kind, const std::string& why) {
+        if (peer.sinceRefusal < saysRefusalEvery) return;
+        peer.sinceRefusal = 0;
         const std::string name = peer.number != 0 && others_.contains(peer.number) ? others_.at(peer.number).name : "Someone";
-        interface_->say(name + " was not allowed to " + why + " (" + kind + ")");
+        if (why.empty()) interface_->say(name + " sent too many messages (" + kind + ")");
+        else interface_->say(name + " was not allowed to " + why + " (" + kind + ")");
+    }
+
+    // A dropped message must not leave the guest with a world the host never got.
+    void correctDropped(int connection, const Peer& peer, const Lines& message) {
+        const std::string& kind = message.front();
+        if (kind == "go") {
+            transport_->send(connection, joined(sceneLine("scene")));
+        } else if (kind == "change") {
+            const std::string &name = part(message, 1), &object = part(message, 2);
+            if (canShare(name, object)) transport_->send(connection, joined({"value", name, object, textOf(gameplay_->value(name, object))}));
+        } else if (!peer.here || part(message, 1) != scene_) {
+            return;
+        } else if (kind == "block") {
+            correctBlocks(connection, message);
+        } else if (kind == "panel") {
+            correctPanels(connection, message);
+        } else if (kind == "gone") {
+            correctGone(connection, message);
+        } else if (kind == "make") {
+            transport_->send(connection, joined({"gone", scene_, part(split(part(message, 2), '|'), 2)}));
+        } else if (kind == "store" && processing_) {
+            const BlockPlace at = placeIn(part(message, 2));
+            const std::string& item = part(message, 3);
+            const int asked = static_cast<int>(std::clamp(numberOf(part(message, 4)), -1e6, 1e6));
+            transport_->send(connection, joined({"stored", scene_, placeLine(at), item, std::to_string(asked), "0", thingsLine(processing_->insideFor(others_.at(peer.number).name, at))}));
+        }
     }
 
     void correctBlocks(int connection, const Lines& message) {
@@ -1592,8 +1662,8 @@ private:
     std::set<std::string> shared_, mayChange_;
     std::pair<std::string, int> sharedAt_;
     int port_ = 0, most_ = 8;
-    bool onlyHere_ = true, serves_ = false, mayGo_ = false, mayBuild_ = false, mayMake_ = false, mayStore_ = true, mayChangeAll_ = false;
-    std::string password_;
+    bool onlyHere_ = false, serves_ = false, mayGo_ = true, mayBuild_ = true, mayMake_ = true, mayStore_ = true, mayChangeAll_ = true;
+    std::string password_, openNotice_;
     std::string address_; // that was joined last
     OpenWindow openWindow_;
     std::vector<std::string> said_; // the last lines of the chat

@@ -3341,9 +3341,9 @@ guests may store = yes
 
 One computer is the host, and moves the NPCs. Everybody is always in the same scene. Blocks and objects are the same for everybody, and so are the values under `shared`. Each player has their own of everything else, such as items and quests. Both computers need the same files. A guest gets the seed and the choices of the host's world, and their own world stays as it is.
 
-The host decides what guests may change. By default a guest can still walk, chat, choose a name, look different, hold something, and use storage. A guest cannot move everybody to another scene, change blocks or panels, make or remove objects, or change shared values, unless the game says so. `guests may go`, `guests may build` and `guests may make` can be `yes`. `guests may store` is `yes` unless you say `no`. `guests may change` can be `yes`, `no`, or the names of values, such as `coins`. A refused message is ignored, the host is told, and the guest is shown what is really so. [Playing together, safely](multiplayer-security.md) has examples of the messages, and a table of the defaults.
+The host decides what guests may change. A guest can always walk, chat, choose a name, look different, hold something, and use storage. When `[network]` leaves the other settings out, guests may still move everybody to another scene, change blocks and panels, make and remove objects, and change shared values, as games did before. The host then says which lines to add to lock that down. `guests may go`, `guests may build` and `guests may make` can be `yes` or `no`. `guests may store` is `yes` unless you say `no`. `guests may change` can be `yes`, `no`, or the names of values, such as `coins`. A refused message is ignored, the host is told at most once every few seconds for that guest, and the guest is shown what is really so. [Playing together, safely](multiplayer-security.md) has examples of the messages, and a table of the defaults.
 
-`reach` is `this computer` unless you say `network`. Only then can another computer join, and only then does `play together` look for games on the same network. A server started with `--server` follows the same setting. `--only-here` still keeps it on this computer. `password` is optional. Guests of the same game files use that password. You can also type `password cave` before hosting or joining, or `join 192.168.1.20 cave`. The password itself is not sent.
+When `reach` is left out, another computer can still join, as before. `reach = this computer` keeps the host on this computer. `reach = network` lets another computer join, and lets `play together` look for games on the same network. A server started with `--server` follows the same setting. `--only-here` still keeps it on this computer. `password` is optional. Guests of the same game files use that password. You can also type `password cave` before hosting or joining, or `join 192.168.1.20 cave`. The password itself is not sent.
 
 `[spawns]` makes creatures appear around every player, `most` for each of them, and creatures attack whoever is nearest.
 
@@ -3360,7 +3360,7 @@ Everybody who joins has a name, from `nickname`, `--name` or the question "Who a
 
 Rules run on every computer. Start one with `when = network != guest` when only one of them should do it.
 
-`port` is `47310`, unless you choose another. To play over the internet, set `reach = network`, and the host has to open that port in their router, and gives others their address. Messages are not encrypted, so do not use the chat for secrets.
+`port` is `47310`, unless you choose another. To play over the internet, leave `reach` out or set `reach = network`, and the host has to open that port in their router, and gives others their address. Messages are not encrypted, so do not use the chat for secrets.
 
 ## Mods
 
