@@ -727,13 +727,16 @@ private:
             if (object.empty() && change.object == "nearest") return; // nobody is near enough
             setValue(change.name, value(change.name, object) + change.number, object);
         }, checkValue});
-        commands_->add({"set", "set <value> to <number>: changes a value", [this](const std::string& rest, const Doer& who) {
-            const auto [name, number] = nameAndNumber(rest);
+        commands_->add({"set", "set <value> to <number>: changes a value. The number can also be another value, such as 'life of this'", [this](const std::string& rest, const Doer& who) {
+            const auto [name, wanted] = nameAndNumber(rest);
             const auto of = name.find(" of ");
-            setValue(name.substr(0, of), number, of == std::string::npos ? "" : objectNamed(name.substr(of + 4), who));
+            const auto number = numberIn(commands_->read(wanted, who).value_or(wanted));
+            if (!number) throw CommandError("'" + wanted + "' is no number here");
+            setValue(name.substr(0, of), *number, of == std::string::npos ? "" : objectNamed(name.substr(of + 4), who));
         }, [this](const std::string& rest) {
-            const std::string name = nameAndNumber(rest).first;
+            const auto [name, wanted] = nameAndNumber(rest);
             (void)valueKind(name.substr(0, name.find(" of ")));
+            if (!numberIn(wanted) && !commands_->read(wanted, {})) (void)valueKind(wanted.substr(0, wanted.find(" of ")));
         }});
         const auto checkItem = [this](const std::string& rest) { (void)itemKind(changeIn(rest, "give 1 key").name); };
         commands_->add({"give", "give <number> <item>: the player gets it", [this](const std::string& rest, const Doer&) {
@@ -823,11 +826,11 @@ private:
         });
     }
 
-    static std::pair<std::string, double> nameAndNumber(const std::string& rest) {
+    static std::pair<std::string, std::string> nameAndNumber(const std::string& rest) {
         const auto to = rest.rfind(" to ");
-        const auto number = numberIn(to == std::string::npos ? "" : trimmed(rest.substr(to + 4)));
-        if (!number) throw CommandError("This needs a value and a number, such as 'set coins to 3'");
-        return {trimmed(rest.substr(0, to)), *number};
+        const std::string number = to == std::string::npos ? "" : trimmed(rest.substr(to + 4));
+        if (number.empty()) throw CommandError("This needs a value and a number, such as 'set coins to 3'");
+        return {trimmed(rest.substr(0, to)), number};
     }
 
     void talk(const std::string& name, const Doer& who) {

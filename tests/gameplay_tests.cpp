@@ -207,6 +207,26 @@ int main() {
         CHECK(playing.value("shelter") == "-50" && playing.value("health") == "-5");
     });
 
+    test("dice are for chances that a value says, set can copy a value, and throw pushes away", [] {
+        TestFolder game;
+        game.write("game.txt", "[value luck]\nstart = 100\n[value none]\n[value some]\nstart = 25\n[value hits]\n[value life]\nstart = 7\n[value seen]\n")
+            .write("scenes/a.txt", flatScene + "[object wolf]\nposition = 3, 0.5\nsize = 1, 1\nbody = moving\nvalues = 30 life\n");
+        Playing playing(game.folder);
+        CHECK(playing.say("if dice <= luck: add 1 hits") && playing.value("hits") == "1");
+        CHECK(playing.say("if dice <= none: add 1 hits") && playing.value("hits") == "1");
+        CHECK(playing.say("set hits to 0"));
+        for (int i = 0; i < 1000; ++i) (void)playing.say("if dice <= some: add 1 hits");
+        const double hits = std::stod(playing.value("hits"));
+        CHECK(hits > 170 && hits < 330);
+        CHECK(playing.say("set seen to life of wolf") && playing.value("seen") == "30");
+        CHECK(playing.say("set seen to life") && playing.value("seen") == "7");
+        CHECK(!playing.say("set seen to nonsense") && playing.value("seen") == "7");
+        const double before = playing.at("wolf").x - playing.at("hero").x;
+        CHECK(playing.say("set seen to 8; throw wolf seen"));
+        playing.run(0.4);
+        CHECK(playing.at("wolf").x - playing.at("hero").x > before + 0.5);
+        CHECK(playing.say("throw wolf 0") && !playing.say("throw wolf"));
+    });
     test("mistakes say where they are", [] {
         TestFolder game;
         game.write("scenes/a.txt", flatScene);
