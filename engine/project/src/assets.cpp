@@ -3,7 +3,10 @@
 #include "accursed/project/importers.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <exception>
+#include <fstream>
 #include <set>
 #include <utility>
 
@@ -19,6 +22,21 @@ namespace fs = std::filesystem;
 
 // The folders of a game that are watched for changes. Saved games are not among them.
 constexpr const char* watched[] = {"scenes", "models", "animations", "sounds", "pictures", "structures", "scripts", "languages", "add"};
+// A file written this lately is hashed, because a coarse clock can hide a second write.
+constexpr auto lately = std::chrono::seconds(3);
+
+std::uint64_t hashOf(const fs::path& file) {
+    std::uint64_t hash = 14695981039346656037ull;
+    std::ifstream in(file, std::ios::binary);
+    char buffer[4096];
+    while (in.read(buffer, sizeof buffer) || in.gcount() > 0) {
+        for (std::streamsize i = 0; i < in.gcount(); ++i) {
+            hash ^= static_cast<unsigned char>(buffer[i]);
+            hash *= 1099511628211ull;
+        }
+    }
+    return hash;
+}
 
 // Files of one kind that were read, with when they were saved.
 template <typename Asset>
@@ -27,24 +45,45 @@ public:
     std::map<std::string, Assets::Importer<Asset>> importers;
 
     std::shared_ptr<const Asset> get(const fs::path& file, const std::string& name) {
-        const Times now{timeOf(file), timeOf(fs::path(file).replace_extension(".png"))}; // a model's skins are in a picture next to it
+        const Stamp now = stampOf(file);
+        const Stamp skin = stampOf(fs::path(file).replace_extension(".png")); // a model's skins are in a picture next to it
         auto& known = known_[file];
-        if (known.asset && known.times == now) return known.asset;
+        if (known.asset && same(known.file, now) && same(known.skin, skin)) return known.asset;
         known.asset = std::make_shared<const Asset>(importers.at(lowercase(toText(file.extension())))(file, name));
-        known.times = now;
+        known.file = now;
+        known.skin = skin;
         return known.asset;
     }
 
 private:
-    using Times = std::pair<fs::file_time_type, fs::file_time_type>;
-    static fs::file_time_type timeOf(const fs::path& file) {
+    struct Stamp {
+        fs::file_time_type time{};
+        std::uintmax_t size = 0;
+        std::uint64_t hash = 0;
+    };
+    static Stamp stampOf(const fs::path& file) {
+        Stamp stamp;
         std::error_code none;
-        const auto time = fs::last_write_time(file, none);
-        return none ? fs::file_time_type::min() : time;
+        stamp.time = fs::last_write_time(file, none);
+        if (none) {
+            stamp.time = fs::file_time_type::min();
+            return stamp;
+        }
+        stamp.size = fs::file_size(file, none);
+        if (none) stamp.size = 0;
+        if (stamp.time + lately >= fs::file_time_type::clock::now()) stamp.hash = hashOf(file);
+        return stamp;
+    }
+    static bool same(const Stamp& known, const Stamp& now) {
+        if (known.time != now.time || known.size != now.size) return false;
+        // A lately written file can keep the same time, so its hash decides.
+        if (now.time + lately >= fs::file_time_type::clock::now()) return known.hash == now.hash;
+        return true;
     }
     struct Known {
         std::shared_ptr<const Asset> asset;
-        Times times;
+        Stamp file;
+        Stamp skin;
     };
     std::map<fs::path, Known> known_;
 };
@@ -98,12 +137,26 @@ public:
         return {names.begin(), names.end()};
     }
 
-    SaveTimes times() const override {
+    SaveTimes times(const SaveTimes& before) const override {
         SaveTimes times;
+        const auto written = fs::file_time_type::clock::now();
         const auto note = [&](const fs::path& file) {
             std::error_code gone;
             const auto time = fs::last_write_time(file, gone);
-            if (!gone) times[file] = time;
+            if (gone) return;
+            FileStamp stamp;
+            stamp.time = time;
+            stamp.size = fs::file_size(file, gone);
+            if (gone) stamp.size = 0;
+            const auto earlier = before.find(file);
+            // Hash only a file written in the last few seconds. An older file keeps the hash from
+            // the last look, or 0 if this is the first look. A change then shows up as a new time.
+            if (time + lately >= written) {
+                stamp.hash = hashOf(file);
+            } else if (earlier != before.end() && earlier->second.time == time && earlier->second.size == stamp.size) {
+                stamp.hash = earlier->second.hash;
+            }
+            times[file] = stamp;
         };
         for (const auto& folder : folders_) {
             note(folder / "game.txt");
