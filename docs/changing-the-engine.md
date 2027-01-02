@@ -70,9 +70,11 @@ Each module has an `include` folder with its contract, which is what other modul
 | How creatures find their way | `findPath` in `engine/ai/src/ai_module.cpp`, and `nextPlace`, `haunt` and `squeeze` in `engine/project/src/project_module.cpp` |
 | Tamed creatures, golems and their parts | `engine/companions/src/companions_module.cpp` |
 | The guide book with goals and pages | `engine/guide/src/guide_module.cpp` |
-| Tools and weapons that players put together from parts | `engine/assembly/src/assembly_module.cpp` |
+| Tools, weapons and armor that players put together from parts | `engine/assembly/src/assembly_module.cpp` |
 | Bows, and arrows that fly and are picked up again | `engine/shooting/src/shooting_module.cpp` |
 | Improving and enchanting gear | `engine/workmanship/src/workmanship_module.cpp` |
+| Potions and poisons that players mix | `engine/alchemy/src/alchemy_module.cpp` |
+| What things are worth, and selling what players made | `engine/prices/src/prices_module.cpp` |
 | Dragons and others who sleep in a lair | `engine/lairs/src/lairs_module.cpp` |
 | Rare parts of the land | `engine/building/src/rares.hpp` |
 | Moves of bosses, and rites | `engine/bosses/src/bosses_module.cpp` |
@@ -85,6 +87,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Stations that work by themselves, power, and lines between them | `engine/processing/src/processing_module.cpp` |
 | Pistons, lifts and trains | `engine/motion/src/motion_module.cpp` |
 | Conveyors, and how wires hang between poles | `engine/belts/src/belts_module.cpp` |
+| Depots, funnels, arms, and presses that work on what lies on a belt | `engine/handling/src/handling_module.cpp` |
 | Traveling to other dimensions | `engine/travel/src/travel_module.cpp`, and `makeRegions` in `engine/blocks/src/landscapes.cpp` |
 | Shafts, cogwheels and what turns them | `engine/rotation/src/rotation_module.cpp` |
 | Vehicles and animals to ride | `engine/vehicles/src/vehicles_module.cpp` |

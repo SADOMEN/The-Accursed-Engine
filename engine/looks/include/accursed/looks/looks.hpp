@@ -54,7 +54,7 @@ public:
     virtual void choose(const std::string& looks) = 0;
     // What the player wears over that, as names of [worn] with a / between them. What it does not know is left out.
     virtual void setWorn(const std::string& worn) = 0;
-    // Whether there is such a [worn]. The looks for 'dress' can have them too, such as "hair=Long;worn=iron helmet/iron boots".
+    // Whether there is such a [worn]. With a color at the end, such as "plate+A0B0C0", all that is gray on it has that color. The looks for 'dress' can have them too, such as "hair=Long;worn=iron helmet/iron boots".
     [[nodiscard]] virtual bool knowsWorn(const std::string& name) const = 0;
     // Everything there is to choose from: the name of each [look], and its choices. The first one is the usual one.
     [[nodiscard]] virtual std::vector<std::pair<std::string, std::vector<std::string>>> choices() const = 0;

@@ -168,7 +168,7 @@ int main() {
     });
 
     test("mistakes in races are found", [] {
-        for (const std::string& bad : {"[blend elf nobody]\n", "[race a]\nplayers = yes\ngives = 3 nothing\n", "[race a]\nmarks = skin\n", "[race a]\nlayer = yes\nplayers = yes\n", "[race a]\nplayers when = bitten >= 1\n", "[race a]\nwears = skin: Green\n", "[race a]\nplayers = yes\nwhen chosen = dance\n"}) {
+        for (const std::string bad : {"[blend elf nobody]\n", "[race a]\nplayers = yes\ngives = 3 nothing\n", "[race a]\nmarks = skin\n", "[race a]\nlayer = yes\nplayers = yes\n", "[race a]\nplayers when = bitten >= 1\n", "[race a]\nwears = skin: Green\n", "[race a]\nplayers = yes\nwhen chosen = dance\n"}) {
             TestFolder files;
             write(files, races + bad);
             bool found = false;
