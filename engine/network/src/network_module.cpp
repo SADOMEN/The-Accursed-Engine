@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <optional>
 #include <random>
@@ -331,7 +332,6 @@ public:
         serves_ = true;
         setRole(NetworkRole::host);
         if (project_) project_->setAbsent(true);
-        tellOpen();
     }
 
     void setOpenWindow(OpenWindow open) override { openWindow_ = std::move(open); }
@@ -355,7 +355,6 @@ public:
         number_ = 1;
         setRole(NetworkRole::host);
         interface_->say(interface_->translate("Others can join now"));
-        tellOpen();
     }
 
     void join(const std::string& address) override {
@@ -415,6 +414,7 @@ public:
                 if (!trimmed(name).empty()) shared.insert(trimmed(name));
             }
             password = plain(fields.text("password", password));
+            filePassword_ = password;
             saidGo = saidGo || fields.find("guests may go");
             saidBuild = saidBuild || fields.find("guests may build");
             saidMake = saidMake || fields.find("guests may make");
@@ -440,7 +440,7 @@ public:
         most_ = most;
         onlyHere_ = onlyHere;
         transportName_ = transport;
-        password_ = password;
+        filePassword_ = password;
         mayGo_ = mayGo;
         mayBuild_ = mayBuild;
         mayMake_ = mayMake;
@@ -468,6 +468,7 @@ public:
             if (found == gameplay_->values().end()) throw ProjectError(sharedAt_.first, sharedAt_.second, "There is no [value " + name + "] to share");
             if (found->second.eachSecond != 0) throw ProjectError(sharedAt_.first, sharedAt_.second, "'" + name + "' changes by itself on every computer, with 'each second', so it cannot be shared");
         }
+        if (!openNotice_.empty()) std::cout << openNotice_ << '\n';
     }
 
     void enter(Project& project, const RunningScene& scene) override {
@@ -709,13 +710,19 @@ private:
             return;
         }
         const bool blocks = kind == "block" || kind == "panel";
-        if (blocks) peer.heardLines += message.size() > 2 ? message.size() - 2 : 1;
-        else ++peer.heard;
-        if ((blocks && peer.heardLines > mostBlockLines) || (!blocks && peer.heard > mostHeard)) {
+        // Only the newest place matters, so a pile of 'at' after a stall must not use up the limit.
+        if (kind != "at") {
+            if (blocks) peer.heardLines += message.size() > 2 ? message.size() - 2 : 1;
+            else ++peer.heard;
+        }
+        const bool over = (blocks && peer.heardLines > mostBlockLines) || (!blocks && kind != "at" && peer.heard > mostHeard);
+        const bool kept = kind == "enter" || kind == "name" || kind == "chat" || kind == "look" || kind == "holds" || kind == "mine" || kind == "part";
+        if (over && !kept) {
             refuse(peer, kind, "");
             correctDropped(connection, peer, message);
             return;
         }
+        if (over) refuse(peer, kind, "");
         if (kind == "enter") {
             if (part(message, 1) == scene_) tellAll(connection, peer);
         } else if (kind == "go") {
@@ -829,7 +836,7 @@ private:
         if (kind == "no") return end(plain(part(message, 1)));
         if (kind == "ask") {
             if (role_ != NetworkRole::joining) nonsense();
-            transport_->send(host_, joined({"hello", protocol, gameSum(), name_, proofOf(part(message, 1), password_)}));
+            transport_->send(host_, joined({"hello", protocol, gameSum(), name_, proofOf(part(message, 1), password())}));
             return;
         }
         if (kind == "mine") {
@@ -1003,7 +1010,7 @@ private:
         std::string why;
         if (part(message, 1) != protocol) why = "The host has another version of the engine";
         else if (part(message, 2) != gameSum()) why = "The host has another version of this game";
-        else if (message.size() < 5 || part(message, 4) != proofOf(peer.challenge, password_)) why = password_.empty() ? "The host has another version of the engine" : "The password is wrong";
+        else if (message.size() < 5 || part(message, 4) != proofOf(peer.challenge, password())) why = password().empty() ? "The host has another version of the engine" : "The password is wrong";
         else if (static_cast<int>(others_.size()) + (serves_ ? 0 : 1) >= most_) why = "This game is full";
         if (!why.empty()) {
             transport_->send(connection, joined({"no", why}));
@@ -1238,9 +1245,7 @@ private:
     }
     [[nodiscard]] bool mayChange(const std::string& name) const { return mayChangeAll_ || mayChange_.contains(name); }
 
-    void tellOpen() {
-        if (!openNotice_.empty()) interface_->say(openNotice_);
-    }
+    [[nodiscard]] const std::string& password() const { return typed_ ? typedPassword_ : filePassword_; }
 
     void refuse(Peer& peer, const std::string& kind, const std::string& why) {
         if (peer.sinceRefusal < saysRefusalEvery) return;
@@ -1513,13 +1518,17 @@ private:
             const auto space = rest.find(' ');
             if (space == std::string::npos) join(rest);
             else {
-                password_ = plain(rest.substr(space + 1));
+                typed_ = true;
+                typedPassword_ = plain(rest.substr(space + 1));
                 join(trimmed(rest.substr(0, space)));
             }
         }, [](const std::string& rest) {
             if (rest.empty()) throw CommandError("This needs an address, such as 'join 192.168.1.20'");
         }});
-        commands.add({"password", "password <text>: the password for hosting or joining. Empty means none", [this](const std::string& rest, const Doer&) { password_ = plain(rest); }, {}});
+        commands.add({"password", "password <text>: the password for hosting or joining. Empty means none", [this](const std::string& rest, const Doer&) {
+            typed_ = true;
+            typedPassword_ = plain(rest);
+        }, {}});
         commands.add({"kick", "kick <name>: the host sends a guest away", [this](const std::string& rest, const Doer&) {
             if (role_ != NetworkRole::host) throw CommandError("Only the host can send someone away");
             for (auto& [connection, peer] : peers_) {
@@ -1663,7 +1672,8 @@ private:
     std::pair<std::string, int> sharedAt_;
     int port_ = 0, most_ = 8;
     bool onlyHere_ = false, serves_ = false, mayGo_ = true, mayBuild_ = true, mayMake_ = true, mayStore_ = true, mayChangeAll_ = true;
-    std::string password_, openNotice_;
+    std::string filePassword_, typedPassword_, openNotice_;
+    bool typed_ = false;
     std::string address_; // that was joined last
     OpenWindow openWindow_;
     std::vector<std::string> said_; // the last lines of the chat

@@ -10,6 +10,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -764,9 +765,14 @@ int main() {
         host.run(0.2);
         CHECK(canConnect(host, "127.0.0.1", door));
         if (const std::string away = otherAddress(); !away.empty()) CHECK(canConnect(host, away, door));
-        host.run(3);
-        CHECK(host.kernel.get<Interface>().said().find("guests may build = no") != std::string::npos);
-        CHECK(host.kernel.get<Interface>().said().find("reach = this computer") != std::string::npos);
+        host.run(0.5);
+        CHECK(host.kernel.get<Interface>().said().find("guests may build = no") == std::string::npos);
+        std::stringstream checked;
+        auto* const older = std::cout.rdbuf(checked.rdbuf());
+        checkGame(game.folder);
+        std::cout.rdbuf(older);
+        CHECK(checked.str().find("guests may build = no") != std::string::npos);
+        CHECK(checked.str().find("reach = this computer") != std::string::npos);
         host.say("leave game");
     });
 
@@ -797,6 +803,55 @@ int main() {
             if (host.kernel.get<Blocks>().find("a")->at(at) == stone && guest.kernel.get<Blocks>().find("a")->at(at) == stone) ++same;
         }
         CHECK(same == 120);
+    });
+
+    test("a typed password still keeps guests out after the files are read again", [] {
+        TestFolder game;
+        const std::string text = settings();
+        game.write("game.txt", text).write("scenes/a.txt", flatScene);
+        Playing host(game.folder), guest(game.folder), right(game.folder);
+        CHECK(host.say("password cave; host"));
+        Hostile stranger(game.folder, text);
+        stranger.hello("Mallory");
+        runUntil(host, guest, stranger, [&] { return stranger.closed; });
+        CHECK(stranger.closed && !stranger.welcomed);
+        game.write("scenes/a.txt", flatScene + "\n");
+        run(1.2, {&host});
+        Hostile again(game.folder, text);
+        again.hello("Other");
+        runUntil(host, guest, again, [&] { return again.closed; });
+        CHECK(again.closed && !again.welcomed);
+        CHECK(right.say("password cave"));
+        right.say("nickname Right");
+        right.say("join 127.0.0.1");
+        run(0.8, {&host, &right});
+        CHECK(network(right).role() == NetworkRole::guest);
+    });
+
+    test("a stall does not lose a name, chat or enter after a pile of places", [] {
+        TestFolder game;
+        const std::string text = settings();
+        game.write("game.txt", text).write("scenes/a.txt", flatScene);
+        Playing host(game.folder), guest(game.folder);
+        together(host, guest);
+        Hostile stranger(game.folder, text);
+        stranger.hello("Mallory");
+        runUntil(host, guest, stranger, [&] { return stranger.welcomed; });
+        CHECK(stranger.welcomed);
+        stranger.send("enter\na");
+        runWith(0.3, host, guest, stranger);
+        for (int i = 0; i < 120; ++i) stranger.send("at\na\n2|1 0 0|0 0 0|0 0|");
+        stranger.send("name\nAnn");
+        stranger.send("chat\nhello");
+        stranger.send("enter\na");
+        runWith(0.6, host, guest, stranger);
+        bool named = false;
+        for (const auto& player : network(host).players()) named = named || player.name == "Ann";
+        CHECK(named);
+        bool entered = false;
+        for (const auto& line : stranger.inbox) entered = entered || line.starts_with("all\n") || line.starts_with("scene\n");
+        CHECK(entered);
+        CHECK(host.value("players") == "3");
     });
 
     return failures == 0 ? 0 : 1;

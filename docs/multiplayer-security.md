@@ -83,15 +83,15 @@ Other examples, when the game has locked those changes:
 | `chat` / `hello` | still says it, because chat is about that guest |
 | `at` / ... | still takes that guest's own place |
 
-Each changed block is its own message, so those lines are counted apart from the other messages. A guest may send 4000 block or panel lines in one second, and 80 other messages. Extra ones are ignored. The host then sends that guest the real blocks, panels, objects or values, so a large honest edit does not leave the two worlds different. If the extra message is `block`, the log is `Mallory sent too many messages (block)`.
+Each changed block is its own message, so those lines are counted apart from the other messages. A guest may send 4000 block or panel lines in one second, and 80 other messages. Places, `at`, are not counted, because only the newest place matters. Extra world-changing messages are ignored, and the host sends that guest the real blocks, panels, objects or values. A name, chat, look, held item, saved things, game part or `enter` is still taken, even after a stall, because those are not sent again. If the extra message is `block`, the log is `Mallory sent too many messages (block)`.
 
-Joining now starts with `ask` and a challenge. The guest answers with a hash of the challenge and the password. The password itself is not sent. A wrong password gets `The password is wrong`.
+Joining now starts with `ask` and a challenge. The guest answers with a hash of the challenge and the password. The password itself is not sent. A wrong password gets `The password is wrong`. A password typed with `password cave` stays in force when the game files are read again. The typed password wins over the one in `[network]`.
 
 When `reach` is left out, another computer can still join, as before. `reach = this computer` keeps the host on this computer.
 
 ## How to configure it
 
-A game that keeps the old open behavior can leave the new settings out. When it hosts, it then says which lines to add.
+A game that keeps the old open behavior can leave the new settings out. `--check`, and the start of the game, then print which lines to add. Players who host do not see that list on the screen.
 
 A game that wants LAN play, a password, and guests who may build:
 
