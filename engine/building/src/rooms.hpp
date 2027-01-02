@@ -73,6 +73,10 @@ struct RoomTheme {
     int pieces = 0; // of furniture, or 0 for as many as suit its size
     double onWallsChance = 0.14, ceilingChance = 0.04, scatteredChance = 0.05;
     BlockId floor = air, pillar = air, bars = air; // bars make cells along a wall
+    // Of a grand hall: rows of pillars, a basin with a bridge, a floor halfway up along the walls, or a round roof.
+    enum class Shape { columns, pool, gallery, dome };
+    Shape shape = Shape::columns;
+    BlockId pool = air, carpet = air, throne = air;
 };
 
 // Themes in a shuffled order, where each gets its turn before any comes again.
@@ -121,7 +125,11 @@ public:
     }
 
     // From here on nothing gets where it would cut off a part of 'keep', or the front of what stands there, from the rest.
-    void leaveWays() { guarded_ = true; }
+    // With 'fronts', what lies around does not get there either. Houses are older than that, and stay as players know them.
+    void leaveWays(bool fronts = false) {
+        guarded_ = true;
+        clearFronts_ = fronts;
+    }
 
     // Along a wall, with its front to the room and the way to it left free. Says whether there was a place for it.
     bool stand(const RoomPiece& piece) {
@@ -182,7 +190,7 @@ public:
             for (int z = room_.fromZ; z <= room_.toZ; ++z) {
                 const int top = room_.y + room_.tall - 1;
                 if (!theme.ceiling.empty() && dice_.roll() < theme.ceilingChance && isAir(x, top, z) && !isAir(x, top + 1, z)) put(x, top, z, dice_.oneOf(theme.ceiling), looking(0, -1));
-                if (!theme.scattered.empty() && dice_.roll() < theme.scatteredChance && free(x, z) && !keep_.contains({x, z}) && (!guarded_ || stillOpen({{x, z}}, {}))) {
+                if (!theme.scattered.empty() && dice_.roll() < theme.scatteredChance && free(x, z) && !(clearFronts_ && fronts_.contains({x, z})) && !keep_.contains({x, z}) && (!guarded_ || stillOpen({{x, z}}, {}))) {
                     const auto [dx, dz] = ways[static_cast<std::size_t>(dice_.from(0, 3))];
                     put(x, room_.y, z, dice_.oneOf(theme.scattered), looking(dx, dz));
                 }
@@ -291,7 +299,7 @@ private:
     Room room_;
     const std::set<std::pair<int, int>>& keep_;
     BlockId window_;
-    bool guarded_ = false;
+    bool guarded_ = false, clearFronts_ = false;
     std::vector<Spot> spots_;
     std::set<std::pair<int, int>> fronts_; // of what stands there already
 };

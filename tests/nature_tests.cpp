@@ -1028,6 +1028,86 @@ int main() {
         CHECK(is(0, "shut") && is(1, "shut"));
     });
 
+    test("planned dungeons can be walked through, from the gate to each of their halls", [] {
+        TestFolder game;
+        std::string all;
+        for (const char* name : {"stone", "wall", "tile", "lamp", "gold", "step", "rail", "throne", "rug", "shelf", "sign", "chest"}) all += std::string("[block ") + name + "]\n";
+        all += "[fluid water]\n[room study]\nfurniture = shelf\nscattered = gold\n";
+        std::string names;
+        for (const std::string shape : {"columns", "pool", "gallery", "dome"}) {
+            all += "[room " + shape + " hall]\nshape = " + shape + "\nthrone = throne\ncarpet = rug\nfurniture = shelf\ntreasure = chest\n" + (shape == "pool" ? "pool = water\n" : "");
+            names += (names.empty() ? "" : ", ") + shape + " hall";
+        }
+        int ways = 0, deepest = 0, thrones = 0, rugs = 0, wet = 0;
+        std::size_t walked = 0;
+        for (const std::string size : {"", "smallest = 7\nbiggest = 11\nheight = 5\nfloors = 3\ndepth = 26\nrooms = 18\n"}) {
+            game.write("game.txt", all + "[dungeon crypt]\nwalls = wall\nfloor = tile\nlamp = lamp\nstairs = step\npillar = rail\ntreasure = chest\nentrance = yes\nsign = sign\nplanned since version = 1\nthemes = study\ngrand halls = " + names + "\nmost grand halls = 2\n" + (size.empty() ? "floors = 2\nrooms = 12\n" : size));
+            game.write("scenes/a.txt", "environment = 3D\n[landscape]\nsurface = stone\nhills = 5\ncaves = no\ndepth = 60\n[structures below]\npool = crypt\nevery = 160\nchance = 1\n[object hero]\ncontrols = player\nposition = 1, 0, 0\n");
+            Playing playing(game.folder);
+            const BlockGrid& grid = *playing.kernel.get<Blocks>().find("a");
+            for (const auto& [middleX, middleZ] : {std::pair{0, 0}, {160, 0}, {0, 160}, {160, 160}, {-160, 0}, {0, -160}}) {
+                std::map<BlockPlace, std::string> made;
+                int lowest = 1000;
+                BlockPlace sign;
+                for (int x = middleX - 79; x <= middleX + 79; ++x) {
+                    for (int z = middleZ - 79; z <= middleZ + 79; ++z) {
+                        for (int y = -50; y < 20; ++y) {
+                            const BlockId block = grid.at({x, y, z});
+                            const std::string name = block == air ? "" : grid.kinds().kind(block).name;
+                            made[{x, y, z}] = name;
+                            if (name == "sign") sign = {x, y, z}, ++ways;
+                            if (name == "tile" || name == "shelf") lowest = std::min(lowest, y);
+                            thrones += name == "throne";
+                            rugs += name == "rug";
+                            wet += name.starts_with("water");
+                        }
+                    }
+                }
+                // As one walks: a step of a whole block only where there are stairs.
+                const auto stands = [&](const BlockPlace& at) {
+                    const auto name = [&](int up) { const auto found = made.find({at.x, at.y + up, at.z}); return found == made.end() ? std::string("?") : found->second; };
+                    return name(0).empty() && name(1).empty() && !name(-1).empty() && !name(-1).starts_with("water");
+                };
+                std::set<BlockPlace> seen;
+                std::vector<BlockPlace> next;
+                for (int up = 3; up >= -3 && next.empty(); --up) {
+                    if (stands({sign.x + 1, sign.y + up, sign.z})) next.push_back({sign.x + 1, sign.y + up, sign.z});
+                }
+                seen.insert(next.begin(), next.end());
+                while (!next.empty()) {
+                    const BlockPlace at = next.back();
+                    next.pop_back();
+                    for (const auto& [dx, dz] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                        for (int dy = -1; dy <= 1; ++dy) {
+                            const BlockPlace to{at.x + dx, at.y + dy, at.z + dz};
+                            const BlockPlace& high = dy > 0 ? to : at;
+                            const bool below = at.y < grid.landscape().surface(at.x, at.z) - 1;
+                            if (dy != 0 && below && made[{high.x, high.y - 1, high.z}] != "step") continue;
+                            if (stands(to) && seen.insert(to).second) next.push_back(to);
+                        }
+                    }
+                }
+                // Each shelf, throne and chest can be gone to.
+                int reached = 0, missed = 0, low = 1000;
+                for (const auto& [at, name] : made) {
+                    if (name != "shelf" && name != "throne" && name != "chest") continue;
+                    bool near_ = false;
+                    for (const auto& [dx, dz] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                        for (int dy = -1; dy <= 0; ++dy) near_ = near_ || seen.contains({at.x + dx, at.y + dy, at.z + dz});
+                    }
+                    ++(near_ ? reached : missed);
+                }
+                for (const auto& at : seen) low = std::min(low, at.y);
+                std::cout << "    " << seen.size() << " places, " << reached << " things reached and " << missed << " not, down to " << low << " of " << lowest << "\n";
+                CHECK(seen.size() > 900 && missed == 0 && reached > 30 && low <= lowest + 1);
+                walked += seen.size();
+                deepest = std::min(deepest, low);
+            }
+        }
+        std::cout << "    " << ways << " gates, " << thrones << " thrones, " << rugs << " pieces of carpet, " << wet << " of water\n";
+        CHECK(ways == 12 && thrones >= 6 && rugs > 50 && wet > 50 && deepest < -35);
+    });
+
     test("rooms have what their theme says, houses real stairs, and a dungeon a gate with its name", [] {
         TestFolder game;
         std::string all;

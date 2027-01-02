@@ -145,7 +145,7 @@ struct CaveData {
 struct MakerData {
     std::string scene;
     Maker maker; // without its blocks
-    std::vector<std::string> walls, treasure, furniture, themes, houses, middle, beside, laterMiddle;
+    std::vector<std::string> walls, treasure, furniture, themes, halls, houses, middle, beside, laterMiddle;
     std::string floor, roof, lamp, window, stairs, roofStairs, ridge, corner, foundation, door, secretDoor, torch, sign, pillar, road, inside, beams, bed;
     std::vector<std::string> called, after; // together the name of each one
     std::string file;
@@ -157,7 +157,7 @@ struct RoomData {
     std::string scene;
     RoomTheme theme; // without its blocks
     std::vector<std::string> furniture, middle, around, onWalls, ceiling, scattered, treasure;
-    std::string floor, pillar, bars;
+    std::string floor, pillar, bars, pool, carpet, throne;
     std::string file;
     int line = 0;
 };
@@ -667,7 +667,7 @@ private:
         maker.thin = has(maker.thinSince);
         maker.planned = has(maker.plannedSince);
         for (auto& house : maker.houses) house.thin = has(house.thinSince), house.planned = has(house.plannedSince);
-        auto now = std::make_shared<const Made>(maker.kind == Maker::Kind::dungeon ? makeDungeon(maker, dice, x, z, low, height) : maker.kind == Maker::Kind::village ? makeVillage(maker, dice, x, z, low, height) : makeBuilding(maker, dice, x, z, low, height));
+        auto now = std::make_shared<const Made>(maker.kind == Maker::Kind::dungeon ? maker.planned ? Halls(maker, dice, x, z, low, height).make() : makeDungeon(maker, dice, x, z, low, height) : maker.kind == Maker::Kind::village ? makeVillage(maker, dice, x, z, low, height) : makeBuilding(maker, dice, x, z, low, height));
         if (made_.size() > mostMade) made_.clear(); // those in use stay until nobody needs them
         made_[{what, x, z}] = now;
         return now;
@@ -1358,7 +1358,9 @@ public:
         }
         for (const auto& [name, maker] : makers) {
             const auto wrong = [&maker = maker](const std::string& what) { throw ProjectError(maker.file, maker.line, what); };
-            for (const auto& theme : maker.themes) {
+            auto themes = maker.themes;
+            themes.insert(themes.end(), maker.halls.begin(), maker.halls.end());
+            for (const auto& theme : themes) {
                 if (!rooms.contains(theme)) wrong("There is no [room " + theme + "]");
             }
             for (const auto& house : maker.houses) {
@@ -1713,6 +1715,10 @@ private:
             maker.entrance = fields.yes("entrance", false);
             maker.rooms = whole("rooms", 10, 1, 60);
             maker.depth = whole("depth", 16, maker.tall + 3, 200);
+            maker.plannedSince = whole("planned since version", 0, 0, 1000000);
+            made.halls = namesIn(fields.text("grand halls", ""));
+            maker.grand = whole("most grand halls", made.halls.empty() ? 0 : 1, 0, 8);
+            if (!made.halls.empty() && maker.plannedSince == 0) wrong("'grand halls' need 'planned since version', such as: planned since version = 1");
         } else {
             made.roof = fields.text("roof", made.floor);
             made.window = fields.text("window", "");
@@ -1761,6 +1767,15 @@ private:
         made.floor = fields.text("floor", "");
         made.pillar = fields.text("pillars", "");
         made.bars = fields.text("cells", "");
+        made.pool = fields.text("pool", "");
+        made.carpet = fields.text("carpet", "");
+        made.throne = fields.text("throne", "");
+        const std::string shape = lowercase(fields.text("shape", "columns"));
+        if (shape == "pool") theme.shape = RoomTheme::Shape::pool;
+        else if (shape == "gallery") theme.shape = RoomTheme::Shape::gallery;
+        else if (shape == "dome") theme.shape = RoomTheme::Shape::dome;
+        else if (shape != "columns") wrong("'shape' should be columns, pool, gallery or dome");
+        if (made.pool.empty() == (theme.shape == RoomTheme::Shape::pool)) wrong("'shape = pool' and 'pool' belong together, such as: pool = water");
         const double pieces = fields.number("pieces", 0);
         if (pieces < 0 || pieces > 100 || pieces != std::floor(pieces)) wrong("'pieces' should be a whole number from 0 to 100");
         theme.pieces = static_cast<int>(pieces);
@@ -2092,10 +2107,10 @@ private:
                                        {&made.sign, &from.sign}, {&made.inside, &from.inside}, {&made.beams, &from.beams}, {&made.pillar, &from.pillar}, {&made.road, &from.road}}) {
             *to = one(*name);
         }
-        for (const auto& name : from.themes) {
+        const auto add = [&](std::vector<RoomTheme>& to, const std::string& name) {
             const RoomData& room = rooms_.at(name);
             const auto its = [&](const std::string& piece) { return block(piece, room.file, room.line); };
-            RoomTheme& theme = made.themes.emplace_back(room.theme);
+            RoomTheme& theme = to.emplace_back(room.theme);
             for (const auto& piece : room.furniture) theme.furniture.push_back(pieceOf(piece, room, block));
             for (const auto& piece : room.middle) theme.middle.push_back(pieceOf(piece, room, block));
             theme.around = all(room.around, its);
@@ -2106,7 +2121,12 @@ private:
             theme.floor = its(room.floor);
             theme.pillar = its(room.pillar);
             theme.bars = its(room.bars);
-        }
+            theme.pool = its(room.pool);
+            theme.carpet = its(room.carpet);
+            theme.throne = its(room.throne);
+        };
+        for (const auto& name : from.themes) add(made.themes, name);
+        for (const auto& name : from.halls) add(made.halls, name);
         if (!from.furniture.empty()) {
             RoomTheme& theme = made.themes.emplace_back();
             theme.pieces = from.maker.pieces;

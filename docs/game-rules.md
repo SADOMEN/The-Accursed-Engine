@@ -3346,7 +3346,8 @@ chance = 0.6
 | `roof stairs`, `ridge` | For a building: a steep roof made of these stairs, with this block along the top | A roof of `roof` |
 | `corners`, `foundation` | For a building: the blocks at its corners, and those below its floor | Its wall |
 | `thin walls since version` | For a building: its walls are two [thin walls](#thin-walls) with room between them, in the parts of a world that have at least this `version` of the `[landscape]` | Whole blocks |
-| `planned since version` | For a building, in the parts of a world that have at least this `version` of the `[landscape]`: it is [planned from its stairs](#planned-houses) | Older houses, where stairs only fit in wide ones |
+| `planned since version` | For a building, in the parts of a world that have at least this `version` of the `[landscape]`: it is [planned from its stairs](#planned-houses). For a dungeon: [the same](#planned-dungeons) | Older houses, where stairs only fit in wide ones, and older dungeons |
+| `grand halls`, `most grand halls` | For a planned dungeon: the `[room]`s of its large halls, and how many there are at most | None, `1` |
 | `basement from` | Of a planned building: how many blocks long its longest side is at least when it has a basement | No basements |
 | `bed` | Of a planned building: at least one of these is in it, such as `bed head > bed foot` | None |
 | `inside`, `beams` | Of such walls: what one sees in the rooms, and a row outside at each floor that stands out from the wall, as the corners do then | The wall, and none |
@@ -3369,6 +3370,39 @@ With `planned since version`, a `[building]` keeps to these rules:
 A planned building with more than one floor or a basement needs a `biggest` of 9 or more, and is at least 9 blocks wide. With `floors = 1` and no basement, it has no stairs.
 
 **Of what there is around it.** With `local = rock, wood`, a `[building]` or `[village]` changes its blocks that are a [style](#styles-bricks-of-any-rock) of a substance in these groups into the same style of what is found there: the rock below it, and the wood of the trees of that biome. Where nothing grows, walls and floors that would be of wood are of rock. `local since version = 4` leaves the parts of saved worlds as they are where players were before the `[landscape]` had that `version`.
+
+#### Planned dungeons
+
+With `planned since version`, a `[dungeon]` keeps to these rules:
+
+- The stairs from the surface end in its first room. Nothing else goes that way, so no corridor or other staircase cuts through them. They go to the side where the ground is near enough, and have a place to rest after every eight steps.
+- One floor is joined to the next by a flight along a wall of two rooms above each other, as in houses. It has a free place before its first step and after its last, room for the head, and a rail of `pillar` around its opening.
+- Every room, and the front of all that stands in it, can be walked to from the gate.
+- `grand halls` are four times as large as other rooms and twice as high. They are only where there is room for them.
+
+```
+[room hall of kings]
+shape = columns
+throne = stone_throne
+carpet = red_cloth
+pillars = marble
+furniture = bench, brazier
+ceiling = chandelier
+
+[dungeon crypt]
+walls = brick
+stairs = brick_stairs
+planned since version = 13
+themes = tomb, prison
+grand halls = hall of kings
+```
+
+| `shape` | What the hall is like |
+|---|---|
+| `columns` | Two rows of `pillars`, a `carpet` between them, and a stage with the `throne` and treasure at its end |
+| `dome` | The same with a round roof |
+| `pool` | A basin of `pool`, such as `pool = water`, with a bridge over it and the `throne` and treasure on an island |
+| `gallery` | A second floor along its walls, with stairs up to it and treasure there |
 
 **What is in the rooms.** A `[room]` is a theme. The rooms of a building or dungeon with `themes` take turns with them, in a shuffled order, and each is filled in another way:
 

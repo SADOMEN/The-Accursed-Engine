@@ -98,11 +98,11 @@ public:
         return found != groups_.end() && sparesGroup(*found, how);
     }
     void setSpares(const std::string& friends, Harm how, bool spared) override {
-        chosen_[friends][numberOf(how)] = spared;
+        chosen_[friends][numberOf(how)] = choiceOf(spared);
         known_.clear();
     }
     void setSparesKind(const std::string& object, Harm how, std::optional<bool> spared) override {
-        kinds_[object][numberOf(how)] = spared;
+        kinds_[object][numberOf(how)] = choiceOf(spared);
         known_.clear();
     }
 
@@ -203,7 +203,7 @@ public:
         const auto write = [&](const char* what, const auto& all) {
             for (const auto& [name, each] : all) {
                 for (std::size_t i = 0; i < each.size(); ++i) {
-                    if (each[i]) mine[std::string(what) + "/" + name + "/" + wayNames[i]] = *each[i] ? "spared" : "hurt";
+                    if (each[i] != Choice::none) mine[std::string(what) + "/" + name + "/" + wayNames[i]] = each[i] == Choice::spared ? "spared" : "hurt";
                 }
             }
         };
@@ -221,7 +221,7 @@ public:
             const auto way = std::find(wayNames.begin(), wayNames.end(), key.substr(last + 1));
             if (way == wayNames.end()) continue;
             auto& all = key.starts_with("kind/") ? kinds_ : chosen_;
-            all[key.substr(first + 1, last - first - 1)][static_cast<std::size_t>(way - wayNames.begin())] = value == "spared";
+            all[key.substr(first + 1, last - first - 1)][static_cast<std::size_t>(way - wayNames.begin())] = choiceOf(value == "spared");
         }
     }
     void tick(double seconds) override {
@@ -234,7 +234,10 @@ private:
     struct Answer {
         std::optional<bool> spared;
     };
-    using Choices = std::map<std::string, std::array<std::optional<bool>, 3>>;
+    enum class Choice : unsigned char { none, hurt, spared }; // none is as usual
+    using Choices = std::map<std::string, std::array<Choice, 3>>;
+    [[nodiscard]] static Choice choiceOf(std::optional<bool> spared) { return !spared ? Choice::none : *spared ? Choice::spared : Choice::hurt; }
+    [[nodiscard]] static std::optional<bool> answerOf(Choice choice) { return choice == Choice::none ? std::nullopt : std::optional(choice == Choice::spared); }
 
     [[nodiscard]] std::string say(const std::string& text) const { return interface_->translate(text); }
     [[nodiscard]] const PlacedObject* objectOf(ObjectId id) const {
@@ -270,7 +273,7 @@ private:
     }
     [[nodiscard]] bool sparesGroup(const Friends& group, Harm how) const {
         const auto found = chosen_.find(group.name);
-        return found == chosen_.end() ? group.spared[numberOf(how)] : found->second[numberOf(how)].value_or(group.spared[numberOf(how)]);
+        return found == chosen_.end() ? group.spared[numberOf(how)] : answerOf(found->second[numberOf(how)]).value_or(group.spared[numberOf(how)]);
     }
     // Empty when nothing here is about it.
     [[nodiscard]] std::optional<bool> decide(const PlacedObject& object, Harm how) const {
@@ -279,7 +282,7 @@ private:
         if (on_ && how != Harm::helper) return false; // nobody aims a helper, so these still go by the choices
         const Friends* group = friendsOf(object);
         if (group && group->always) return sparesGroup(*group, how);
-        if (const auto kind = kinds_.find(object.data->name); kind != kinds_.end() && kind->second[numberOf(how)]) return kind->second[numberOf(how)];
+        if (const auto kind = kinds_.find(object.data->name); kind != kinds_.end() && kind->second[numberOf(how)] != Choice::none) return answerOf(kind->second[numberOf(how)]);
         if (hostile(object)) return false;
         if (group) return sparesGroup(*group, how);
         return std::nullopt;
@@ -344,7 +347,7 @@ private:
     }
     [[nodiscard]] std::optional<bool> ofKind(const std::string& object, Harm how) const {
         const auto found = kinds_.find(object);
-        return found == kinds_.end() ? std::nullopt : found->second[numberOf(how)];
+        return found == kinds_.end() ? std::nullopt : answerOf(found->second[numberOf(how)]);
     }
     void showKinds() {
         MenuData menu{.title = say("One kind of creature"), .text = say("What you choose for one kind counts more than its group")};

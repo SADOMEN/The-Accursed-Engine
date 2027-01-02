@@ -38,12 +38,14 @@ struct Maker {
     BlockId inside = air, beams = air; // of thin walls: what one sees in the rooms, and between the floors outside. These can be left out
     int thinSince = 0;                 // the version of the landscape from which its walls are two panels with room between them, or 0 for never
     bool thin = false;                 // whether this one is
-    int plannedSince = 0;              // likewise, from which it is made by makeHouse: with real rooms, a clear way along its stairs and a bed
+    int plannedSince = 0;              // likewise, from which it is made by makeHouse: with real rooms, a clear way along its stairs and a bed. Dungeons are made by Halls then
     bool planned = false;
     int basementFrom = 0;              // how wide such a one is at least when it has a basement, or 0 for none
     RoomPiece bed;                     // at least one of these is in such a one, unless this is air
     std::vector<BlockId> treasure; // blocks in rooms at the end of a way, or one on the highest floor of a building
     std::vector<RoomTheme> themes; // what is in the rooms
+    std::vector<RoomTheme> halls;  // and in the grand halls of a planned dungeon
+    int grand = 0;                 // how many of those there are at most
     int pieces = 0;                // of furniture without a theme on each floor, or 0 for as many as suit its size
     int fewest = 5, most = 9;      // of the inside of a room, or of the outside of a building
     int rooms = 10, floors = 1, fewestFloors = 1;
@@ -105,7 +107,9 @@ inline Maker inLocal(Maker maker, const Substances& all, const std::map<std::str
     if (!walls.empty()) maker.walls = std::move(walls);
     if (maker.corner != air) maker.corner = other(maker.corner).value_or(air); // then it is like the walls
     for (BlockId* one : {&maker.floor, &maker.roof, &maker.stairs, &maker.roofStairs, &maker.ridge, &maker.foundation, &maker.pillar, &maker.road, &maker.inside, &maker.beams}) change(*one);
-    for (auto& theme : maker.themes) change(theme.floor), change(theme.pillar);
+    for (auto* themes : {&maker.themes, &maker.halls}) {
+        for (auto& theme : *themes) change(theme.floor), change(theme.pillar), change(theme.carpet);
+    }
     for (auto* drawings : {&maker.middle, &maker.beside, &maker.laterMiddle}) {
         for (auto& drawing : *drawings) {
             for (auto& [place, blocks] : drawing.columns) {
@@ -306,6 +310,10 @@ inline void makeEntrance(const Maker& kind, Dice dice, Made& made, int x, int z,
         if (std::abs(top(along, side)) <= 6) stand(along, side, blocks);
     }
 }
+
+} // namespace accursed
+#include "halls.hpp"
+namespace accursed {
 
 // Makes two panels of each block of its walls, with room between them. Posts at the corners stay whole.
 inline void makeThin(const Maker& kind, Made& made, const BlockPlace& at, int wide, int deep, int top, BlockId wall, const std::set<std::array<int, 3>>& inner, const SurfaceAt& surface) {
