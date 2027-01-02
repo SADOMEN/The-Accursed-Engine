@@ -2114,6 +2114,48 @@ These are for NPCs that are not like others:
 - `shuns light = 0.5` keeps one out of places that are brighter than that, from 0 to 1. The sun and lamps up to 4 blocks away count as 1, and under a roof there is less of the sun. An ethereal one waits in the ground by day.
 - `squeezes = yes` lets one through each `[block]` with `bars = yes`, and through gaps of 0.5 meters: it makes itself small there, and is as large as before behind them.
 
+#### Friendly fire
+
+A `[mercy]` section keeps players from hurting their friends. Blows, arrows and spells then go past friends to whatever is behind them, and creatures that a spell calls do not attack them.
+
+```
+[mercy]
+never = ridden by me = yes
+
+[friends yours]
+title = Your companions and mounts
+when = tame by me = yes or mount tame = yes
+always = yes
+spared from = weapons, spells, helpers
+
+[friends villagers]
+title = Villagers
+creatures = villager, guard
+spared from = weapons, spells, helpers
+when spell = offend
+
+[friends animals]
+title = Peaceful animals
+peaceful = yes
+spared from = helpers
+
+[ability friendly fire]
+key = f7
+do = friendly fire
+
+[ability choose friends]
+key = f8
+do = choose friends
+```
+
+- `[mercy]` has `on = yes` when friendly fire is on in a new game, and `never`, a condition for those that weapons and spells never hurt.
+- `[friends]` are a group. Somebody belongs to the first one that fits: `creatures` are names of objects or their `group`, `when` is a condition, and with `peaceful = yes` it is only for those without an `attack`. Without any of these it fits everybody.
+- `spared from` has `weapons`, `spells` and `helpers`. Players can change that.
+- Who comes after the player, by `chases` and `chases when`, is no friend. With `always = yes` they are spared all the same.
+- `when spell` has commands for when a spell hurts one of them who did not come after the player.
+
+The command `friendly fire` turns it on or off. While it is on, weapons and spells hurt everybody. Nobody aims a helper, so these still go by the choices. `choose friends` opens a screen with the groups and every kind of creature. What is chosen for one kind counts more than its group. For texts and conditions there is `friendly fire`, which is `yes` or `no`. Saved games keep all of it.
+
 #### Companions
 
 A `[companion]` makes an NPC into one that can belong to a player, such as a tamed wolf or a golem. The object needs `when used = companion`, which opens its menu:

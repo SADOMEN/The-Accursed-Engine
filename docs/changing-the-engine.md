@@ -69,6 +69,7 @@ Each module has an `include` folder with its contract, which is what other modul
 | Blocks that hurt, and who avoids what | `engine/dangers/src/dangers_module.cpp` |
 | How creatures find their way | `findPath` in `engine/ai/src/ai_module.cpp`, and `nextPlace`, `haunt` and `squeeze` in `engine/project/src/project_module.cpp` |
 | Tamed creatures, golems and their parts | `engine/companions/src/companions_module.cpp` |
+| Whom players do not hurt, and the screen for it | `engine/mercy/src/mercy_module.cpp` |
 | The guide book with goals and pages | `engine/guide/src/guide_module.cpp` |
 | Tools, weapons and armor that players put together from parts | `engine/assembly/src/assembly_module.cpp` |
 | Bows, and arrows that fly and are picked up again | `engine/shooting/src/shooting_module.cpp` |

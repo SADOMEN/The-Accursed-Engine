@@ -44,6 +44,16 @@ public:
     [[nodiscard]] virtual double reach() const { return 0; } // how many meters further than usual the player can hit
 };
 
+// How players hurt creatures. Arrows are weapons too, and helpers are those that they summon.
+enum class Harm { weapon, spell, helper };
+// Knows whom they do not hurt. See Project::useMercy.
+class Mercy {
+public:
+    virtual ~Mercy() = default;
+    // Empty when it has nothing to say about this object.
+    [[nodiscard]] virtual std::optional<bool> spares(ObjectId object, Harm how) const = 0;
+};
+
 // What the key for using things would do something with now.
 struct Usable {
     ObjectId object = 0; // or 0 for a block
@@ -159,6 +169,9 @@ public:
     // The same for one object, wherever it is, such as with an arrow. False when it has no 'when hit'.
     virtual bool strike(ObjectId object, const Vec3& way) = 0;
     [[nodiscard]] virtual bool canStrike(ObjectId object) const = 0;
+    // Whom the player does not hurt. Blows and arrows go past those. Null takes it away.
+    virtual void useMercy(const Mercy* mercy) = 0;
+    [[nodiscard]] virtual std::optional<bool> spares(ObjectId object, Harm how) const = 0;
 
     // What the player points at if it can be used and is close enough, or else the nearest thing that can be.
     [[nodiscard]] virtual std::optional<Usable> usable() const = 0;

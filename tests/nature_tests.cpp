@@ -231,6 +231,32 @@ void swimming() {
     });
 }
 
+void climbsOut() {
+    test("animals get out of water by themselves, also over an edge of a block", [] {
+        for (const int edge : {0, 1}) {
+            TestFolder game;
+            // 7 x 7 and 3 deep, with the ground up to a block higher than the water.
+            std::string pond = "[blocks]\nw = water 8\n";
+            for (int y = 0; y < 3; ++y) pond += "[layer]\n1 = wwwwwww\n2 = wwwwwww\n3 = wwwwwww\n4 = wwwwwww\n5 = wwwwwww\n6 = wwwwwww\n7 = wwwwwww\n";
+            if (edge == 1) pond += "[layer]\n1 = _______\n2 = _______\n3 = _______\n4 = _______\n5 = _______\n6 = _______\n7 = _______\n";
+            game.write("game.txt", "[block stone]\n[fluid water]\n").write("structures/pond.txt", pond).write("models/npc/a.txt", "[part body]\nsize = 0.8, 0.9, 0.8\nposition = 0, 0.45, 0\n").write("models/npc/b.txt", "[part body]\nsize = 1.4, 1.7, 1.4\nposition = 0, 0.85, 0\n")
+                .write("scenes/a.txt", "environment = 3D\n[landscape]\nhills = 0\ndepth = 20\nsurface = stone\nunder = stone\ndeep = stone\ncaves = no\nview = 32\n[structure pond]\nat = 0, 0, 0\nsink = " + std::to_string(3 + edge) + "\n[object hero]\ncontrols = player\nposition = 20, 1, 0\n"
+                    "[object deer]\ncontrols = npc\nmodel = npc/a\nposition = 1, 1, 1\nspeed = 3\njump = 7\nwanders = 3\n[object horse]\ncontrols = npc\nmodel = npc/b\nposition = -1, 1, -1\nspeed = 4\njump = 9\nwanders = 3\n");
+            Playing playing(game.folder);
+            playing.run(0.5);
+            const auto isOut = [&](const char* name) { const Vec3 at = playing.at(name); return at.y > 0.3 && std::max(std::abs(at.x), std::abs(at.z)) > 3; };
+            bool deer = false, horse = false;
+            for (int i = 0; i < 40 && !(deer && horse); ++i) {
+                playing.run(0.25);
+                deer = deer || isOut("deer");
+                horse = horse || isOut("horse");
+            }
+            CHECK(deer);
+            CHECK(horse);
+        }
+    });
+}
+
 void darkCaves() {
     test("far below the ground there is another background than the sky", [] {
         TestFolder game;
@@ -256,6 +282,7 @@ int main() {
     rareCaves();
     waysIn();
     swimming();
+    climbsOut();
     darkCaves();
     landOfBiomes();
     test("paths go around walls, up steps and never through gaps that are too small", [] {

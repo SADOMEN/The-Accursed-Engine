@@ -92,6 +92,10 @@ constexpr std::array<std::array<int, 4>, 14> crackLines{{{7, 7, 3, 1}, {9, 8, 1,
 constexpr const char* startOf = "start "; // and the scene, in saved games
 constexpr double flightTurns = 2.2;          // how fast one that flies gets to another speed and direction
 constexpr double fightingRoom = 0.65;       // meters that one with an attack leaves between its side and whoever it is after
+constexpr double climbsOut = 1.3, usualPull = 25; // meters over the water that creatures get out onto, and gravity
+constexpr double shoreEvery = 1.5, blockedFor = 5; // seconds between two looks for a shore, and that one goes there instead of into a wall
+constexpr int shoreWithin = 14;               // meters
+constexpr int mostFriends = 20;               // that a blow goes past
 constexpr double stepLength = 1.6;           // meters between two footsteps that can be heard
 
 // A player or an NPC.
@@ -127,6 +131,8 @@ struct Character {
     Vec3 fullSize;                   // of one that squeezes, or nothing
     bool turnsUp = true;             // whether an ethereal one can go up or down as it wants to
     double smallLeft = 0;            // seconds that it stays small
+    std::optional<Vec3> shore = {};  // where it can get out of the water, while it swims
+    double shoreLeft = 0, blockedLeft = 0; // seconds until it looks for that again, and that it does not try to go straight to its goal
 };
 
 
@@ -157,7 +163,7 @@ public:
     ModuleInfo info() const override {
         return {"AI_accursed-project",
                 {0, 1},
-                {{"project", {1, 20}}},
+                {{"project", {1, 21}}},
                 {{"platform", {1, 1}}, {"world", {1, 0}}, {"physics", {1, 6}}, {"rendering", {1, 12}}, {"rigging", {1, 2}}, {"animation", {1, 0}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"assets", {1, 1}}, {"ai", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 4}}}};
     }
 
@@ -347,11 +353,13 @@ public:
     }
     bool paused() const override { return paused_; }
     void useFighter(Fighter* fighter) override { fighter_ = fighter; }
+    void useMercy(const Mercy* mercy) override { mercy_ = mercy; }
+    std::optional<bool> spares(ObjectId object, Harm how) const override { return mercy_ ? mercy_->spares(object, how) : std::nullopt; }
     bool strike() override { return hit(); }
     bool strike(ObjectId object, const Vec3& way) override { return canStrike(object) && hit(object, way); }
     bool canStrike(ObjectId object) const override {
         const Scene* scene = current_.empty() ? nullptr : world_->findScene(current_);
-        return scene && !paused_ && !running_.players.empty() && scene->has(running_.players.front().id) && running_.hit.contains(object) && scene->has(object);
+        return scene && !paused_ && !running_.players.empty() && scene->has(running_.players.front().id) && running_.hit.contains(object) && scene->has(object) && !spares(object, Harm::weapon).value_or(false);
     }
     std::optional<BlockHit> pointed(bool fluidsToo) const override {
         const auto pointer = input_->pointer();
@@ -1732,9 +1740,20 @@ private:
         ObjectId best = 0;
         if (scene.environment().space->limit(Vec3{0, 0, 1}).z == 0) {
             for (const ObjectId id : physics_->bodiesIn(current_, {sight.from.x, sight.from.y, -0.1}, {sight.from.x, sight.from.y, 0.1})) {
-                if (running_.hit.contains(id)) best = id;
+                if (running_.hit.contains(id) && !spares(id, Harm::weapon).value_or(false)) best = id;
             }
-        } else if (const auto first = physics_->firstHit(current_, sight.from, sight.direction, 200, by)) best = first->object;
+        } else {
+            // Past friends. What the line starts inside of does not count, so it goes on from their side.
+            Vec3 from = sight.from;
+            for (int i = 0; i < mostFriends; ++i) {
+                const auto first = physics_->firstHit(current_, from, sight.direction, 200, by);
+                if (!first) break;
+                best = first->object;
+                if (best == 0 || !spares(best, Harm::weapon).value_or(false)) break;
+                best = 0;
+                from = geometry::plus(first->position, geometry::times(sight.direction, 1e-4));
+            }
+        }
         if (!running_.hit.contains(best) || !scene.has(best)) return std::nullopt;
         const Vec3 way = geometry::minus(scene.placement(best).position, scene.placement(by).position), half = geometry::times(physics_->body(current_, best).size, 0.5);
         const double away = std::hypot(std::max(std::abs(way.x) - half.x, 0.0), std::max(std::abs(way.y) - half.y, 0.0), std::max(std::abs(way.z) - half.z, 0.0));
@@ -2343,6 +2362,51 @@ private:
         return true;
     }
 
+    // How high the fluid is that someone of this size is in, up to the knees at least.
+    [[nodiscard]] std::optional<double> surfaceOver(const Vec3& at, const Vec3& size) const {
+        double y = at.y - size.y * kneesBelow;
+        if (!inFluid({at.x, y, at.z})) return std::nullopt;
+        for (int i = 0; i < 64 && inFluid({at.x, y + 0.25, at.z}); ++i) y += 0.25;
+        return y + 0.25;
+    }
+    [[nodiscard]] bool fitsAt(const Character& npc, const Vec3& place, const Vec3& size) const {
+        const Vec3 half{size.x / 2 - 0.05, size.y / 2 - 0.05, size.z / 2 - 0.05};
+        return !physics_->solidIn(current_, upright(geometry::minus(place, half)), upright(geometry::plus(place, half)), npc.fullSize.y > 0);
+    }
+    // How fast one in the water has to leave it to get over what is before it: 0 when nothing is, and empty when that is too high.
+    [[nodiscard]] std::optional<double> outOf(const Character& npc, const Vec3& at, const Vec3& size, const Vec3& step, double surface) const {
+        const Vec3 ahead = geometry::plus(at, geometry::times(step, 0.3));
+        if (fitsAt(npc, ahead, size)) return 0;
+        const double most = surface - (at.y - size.y / 2) + climbsOut;
+        for (double up = 0.25; npc.jump > 0 && up <= most; up += 0.25) {
+            if (fitsAt(npc, {ahead.x, ahead.y + up, ahead.z}, size)) return std::sqrt(2 * usualPull * (up + 0.35));
+        }
+        return std::nullopt;
+    }
+    // The nearest dry place beside the water that it can get onto, straight from where it is.
+    [[nodiscard]] std::optional<Vec3> shoreNear(const Character& npc, const Vec3& at, const Vec3& size, double surface, bool deep) const {
+        const double top = std::ceil(surface - 0.01);
+        for (int away = 1; away <= shoreWithin; ++away) {
+            const int ways = deep ? std::min(8 + away * 2, 24) : 2;
+            for (int i = 0; i < ways; ++i) {
+                const double angle = 2 * std::numbers::pi * i / ways;
+                const Vec3 to{at.x + std::cos(angle) * away, 0, deep ? at.z + std::sin(angle) * away : at.z};
+                for (const double floor_ : {top, top - 1, top + 1}) {
+                    if (floor_ > surface + climbsOut) continue;
+                    const Vec3 place{to.x, floor_ + size.y / 2, to.z};
+                    if (!physics_->solidIn(current_, upright({to.x - 0.1, floor_ - 0.2, to.z - 0.1}), upright({to.x + 0.1, floor_ - 0.05, to.z + 0.1}))) continue;
+                    if (inFluid({to.x, floor_ + size.y * (0.5 - kneesBelow), to.z}) || !fitsAt(npc, place, size) || isBad(npc, place, size)) continue;
+                    bool open = true;
+                    for (double part = 0.5 / away; part < 1 && open; part += 0.5 / away) {
+                        open = fitsAt(npc, {at.x + (to.x - at.x) * part, std::max(floor_, top) + size.y / 2, at.z + (to.z - at.z) * part}, size);
+                    }
+                    if (open) return place;
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
     // Along the ground, with length 1.
     [[nodiscard]] Vec3 awayFromCamera() const {
         const WindowSize size = platform_->windowSize();
@@ -2480,13 +2544,27 @@ private:
                 flee(npc, at, upright(body.size), seconds);
                 if (npc.refuge) thought = {npc.refuge, std::max(thought.speed, 1.0), false};
             }
+            const bool grounded = physics_->onGround(current_, npc.id);
+            const std::optional<double> water = npc.swims || zIsHeight_ || (grounded && !inFluid(at)) ? std::nullopt : surfaceOver(at, upright(body.size));
+            if (water) {
+                npc.blockedLeft -= seconds;
+                npc.path.clear();
+                if ((npc.shoreLeft -= seconds) <= 0) {
+                    npc.shoreLeft = chance(0.7, 1.3) * shoreEvery;
+                    npc.shore = shoreNear(npc, at, upright(body.size), *water, deep);
+                }
+                // Nobody stays in there who has nothing to do.
+                if (npc.shore && !npc.refuge && ((!thought.hunting && errand == errands_.end()) || npc.blockedLeft > 0)) thought = {npc.shore, std::max(thought.speed, 1.0), thought.hunting};
+            } else if (grounded) {
+                npc.shore.reset();
+                npc.shoreLeft = 0;
+            } else if (npc.shore && !npc.refuge) thought = {npc.shore, std::max(thought.speed, 1.0), thought.hunting}; // in the middle of its leap
             npc.goal = thought.goal;
             npc.arrived = npc.stuck = false;
 
             Vec3 velocity = upright(body.velocity);
             velocity.x = velocity.z = 0;
             // One that hops lies still for a moment after each hop, and only moves through the air.
-            const bool grounded = physics_->onGround(current_, npc.id);
             if (npc.hops > 0 && grounded) npc.hopLeft -= seconds;
             if (thought.goal) {
                 const Vec3 goal = npc.refuge ? *npc.refuge : nextPlace(npc, at, upright(body.size), deep, seconds);
@@ -2496,12 +2574,20 @@ private:
                 const Vec3 step = distance > near_ ? geometry::times(way, 1 / distance) : Vec3{};
                 if (npc.fullSize.y > 0 && squeeze(npc, at, step, seconds)) continue; // from its new size on
                 Going going = distance > near_ ? goingTo(npc, at, upright(body.size), step) : Going::arrived;
-                double speed = npc.speed * paceOf(npc.id) * std::clamp(thought.speed, 0.0, 10.0);
+                double speed = npc.speed * (water ? std::max(paceOf(npc.id), 0.6) : paceOf(npc.id)) * std::clamp(thought.speed, 0.0, 10.0);
+                std::optional<double> leaps;
+                if (water && going == Going::walk) {
+                    leaps = outOf(npc, at, upright(body.size), step, *water);
+                    if (!leaps) {
+                        npc.blockedLeft = blockedFor;
+                        npc.stuck = true;
+                    }
+                }
                 if (!npc.path.empty()) speed = std::min(speed, std::max(distance * 15, 1.0)); // not past a corner
                 // It also has to be able to land where the hop ends.
                 if (npc.hops > 0 && going == Going::walk && goingTo(npc, at, upright(body.size), step, speed * npc.hops * hopReach) == Going::stuck) going = Going::stuck;
                 npc.arrived = going == Going::arrived;
-                npc.stuck = going == Going::stuck;
+                npc.stuck = npc.stuck || going == Going::stuck;
                 const bool rests = npc.hops > 0 && grounded && npc.hopLeft > 0;
                 const bool close = npc.keepsOff && thought.hunting && std::abs(thought.goal->y - at.y) < 1.5 && std::hypot(thought.goal->x - at.x, thought.goal->z - at.z) < std::max(body.size.x, body.size.z) / 2 + fightingRoom;
                 if (!rests && !close && (going == Going::walk || going == Going::jump)) {
@@ -2513,6 +2599,8 @@ private:
                         play(npc.id, npc.jumpSound);
                     }
                 }
+                // With its head over the water it gets onto what is before it, as players do.
+                if (leaps && *leaps > 0 && !inFluid(at)) velocity.y = std::max(velocity.y, *leaps);
             }
             if (npc.swims) swim(npc, at, upright(body.size), thought, seconds, velocity);
             else floats(at, body.size.y, velocity);
@@ -2950,6 +3038,7 @@ private:
     double rest_ = 0;                         // seconds until the next block that takes no time
     Digger* digger_ = nullptr;
     Fighter* fighter_ = nullptr;
+    const Mercy* mercy_ = nullptr;
     Noticer* noticer_ = nullptr;
     Warner* warner_ = nullptr;
     ObjectId cracks_ = 0;                     // shows how far that is, or 0

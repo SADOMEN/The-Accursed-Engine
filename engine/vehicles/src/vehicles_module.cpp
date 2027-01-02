@@ -39,6 +39,7 @@ namespace {
 constexpr double reach = 7;              // meters to a vehicle that somebody gets on
 constexpr double backwards = 0.35;       // of the full speed
 constexpr double brakes = 2.5;           // times as quick as it gets faster
+constexpr double leavesWater = 11;      // meters a second that an animal jumps out of the water at least
 constexpr double offItsPlace = 0.25;     // of the full speed, for a boat on land or a car in water
 constexpr double liftsFrom = 0.35, liftsAll = 0.6; // of the full speed, where a plane starts to fly, and where it flies well
 constexpr double sinks = 14;             // meters each second that a plane without any speed falls
@@ -151,7 +152,12 @@ public:
             if (guest()) tellHost("sail " + std::to_string(at.x) + " " + std::to_string(at.y) + " " + std::to_string(at.z));
             else castOff(at, network_->number());
         }, nothing});
-        commands_->addReader([this](const std::string& name, const Doer&) -> std::optional<std::string> {
+        commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
+            if (name == "mount tame" || name == "ridden by me") {
+                if (kinds_.empty()) return std::nullopt;
+                const auto there = vehicles_.find(nameOf(doer.object));
+                return there != vehicles_.end() && (name == "mount tame" ? there->second.tame : there->first == own_) ? "yes" : "no";
+            }
             if (name == "ship blocks" || name == "ship lift" || name == "ship wings") return textOf(std::round(tried_[name == "ship blocks" ? 0 : name == "ship lift" ? 1 : 2]));
             if ((kinds_.empty() && helms_.empty()) || !name.starts_with("rid")) return std::nullopt;
             const auto found = vehicles_.find(own_);
@@ -947,6 +953,8 @@ private:
             if (kind.moves == Moves::walks) {
                 if (wet && surface > feet.y + body.size.y * 0.6) velocity.y = std::max(velocity.y, 2.5); // animals swim
                 if (go.rise > 0 && ground) velocity.y = kind.jump;
+                // With its head over the water it jumps out, as somebody without a mount would.
+                else if (go.rise > 0 && wet && surface <= feet.y + body.size.y * 0.75) velocity.y = std::max(kind.jump, leavesWater);
             }
             break;
         case Moves::water:
@@ -1112,7 +1120,7 @@ private:
     void tellGuests() {
         for (const auto& [name, one] : vehicles_) {
             const auto short_ = [](double number) { return textOf(std::round(number * 100) / 100); };
-            std::string text = "at;" + name + ";" + short_(one.heading) + " " + short_(one.up) + " " + short_(one.lean) + " " + short_(one.speed) + " " + short_(one.power) + " " + short_(one.fuel) + ";";
+            std::string text = "at;" + name + ";" + short_(one.heading) + " " + short_(one.up) + " " + short_(one.lean) + " " + short_(one.speed) + " " + short_(one.power) + " " + short_(one.fuel) + (one.tame ? " 1;" : " 0;");
             for (const int rider : one.riders) text += std::to_string(rider) + " ";
             std::string& sent = sent_[name];
             if (sent == text) continue;
@@ -1186,6 +1194,7 @@ private:
             const double number = numberIn(word).value_or(0);
             *to = std::isfinite(number) ? number : 0;
         }
+        if (std::string tame; words >> tame) one.tame = tame == "1";
         for (int& rider : one.riders) {
             if (!(seats >> rider)) rider = -1;
         }

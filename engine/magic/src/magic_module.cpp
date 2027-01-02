@@ -89,7 +89,7 @@ struct Helper {
 class MagicModule final : public Module, public Magic, public GamePart {
 public:
     ModuleInfo info() const override {
-        return {"AI_accursed-magic", {0, 1}, {{"magic", {1, 2}}}, {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 7}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}, {"interface", {1, 5}}, {"gameplay", {1, 0}}, {"skills", {1, 0}}}};
+        return {"AI_accursed-magic", {0, 1}, {{"magic", {1, 3}}}, {{"platform", {1, 0}}, {"world", {1, 0}}, {"physics", {1, 5}}, {"rendering", {1, 7}}, {"blocks", {1, 1}}, {"audio", {1, 0}}, {"input", {1, 0}}, {"effects", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 2}}, {"interface", {1, 5}}, {"gameplay", {1, 0}}, {"skills", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -596,9 +596,12 @@ private:
         return found == files_.creatures.end() ? usual : found->second;
     }
     // Whether spells hit it.
-    [[nodiscard]] const PlacedObject* target(ObjectId id) const {
+    [[nodiscard]] const PlacedObject* target(ObjectId id, Harm how = Harm::spell) const {
         const PlacedObject* object = id != 0 && scene().has(id) ? objectOf(id) : nullptr;
-        return object && object->data->npc && (!creature(*object).friendly || angry(*object)) ? object : nullptr;
+        if (!object || !object->data->npc) return nullptr;
+        // What the player chose counts more than what the files say.
+        const auto spared = project_->spares(id, how);
+        return (spared ? !*spared : !creature(*object).friendly || angry(*object)) ? object : nullptr;
     }
     // A friendly one can come after the player for a reason, and then spells hit it.
     [[nodiscard]] bool angry(const PlacedObject& object) const {
@@ -610,11 +613,11 @@ private:
             return false;
         }
     }
-    [[nodiscard]] std::vector<ObjectId> targetsNear(const Vec3& at, double radius) const {
+    [[nodiscard]] std::vector<ObjectId> targetsNear(const Vec3& at, double radius, Harm how = Harm::spell) const {
         std::vector<ObjectId> all;
         const Vec3 half{radius, radius, flat() ? 0.5 : radius};
         for (const ObjectId id : physics_->bodiesIn(scene_, minus(at, half), plus(at, half))) {
-            if (!target(id)) continue;
+            if (!target(id, how)) continue;
             // Up to its side, so that a big one does not have to be in the middle.
             const Vec3 way = minus(scene().placement(id).position, at), size = physics_->body(scene_, id).size;
             const Vec3 gap{std::max(std::abs(way.x) - size.x / 2, 0.0), std::max(std::abs(way.y) - size.y / 2, 0.0), std::max(std::abs(way.z) - size.z / 2, 0.0)};
@@ -622,10 +625,10 @@ private:
         }
         return all;
     }
-    [[nodiscard]] ObjectId nearestTarget(const Vec3& at, double radius, const std::set<ObjectId>& skip = {}) const {
+    [[nodiscard]] ObjectId nearestTarget(const Vec3& at, double radius, const std::set<ObjectId>& skip = {}, Harm how = Harm::spell) const {
         ObjectId best = 0;
         double nearest = 1e18;
-        for (const ObjectId id : targetsNear(at, radius)) {
+        for (const ObjectId id : targetsNear(at, radius, how)) {
             const double away = lengthOf(minus(scene().placement(id).position, at));
             if (skip.contains(id) || away >= nearest) continue;
             nearest = away;
@@ -998,6 +1001,11 @@ private:
     void affect(const SpellKind& spell, double factor, ObjectId id, const Vec3& from) {
         const PlacedObject* object = target(id);
         if (!object) return;
+        if (spell.damage > 0 && creature(*object).friendly && !angry(*object)) {
+            messages_->publish(SpellHurts{id});
+            object = target(id);
+            if (!here() || !object) return;
+        }
         const std::string name = object->name; // a copy, because it may be gone after this
         const CreatureMagic& own = creature(*object);
         const auto among = [&](const std::vector<std::string>& schools) { return std::find(schools.begin(), schools.end(), spell.school) != schools.end(); };
@@ -1190,7 +1198,7 @@ private:
                 continue;
             }
             const CreatureMagic own = creature(*object);
-            const ObjectId id = object->id, enemy = own.helps.empty() ? 0 : nearestTarget(scene().placement(project_->player()).position, own.sees);
+            const ObjectId id = object->id, enemy = own.helps.empty() ? 0 : nearestTarget(scene().placement(project_->player()).position, own.sees, {}, Harm::helper);
             const Placement was = scene().placement(id);
             const double angle = clock_ * 0.6 + 2 * std::numbers::pi * place++ / static_cast<double>(now.size());
             Vec3 goal = enemy != 0 ? scene().placement(enemy).position : plus(chest(), {std::cos(angle) * followsAt, 0, flat() ? 0 : std::sin(angle) * followsAt});

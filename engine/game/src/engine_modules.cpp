@@ -68,6 +68,7 @@
 #include "accursed/races/races.hpp"
 #include "accursed/dangers/dangers.hpp"
 #include "accursed/companions/companions.hpp"
+#include "accursed/mercy/mercy.hpp"
 #include "accursed/guide/guide.hpp"
 #include "accursed/assembly/assembly.hpp"
 #include "accursed/shooting/shooting.hpp"
@@ -174,6 +175,7 @@ void addEngineModules(Kernel& kernel, const EngineOptions& options) {
     kernel.add(makeRaids());
     kernel.add(makeBands());
     kernel.add(makeCompanions());
+    kernel.add(makeMercy());
     kernel.add(makeGuide());
     kernel.add(makeLairs());
     kernel.add(makeOutfits());

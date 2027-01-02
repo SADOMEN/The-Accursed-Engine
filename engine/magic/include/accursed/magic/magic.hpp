@@ -26,6 +26,11 @@ struct SpellCast {
     bool touches = false; // only what is close
 };
 
+// Sent when a spell with damage reaches a creature that is a friend as long as nobody hurts it.
+struct SpellHurts {
+    ObjectId object = 0;
+};
+
 // The "magic" contract: spells, with [spell], [school] and [magic], spells that players put together
 // from [rune]s, pools such as mana that grow with use, with [pool], and what lasts for a while on a
 // creature or the player, with [status].
