@@ -38,7 +38,7 @@ const std::map<KeySym, std::string>& namesOfKeys() {
             {XK_Left, "left"}, {XK_Right, "right"}, {XK_Up, "up"}, {XK_Down, "down"}, {XK_space, "space"}, {XK_Return, "enter"}, {XK_KP_Enter, "enter"},
             {XK_Escape, "escape"}, {XK_Shift_L, "shift"}, {XK_Shift_R, "shift"}, {XK_Control_L, "control"}, {XK_Control_R, "control"}, {XK_Tab, "tab"},
             {XK_BackSpace, "backspace"}, {XK_Caps_Lock, "caps lock"}, {XK_Insert, "insert"}, {XK_Delete, "delete"}, {XK_Home, "home"}, {XK_End, "end"},
-            {XK_Page_Up, "page up"}, {XK_Page_Down, "page down"}, {XK_comma, "comma"}, {XK_period, "period"}, {XK_minus, "minus"}, {XK_equal, "plus"}, {XK_plus, "plus"},
+            {XK_Page_Up, "page up"}, {XK_Page_Down, "page down"}, {XK_comma, "comma"}, {XK_period, "period"}, {XK_minus, "minus"}, {XK_grave, "grave"}, {XK_equal, "plus"}, {XK_plus, "plus"},
             {XK_KP_Add, "number plus"}, {XK_KP_Subtract, "number minus"}, {XK_KP_Multiply, "number times"}, {XK_KP_Divide, "number divide"},
             {XK_KP_Decimal, "number point"}, {XK_KP_Separator, "number point"}};
         for (char key = '0'; key <= '9'; ++key) {

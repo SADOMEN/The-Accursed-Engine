@@ -155,11 +155,9 @@ Vec3 BlockGrid::chunkMiddle(const BlockPlace& at) const {
     return {at.x * chunkSize + half, at.y * chunkSize + chunkSize / 2.0, flat_ ? 0 : at.z * chunkSize + half};
 }
 
-std::uint32_t BlockGrid::rulesAt(const BlockPlace& place) const {
-    const BlockId id = at(place);
+std::uint32_t BlockGrid::rulesAt(const BlockPlace& place, BlockId id, BlockTurn turn) const {
     if (id == air || kinds_->kind(id).rules.empty()) return 0;
     const auto& rules = kinds_->kind(id).rules;
-    const BlockTurn turn = turnAt(place);
     const auto next = [](BlockPlace from, int side) {
         (side / 2 == 0 ? from.x : side / 2 == 1 ? from.y : from.z) += side % 2 == 0 ? -1 : 1;
         return from;

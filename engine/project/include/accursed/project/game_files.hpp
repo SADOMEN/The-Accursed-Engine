@@ -96,6 +96,7 @@ struct BlockSounds {
     std::string tool;      // the kind of tool that is made for it, or empty
     int toolLevel = 0;     // how good that has to be to get anything out of it
     std::string tree;      // trunk or leaves, for a tree that comes down when nothing holds it up any more
+    std::string held;      // above, below or any, for what comes down when nothing there holds it any more, or empty
     bool facesBuilder = false; // its front goes to whoever builds it
     bool facesAway = false;    // or its back does
     bool facesTouched = false; // or its back goes to the block that it is put on, such as a shaft

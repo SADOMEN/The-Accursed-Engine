@@ -148,6 +148,50 @@ int main() {
         }
     });
 
+    test("long lists can be searched", [] {
+        Yard yard;
+        auto& menus = yard.interface_();
+        const auto type = [&](const std::string& text) {
+            for (const char letter : text) yard.playing->kernel.messages().publish(TextTyped{std::string(1, letter)});
+        };
+        yard.playing->say("give 5 iron; give 1 log; give 1 sword; give 1 knife; inventory");
+        type("kn"); // not before the box is used
+        CHECK((yard.texts() == Texts{"Weapons", "Materials", "Other"}));
+        type("/kn");
+        CHECK(yard.texts() == Texts{"Knife   x1"} && menus.menu()->sought == "kn");
+        // Letters that usually move through a menu are for writing now.
+        for (const char* key : {"s", "e", "w", "space", "a", "q"}) yard.playing->press(key);
+        CHECK(yard.texts() == Texts{"Knife   x1"} && menus.menu()->tab == 0);
+        yard.playing->press("backspace");
+        yard.playing->press("backspace");
+        CHECK(menus.menu()->sought.empty() && yard.texts().size() == 3);
+        type("swords"); // a category
+        CHECK((yard.texts() == Texts{"Knife   x1", "Sword   x1"}));
+        yard.playing->press("down");
+        CHECK(menus.chosen() == 1);
+        type(" kn"); // any order
+        CHECK(yard.texts() == Texts{"Knife   x1"});
+        menus.openTab(1);
+        yard.playing->run(0.1);
+        CHECK(yard.texts() == Texts{"Knife"});
+        yard.playing->press("enter");
+        CHECK(yard.playing->kernel.get<Gameplay>().count("knife") == 2);
+        yard.playing->press("escape");
+        CHECK(menus.menu() && menus.menu()->sought.empty() && yard.texts().size() > 1);
+        yard.playing->press("escape");
+        CHECK(!menus.menu());
+        // A click on it does the same as /.
+        yard.playing->say("inventory");
+        yard.playing->run(0.1);
+        for (int x = 100; x < 500 && yard.texts().size() == 3; x += 10) {
+            yard.playing->kernel.get<Input>().setPointer({static_cast<double>(x), 38});
+            yard.playing->press("mouse left");
+            if (menus.menu()->tab == 1) menus.openTab(0);
+            yard.playing->run(0.05);
+            type("log");
+        }
+        CHECK(yard.texts() == Texts{"Log   x1"});
+    });
     test("the mouse works in tabs, categories and things", [] {
         Yard yard;
         auto& menus = yard.interface_();

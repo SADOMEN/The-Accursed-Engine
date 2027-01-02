@@ -545,6 +545,8 @@ void addKind(BlockKinds& kinds, std::map<std::string, BlockSounds>& kindSounds, 
     made.toolLevel = static_cast<int>(fields.number("tool level", 0));
     made.tree = fields.text("tree", "");
     if (!made.tree.empty() && made.tree != "trunk" && made.tree != "leaves") throw ProjectError(section.file, section.line, "'tree' should be trunk or leaves");
+    made.held = fields.text("held by", "");
+    if (!made.held.empty() && made.held != "above" && made.held != "below" && made.held != "any") throw ProjectError(section.file, section.line, "'held by' should be above, below or any");
     if (made.hardness < 0 || made.hardness > 10000) throw ProjectError(section.file, section.line, "'hardness' should be from 0 to 10000 seconds");
     if (made.toolLevel < 0) throw ProjectError(section.file, section.line, "'tool level' should be 0 or more");
     if (made.toolLevel > 0 && made.tool.empty()) throw ProjectError(section.file, section.line, "'tool level' needs a 'tool', such as: tool = pick");

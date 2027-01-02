@@ -40,7 +40,7 @@ const std::map<WPARAM, std::string>& namesOfKeys() {
             {VK_LEFT, "left"}, {VK_RIGHT, "right"}, {VK_UP, "up"}, {VK_DOWN, "down"}, {VK_SPACE, "space"}, {VK_RETURN, "enter"},
             {VK_ESCAPE, "escape"}, {VK_SHIFT, "shift"}, {VK_CONTROL, "control"}, {VK_TAB, "tab"}, {VK_BACK, "backspace"}, {VK_CAPITAL, "caps lock"},
             {VK_INSERT, "insert"}, {VK_DELETE, "delete"}, {VK_HOME, "home"}, {VK_END, "end"}, {VK_PRIOR, "page up"}, {VK_NEXT, "page down"},
-            {VK_OEM_COMMA, "comma"}, {VK_OEM_PERIOD, "period"}, {VK_OEM_MINUS, "minus"}, {VK_OEM_PLUS, "plus"},
+            {VK_OEM_COMMA, "comma"}, {VK_OEM_PERIOD, "period"}, {VK_OEM_MINUS, "minus"}, {VK_OEM_PLUS, "plus"}, {VK_OEM_3, "grave"},
             {VK_ADD, "number plus"}, {VK_SUBTRACT, "number minus"}, {VK_MULTIPLY, "number times"}, {VK_DIVIDE, "number divide"}, {VK_DECIMAL, "number point"}};
         for (char key = '0'; key <= '9'; ++key) all[static_cast<WPARAM>(key)] = std::string(1, key);
         for (char key = 'A'; key <= 'Z'; ++key) all[static_cast<WPARAM>(key)] = std::string(1, static_cast<char>(key - 'A' + 'a'));

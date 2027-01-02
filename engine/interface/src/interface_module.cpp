@@ -62,12 +62,14 @@ struct Area {
     [[nodiscard]] bool has(double x, double y) const { return x >= left && y >= top && x < left + width && y < top + height; }
 };
 
+constexpr std::size_t longestSearch = 40; // letters
+
 class InterfaceModule final : public Module, public Interface, public GamePart {
 public:
     InterfaceModule() { painters_.add("letters", makeLetterPainter); }
 
     ModuleInfo info() const override {
-        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 7}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
+        return {"AI_accursed-interface", {0, 1}, {{"interface", {1, 8}}}, {{"platform", {1, 0}}, {"rendering", {1, 8}}, {"input", {1, 0}}, {"assets", {1, 0}}, {"commands", {1, 0}}, {"game parts", {1, 0}}}};
     }
 
     void start(Kernel& kernel) override {
@@ -106,6 +108,7 @@ public:
         const std::string name = menu.name;
         open_.push_back({std::move(menu), name, 0, 0});
         if (open_.back().data.refill) open_.back().data.refill(open_.back().data);
+        seek(open_.back());
         opened();
     }
     bool back() override {
@@ -308,6 +311,8 @@ private:
         std::pair<std::vector<std::string>, std::size_t> reads = {};
         std::size_t readsTab = 0;
         int skipped = 0;
+        bool typing = false; // in the box to search in
+        std::vector<std::size_t> found = {}; // the choices that fit what is sought
     };
     struct Choice {
         std::string text;
@@ -395,12 +400,36 @@ private:
 
     // Makes the lists of the open menu again, and stays as near as it can to where it was.
     void refill() {
-        if (open_.empty() || !open_.back().data.refill) return;
+        if (open_.empty() || (!open_.back().data.refill && !open_.back().data.searches)) return;
         const auto again = open_.back().data.refill; // a copy, because it writes in there
-        again(open_.back().data);
+        if (again) again(open_.back().data);
+        seek(open_.back());
         while (!open_.back().path.empty() && choices(open_.back()).empty()) (void)back();
         const std::size_t count = choices(open_.back()).size();
         open_.back().chosen = std::min(open_.back().chosen, count == 0 ? 0 : count - 1);
+    }
+    // Names that begin with it come first, then those that have it, and then what is in a category that has it.
+    void seek(Open& menu) const {
+        menu.found.clear();
+        if (!menu.data.searches || menu.data.sought.empty()) return;
+        std::array<std::vector<std::size_t>, 3> ranks;
+        const std::string sought = lowercase(menu.data.sought);
+        for (std::size_t i = 0; i < menu.data.choices.size(); ++i) {
+            const std::string text = lowercase(translate(menu.data.choices[i].text));
+            std::string path;
+            for (const auto& each : menu.data.choices[i].path) path += translate(each) + " ";
+            if (text.starts_with(sought)) ranks[0].push_back(i);
+            else if (isSought(sought, text)) ranks[1].push_back(i);
+            else if (isSought(sought, text + " " + path)) ranks[2].push_back(i);
+        }
+        for (const auto& rank : ranks) menu.found.insert(menu.found.end(), rank.begin(), rank.end());
+    }
+    void setSought(const std::string& text) {
+        Open& menu = open_.back();
+        menu.data.sought = text;
+        menu.path.clear();
+        menu.chosen = menu.first = 0;
+        refill();
     }
     // Text that is too long for its box moves up and down.
     void scrollDetails(int by) {
@@ -414,6 +443,24 @@ private:
     [[nodiscard]] std::vector<Choice> choices(const Open& menu, const std::vector<std::string>& path) const {
         auto* self = const_cast<InterfaceModule*>(this);
         std::vector<Choice> all;
+        const auto line = [&](const MenuChoice& choice) {
+            Choice made{written(choice.text), [self, choice] {
+                if (choice.turned) return choice.turned(1);
+                if (choice.typed && !choice.chosen) return self->move(1);
+                if (choice.dim) return;
+                if (choice.closes) self->close();
+                if (choice.chosen) choice.chosen();
+                self->refill();
+            }, choice.value, choice.turned, choice.typed, choice.longest};
+            made.details = choice.details;
+            made.dim = choice.dim;
+            made.spot = choice.spot;
+            return made;
+        };
+        if (menu.data.searches && !menu.data.sought.empty() && path.empty()) {
+            for (const std::size_t i : menu.found) all.push_back(line(menu.data.choices[i]));
+            return all;
+        }
         const auto addOwn = [&](bool last) {
             for (const auto& choice : menu.data.choices) {
                 if (choice.last != last || choice.path.size() < path.size() || !std::equal(path.begin(), path.end(), choice.path.begin())) continue;
@@ -428,18 +475,7 @@ private:
                     all.push_back(std::move(made));
                     continue;
                 }
-                Choice made{written(choice.text), [self, choice] {
-                    if (choice.turned) return choice.turned(1);
-                    if (choice.typed && !choice.chosen) return self->move(1);
-                    if (choice.dim) return;
-                    if (choice.closes) self->close();
-                    if (choice.chosen) choice.chosen();
-                    self->refill();
-                }, choice.value, choice.turned, choice.typed, choice.longest};
-                made.details = choice.details;
-                made.dim = choice.dim;
-                made.spot = choice.spot;
-                all.push_back(std::move(made));
+                all.push_back(line(choice));
             }
         };
         addOwn(false);
@@ -484,7 +520,13 @@ private:
 
     // Typing in the box that is chosen.
     void type(const std::string& text) {
-        if (!project_ || lent_ || settingsOpen_ || open_.empty() || !canType_) return;
+        if (!project_ || lent_ || settingsOpen_ || open_.empty()) return;
+        if (Open& menu = open_.back(); menu.data.searches && (menu.typing || text == "/")) {
+            if (!std::exchange(menu.typing, true)) return;
+            if (menu.data.sought.size() + text.size() <= longestSearch) setSought(menu.data.sought + text);
+            return;
+        }
+        if (!canType_) return;
         const auto all = choices(open_.back());
         if (open_.back().chosen >= all.size()) return;
         const Choice& box = all[open_.back().chosen];
@@ -518,6 +560,26 @@ private:
                 return;
             }
             if (open_.back().data.scrolled && is({"wheel up", "wheel down"})) return open_.back().data.scrolled(key == "wheel up" ? 1 : -1);
+        }
+        if (Open& menu = open_.back(); menu.data.searches) {
+            if (key == "mouse left") {
+                menu.typing = pointer && searchArea_.has(pointer->x, pointer->y);
+                if (menu.typing) return;
+            }
+            if (menu.typing) {
+                // The letters are for writing. The arrows and Enter still go through what was found.
+                if (key == "backspace") {
+                    std::string text = menu.data.sought;
+                    while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80) text.pop_back();
+                    if (!text.empty()) text.pop_back();
+                    return setSought(text);
+                }
+                if (key == "escape") {
+                    menu.typing = false;
+                    return setSought("");
+                }
+                if (key.size() == 1 || is({"space", "left", "right"})) return;
+            }
         }
         const NamedMenu* named = open_.back().name.empty() ? nullptr : findMenu(open_.back().name);
         // In a text box, the letters are for writing.
@@ -809,6 +871,16 @@ private:
             paints.push_back({Paint::Kind::text, along, top, wide, row * 5 / 4, theme_.title, 1, nullptr, title, letters_ * 3 / 2});
             along += wide + between;
         }
+        if (menu.data.searches) {
+            const int wide = std::min(letters_ * 15, width - pad - along), high_ = row * 5 / 4, edge = std::max(letters_ / 10, 1);
+            const bool blank = menu.data.sought.empty() && !menu.typing;
+            paints.push_back({Paint::Kind::box, along, top, wide, high_, menu.typing ? theme_.chosen : theme_.button});
+            paints.push_back({Paint::Kind::box, along + edge, top + edge, wide - 2 * edge, high_ - 2 * edge, theme_.back, 1});
+            paints.push_back({Paint::Kind::text, along + letters_ / 2, top, wide - letters_, high_, theme_.text, blank ? dimmed : 1, nullptr, blank ? translate("Search (/)") : endOf(menu.data.sought + (menu.typing ? "|" : ""), wide - letters_), letters_});
+            searchArea_ = {left + along, down + top, wide, high_};
+            along += wide + between;
+            if (all.empty() && !menu.data.sought.empty()) paints.push_back({Paint::Kind::text, pad, top + high_ + between, inside, row, theme_.text, 1, nullptr, translate("Nothing here has that in its name"), letters_});
+        }
         if (!text.empty()) {
             const int wide = std::min(painter().measure(text, theme_.font, letters_).first + letters_ / 2, width - pad - along);
             paints.push_back({Paint::Kind::text, width - pad - wide, top, wide, row * 5 / 4, theme_.text, 1, nullptr, text, letters_});
@@ -1008,11 +1080,12 @@ private:
 
     void drawMenu(const WindowSize& window) {
         detailsArea_ = {};
+        searchArea_ = {};
         Open& menu = open_.back();
         const auto all = choices(menu);
         menu.chosen = std::min(menu.chosen, all.empty() ? 0 : all.size() - 1);
         if (isTree(menu)) return drawTree(window, menu, all);
-        if ((menu.data.tabs.size() > 1 && !menu.data.atSide) || std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return !one.path.empty() || one.details; })) return drawLists(window, menu, all);
+        if (menu.data.searches || (menu.data.tabs.size() > 1 && !menu.data.atSide) || std::any_of(menu.data.choices.begin(), menu.data.choices.end(), [](const MenuChoice& one) { return !one.path.empty() || one.details; })) return drawLists(window, menu, all);
         otherRows_.clear();
         tabs_.clear();
         const int pad = letters_, row = menu.data.atSide ? letters_ * 7 / 5 : letters_ * 2, high = row - (menu.data.atSide ? std::max(letters_ / 12, 1) : letters_ / 4), most = static_cast<int>(window.width * (menu.data.image ? besideImage : widestMenu)), large = menu.data.alone ? letters_ * 5 / 2 : letters_ * 3 / 2;
@@ -1233,6 +1306,7 @@ private:
     std::vector<std::pair<Area, std::size_t>> rows_;    // of the open menu
     std::map<std::size_t, Area> backArrows_;            // of its lines that go on and back
     std::pair<std::size_t, std::size_t> lastChosen_{};
+    Area searchArea_;
     bool canType_ = false;
     std::pair<double, double> pointed_{-1, -1};
     Area detailsArea_;                      // of the text at the side, likewise. Without any it is empty
@@ -1255,6 +1329,15 @@ private:
 };
 
 } // namespace
+
+bool isSought(const std::string& sought, const std::string& text) {
+    const std::string all = lowercase(text);
+    std::istringstream words(lowercase(sought));
+    for (std::string word; words >> word;) {
+        if (all.find(word) == std::string::npos) return false;
+    }
+    return true;
+}
 
 std::unique_ptr<Module> makeInterface() { return std::make_unique<InterfaceModule>(); }
 

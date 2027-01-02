@@ -5,6 +5,7 @@
 
 #include "accursed/blocks/blocks.hpp"
 #include "accursed/gameplay/gameplay.hpp"
+#include "accursed/rendering/rendering.hpp"
 #include "playing.hpp"
 
 using namespace accursed;
@@ -125,6 +126,76 @@ int main() {
             forest.run(0.1);
             CHECK(with - forest.scene().objectCount() == (wants ? 1u : 0u));
         }
+    });
+    test("icicles and spikes come down when what holds them is gone", [] {
+        TestFolder game;
+        game.write("game.txt", rules + "[item ice]\n[block ice]\nitem = ice\nheld by = any\n[block icicle]\nsolid = no\nheld by = above\nwhen dug = give 1 leaf\n[block shard]\nsolid = no\nheld by = below\n[fluid water]\ntitle = Clear water\n")
+            .write("scenes/a.txt", land());
+        Forest forest(game);
+        const auto kind = [&](const char* name) { return *forest.blocks().find("a")->kinds().find(name); };
+        const BlockId ice = kind("ice"), icicle = kind("icicle"), shard = kind("shard");
+        // A large spike, with a side arm, three icicles under that and a shard on its top.
+        for (int y = 0; y < 9; ++y) forest.put(10, y, 10, ice);
+        for (int x = 11; x < 14; ++x) forest.put(x, 7, 10, ice);
+        for (int y = 4; y < 7; ++y) forest.put(13, y, 10, icicle);
+        forest.put(10, 9, 10, shard);
+        CHECK(forest.project().digUp({13, forest.ground + 5, 10}));
+        forest.run(1);
+        CHECK(forest.at(13, 6, 10) == icicle && forest.at(13, 5, 10) == air && forest.at(13, 4, 10) == air);
+        CHECK(forest.project().digUp({10, forest.ground + 3, 10}));
+        forest.run(2);
+        for (int y = 0; y < 3; ++y) CHECK(forest.at(10, y, 10) == ice);
+        CHECK(forest.count(ice) == 3 && forest.count(icicle) == 0 && forest.count(shard) == 0);
+        CHECK(forest.has("ice") == 9 && forest.has("leaf") == 3);
+        // What something else holds stays, also when it holds two sides.
+        for (int x = 20; x < 27; ++x) forest.put(x, 5, 0, ice);
+        forest.put(20, 5, 1, forest.log);
+        forest.put(26, 5, 1, forest.log);
+        CHECK(forest.project().digUp({23, forest.ground + 5, 0}));
+        forest.run(1);
+        CHECK(forest.at(21, 5, 0) == ice && forest.at(25, 5, 0) == ice);
+        CHECK(forest.project().digUp({20, forest.ground + 5, 1}));
+        forest.run(1);
+        CHECK(forest.at(21, 5, 0) == air && forest.at(25, 5, 0) == ice);
+    });
+    test("a fluid that is pointed at says its name, and what is under it too", [] {
+        TestFolder game;
+        game.write("game.txt", rules + "[fluid water]\ntitle = Clear water\n").write("scenes/a.txt", land());
+        Forest forest(game);
+        forest.kernel.get<Input>().setPointer({160, 170});
+        forest.run(0.1);
+        CHECK(forest.value("pointed title") == "Grass" && forest.value("pointed fluid").empty());
+        for (int x = -4; x <= 4; ++x) {
+            for (int z = -6; z <= 6; ++z) {
+                if (x != 0 || z != 0) forest.say("pour water at " + std::to_string(x) + ", " + std::to_string(forest.ground) + ", " + std::to_string(z));
+            }
+        }
+        forest.run(0.1);
+        CHECK(forest.value("pointed fluid") == "Clear water" && forest.value("pointed title") == "Clear water - Grass");
+    });
+    test("the sample of stairs is as large and turned as they will be", [] {
+        TestFolder game;
+        game.write("game.txt", rules + "[block stairs]\nmodel = stairs\nfaces builder = yes\n").write("models/stairs.txt", "[part low]\nposition = 0, 0.25, 0\nsize = 1, 0.5, 1\n[part back]\nposition = 0, 0.75, 0.25\nsize = 1, 0.5, 0.5\n").write("scenes/a.txt", land());
+        Playing playing(game.folder, {}, true);
+        playing.run(0.3);
+        auto& rendering = playing.kernel.get<Rendering>();
+        playing.kernel.get<Input>().setPointer({320, 270});
+        const auto sample = [&] {
+            playing.run(0.1);
+            const auto before = rendering.capture();
+            return before.pixels;
+        };
+        playing.say("build with grass");
+        const auto small = sample();
+        playing.say("build with stairs");
+        const auto large = sample();
+        std::size_t changed = 0;
+        for (std::size_t i = 0; i < small.size(); i += 4) changed += small[i] != large[i];
+        CHECK(changed > 400);
+        playing.press("mouse right");
+        playing.run(0.1);
+        const auto& changes = playing.kernel.get<Blocks>().find("a")->changes();
+        CHECK(changes.size() == 1);
     });
     test("a hand can be empty", [] {
         TestFolder game;

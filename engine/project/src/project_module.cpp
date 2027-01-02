@@ -75,6 +75,9 @@ constexpr double eyeHeight = 0.375;          // above the middle, as a part of t
 constexpr double thinSample = 0.8;            // the same for a panel
 constexpr int panelsOfBlock = 4;
 constexpr double panelHardness = 0.5;         // how long a panel takes to dig, compared with a block
+constexpr double wholeSample = 0.98;          // of the sample of a block that has a shape or a front
+constexpr float sampleClear = 0.3f;           // how much one sees through that one
+constexpr std::size_t mostHeld = 1500;        // more blocks than this that hold each other stay where they are
 constexpr double sampleSize = 0.35;          // of the small block that shows how the next one will be turned
 constexpr double pointerSpeed = 0.9;         // of the window's height each second, with a controller
 constexpr double useReach = 2.5;             // meters from the player to something they can use
@@ -581,6 +584,7 @@ public:
         if (!giving) {
             if (!made.dig.empty()) audio_->playAt(made.dig, current_, middleOf(place));
             blocks_->setBlock(current_, place, air);
+            drop(place);
             return true;
         }
         int gives = made.item.empty() ? 0 : 1;
@@ -593,6 +597,7 @@ public:
         if (!made.dig.empty() && !quiet) audio_->playAt(made.dig, current_, middleOf(place));
         blocks_->setBlock(current_, place, air);
         if (natural && made.tree == "trunk") fell(place);
+        drop(place);
         if (!made.dug.empty()) (void)commands_->run(made.dug, doer);
         for (int i = 0; natural && i < std::max(gives, 1) && !made.found.empty(); ++i) (void)commands_->run(made.found, doer);
         return true;
@@ -908,6 +913,7 @@ private:
             if (name == "building") return building_.value_or(onlyCarried() ? "carried" : "usual");
             if (name == "thin walls") return thin_ ? "yes" : "no";
             if (name == "building thin" && builds()) return isThin() ? "yes" : "no"; // when the chosen block can be one
+            if (name == "hand empty" && builds()) return emptyHand_ ? "yes" : "no";
             if (name == "next block" && builds()) return nextBlock() == air ? "nothing" : blocks_->find(current_)->kinds().kind(nextBlock()).name;
             if (name == "next block item" && builds()) {
                 const auto& sounds = game_.scenes.at(current_).landscape->sounds;
@@ -1802,7 +1808,8 @@ private:
             if (building != air && !part->canBuild(*place, grid.kinds().kind(building).name)) return;
         }
         const auto& sounds = game_.scenes.at(current_).landscape->sounds;
-        bool facesBuilder = false, facesAway = false, facesTouched = false, paid = false;
+        const BlockTurn turn = turnFor(building, *place);
+        bool paid = false;
         if (const auto made = sounds.find(grid.kinds().kind(building).name); made != sounds.end()) {
             if (const std::string& item = made->second.item; !item.empty() && building_ != "free") {
                 const Doer doer{current_, running_.players.front().id, 0};
@@ -1810,17 +1817,30 @@ private:
                 (void)commands_->run("take 1 " + item, doer);
                 paid = true;
             }
-            facesBuilder = made->second.facesBuilder;
-            facesAway = made->second.facesAway;
-            facesTouched = made->second.facesTouched;
             if (!made->second.build.empty()) audio_->playAt(made->second.build, current_, middleOf(*place));
             // Digging it up again finds nothing new.
-            if (!made->second.found.empty() || !made->second.bonus.empty() || !made->second.tree.empty()) placedHere_.insert(*place);
+            if (!made->second.found.empty() || !made->second.bonus.empty() || !made->second.tree.empty() || made->second.held == "any") placedHere_.insert(*place);
         }
-        const auto touched = facesTouched ? turnOnto(*place) : std::nullopt;
-        blocks_->setBlock(current_, *place, building, touched ? *touched : turnToBuild(facesBuilder, facesAway, *place));
+        blocks_->setBlock(current_, *place, building, turn);
         lookAtCarried();
         if (paid && digger_) digger_->built(*place, sounds.at(grid.kinds().kind(building).name));
+    }
+
+    // How a block that the player builds there will be turned.
+    [[nodiscard]] BlockTurn turnFor(BlockId block, const BlockPlace& place) const {
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const auto made = sounds.find(blocks_->find(current_)->kinds().kind(block).name);
+        if (made == sounds.end()) return blockTurn_;
+        const auto touched = made->second.facesTouched ? turnOnto(place) : std::nullopt;
+        return touched ? *touched : turnToBuild(made->second.facesBuilder, made->second.facesAway, place);
+    }
+    // Whether it matters how a block is turned: it has a front, or it is not simply a whole block.
+    [[nodiscard]] bool hasShape(const BlockKind& kind) const {
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        if (const auto made = sounds.find(kind.name); made != sounds.end() && made->second.facesBuilder) return true;
+        if (kind.parts.size() != 1 || !kind.rules.empty()) return true;
+        const Vec3& size = kind.parts.front().size;
+        return std::min({size.x, size.y, size.z}) < 0.99;
     }
 
     // Its back goes to the block that is pointed at. Beside another one of these it is turned the same, so that
@@ -1942,15 +1962,85 @@ private:
         falling_.insert(falling_.begin(), all.begin(), all.end());
         fallsAtOnce_ = std::max<std::size_t>(falling_.size() / 40, 3);
     }
+
+    // ---- Spikes ----
+
+    // What holds the block there: above, below, any or nothing that matters. What players build of rock stays.
+    [[nodiscard]] std::string heldAt(const BlockGrid& grid, const BlockPlace& place) const {
+        const BlockId block = grid.at(place);
+        if (block == air) return "";
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        const auto found = sounds.find(grid.kinds().kind(block).name);
+        return found == sounds.end() || (found->second.held == "any" && placedHere_.contains(place)) ? "" : found->second.held;
+    }
+    // After a block is gone: what only that one held comes down. Icicles hang on what is above them, others stand on what
+    // is below, and pieces of a large spike hold each other until nothing else does.
+    void drop(const BlockPlace& from) {
+        const BlockGrid& grid = *blocks_->find(current_);
+        if (!anyHeld() || std::find(falling_.begin(), falling_.end(), from) != falling_.end()) return;
+        constexpr std::array<BlockPlace, 6> sides{{{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}}};
+        const auto beside = [](const BlockPlace& at, const BlockPlace& side) { return BlockPlace{at.x + side.x, at.y + side.y, at.z + side.z}; };
+        std::set<BlockPlace> loose, looked;
+        std::vector<BlockPlace> gone{from}; // and what hangs on each of these is next
+        for (std::size_t i = 0; i < gone.size(); ++i) {
+            for (const auto& side : sides) {
+                const BlockPlace begin = beside(gone[i], side);
+                const std::string held = heldAt(grid, begin);
+                if (held.empty() || loose.contains(begin) || looked.contains(begin)) continue;
+                if (held != "any") {
+                    if (side.y != (held == "above" ? -1 : 1)) continue;
+                    loose.insert(begin);
+                    gone.push_back(begin);
+                    continue;
+                }
+                std::vector<BlockPlace> part{begin};
+                std::set<BlockPlace> own{begin};
+                bool stands = false;
+                for (std::size_t j = 0; j < part.size() && !stands; ++j) {
+                    stands = part.size() > mostHeld;
+                    for (const auto& way : sides) {
+                        const BlockPlace next = beside(part[j], way);
+                        const BlockId block = grid.at(next);
+                        if (stands || block == air || next == from || loose.contains(next)) continue;
+                        const std::string its = heldAt(grid, next);
+                        if (its == "any") {
+                            if (looked.contains(next)) stands = true; // that one stood already
+                            else if (own.insert(next).second) part.push_back(next);
+                        } else if (its.empty() && (grid.kinds().kind(block).solid || !grid.kinds().kind(block).fluid.empty())) stands = true;
+                    }
+                }
+                if (stands) {
+                    looked.merge(own);
+                    continue;
+                }
+                loose.insert(part.begin(), part.end());
+                gone.insert(gone.end(), part.begin(), part.end());
+            }
+        }
+        if (loose.empty()) return;
+        std::vector<BlockPlace> all;
+        for (const auto& place : loose) {
+            if (std::find(falling_.begin(), falling_.end(), place) == falling_.end()) all.push_back(place);
+        }
+        std::sort(all.begin(), all.end(), [](const BlockPlace& a, const BlockPlace& b) { return a.y > b.y; });
+        falling_.insert(falling_.begin(), all.begin(), all.end());
+        fallsAtOnce_ = std::max<std::size_t>(falling_.size() / 40, 3);
+    }
+    // Whether the game has any of those, so that others do not pay for it.
+    [[nodiscard]] bool anyHeld() const {
+        const auto& sounds = game_.scenes.at(current_).landscape->sounds;
+        return std::any_of(sounds.begin(), sounds.end(), [](const auto& one) { return !one.second.held.empty(); });
+    }
     // A few pieces at a time, from the bottom up, so that a big tree takes most of a second.
     void comeDown() {
         for (std::size_t i = 0; i < fallsAtOnce_ && !falling_.empty() && !running_.players.empty(); ++i) {
             const BlockPlace place = falling_.back();
             const BlockGrid* grid = blocks_->find(current_);
-            const std::string what = grid ? treeAt(*grid, place) : "";
+            std::string what = grid ? treeAt(*grid, place) : "";
+            if (what.empty() && grid && !heldAt(*grid, place).empty()) what = "spike";
             const BlockSounds about = aboutBlock(place);
             const std::string name = what.empty() ? "" : grid->kinds().kind(grid->at(place)).name;
-            if (!what.empty() && digOut(place, true, i > 0) && what == "trunk" && about.hardness > 0 && digger_) digger_->dug(name, about);
+            if (!what.empty() && digOut(place, true, i > 0) && what != "leaves" && about.hardness > 0 && digger_) digger_->dug(name, about);
             if (!falling_.empty()) falling_.pop_back(); // a command can have ended it all
         }
     }
@@ -2091,17 +2181,31 @@ private:
             return;
         }
         const Placement at{middleIn(*place), {}};
-        const std::tuple now{nextBlock(), blockTurn_, place->panel};
+        const BlockGrid& grid = *blocks_->find(current_);
+        const BlockKind& kind = grid.kinds().kind(nextBlock());
+        // One with a shape is shown as large as it will be, joined with what is beside it.
+        const bool whole = place->panel < 0 && !grid.flat() && hasShape(kind);
+        const BlockTurn turn = place->panel >= 0 ? BlockTurn{} : turnFor(nextBlock(), place->place);
+        const std::tuple now{nextBlock(), turn, place->panel, whole ? grid.rulesAt(place->place, nextBlock(), turn) : 0u};
         if (sample_ == 0 || !scene.has(sample_)) sample_ = scene.add(at);
         else if (now == shownSample_) {
             if (scene.placement(sample_).position != at.position) scene.place(sample_, at);
             return;
         } else scene.place(sample_, at);
         shownSample_ = now;
-        Look look{.size = {}, .layer = 1, .parts = turned(blocks_->find(current_)->kinds().kind(std::get<0>(now)), place->panel >= 0 ? BlockTurn{} : blockTurn_).parts};
+        Look look{.size = {}, .layer = 1, .parts = turned(kind, turn).parts};
+        if (whole && kind.partRules.size() == look.parts.size()) {
+            std::size_t i = 0;
+            std::erase_if(look.parts, [&](const LookPart&) {
+                const int rule = kind.partRules[i++];
+                return rule >= 0 && (std::get<3>(now) >> rule & 1u) == 0;
+            });
+        }
+        const double scale = place->panel >= 0 ? thinSample : whole ? wholeSample : sampleSize;
         for (auto& part : look.parts) {
-            part.position = geometry::times(geometry::minus(part.position, {0, 0.5, 0}), place->panel >= 0 ? thinSample : sampleSize);
-            part.size = geometry::times(part.size, place->panel >= 0 ? thinSample : sampleSize);
+            if (whole) part.clear = std::max(part.clear, sampleClear);
+            part.position = geometry::times(geometry::minus(part.position, {0, 0.5, 0}), scale);
+            part.size = geometry::times(part.size, scale);
             if (place->panel < 0) continue;
             geometry::part(part.position, place->panel / 2) *= panelThick;
             geometry::part(part.size, place->panel / 2) *= panelThick;
@@ -3051,7 +3155,7 @@ private:
     BlockId chosen_ = 1;
     BlockTurn blockTurn_; // of the next block
     ObjectId sample_ = 0; // shows that block where the mouse is, or 0
-    std::tuple<BlockId, BlockTurn, int> shownSample_{air, BlockTurn{}, -1};
+    std::tuple<BlockId, BlockTurn, int, std::uint32_t> shownSample_{air, BlockTurn{}, -1, 0u};
     std::vector<ObjectId> others_; // that NPCs notice as well
     bool guided_ = false, absent_ = false;
     SaveData before_; // the game when its player left

@@ -620,7 +620,7 @@ when = smithing >= 10
 when made = train 20 smithing
 ```
 
-`crafting anvil` shows the recipes with `station = anvil`. With `station = anvil, forge` either one will do. A recipe with `when` can only be made when that is so. A block with `when used` works with the key for using things, and `when dug` is for when a player digs it up.
+The inventory, crafting, stations, traders, spells and the guide have a box to search in. Players click it or press `/`, and write parts of names or categories in any order. Escape empties it. `crafting anvil` shows the recipes with `station = anvil`. With `station = anvil, forge` either one will do. A recipe with `when` can only be made when that is so. A block with `when used` works with the key for using things, and `when dug` is for when a player digs it up.
 
 A `[station]` says more about one. The crafting tab then shows its recipes too. They can be made while the station is at most 4 blocks away.
 
@@ -772,7 +772,7 @@ With `each player = yes` in one `[loot]` of a station, every guest of a shared g
 
 Only stations where something changes get a turn, one after the other. When there is too much to do in a few milliseconds, the stations become slower, and the game stays smooth. In a shared game, the host's computer runs the stations, and only the host can give them work for now. Everyone can put things into chests and take them out. `stations working` is how many work now.
 
-A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next, and `next block title` is the title of its item. `pointed title` is what the player points at: the `title` of the `[block]`, or of its item. `gained` lists what the player got in the last seconds. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
+A `[block]` with `item = rock` gives one rock when a player digs it up, and needs one to be built. `next block` is the name of the block that comes next, and `next block title` is the title of its item. `pointed title` is what the player points at: the `title` of the `[block]`, or of its item. Under a fluid it is both, such as `Water - Sand`, and `pointed fluid` is only the fluid. `gained` lists what the player got in the last seconds. `build with rock` chooses another one, such as with `when used = build with rock` and `used up = no` in the `[item]`.
 
 ## Machines
 
@@ -1957,6 +1957,29 @@ keys = yes
 `title = Old hermit` in an `[object]` is the name to show. The `[item]` of a block gives a block its name. `reach` is how many meters away it still works, and `keys = no` shows only names.
 
 The key for `use` takes what the mouse points at, or else what is nearest. The right mouse button uses what it points at too, such as a chest, a door or a workbench. Hold the key for `sprint` to build against it instead.
+
+### The sample of the next block
+
+Where the next block goes, players see a small one. One with a shape or a front, such as stairs, a slab or a fence, is shown as large as it will be, turned and joined as it will be when it is built there. So players see how it lands before they build it.
+
+The key for `no block` (0, or the one left of 1) empties the hand. Then there is no sample, and players only dig, until they press it again. `hand empty` is `yes` or `no`, for texts and conditions.
+
+### Spikes that come down
+
+Blocks with `held by` come down when what holds them is gone, and the player gets everything as if they had dug it:
+
+```
+[block icicle]
+held by = above
+
+[block stalagmite]
+held by = below
+
+[block ice]
+held by = any
+```
+
+With `above`, a block hangs on the one above it, and with `below` it stands on the one below. Those with `any` hold each other, on all sides: when the middle of a large spike is broken, all that nothing else holds any more comes down. Any other solid block or a fluid holds them. What players build of a block with `any` stays where it is, and more than 1500 of them together do too.
 
 ### Trees that come down
 
@@ -3462,6 +3485,7 @@ of = water, lava
 | `wait` | Seconds from one move to the next, so thick fluids have more | `0.15` |
 | `frozen`, `freezes at` | The block it is when it is cold, and how many degrees that is | It never freezes |
 | `endless` | `yes` when it never runs out where the world is made of it | `no` |
+| `title` | What players read when they point at it | Its name |
 | `filled`, `empty` | The item that holds one block of it, such as a full bucket, and the item that is left when it is poured out | It cannot be carried |
 
 `[mix]` says what two fluids become where they touch: a block, or another fluid. When `makes` is one of the two, that one swallows the other and gets less itself, so a bucket of acid does not eat a whole sea. `pour water` fills the block where the player is, and `pour water at 3, 0, 5` another one. A condition can ask for the fluid that the player is in, such as `fluid = lava`, or `none`.

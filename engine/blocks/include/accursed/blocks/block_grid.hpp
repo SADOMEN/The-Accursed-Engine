@@ -263,7 +263,9 @@ public:
     // Whether a panel stands between a place and the next one on this side.
     [[nodiscard]] bool isWalled(const BlockPlace& place, int side) const;
     // The rules of the block there that are so now, one bit for each.
-    [[nodiscard]] std::uint32_t rulesAt(const BlockPlace& place) const;
+    [[nodiscard]] std::uint32_t rulesAt(const BlockPlace& place) const { return rulesAt(place, at(place), turnAt(place)); }
+    // The same as if this block was there.
+    [[nodiscard]] std::uint32_t rulesAt(const BlockPlace& place, BlockId id, BlockTurn turn) const;
     // The box around what one sees of the block there, as it is turned and joined, and never outside of its own place.
     // Its middle is meters from the middle of the underside, as in SolidBox.
     [[nodiscard]] SolidBox shapeAt(const BlockPlace& place) const;

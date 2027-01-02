@@ -513,6 +513,7 @@ private:
     void showSelling() {
         if (!prices_) throw CommandError("This game has no [prices]");
         MenuData menu{.title = say("Sell what you made")};
+        menu.searches = true;
         menu.refill = [this](MenuData& data) {
             data.choices.clear();
             const double left = purse();
@@ -540,6 +541,7 @@ private:
     void showBuying() {
         if (!prices_) throw CommandError("This game has no [prices]");
         MenuData menu{.title = say("Buy gear and potions")};
+        menu.searches = true;
         menu.refill = [this](MenuData& data) {
             data.choices.clear();
             const double coins = gameplay_->value(prices_->coins);

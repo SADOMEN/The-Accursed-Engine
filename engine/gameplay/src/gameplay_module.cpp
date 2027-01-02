@@ -834,9 +834,11 @@ private:
             if (name == "pointed title") {
                 const auto title = commands_->read("pointed block", who), item = commands_->read("pointed block item", who);
                 if (!title || !item) return std::nullopt;
-                if (!title->empty()) return interface_->translate(*title);
                 const auto kind = kinds_.items.find(*item);
-                return kind != kinds_.items.end() ? interface_->translate(kind->second.title) : "";
+                const std::string block = !title->empty() ? interface_->translate(*title) : kind != kinds_.items.end() ? interface_->translate(kind->second.title) : "";
+                // What is under the surface can still be dug, so both are told.
+                const std::string fluid = interface_->translate(commands_->read("pointed fluid", who).value_or(""));
+                return fluid + (fluid.empty() || block.empty() ? "" : " - ") + block;
             }
             if (name == "gained") {
                 std::string all;
@@ -918,12 +920,13 @@ private:
         MenuData menu{.title = interface_->translate(tab == 0 ? "Inventory" : "Crafting")};
         if (!kinds_.recipes.empty()) menu.tabs = {"Inventory", "Crafting"};
         menu.tab = tab;
+        menu.searches = true;
         menu.refill = [this, who](MenuData& data) {
             data.choices.clear();
             data.text = kinds_.carrying ? interface_->translate("Weight") + " " + kilos(weight()) + " / " + kilos(mostWeight()) : "";
             if (data.tab == 0) addItems(data, who);
             else addRecipes(data, "", std::nullopt);
-            if (data.choices.empty()) data.text += (data.text.empty() ? "" : "\n") + interface_->translate(data.tab == 0 ? "You carry nothing" : "There is nothing to make");
+            if (data.choices.empty() && data.sought.empty()) data.text += (data.text.empty() ? "" : "\n") + interface_->translate(data.tab == 0 ? "You carry nothing" : "There is nothing to make");
         };
         interface_->open(std::move(menu));
     }
@@ -940,11 +943,12 @@ private:
     void showStation(const std::string& station, const std::optional<Vec3>& at) {
         if (work_ && at && work_->open(station, *at)) return;
         MenuData menu{.title = interface_->translate(stations_ ? stations_->title(station) : "Crafting")};
+        menu.searches = true;
         menu.refill = [this, station, at](MenuData& data) {
             data.choices.clear();
             addRecipes(data, station, at);
             openShared(data.choices);
-            data.text = data.choices.empty() ? interface_->translate("There is nothing to make") : "";
+            data.text = data.choices.empty() && data.sought.empty() ? interface_->translate("There is nothing to make") : "";
             if (work_ && at) work_->fill(data, station, *at);
         };
         interface_->open(std::move(menu));
@@ -1019,7 +1023,12 @@ private:
             if (!one.empty() && kind.family != one) continue;
             const bool here = std::any_of(near.begin(), near.end(), [&](const std::string& each) { return madeAt(kind, each); });
             if (!here && (!station.empty() || !stations_ || std::none_of(kind.stations.begin(), kind.stations.end(), [&](const std::string& each) { return stations_->has(each); }))) continue;
-            if (one.empty() && !kind.family.empty()) {
+            // Who searches finds each of a family by its own name.
+            if (!menu.sought.empty()) {
+                std::string about = interface_->translate(kind.title) + " " + interface_->translate(kind.family);
+                for (const auto& each : kind.category) about += " " + interface_->translate(each);
+                if (!isSought(menu.sought, about)) continue;
+            } else if (one.empty() && !kind.family.empty()) {
                 Family& family = families[{kind.category, kind.family}];
                 if (!family.first) family.first = &kind;
                 family.dim = family.dim && !(here && canCraft(name));
@@ -1057,11 +1066,12 @@ private:
     // Everything one style can be made of.
     void showFamily(const std::string& family, const std::string& station, const std::optional<Vec3>& at) const {
         MenuData menu{.title = interface_->translate(family)};
+        menu.searches = true;
         menu.refill = [this, family, station, at](MenuData& data) {
             data.choices.clear();
             addRecipes(data, station, at, family);
             for (auto& line : data.choices) line.path.clear();
-            data.text = data.choices.empty() ? interface_->translate("You have nothing to make this of") : "";
+            data.text = data.choices.empty() && data.sought.empty() ? interface_->translate("You have nothing to make this of") : "";
         };
         interface_->open(std::move(menu));
     }

@@ -78,7 +78,14 @@ struct MenuData {
     std::size_t tab = 0;                          // the open one
     std::function<void(MenuData&)> refill = {};   // makes the text and the choices again: at the start, for another tab, and after each choice
     double again = 0;                             // and after so many seconds, when this is more than 0
+
+    // ---- A box to search in, for long lists. A click on it or / starts typing ----
+    bool searches = false;
+    std::string sought = {}; // what is typed there. refill can look at it, and the menu leaves out what does not fit by itself
 };
+
+// Whether a text has all the words that somebody searches for, or parts of them, in any order.
+[[nodiscard]] bool isSought(const std::string& sought, const std::string& text);
 
 // The "interface" contract: everything that is written over the game.
 // Games use [text], [bar], [image], [button], [menu], [theme] and [language].

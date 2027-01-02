@@ -398,7 +398,7 @@ What a player chose themselves wins over this. The actions are `walk left`, `wal
 | Keys | Names |
 | --- | --- |
 | Letters and digits | `a` to `z`, `0` to `9` |
-| Other keys | `space`, `enter`, `escape`, `shift`, `control`, `tab`, `backspace`, `caps lock`, `left`, `right`, `up`, `down`, `insert`, `delete`, `home`, `end`, `page up`, `page down`, `comma`, `period`, `minus`, `plus`, `f1` to `f24` without `f10` |
+| Other keys | `space`, `enter`, `escape`, `shift`, `control`, `tab`, `backspace`, `caps lock`, `left`, `right`, `up`, `down`, `insert`, `delete`, `home`, `end`, `page up`, `page down`, `comma`, `period`, `minus`, `plus`, `grave` (the one left of 1), `f1` to `f24` without `f10` |
 | Number pad | `number 0` to `number 9`, `number plus`, `number minus`, `number times`, `number divide`, `number point` |
 | Mouse | `mouse left`, `mouse middle`, `mouse right`, `wheel up`, `wheel down` |
 | Controller | `pad a`, `pad b`, `pad x`, `pad y`, `pad up`, `pad down`, `pad left`, `pad right`, `pad start`, `pad back`, `pad left bumper`, `pad right bumper`, `pad left trigger`, `pad right trigger` |

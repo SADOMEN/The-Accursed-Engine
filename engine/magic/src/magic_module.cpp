@@ -1432,6 +1432,7 @@ private:
 
     void showSpells() {
         MenuData menu{.title = interface_->translate("Spells")};
+        menu.searches = true;
         menu.refill = [this](MenuData& data) {
             data.choices.clear();
             std::vector<std::tuple<std::string, double, std::string>> order;

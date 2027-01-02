@@ -120,6 +120,7 @@ public:
     void open() override {
         if (!project_ || (goals_.empty() && pages_.empty())) return;
         MenuData menu{.title = title_, .text = "", .choices = {}, .name = menuName};
+        menu.searches = true;
         std::vector<std::string> tabs;
         if (!goals_.empty()) tabs.push_back(goalsTab_);
         for (const auto& page : pages_) {

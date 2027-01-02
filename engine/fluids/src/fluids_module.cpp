@@ -40,6 +40,7 @@ struct FluidKind {
     double freezesAt = 0;           // degrees Celsius
     bool endless = false;           // where it is by nature
     std::string filled, empty;      // items: a full bucket of it, and what is left of that one
+    std::string title;              // what players call it, or empty
     std::string file;
     int line = 0;
 };
@@ -98,6 +99,14 @@ public:
             (void)inBucket(rest);
         }});
         commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
+            if (name == "pointed fluid" && grid()) {
+                // From inside of a fluid everything would be that fluid, so then it does not count.
+                const auto hit = project_ ? project_->pointed(true) : std::nullopt;
+                const auto there = hit && (grid()->flat() || hit->side >= 0) ? fluidAt(hit->block) : Some{};
+                if (there.amount == 0) return "";
+                const auto kind = kinds_.find(*there.name);
+                return kind == kinds_.end() || kind->second.title.empty() ? *there.name : kind->second.title;
+            }
             if (name != "fluid" || !grid()) return std::nullopt;
             const auto at = placeOf(doer);
             if (!at) return std::nullopt;
@@ -149,6 +158,7 @@ public:
                 made.endless = fields.yes("endless", false);
                 made.filled = fields.text("filled", "");
                 made.empty = fields.text("empty", "");
+                made.title = fields.text("title", "");
                 fields.finish();
                 if (made.wait < stepLength || made.wait > 60) wrong("'wait' should be from 0.05 to 60 seconds");
                 kinds[section.name] = made;
