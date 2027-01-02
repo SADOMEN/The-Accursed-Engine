@@ -86,6 +86,7 @@ struct Kind { // [companion]
     double oneFor = 10;                              // people
     int most = 2;                                    // in one village
     bool free = false;                               // without an owner, it belongs to whoever asks first
+    std::vector<std::pair<std::string, std::string>> does, wildDoes; // more lines in its menu and their commands, when it is tame and before
 };
 struct Part { // [limb <item>]
     std::string slot, title;
@@ -146,6 +147,13 @@ public:
             const auto [kind, item] = wanted(rest);
             if (!kinds_.contains(kind)) throw CommandError("There is no [companion " + kind + "]");
             if (!item.empty() && !gameplay_->items().contains(item)) throw CommandError("There is no [item " + item + "]");
+        }});
+        commands_->add({"befriend", "befriend: an animal that the player tamed by riding it belongs to them from now on, if they can lead one more", [this](const std::string&, const Doer& doer) {
+            const std::string name = nameOf(doer.object);
+            const PlacedObject* there = thereIs(name);
+            if (there && kinds_.contains(there->data->name) && !of(doer.object) && trusts(kinds_.at(there->data->name), doer.object) && enough(there->data->name)) ask(name, "claim");
+        }, [](const std::string& rest) {
+            if (!rest.empty()) throw CommandError("'" + rest + "' does not belong here");
         }});
         commands_->add({"companions", "companions: shows all that the player has", [this](const std::string&, const Doer&) { showAll(); }, {}});
         commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
@@ -271,6 +279,13 @@ public:
             made.oneFor = number("one for", made.oneFor, 1, 1000);
             made.most = static_cast<int>(number("most", made.most, 1, 20));
             made.free = fields.yes("free", false);
+            for (const auto& [key, lines] : {std::pair{"does", &made.does}, std::pair{"wild does", &made.wildDoes}}) {
+                for (const auto& one : piecesOf(fields.text(key, ""), '|')) {
+                    const auto colon = one.find(':');
+                    if (colon == std::string::npos) wrong(std::string("'") + key + "' should be a title and commands, such as Ride: ride");
+                    lines->emplace_back(trimmed(one.substr(0, colon)), trimmed(one.substr(colon + 1)));
+                }
+            }
             fields.finish();
             if (!kinds.emplace(section.name, std::move(made)).second) wrong("There are two of these named '" + section.name + "'");
         }
@@ -292,6 +307,9 @@ public:
             try {
                 for (const auto* line : {&kind.whenTamed, &kind.whenYoung, &kind.whenTaken}) {
                     if (!line->empty()) commands_->check(*line);
+                }
+                for (const auto* lines : {&kind.does, &kind.wildDoes}) {
+                    for (const auto& [title, line] : *lines) commands_->check(line);
                 }
                 if (!kind.needs.empty()) commands_->check("if " + kind.needs + ": pause");
             } catch (const std::exception& problem) {
@@ -577,6 +595,11 @@ private:
             after.push_back([this, name = one.object] { grow(name); });
             return true;
         }
+        if (commands_->read("ridden", doer(object->id)).value_or("no") == "yes") { // it goes where its rider wants, and waits where that one gets off
+            one.place = at(*object);
+            now.goal.reset();
+            return true;
+        }
         if (factions_->fighting(object->id)) return true; // those of a [faction] do that on their own
         const Vec3 here = at(*object);
         const auto owner = std::find_if(around.begin(), around.end(), [&](const auto& player) { return player.first == one.owner; });
@@ -707,7 +730,8 @@ private:
     }
     void showWild(const Kind& kind, const std::string& name, ObjectId object) {
         MenuData menu{.title = titleOf(kind.name), .pauses = false};
-        if (kind.free) {
+        for (const auto& line : kind.wildDoes) menu.choices.push_back(doing(line, name));
+        if (trusts(kind, object)) {
             menu.choices.push_back({say("Come with me"), [this, name, what = kind.name] {
                 if (!enough(what)) return interface_->say(say("You have as many companions as you can lead"));
                 ask(name, "claim");
@@ -733,6 +757,13 @@ private:
         }
         interface_->open(std::move(menu));
     }
+    // Whether it goes along with whoever asks: nobody has to tame it, or somebody did by riding it.
+    [[nodiscard]] bool trusts(const Kind& kind, ObjectId object) const { return kind.free || commands_->read("mount tame", doer(object)).value_or("no") == "yes"; }
+    [[nodiscard]] MenuChoice doing(const std::pair<std::string, std::string>& line, const std::string& name) const {
+        return {say(line.first), [this, name, commands = line.second] {
+            if (const PlacedObject* object = thereIs(name)) run(commands, object->id);
+        }};
+    }
     void fillMenu(MenuData& menu, const std::string& name) {
         menu.choices.clear();
         const Companion* one = named(name);
@@ -747,6 +778,7 @@ private:
         menu.text = say("Life") + " " + std::to_string(std::lround(life)) + " / " + std::to_string(std::lround(most));
         if (kind->hits > 0) menu.text += ".  " + say("Damage") + " " + textOf(std::max(kind->hits + sumOf(*one, &Part::hits), 0.0));
         if (!kind->growsInto.empty()) menu.text += ".  " + say("Grown up in") + " " + minutes(kind->growsAfter - one->age);
+        for (const auto& line : kind->does) menu.choices.push_back(doing(line, name));
         for (const auto& [order, title] : {std::pair{"follow", "Come with me"}, std::pair{"stay", "Stay here"}, std::pair{"guard", "Guard this place"}, std::pair{"wander", "Walk around here"}}) {
             if (std::string(order) == "guard" && kind->hits <= 0) continue;
             menu.choices.push_back({(one->order == order ? "> " : "") + say(title), [this, name, order = std::string(order)] { ask(name, "order", order); }, false});
@@ -876,7 +908,7 @@ private:
         if (found == kinds_.end()) return;
         const Kind kind = found->second;
         if (what == "tame" || what == "claim") {
-            if (one || (what == "claim") != kind.free) return;
+            if (one || (what == "claim") != trusts(kind, there->id)) return;
             add(kind, object, player);
             project_->direct(there->id, Errand{});
             tell(player, "tamed;" + kind.name, after);

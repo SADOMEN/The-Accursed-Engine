@@ -1,6 +1,7 @@
 // Made by AI
 // Creatures that players tame, and golems that they build.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -248,12 +249,60 @@ int main() {
         CHECK(all[0].village == "0 0" && all[0].order == "wander" && all[0].place.x == 0 && all[0].place.z == 0);
         const std::string name = all[0].object;
         const Vec3 before = game.at(name);
-        game.run(15);
-        CHECK(std::hypot(game.at(name).x - before.x, game.at(name).z - before.z) > 1 && all.size() == 1);
+        double farthest = 0; // it may be back again at the end
+        for (int seconds = 0; seconds < 20; ++seconds) {
+            game.run(1);
+            farthest = std::max(farthest, std::hypot(game.at(name).x - before.x, game.at(name).z - before.z));
+        }
+        CHECK(farthest > 1 && all.size() == 1);
         CHECK(game.kernel.get<Commands>().run("companion", {"a", game.project().player(), game.project().find(name)->id}) && !game.kernel.get<Interface>().menu());
         game.kernel.get<Gameplay>().setValue("life", 0, name);
         game.run(12);
         CHECK(all.empty());
+    });
+    test("an animal to ride is tamed with food or by riding it, and then belongs to the player", [] {
+        // It throws nobody off, or almost always does.
+        const auto stable = [](const std::string& wild) {
+            return "[vehicle wolf]\nmoves = animal\nspeed = 8\nthrows off = " + wild + "\nwhen tamed = befriend\n[companion bear]\ntitle = Bear\neats = meat\nchance = 1\nlife = 30\ndoes = Ride: ride | Praise: add 1 beaten\nwild does = Ride: ride\n"
+                   "[vehicle bear]\nmoves = animal\nspeed = 8\nthrows off = " + wild + "\nwhen tamed = befriend\n";
+        };
+        Game calm(stable("0"));
+        const std::string bear = calm.make("bear", 2, 0);
+        calm->run(0.2);
+        calm.use(bear);
+        CHECK(calm.choose("Ride") && calm->value("riding") == "bear" && calm.all().empty());
+        calm->run(4);
+        CHECK(calm.all().size() == 1 && calm.all()[0].object == bear && calm->value("riding") == "bear");
+        // It goes where its rider wants, and comes along afterwards.
+        calm->key("w", true);
+        calm->run(2);
+        calm->key("w", false);
+        const Vec3 there = calm->at(bear);
+        CHECK(std::hypot(there.x, there.z) > 6);
+        calm->say("get off");
+        calm->run(0.5);
+        calm.use(bear);
+        CHECK(calm.choose("Stay here") && calm.choose("Praise") && calm->value("beaten") == "1");
+        while (calm.screen().menu()) calm.screen().close();
+        calm->run(3);
+        CHECK(std::hypot(calm->at(bear).x - there.x, calm->at(bear).z - there.z) < 3);
+        // One that somebody tamed by riding and let go needs no food.
+        calm.use(bear);
+        CHECK(calm.choose("Let it go") && calm.all().empty());
+        calm.use(bear);
+        CHECK(calm.choose("Come with me") && calm.all().size() == 1);
+
+        // One that was fed first throws nobody off.
+        Game wild(stable("0.95"));
+        wild->say("give 1 meat");
+        const std::string fed = wild.make("bear", 2, 0);
+        wild->run(0.2);
+        wild.use(fed);
+        CHECK(wild.choose("Give it") && wild.all().size() == 1);
+        wild.use(fed);
+        CHECK(wild.choose("Ride"));
+        wild->run(12);
+        CHECK(wild->value("riding") == "bear" && wild.all().size() == 1);
     });
     test("mistakes in the files are named", [] {
         const auto wrong = [](const std::string& more, const std::string& problem) {
@@ -267,6 +316,7 @@ int main() {
             CHECK(false);
         };
         wrong("[companion cat]\n", "This needs the name of an [object]");
+        wrong("[companion bear]\ndoes = ride\n", "should be a title and commands");
         wrong("[companion bear]\neats = honey\n", "There is no [item honey]");
         wrong("[companion bear]\nyoung = cub\n", "There is no [companion cub]");
         wrong("[companion bear]\ngives = honey\n", "should be a number and an [item]");

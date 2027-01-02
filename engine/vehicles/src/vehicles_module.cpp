@@ -153,6 +153,11 @@ public:
             else castOff(at, network_->number());
         }, nothing});
         commands_->addReader([this](const std::string& name, const Doer& doer) -> std::optional<std::string> {
+            if (name == "ridden") {
+                if (kinds_.empty()) return std::nullopt;
+                const auto there = vehicles_.find(nameOf(doer.object));
+                return there != vehicles_.end() && std::any_of(there->second.riders.begin(), there->second.riders.end(), [](int rider) { return rider >= 0; }) ? "yes" : "no";
+            }
             if (name == "mount tame" || name == "ridden by me") {
                 if (kinds_.empty()) return std::nullopt;
                 const auto there = vehicles_.find(nameOf(doer.object));
@@ -799,8 +804,8 @@ private:
         const double a = heading * std::numbers::pi / 180;
         return {-std::sin(a), 0, -std::cos(a)};
     }
-    void run(const std::string& line) const {
-        if (!line.empty()) (void)commands_->run(line, {scene_, project_->player(), 0});
+    void run(const std::string& line, ObjectId object = 0) const {
+        if (!line.empty()) (void)commands_->run(line, {scene_, project_->player(), object});
     }
 
     // Every frame, because it moves.
@@ -1033,6 +1038,11 @@ private:
         for (auto& [name, one] : vehicles_) {
             if (one.kind->moves != Moves::walks || one.tame || one.riders.front() < 0) continue;
             if ((one.bucking += seconds) < bucks) continue;
+            // One that somebody tamed in another way, such as a [companion], throws nobody off.
+            if (commands_->read("tame", {scene_, project_->player(), one.id}).value_or("no") == "yes") {
+                becomeTame(name, one);
+                continue;
+            }
             one.bucking = 0;
             const int who = one.riders.front();
             const bool thrown = std::uniform_real_distribution<double>(0, 1)(random_) < one.kind->wild;
@@ -1041,7 +1051,7 @@ private:
                     if (rider >= 0) leaveAll(rider);
                 }
             } else becomeTame(name, one);
-            if (who == network_->number()) run(thrown ? one.kind->whenThrown : one.kind->whenTamed);
+            if (who == network_->number()) run(thrown ? one.kind->whenThrown : one.kind->whenTamed, one.id);
             else network_->send(channel, std::string(thrown ? "thrown " : "tamed ") + name, who);
             return; // the list may be another one now
         }
@@ -1173,7 +1183,10 @@ private:
             const auto found = vehicles_.find(network_->nameHere(name));
             if (found == vehicles_.end()) return;
             if (what == "thrown") run(found->second.kind->whenThrown);
-            else if (what == "tamed") run(found->second.kind->whenTamed);
+            else if (what == "tamed") {
+                found->second.tame = true;
+                run(found->second.kind->whenTamed, found->second.id);
+            }
             return;
         }
         std::istringstream parts(text.substr(3));

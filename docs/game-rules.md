@@ -2217,6 +2217,7 @@ quicker = -25
 ```
 
 - A wild one takes one of the items that it `eats`, and trusts the player with that `chance`. `needs` is a condition for trying. `heals` is how much life the same food gives later. Give a creature that attacks players `chases when = tame = no`, so that a tame one does not.
+- `does = Ride: ride | Shear: give 1 wool` puts more lines in the menu of a tame one, each with its commands, and `wild does` in that of a wild one. An animal can be a `[vehicle]` too. Then `when used = companion` and `does = Ride: ride` belong together. With `when tamed = befriend` in its `[vehicle]` one that somebody tamed by riding it is their companion from then on. One that was tamed with food throws nobody off.
 - It comes along, stays, guards a place or walks around there. With `hits` it fights whoever comes after its player, once each `hits every` seconds within its `reach`, and loses `takes` for each blow from close by. `mends` is life each second after a fight.
 - `gives = 2 wool` with `gives every` is for wool, milk and eggs. `when tamed`, `when taken` and `when young` are commands for the player.
 - Two of the same kind with `young` can have one when both have rested for `rests` seconds. `feast` is how much food that takes. A young one `grows into` another `[companion]` after `grows after` seconds.
@@ -2225,7 +2226,7 @@ quicker = -25
 - `[companions]` has sums for each player: `most` for how many there can be, `flock` for those with `counts = no`, `trust` for more percent of the chance, and `damage` and `harm` for the percent that they do and take.
 - `villages of = human, elf` puts them in villages where most people are of those `[race]`s, one for each `one for` people and at most `most`. They belong to nobody and walk around there. Put them in a `[faction]`, so that they fight its enemies. A new one comes 10 minutes after one is lost.
 
-The command `companions` lists all that a player has, and calls the one that is chosen. For texts and conditions there are `tame`, `tame by me`, `companions` and `companions carry`, which is the sum of `carries` of those that come along: `most = strength+companions carry` in `[carrying]`.
+The command `companions` lists all that a player has, and calls the one that is chosen. For texts and conditions there are `tame`, `tame by me`, `ridden`, `companions` and `companions carry`, which is the sum of `carries` of those that come along: `most = strength+companions carry` in `[carrying]`.
 
 `{sneaking}`, `{noticed}` from 0 to 100 and `{noticed word}` are for the screen. `noticed by this = no` in the `needs` of an ability makes sneak attacks possible. The command `noise 3` makes a noise. The movements are the animations `crouch` and `sneak`. Running ends it.
 
